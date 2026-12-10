@@ -58,6 +58,19 @@ int main(int argc, char** argv)
     // NOTE: Unbuffered, so the output up to a crash is not lost when stdout is a pipe.
     setvbuf(stdout, NULL, _IONBF, 0);
 
+    // NOTE: The _Static_assert above checks the count; with no duplicates, every Test() is listed.
+    for (u32 i = 0; i < ArrayCount(g_Tests); i += 1)
+    {
+        for (u32 j = i + 1; j < ArrayCount(g_Tests); j += 1)
+        {
+            if (g_Tests[i].proc == g_Tests[j].proc)
+            {
+                printf("FAIL %s is listed twice in g_Tests\n", g_Tests[i].name);
+                return 1;
+            }
+        }
+    }
+
     const char* filter = argc > 1 ? argv[1] : "";
     i32 passed = 0;
     i32 failed = 0;
