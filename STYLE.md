@@ -1,6 +1,6 @@
 # C style guide
 
-Plain C17, structs and functions. No malloc; use stacks, arenas and other simple structures that batch allocations. C++ only where an API needs it, such as the D3D11 backend and other platform code. The references behind these rules are listed at the end.
+Plain C17, structs and functions. No malloc; use stacks, arenas and other simple structures that batch allocations. C++ only where an API truly needs it; D3D11 works from C through `COBJMACROS`. The references behind these rules are listed at the end.
 
 ## Naming
 
@@ -100,7 +100,7 @@ Three layers, each talking to the next through a small set of plain functions an
 
 - **Platform** (`Win32Platform.c`) is the only file that includes `windows.h`. It owns `WinMain`, the window, input, the clock, file dialogs and spawning rclone. App code calls a short platform API (`platformReadFile`, `platformSpawnProcess`).
 - **Renderer** sees only a draw list: vertices, indices, and commands with a clip rect and texture id. `Renderer.h` declares `rInit`, `rBeginFrame`, `rSubmit`, `rEndFrame`. Another backend is another file picked at build time; no vtables, one backend per build.
-- **D3D11 backend** may be C++ (`D3D11Renderer.cpp`), compiled as its own translation unit. It exposes the `Renderer.h` API as plain C through `extern "C"`, so no C++ types leak out.
+- **D3D11 backend** (`D3D11Renderer.c`) is C using the `COBJMACROS` COM wrappers, compiled as its own translation unit. Shaders are precompiled by the build program (`fxc /Fh`) into byte arrays linked into the exe.
 - **UI** is immediate mode: a widget is a function call that draws and returns what happened, `if (uiButton("Sync")) ...`. Widget IDs come from the label hash plus an ID stack.
 
 ## Compiler warnings

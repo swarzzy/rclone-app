@@ -1,0 +1,100 @@
+#pragma once
+
+#include "Base.h"
+
+// NOTE: Render API. App code fills a DrawList, the backend draws it. One backend per build, picked by the build program.
+
+#define DRAW_MAX_VERTICES 65536
+#define DRAW_MAX_INDICES (DRAW_MAX_VERTICES * 3)
+#define DRAW_MAX_COMMANDS 1024
+
+// NOTE: Byte order R, G, B, A in memory, which the backend reads as R8G8B8A8_UNORM.
+#define DrawColor(r, g, b, a) ((u32)(r) | ((u32)(g) << 8) | ((u32)(b) << 16) | ((u32)(a) << 24))
+
+// NOTE: Positions are in pixels, origin at the top-left corner of the window.
+typedef struct DrawVertex
+{
+    f32 x;
+    f32 y;
+    u32 color;
+} DrawVertex;
+
+typedef struct DrawRect
+{
+    i32 x0;
+    i32 y0;
+    i32 x1;
+    i32 y1;
+} DrawRect;
+
+// NOTE: A run of indices drawn with one clip rect.
+typedef struct DrawCommand
+{
+    DrawRect clip;
+    u32 indexOffset;
+    u32 indexCount;
+} DrawCommand;
+
+typedef struct DrawList
+{
+    u32 vertexCount;
+    u32 indexCount;
+    u32 commandCount;
+    DrawVertex vertices[DRAW_MAX_VERTICES];
+    u32 indices[DRAW_MAX_INDICES];
+    DrawCommand commands[DRAW_MAX_COMMANDS];
+} DrawList;
+
+// NOTE: window is the platform's window handle (an HWND on Windows). Returns 0 when no device could be created.
+b32 rInit(void* window);
+// NOTE: Resizes the back buffer when the size changed, then clears it.
+void rBeginFrame(u32 width, u32 height, u32 clearColor);
+void rSubmit(const DrawList* list);
+void rEndFrame(void);
+
+static inline void rListReset(DrawList* list, DrawRect clip)
+{
+    list->vertexCount = 0;
+    list->indexCount = 0;
+    list->commandCount = 1;
+    list->commands[0] = (DrawCommand){clip, 0, 0};
+}
+
+static inline void rListSetClip(DrawList* list, DrawRect clip)
+{
+    DrawCommand* last = &list->commands[list->commandCount - 1];
+    if (last->indexCount == 0)
+    {
+        last->clip = clip;
+        return;
+    }
+    if (list->commandCount == DRAW_MAX_COMMANDS)
+    {
+        InvalidPath;
+        return;
+    }
+    list->commands[list->commandCount] = (DrawCommand){clip, list->indexCount, 0};
+    list->commandCount += 1;
+}
+
+// NOTE: indices are relative to the vertices pushed in the same call.
+static inline void rListPush(DrawList* list, const DrawVertex* vertices, u32 vertexCount, const u32* indices, u32 indexCount)
+{
+    if (vertexCount > DRAW_MAX_VERTICES - list->vertexCount || indexCount > DRAW_MAX_INDICES - list->indexCount)
+    {
+        InvalidPath;
+        return;
+    }
+    for (u32 i = 0; i < vertexCount; i += 1)
+    {
+        list->vertices[list->vertexCount + i] = vertices[i];
+    }
+    for (u32 i = 0; i < indexCount; i += 1)
+    {
+        Assert(indices[i] < vertexCount);
+        list->indices[list->indexCount + i] = list->vertexCount + indices[i];
+    }
+    list->vertexCount += vertexCount;
+    list->indexCount += indexCount;
+    list->commands[list->commandCount - 1].indexCount += indexCount;
+}
