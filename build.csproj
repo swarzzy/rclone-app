@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <OutputPath>build\temp\dotnet</OutputPath>
+    <IntermediateOutputPath>build\temp\dotnet\obj\</IntermediateOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="src/build/Build.cs"/>
+    <Compile Include="src/build/BuildTools.cs"/>
+  </ItemGroup>
+
+</Project>
