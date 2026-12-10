@@ -18,6 +18,6 @@ typedef uintptr_t uptr;
 #if BUILD_DEBUG
 #define Assert(c) do { if (!(c)) __debugbreak(); } while (0)
 #else
-#define Assert(c)
+#define Assert(c) ((void)sizeof(!(c))) // NOTE: Keeps variables used only in asserts referenced in release (C4189).
 #endif
 #define InvalidPath Assert(!"invalid path")

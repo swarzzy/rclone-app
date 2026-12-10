@@ -40,7 +40,7 @@ typedef uintptr_t uptr;
 #if BUILD_DEBUG
 #define Assert(c) do { if (!(c)) __debugbreak(); } while (0)
 #else
-#define Assert(c)
+#define Assert(c) ((void)sizeof(!(c))) // NOTE: Keeps variables used only in asserts referenced in release (C4189).
 #endif
 #define InvalidPath Assert(!"invalid path")
 ```
@@ -105,9 +105,9 @@ Three layers, each talking to the next through a small set of plain functions an
 
 ## Compiler warnings
 
-No warnings. Every target builds with `/W4 /WX`, so a warning fails the build.
+No warnings. Every target compiles with `/W4 /WX` and links with `/WX`, so any compiler or linker warning fails the build. The C# build program treats its own warnings as errors too.
 
-- Fix the cause; don't silence it. A warning that is truly noise is disabled in the build program, one `/wdNNNN` at a time, with a comment saying why.
+- Fix the cause; don't silence it. A warning that is truly noise is disabled in the build program, one at a time (`/wdNNNN`, or a define such as `_CRT_SECURE_NO_WARNINGS`).
 - Our own code never uses `#pragma warning(disable)`. The only exception is a vendored header, which may be wrapped in `#pragma warning(push, 0)` / `#pragma warning(pop)`.
 
 ## Dependencies
