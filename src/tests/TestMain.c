@@ -1,0 +1,110 @@
+// Test runner. One translation unit: the code under test and the test files are
+// included below, so a test can reach static functions.
+//
+// Usage: rclone-app-tests.exe [filter]
+// Runs the tests whose name contains filter (all by default). Exits with 1 when a
+// test fails or no test matches the filter.
+
+#include "Base.h"
+#include "tests/Test.h"
+
+#include <stdio.h>
+#include <string.h>
+
+// Code under test.
+
+// Tests.
+enum { TESTS_COUNTER_START = __COUNTER__ };
+#include "tests/BaseTests.c"
+
+static const TestCase g_Tests[] =
+{
+    TestEntry(BaseArrayCount),
+    TestEntry(BaseSizeMacros),
+    TestEntry(DemoRequire),
+};
+
+// NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.
+_Static_assert(ArrayCount(g_Tests) == __COUNTER__ - TESTS_COUNTER_START - 1, "g_Tests must list every Test() exactly once");
+
+static struct
+{
+    const char* testName;
+    i32 failedChecks;
+} g_Run;
+
+b32 testCheck(b32 ok, const char* file, i32 line, const char* expr)
+{
+    if (!ok)
+    {
+        g_Run.failedChecks += 1;
+        printf("FAIL %s %s(%d): %s\n", g_Run.testName, file, line, expr);
+    }
+    return ok;
+}
+
+b32 testCheckEq(i64 a, i64 b, const char* file, i32 line, const char* exprA, const char* exprB)
+{
+    if (a != b)
+    {
+        g_Run.failedChecks += 1;
+        printf("FAIL %s %s(%d): %s == %s, got %lld != %lld\n", g_Run.testName, file, line, exprA, exprB, (long long)a, (long long)b);
+    }
+    return a == b;
+}
+
+int main(int argc, char** argv)
+{
+    // NOTE: Unbuffered, so the output up to a crash is not lost when stdout is a pipe.
+    setvbuf(stdout, NULL, _IONBF, 0);
+
+    // NOTE: The _Static_assert above checks the count; with no duplicates, every Test() is listed.
+    for (u32 i = 0; i < ArrayCount(g_Tests); i += 1)
+    {
+        for (u32 j = i + 1; j < ArrayCount(g_Tests); j += 1)
+        {
+            // NOTE: Compare names, not procs: release links with identical-code folding, so empty tests share one address.
+            if (strcmp(g_Tests[i].name, g_Tests[j].name) == 0)
+            {
+                printf("FAIL %s is listed twice in g_Tests\n", g_Tests[i].name);
+                return 1;
+            }
+        }
+    }
+
+    const char* filter = argc > 1 ? argv[1] : "";
+    i32 passed = 0;
+    i32 failed = 0;
+
+    for (u32 i = 0; i < ArrayCount(g_Tests); i += 1)
+    {
+        const TestCase* test = &g_Tests[i];
+        if (!strstr(test->name, filter))
+        {
+            continue;
+        }
+
+        g_Run.testName = test->name;
+        g_Run.failedChecks = 0;
+        test->proc();
+
+        if (g_Run.failedChecks)
+        {
+            failed += 1;
+        }
+        else
+        {
+            passed += 1;
+            printf("PASS %s\n", test->name);
+        }
+    }
+
+    if (passed + failed == 0)
+    {
+        printf("No test matches \"%s\"\n", filter);
+        return 1;
+    }
+
+    printf("%d passed, %d failed\n", passed, failed);
+    return failed ? 1 : 0;
+}

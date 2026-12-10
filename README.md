@@ -21,10 +21,31 @@ Planned: a text-based UI test channel. Each frame the app can dump its widget tr
 Needs the .NET 10 SDK and Visual Studio 2022 (or Build Tools) with the C++ workload.
 
 ```
-build.bat            debug build
-build.bat release    release build
+build.bat                debug build
+build.bat release        release build
+build.bat tests          build the unit tests and run them
+build.bat release tests  same, release build
 ```
 
 Output goes to `build/rclone-app-<mode>/rclone-app.exe`. `build.bat` finds `cl.exe` through `vswhere` when it is not run from a developer prompt.
 
 The build program (`src/build/`) calls `cl.exe` once per target and always rebuilds everything. To add a source file, add it to the task in `src/build/Build.cs`.
+
+## Tests
+
+Unit tests cover pure logic only (parsing, sync state, strings, memory). Platform, rclone and UI code stay out of them; UI is tested through the planned text dump channel.
+
+`build.bat tests` builds `rclone-app-tests.exe` next to the app and runs it. The build's exit code is the runner's, so a failing test fails the script. The runner prints one line per test and one per failed check, in the `file(line)` form Visual Studio can jump to:
+
+```
+FAIL BaseArrayCount C:\code\rclone-app\src\tests/BaseTests.c(6): ArrayCount(a) == 8, got 7 != 8
+2 passed, 1 failed
+```
+
+Run a subset with `rclone-app-tests.exe <filter>`: it runs the tests whose name contains the filter.
+
+To add tests:
+
+1. Write `Test(Name) { ... }` in a file under `src/tests/`, using `Expect(cond)`, `ExpectEq(a, b)` (integers, prints both values) and `Require(cond)` (stops the test). See `src/tests/BaseTests.c`.
+2. Include that file, and the `.c` files it tests, in `src/tests/TestMain.c`.
+3. Add `TestEntry(Name)` to `g_Tests` there. Forgetting this is a build error (a `_Static_assert` compares the list with the number of `Test()`s), so a test is never skipped silently.
