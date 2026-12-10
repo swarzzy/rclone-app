@@ -11,6 +11,9 @@ typedef float    f32;
 typedef double   f64;
 typedef uintptr_t uptr;
 
+_Static_assert(sizeof(u8) == 1 && sizeof(u16) == 2 && sizeof(u32) == 4 && sizeof(u64) == 8, "integer sizes");
+_Static_assert(sizeof(f32) == 4 && sizeof(f64) == 8, "float sizes");
+
 #define ArrayCount(a) (sizeof(a) / sizeof((a)[0]))
 #define Kilobytes(n) ((u64)(n) << 10)
 #define Megabytes(n) ((u64)(n) << 20)

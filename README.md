@@ -38,9 +38,8 @@ Unit tests cover pure logic only (parsing, sync state, strings, memory). Platfor
 `build.bat tests` builds `rclone-app-tests.exe` next to the app and runs it. The build's exit code is the runner's, so a failing test fails the script. The runner prints one line per test and one per failed check, in the `file(line)` form Visual Studio can jump to:
 
 ```
-PASS BaseTypeSizes
-FAIL BaseArrayCount src\tests\BaseTests.c(17): ArrayCount(a) == 8, got 7 != 8
-4 passed, 1 failed
+FAIL BaseArrayCount C:\code\rclone-app\src\tests/BaseTests.c(6): ArrayCount(a) == 8, got 7 != 8
+2 passed, 1 failed
 ```
 
 Run a subset with `rclone-app-tests.exe <filter>`: it runs the tests whose name contains the filter.
@@ -49,4 +48,4 @@ To add tests:
 
 1. Write `Test(Name) { ... }` in a file under `src/tests/`, using `Expect(cond)`, `ExpectEq(a, b)` (integers, prints both values) and `Require(cond)` (stops the test). See `src/tests/BaseTests.c`.
 2. Include that file, and the `.c` files it tests, in `src/tests/TestMain.c`.
-3. Add `TestEntry(Name)` to `g_Tests` there. Forgetting this is a build error, so a test is never skipped silently.
+3. Add `TestEntry(Name)` to `g_Tests` there. Forgetting this is a build error (a `_Static_assert` compares the list with the number of `Test()`s), so a test is never skipped silently.

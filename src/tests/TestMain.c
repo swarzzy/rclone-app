@@ -5,9 +5,6 @@
 // Runs the tests whose name contains filter (all by default). Exits with 1 when a
 // test fails or no test matches the filter.
 
-// NOTE: A Test() missing from g_Tests is an unreferenced static function (C4505). Make that a build error.
-#pragma warning(error: 4505)
-
 #include "Base.h"
 #include "tests/Test.h"
 
@@ -17,16 +14,18 @@
 // Code under test.
 
 // Tests.
+enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/BaseTests.c"
 
-static TestCase g_Tests[] =
+static const TestCase g_Tests[] =
 {
-    TestEntry(BaseTypeSizes),
     TestEntry(BaseArrayCount),
     TestEntry(BaseSizeMacros),
-    TestEntry(BaseB32),
     TestEntry(DemoRequire),
 };
+
+// NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.
+_Static_assert(ArrayCount(g_Tests) == __COUNTER__ - TESTS_COUNTER_START - 1, "g_Tests must list every Test() exactly once");
 
 static struct
 {
@@ -65,7 +64,7 @@ int main(int argc, char** argv)
 
     for (u32 i = 0; i < ArrayCount(g_Tests); i += 1)
     {
-        TestCase* test = &g_Tests[i];
+        const TestCase* test = &g_Tests[i];
         if (!strstr(test->name, filter))
         {
             continue;

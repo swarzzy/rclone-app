@@ -9,8 +9,8 @@
 //         ExpectEq(ArrayCount(a), 7);
 //     }
 //
-// List every test once in g_Tests (TestMain.c). The tests build fails on a test
-// that is not listed, so none is skipped silently.
+// List every test once in g_Tests (TestMain.c). The tests build fails when the
+// list and the Test() count differ, so none is skipped silently.
 
 #include "Base.h"
 
@@ -22,10 +22,12 @@ typedef struct TestCase
     TestProc* proc;
 } TestCase;
 
-#define Test(name) static void testCase##name(void)
+// NOTE: Each Test() takes one __COUNTER__ value; TestMain.c checks the count against g_Tests.
+#define Test(name) enum { testCounter##name = __COUNTER__ }; static void testCase##name(void)
 #define TestEntry(name) { #name, testCase##name }
 
 #define Expect(c) testCheck((c) != 0, __FILE__, __LINE__, #c)
+// NOTE: ExpectEq compares as i64: integers, enums, pointer differences. Floats would be truncated.
 #define ExpectEq(a, b) testCheckEq((i64)(a), (i64)(b), __FILE__, __LINE__, #a, #b)
 // NOTE: Require returns from the function it is written in, so it stops the test only in the test body.
 #define Require(c) do { if (!Expect(c)) { return; } } while (0)

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -48,7 +49,7 @@ namespace RcloneApp
 
             var version = await GetVersion(CancellationToken.None);
 
-            Console.WriteLine($"Building {AppName} ({buildMode}, Version: {version})");
+            Console.WriteLine($"Building {resultName} ({buildMode}, Version: {version})");
 
             Directory.CreateDirectory(RootDirectory);
             Directory.CreateDirectory(TempBuildDirectory);
@@ -90,10 +91,18 @@ namespace RcloneApp
 
         private static async Task<int> RunTestsAsync(string exe, CancellationToken token)
         {
-            var result = await Utils.ExecuteCommandAsync("Tests", Path.GetFullPath(exe), "", token);
-            Console.Write(result.StandardOutput);
-            Console.Error.Write(result.StandardError);
-            return result.ExitCode;
+            // NOTE: No redirection: the runner writes straight to this console, so a hung or crashing test still shows how far it got.
+            using var p = new Process();
+            p.StartInfo.UseShellExecute = false;
+            p.StartInfo.FileName = Path.GetFullPath(exe);
+            p.Start();
+            await p.WaitForExitAsync(token);
+
+            if (p.ExitCode != 0 && p.ExitCode != 1)
+            {
+                Console.WriteLine($"Tests crashed (exit code 0x{p.ExitCode:X8})");
+            }
+            return p.ExitCode;
         }
 
         private static void AddCommonDefines(BuildTask task, BuildMode buildMode)
