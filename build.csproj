@@ -5,6 +5,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <OutputPath>build\temp\dotnet</OutputPath>
     <IntermediateOutputPath>build\temp\dotnet\obj\</IntermediateOutputPath>
   </PropertyGroup>

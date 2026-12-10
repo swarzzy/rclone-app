@@ -40,7 +40,7 @@ typedef uintptr_t uptr;
 #if BUILD_DEBUG
 #define Assert(c) do { if (!(c)) __debugbreak(); } while (0)
 #else
-#define Assert(c)
+#define Assert(c) ((void)sizeof(!(c))) // NOTE: Keeps variables used only in asserts referenced in release (C4189).
 #endif
 #define InvalidPath Assert(!"invalid path")
 ```
@@ -102,6 +102,13 @@ Three layers, each talking to the next through a small set of plain functions an
 - **Renderer** sees only a draw list: vertices, indices, and commands with a clip rect and texture id. `Renderer.h` declares `rInit`, `rBeginFrame`, `rSubmit`, `rEndFrame`. Another backend is another file picked at build time; no vtables, one backend per build.
 - **D3D11 backend** may be C++ (`D3D11Renderer.cpp`), compiled as its own translation unit. It exposes the `Renderer.h` API as plain C through `extern "C"`, so no C++ types leak out.
 - **UI** is immediate mode: a widget is a function call that draws and returns what happened, `if (uiButton("Sync")) ...`. Widget IDs come from the label hash plus an ID stack.
+
+## Compiler warnings
+
+No warnings. Every target compiles with `/W4 /WX` and links with `/WX`, so any compiler or linker warning fails the build. The C# build program treats its own warnings as errors too.
+
+- Fix the cause; don't silence it. A warning that is truly noise is disabled in the build program, one at a time (`/wdNNNN`, or a define such as `_CRT_SECURE_NO_WARNINGS`).
+- Our own code never uses `#pragma warning(disable)`. The only exception is a vendored header, which may be wrapped in `#pragma warning(push, 0)` / `#pragma warning(pop)`.
 
 ## Dependencies
 

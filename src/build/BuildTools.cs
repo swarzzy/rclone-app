@@ -84,9 +84,10 @@ namespace RcloneApp
             Console.Write($"{ConsoleTags.Running} Building {task.OutputType} \"{task.TaskName}\"");
             var optimizationFlags = GetOptimizationFlags();
             var language = task.Language == Language.C ? "c17" : "c++20";
-            var compilerFlags = $"/MP /W3 /Gm- /GR- /fp:fast /EHsc /nologo /diagnostics:classic /WX {optimizationFlags} /std:{language} /Zc:preprocessor /arch:AVX /utf-8 /Fo{ObjectFilesOutputDirectory}/ /Fd{ObjectFilesOutputDirectory}/";
+            var compilerFlags = $"/MP /W4 /Gm- /GR- /fp:fast /EHsc /nologo /diagnostics:classic /WX {optimizationFlags} /std:{language} /Zc:preprocessor /arch:AVX /utf-8 /Fo{ObjectFilesOutputDirectory}/ /Fd{ObjectFilesOutputDirectory}/";
             var exportFlag = string.IsNullOrEmpty(task.DllExportedProc) ? string.Empty : $"/EXPORT:{task.DllExportedProc}";
-            var linkerFlags = $"/INCREMENTAL:NO /OPT:REF /MACHINE:X64 {Join(task.ExternalLibs, "")} {GetOutTypeFlag(task.OutputType)} {exportFlag} /OUT:{OutputDirectory}/{task.ResultName}.{GetResultExtension(task.OutputType)} /PDB:{OutputDirectory}/{task.ResultName}.pdb";
+            var ltcgFlag = BuildMode == BuildMode.Release ? "/LTCG" : string.Empty;
+            var linkerFlags = $"/WX {ltcgFlag} /INCREMENTAL:NO /OPT:REF /MACHINE:X64 {Join(task.ExternalLibs, "")} {GetOutTypeFlag(task.OutputType)} {exportFlag} /OUT:{OutputDirectory}/{task.ResultName}.{GetResultExtension(task.OutputType)} /PDB:{OutputDirectory}/{task.ResultName}.pdb";
             var args = $"{compilerFlags} {Join(task.Defines, "/D")} {Join(task.IncludeDirectories, "/I")} {Join(task.Sources, "")} /link {linkerFlags}";
 
             if (Debug)
