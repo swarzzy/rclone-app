@@ -63,7 +63,8 @@ int main(int argc, char** argv)
     {
         for (u32 j = i + 1; j < ArrayCount(g_Tests); j += 1)
         {
-            if (g_Tests[i].proc == g_Tests[j].proc)
+            // NOTE: Compare names, not procs: release links with identical-code folding, so empty tests share one address.
+            if (strcmp(g_Tests[i].name, g_Tests[j].name) == 0)
             {
                 printf("FAIL %s is listed twice in g_Tests\n", g_Tests[i].name);
                 return 1;
