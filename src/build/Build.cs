@@ -8,21 +8,37 @@ namespace RcloneApp
     class Build
     {
         const string AppName = "rclone-app";
+        const string TestsName = "rclone-app-tests";
         const string RootDirectory = "build";
         const string TempBuildDirectory = "build/temp";
         const string ObjectFilesDirectory = "build/temp/obj";
 
-        // Usage: build.bat [debug|release]. Debug by default.
+        // Usage: build.bat [debug|release] [tests]. Debug by default.
+        // "tests" builds the test runner instead of the app and runs it; the exit code is the runner's.
         public static async Task<int> Main(string[] args)
         {
             var buildMode = BuildMode.Debug;
-            if (args.Length > 0 && args[0].Equals("release", StringComparison.OrdinalIgnoreCase))
+            var tests = false;
+            foreach (var arg in args)
             {
-                buildMode = BuildMode.Release;
+                if (arg.Equals("release", StringComparison.OrdinalIgnoreCase))
+                {
+                    buildMode = BuildMode.Release;
+                }
+                else if (arg.Equals("tests", StringComparison.OrdinalIgnoreCase))
+                {
+                    tests = true;
+                }
+                else if (!arg.Equals("debug", StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.Error.WriteLine($"Unknown argument \"{arg}\". Usage: build.bat [debug|release] [tests]");
+                    return 1;
+                }
             }
 
             var outputBuildDirectory = $"build/{AppName}-{buildMode.ToString().ToLower()}";
-            using var timer = new Timer("Build finished in {time}s");
+            var resultName = tests ? TestsName : AppName;
+            var timer = new Timer("Build finished in {time}s");
 
             var compiler = new Compiler();
             compiler.BuildMode = buildMode;
@@ -41,7 +57,14 @@ namespace RcloneApp
 
             try
             {
-                await BuildAppAsync(compiler, buildMode, version, CancellationToken.None);
+                if (tests)
+                {
+                    await BuildTestsAsync(compiler, buildMode, CancellationToken.None);
+                }
+                else
+                {
+                    await BuildAppAsync(compiler, buildMode, version, CancellationToken.None);
+                }
             }
             catch (Exception e)
             {
@@ -51,11 +74,35 @@ namespace RcloneApp
 
             CopyResults(outputBuildDirectory, new[]
             {
-                $"{AppName}.exe",
-                $"{AppName}.pdb",
+                $"{resultName}.exe",
+                $"{resultName}.pdb",
             });
 
+            timer.Dispose();
+
+            if (tests)
+            {
+                return await RunTestsAsync(Path.Combine(outputBuildDirectory, $"{TestsName}.exe"), CancellationToken.None);
+            }
+
             return 0;
+        }
+
+        private static async Task<int> RunTestsAsync(string exe, CancellationToken token)
+        {
+            var result = await Utils.ExecuteCommandAsync("Tests", Path.GetFullPath(exe), "", token);
+            Console.Write(result.StandardOutput);
+            Console.Error.Write(result.StandardError);
+            return result.ExitCode;
+        }
+
+        private static void AddCommonDefines(BuildTask task, BuildMode buildMode)
+        {
+            task.Defines.Add(buildMode == BuildMode.Debug ? "BUILD_DEBUG=1" : "BUILD_DEBUG=0");
+            task.Defines.Add("_CRT_SECURE_NO_WARNINGS");
+            task.Defines.Add("WIN32_LEAN_AND_MEAN");
+            task.Defines.Add("UNICODE");
+            task.Defines.Add("_UNICODE");
         }
 
         private static void CopyResults(string outputBuildDirectory, string[] files)
@@ -98,15 +145,28 @@ namespace RcloneApp
             task.ResultName = AppName;
 
             task.Defines.Add($"APP_VERSION=\"\\\"{version}\\\"\"");
-            task.Defines.Add(buildMode == BuildMode.Debug ? "BUILD_DEBUG=1" : "BUILD_DEBUG=0");
-            task.Defines.Add("_CRT_SECURE_NO_WARNINGS");
-            task.Defines.Add("WIN32_LEAN_AND_MEAN");
-            task.Defines.Add("UNICODE");
-            task.Defines.Add("_UNICODE");
+            AddCommonDefines(task, buildMode);
 
             task.ExternalLibs.Add("user32.lib");
 
             task.Sources.Add("src/Win32Platform.c");
+
+            await compiler.CompileAsync(task, token).Unwrap();
+        }
+
+        private static async Task BuildTestsAsync(Compiler compiler, BuildMode buildMode, CancellationToken token)
+        {
+            var task = new BuildTask();
+            task.TaskName = "Tests Executable";
+            task.Language = Language.C;
+            task.OutputType = OutputType.Executable;
+            task.ResultName = TestsName;
+
+            AddCommonDefines(task, buildMode);
+            task.IncludeDirectories.Add("src");
+
+            // NOTE: Unity build. Code under test and test files are included by TestMain.c.
+            task.Sources.Add("src/tests/TestMain.c");
 
             await compiler.CompileAsync(task, token).Unwrap();
         }
