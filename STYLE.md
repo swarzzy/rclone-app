@@ -103,6 +103,13 @@ Three layers, each talking to the next through a small set of plain functions an
 - **D3D11 backend** may be C++ (`D3D11Renderer.cpp`), compiled as its own translation unit. It exposes the `Renderer.h` API as plain C through `extern "C"`, so no C++ types leak out.
 - **UI** is immediate mode: a widget is a function call that draws and returns what happened, `if (uiButton("Sync")) ...`. Widget IDs come from the label hash plus an ID stack.
 
+## Compiler warnings
+
+No warnings. Every target builds with `/W4 /WX`, so a warning fails the build.
+
+- Fix the cause; don't silence it. A warning that is truly noise is disabled in the build program, one `/wdNNNN` at a time, with a comment saying why.
+- Our own code never uses `#pragma warning(disable)`. The only exception is a vendored header, which may be wrapped in `#pragma warning(push, 0)` / `#pragma warning(pop)`.
+
 ## Dependencies
 
 All third-party code is vendored as source under `ext/`; nothing is downloaded at build time.
