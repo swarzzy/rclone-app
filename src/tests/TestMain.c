@@ -12,16 +12,32 @@
 #include <string.h>
 
 // Code under test.
+#include "Memory.c"
+
+// Test platform: real pages, counted so tests can see blocks come and go.
+#include "tests/TestPlatform.c"
 
 // Tests.
 enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/BaseTests.c"
+#include "tests/MemoryTests.c"
 
 static const TestCase g_Tests[] =
 {
     TestEntry(BaseArrayCount),
     TestEntry(BaseSizeMacros),
     TestEntry(DemoRequire),
+    TestEntry(MemoryPushAlignment),
+    TestEntry(MemoryZeroStackIsEmpty),
+    TestEntry(MemoryGrowsNewBlock),
+    TestEntry(MemoryBigPushOwnBlock),
+    TestEntry(MemoryRewindFreesBlocks),
+    TestEntry(MemoryRewindToZeroKeepsOldest),
+    TestEntry(MemoryNestedMarks),
+    TestEntry(MemoryRewindToMiddleBlock),
+    TestEntry(MemoryFree),
+    TestEntry(MemoryHugePushFails),
+    TestEntry(MemoryOutOfMemory),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

@@ -98,7 +98,7 @@ No `malloc` or `free`. Memory comes from `VirtualAlloc` pages carved up by simpl
 
 Three layers, each talking to the next through a small set of plain functions and structs.
 
-- **Platform** (`Win32Platform.c`) is the only file that includes `windows.h`. It owns `WinMain`, the window, input, the clock, file dialogs and spawning rclone. App code calls a short platform API (`platformReadFile`, `platformSpawnProcess`).
+- **Platform** (`Win32Platform.c`) is the only file that includes `windows.h` (besides `tests/TestPlatform.c`, its stand-in in the tests build). It owns `WinMain`, the window, input, the clock, file dialogs and spawning rclone. App code calls a short platform API (`platformReadFile`, `platformSpawnProcess`).
 - **Renderer** sees only a draw list: vertices, indices, and commands with a clip rect and texture id. `Renderer.h` declares `rInit`, `rBeginFrame`, `rSubmit`, `rEndFrame`. Another backend is another file picked at build time; no vtables, one backend per build.
 - **D3D11 backend** may be C++ (`D3D11Renderer.cpp`), compiled as its own translation unit. It exposes the `Renderer.h` API as plain C through `extern "C"`, so no C++ types leak out.
 - **UI** is immediate mode: a widget is a function call that draws and returns what happened, `if (uiButton("Sync")) ...`. Widget IDs come from the label hash plus an ID stack.

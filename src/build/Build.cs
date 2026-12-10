@@ -159,6 +159,7 @@ namespace RcloneApp
             task.ExternalLibs.Add("user32.lib");
 
             task.Sources.Add("src/Win32Platform.c");
+            task.Sources.Add("src/Memory.c");
 
             await compiler.CompileAsync(task, token).Unwrap();
         }
