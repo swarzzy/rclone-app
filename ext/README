@@ -1,0 +1,3 @@
+Vendored third-party code. Each lib is used unmodified.
+
+stb/stb_image.h    v2.28   https://github.com/nothings/stb   public domain / MIT. PNG only (STBI_ONLY_PNG), owned by src/Image.c.

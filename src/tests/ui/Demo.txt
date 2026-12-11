@@ -1,0 +1,32 @@
+# Drives every widget on the demo screen. Run:
+#   rclone-app.exe --ui-script src/tests/ui/Demo.txt --ui-dump build/ui-dump.txt
+frames 2
+dump
+click Sync
+frames 1
+dump
+drag Bandwidth -60 0
+dump
+click Remote
+frames 1
+dump
+click "S3 bucket"
+frames 1
+dump
+click Remote
+key escape
+frames 1
+dump
+scroll Files -3
+frames 1
+dump
+drag #scrollbar 0 40
+frames 1
+dump
+scroll Limits -2
+frames 1
+dump
+click Reset
+frames 1
+dump
+quit

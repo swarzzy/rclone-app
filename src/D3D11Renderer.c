@@ -24,6 +24,9 @@ typedef struct D3D11State
     ID3D11Buffer* indexBuffer;
     ID3D11Buffer* constantBuffer;
     ID3D11RasterizerState* rasterizerState;
+    ID3D11BlendState* blendState;
+    ID3D11SamplerState* samplerState;
+    ID3D11ShaderResourceView* textures[RENDER_MAX_TEXTURES];
     HWND window;
     u32 width;
     u32 height;
@@ -32,6 +35,17 @@ typedef struct D3D11State
 } D3D11State;
 
 static D3D11State g_D3D11;
+
+// NOTE: What rCreateTexture was given, kept outside g_D3D11 so a device rebuild can upload it again.
+typedef struct D3D11TextureSource
+{
+    const u32* pixels;
+    u32 width;
+    u32 height;
+} D3D11TextureSource;
+
+static D3D11TextureSource g_TextureSources[RENDER_MAX_TEXTURES];
+static u32 g_TextureCount;
 
 static b32 d3d11TryCreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverType)
 {
@@ -150,6 +164,7 @@ static b32 d3d11CreatePipeline(void)
     D3D11_INPUT_ELEMENT_DESC layout[] =
     {
         {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, (UINT)offsetof(DrawVertex, position), D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, (UINT)offsetof(DrawVertex, uv), D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, (UINT)offsetof(DrawVertex, color), D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
     ok &= SUCCEEDED(ID3D11Device_CreateInputLayout(device, layout, (UINT)ArrayCount(layout), g_BasicVS, sizeof(g_BasicVS), &g_D3D11.inputLayout));
@@ -177,12 +192,75 @@ static b32 d3d11CreatePipeline(void)
     rasterizer.DepthClipEnable = TRUE;
     rasterizer.ScissorEnable = TRUE;
     ok &= SUCCEEDED(ID3D11Device_CreateRasterizerState(device, &rasterizer, &g_D3D11.rasterizerState));
+
+    // NOTE: Straight (not premultiplied) alpha, which is what PNG gives.
+    D3D11_BLEND_DESC blend = {0};
+    blend.RenderTarget[0].BlendEnable = TRUE;
+    blend.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    blend.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    blend.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    ok &= SUCCEEDED(ID3D11Device_CreateBlendState(device, &blend, &g_D3D11.blendState));
+
+    D3D11_SAMPLER_DESC sampler = {0};
+    sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sampler.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampler.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    sampler.MaxLOD = D3D11_FLOAT32_MAX;
+    ok &= SUCCEEDED(ID3D11Device_CreateSamplerState(device, &sampler, &g_D3D11.samplerState));
     return ok;
+}
+
+static b32 d3d11CreateTexture(u32 slot)
+{
+    D3D11TextureSource* source = &g_TextureSources[slot];
+    D3D11_TEXTURE2D_DESC desc = {0};
+    desc.Width = source->width;
+    desc.Height = source->height;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA data = {source->pixels, source->width * sizeof(u32), 0};
+
+    ID3D11Texture2D* texture = NULL;
+    if (FAILED(ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, &data, &texture)))
+    {
+        return 0;
+    }
+    // NOTE: The view holds the texture, so releasing ours leaves the view as the only owner.
+    HRESULT result = ID3D11Device_CreateShaderResourceView(g_D3D11.device, (ID3D11Resource*)texture, NULL, &g_D3D11.textures[slot]);
+    ID3D11Texture2D_Release(texture);
+    return SUCCEEDED(result);
 }
 
 static b32 d3d11Create(void)
 {
-    return d3d11CreateDevice() && d3d11CreateSwapChain(g_D3D11.window) && d3d11CreatePipeline();
+    if (!d3d11CreateDevice() || !d3d11CreateSwapChain(g_D3D11.window) || !d3d11CreatePipeline())
+    {
+        return 0;
+    }
+    if (g_TextureCount == 0)
+    {
+        static const u32 white = 0xFFFFFFFF;
+        g_TextureSources[RENDER_WHITE_TEXTURE] = (D3D11TextureSource){&white, 1, 1};
+        g_TextureCount = 1;
+    }
+    for (u32 i = 0; i < g_TextureCount; i += 1)
+    {
+        if (!d3d11CreateTexture(i))
+        {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 // NOTE: Releases everything, so d3d11Create can start over. The swap chain must go before a new one is made for the same window.
@@ -194,9 +272,18 @@ static void d3d11Release(void)
         ID3D11DeviceContext_ClearState(g_D3D11.context);
         ID3D11DeviceContext_Flush(g_D3D11.context);
     }
+    for (u32 i = 0; i < RENDER_MAX_TEXTURES; i += 1)
+    {
+        if (g_D3D11.textures[i])
+        {
+            ULONG refCount = ID3D11ShaderResourceView_Release(g_D3D11.textures[i]);
+            Assert(refCount == 0);
+        }
+    }
     IUnknown* objects[] =
     {
-        (IUnknown*)g_D3D11.rasterizerState, (IUnknown*)g_D3D11.constantBuffer, (IUnknown*)g_D3D11.indexBuffer,
+        (IUnknown*)g_D3D11.samplerState, (IUnknown*)g_D3D11.blendState, (IUnknown*)g_D3D11.rasterizerState,
+        (IUnknown*)g_D3D11.constantBuffer, (IUnknown*)g_D3D11.indexBuffer,
         (IUnknown*)g_D3D11.vertexBuffer, (IUnknown*)g_D3D11.inputLayout, (IUnknown*)g_D3D11.pixelShader,
         (IUnknown*)g_D3D11.vertexShader, (IUnknown*)g_D3D11.backBufferView, (IUnknown*)g_D3D11.swapChain,
         (IUnknown*)g_D3D11.context, (IUnknown*)g_D3D11.device,
@@ -332,7 +419,9 @@ void rSubmit(const DrawList* list)
     ID3D11DeviceContext_VSSetShader(context, g_D3D11.vertexShader, NULL, 0);
     ID3D11DeviceContext_VSSetConstantBuffers(context, 0, 1, &g_D3D11.constantBuffer);
     ID3D11DeviceContext_PSSetShader(context, g_D3D11.pixelShader, NULL, 0);
+    ID3D11DeviceContext_PSSetSamplers(context, 0, 1, &g_D3D11.samplerState);
     ID3D11DeviceContext_RSSetState(context, g_D3D11.rasterizerState);
+    ID3D11DeviceContext_OMSetBlendState(context, g_D3D11.blendState, NULL, 0xFFFFFFFF);
 
     for (u32 i = 0; i < list->commandCount; i += 1)
     {
@@ -343,8 +432,28 @@ void rSubmit(const DrawList* list)
         }
         D3D11_RECT scissor = {command->clip.x0, command->clip.y0, command->clip.x1, command->clip.y1};
         ID3D11DeviceContext_RSSetScissorRects(context, 1, &scissor);
+        u32 texture = command->texture < g_TextureCount ? command->texture : RENDER_WHITE_TEXTURE;
+        ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &g_D3D11.textures[texture]);
         ID3D11DeviceContext_DrawIndexed(context, command->indexCount, command->indexOffset, 0);
     }
+}
+
+u32 rCreateTexture(const u32* pixels, u32 width, u32 height)
+{
+    Assert(pixels && width > 0 && height > 0);
+    if (g_TextureCount == RENDER_MAX_TEXTURES)
+    {
+        return RENDER_WHITE_TEXTURE;
+    }
+    u32 slot = g_TextureCount;
+    g_TextureSources[slot] = (D3D11TextureSource){pixels, width, height};
+    g_TextureCount += 1;
+    // NOTE: A failure here is a lost device; the rebuild in rBeginFrame creates every texture again.
+    if (!d3d11CreateTexture(slot))
+    {
+        g_D3D11.lost = 1;
+    }
+    return slot;
 }
 
 b32 rEndFrame(void)

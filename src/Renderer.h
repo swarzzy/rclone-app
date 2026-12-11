@@ -8,14 +8,18 @@
 #define DRAW_MAX_VERTICES 65536
 #define DRAW_MAX_INDICES (DRAW_MAX_VERTICES * 3)
 #define DRAW_MAX_COMMANDS 1024
+#define RENDER_MAX_TEXTURES 64
+// NOTE: Texture 0 is a built-in white pixel, so untextured shapes use it with any UV.
+#define RENDER_WHITE_TEXTURE 0
 
 // NOTE: Byte order R, G, B, A in memory, which the backend reads as R8G8B8A8_UNORM.
 #define DrawColor(r, g, b, a) ((u32)(r) | ((u32)(g) << 8) | ((u32)(b) << 16) | ((u32)(a) << 24))
 
-// NOTE: Positions are in pixels, origin at the top-left corner of the window.
+// NOTE: Positions are in pixels, origin at the top-left corner of the window. The color multiplies the texture.
 typedef struct DrawVertex
 {
     Vector2 position;
+    Vector2 uv;
     u32 color;
 } DrawVertex;
 
@@ -27,10 +31,11 @@ typedef struct DrawRect
     i32 y1;
 } DrawRect;
 
-// NOTE: A run of indices drawn with one clip rect.
+// NOTE: A run of indices drawn with one clip rect and one texture.
 typedef struct DrawCommand
 {
     DrawRect clip;
+    u32 texture;
     u32 indexOffset;
     u32 indexCount;
 } DrawCommand;
@@ -53,21 +58,31 @@ b32 rBeginFrame(u32 width, u32 height, u32 clearColor);
 void rSubmit(const DrawList* list);
 // NOTE: Returns 0 when the device was lost during the frame; the next rBeginFrame rebuilds it.
 b32 rEndFrame(void);
+// NOTE: pixels are width * height RGBA (DrawColor order), alpha not premultiplied. The renderer keeps the pointer and
+// uploads again after a device loss, so pixels must live as long as the renderer. Returns 0 (the white texture) when
+// all RENDER_MAX_TEXTURES slots are taken.
+u32 rCreateTexture(const u32* pixels, u32 width, u32 height);
 
 static inline void rListReset(DrawList* list, DrawRect clip)
 {
     list->vertexCount = 0;
     list->indexCount = 0;
     list->commandCount = 1;
-    list->commands[0] = (DrawCommand){clip, 0, 0};
+    list->commands[0] = (DrawCommand){clip, RENDER_WHITE_TEXTURE, 0, 0};
 }
 
-static inline void rListSetClip(DrawList* list, DrawRect clip)
+// NOTE: Starts a new command only when the state changes and the last one has indices.
+static inline void rListSetState(DrawList* list, DrawRect clip, u32 texture)
 {
     DrawCommand* last = &list->commands[list->commandCount - 1];
     if (last->indexCount == 0)
     {
         last->clip = clip;
+        last->texture = texture;
+        return;
+    }
+    if (last->texture == texture && last->clip.x0 == clip.x0 && last->clip.y0 == clip.y0 && last->clip.x1 == clip.x1 && last->clip.y1 == clip.y1)
+    {
         return;
     }
     if (list->commandCount == DRAW_MAX_COMMANDS)
@@ -75,7 +90,7 @@ static inline void rListSetClip(DrawList* list, DrawRect clip)
         InvalidPath;
         return;
     }
-    list->commands[list->commandCount] = (DrawCommand){clip, list->indexCount, 0};
+    list->commands[list->commandCount] = (DrawCommand){clip, texture, list->indexCount, 0};
     list->commandCount += 1;
 }
 

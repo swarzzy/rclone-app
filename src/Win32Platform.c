@@ -4,6 +4,7 @@
 #include "App.h"
 
 #include <windows.h>
+#include <shellapi.h>
 #include <limits.h>
 
 #define UPDATE_STEP (1.0 / 120.0)
@@ -27,7 +28,6 @@ typedef struct Win32State
 
 static Win32State g_Win32;
 static PlatformInput g_Input;
-static DrawList g_DrawList;
 
 void* platformAllocPages(uptr size)
 {
@@ -44,6 +44,11 @@ f64 platformGetSeconds(void)
     LARGE_INTEGER counter;
     QueryPerformanceCounter(&counter);
     return (f64)counter.QuadPart * g_Win32.secondsPerTick;
+}
+
+void platformQuit(void)
+{
+    PostQuitMessage(0);
 }
 
 void platformWakeMainLoop(void)
@@ -384,6 +389,8 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
         {
             g_Win32.width = LOWORD(lParam);
             g_Win32.height = HIWORD(lParam);
+            g_Input.windowWidth = g_Win32.width;
+            g_Input.windowHeight = g_Win32.height;
             g_Win32.dirty = 1;
             return 0;
         }
@@ -498,6 +505,41 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
     return DefWindowProcW(window, message, wParam, lParam);
 }
 
+// NOTE: Hands the exe directory and the command line to appInit, converted to UTF-8 on a stack freed right after.
+static b32 win32InitApp(void)
+{
+    uptr size = Megabytes(1);
+    MemoryStack stack = mmStackCreate(platformAllocPages(size), size);
+    b32 ok = 0;
+    wchar_t exePath[MAX_PATH * 4];
+    DWORD exePathCount = GetModuleFileNameW(NULL, exePath, ArrayCount(exePath));
+    int argCount = 0;
+    wchar_t** wideArgs = CommandLineToArgvW(GetCommandLineW(), &argCount);
+    if (stack.memory && wideArgs && exePathCount > 0 && exePathCount < ArrayCount(exePath))
+    {
+        // NOTE: Keep the trailing separator, so the app can append file names.
+        while (exePathCount > 0 && exePath[exePathCount - 1] != L'\\' && exePath[exePathCount - 1] != L'/')
+        {
+            exePathCount -= 1;
+        }
+        Str8 exeDirectory = {0};
+        u32 count = argCount > 1 ? (u32)argCount - 1 : 0;
+        Str8* args = mmStackPushAligned(&stack, (count + 1) * sizeof(Str8), _Alignof(Str8));
+        ok = args && win32FromWide(&stack, exePath, (int)exePathCount, &exeDirectory);
+        for (u32 i = 0; ok && i < count; i += 1)
+        {
+            ok = win32FromWide(&stack, wideArgs[i + 1], lstrlenW(wideArgs[i + 1]), &args[i]);
+        }
+        ok = ok && appInit(exeDirectory, args, count);
+    }
+    if (wideArgs)
+    {
+        LocalFree(wideArgs);
+    }
+    platformFreePages(stack.memory);
+    return ok;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, int showCmd)
 {
     (void)prevInstance;
@@ -550,6 +592,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         MessageBoxW(window, L"Could not create a Direct3D 11 device, not even the WARP software renderer.", L"rclone-app", MB_ICONERROR);
         return 1;
     }
+    if (!win32InitApp())
+    {
+        return 1;
+    }
     ShowWindow(window, showCmd);
 
     // NOTE: Fixed-step updates, rendering only when something changed. With nothing animating the loop
@@ -597,14 +643,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
 
         if (redraw && g_Win32.width > 0 && g_Win32.height > 0)
         {
-            rListReset(&g_DrawList, (DrawRect){0, 0, (i32)g_Win32.width, (i32)g_Win32.height});
-            appRender(&g_DrawList, g_Win32.width, g_Win32.height);
             if (!rBeginFrame(g_Win32.width, g_Win32.height, CLEAR_COLOR))
             {
                 MessageBoxW(window, L"Lost the Direct3D device and could not create a new one.", L"rclone-app", MB_ICONERROR);
                 return 1;
             }
-            rSubmit(&g_DrawList);
+            rSubmit(appRender());
             if (!rEndFrame())
             {
                 // NOTE: The device was lost; the next rBeginFrame rebuilds it, so redraw right away.

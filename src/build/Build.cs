@@ -87,6 +87,12 @@ namespace RcloneApp
                 $"{resultName}.pdb",
             });
 
+            if (!tests)
+            {
+                // NOTE: The app loads its icons from assets/ next to the exe.
+                CopyDirectory("assets", Path.Combine(outputBuildDirectory, "assets"));
+            }
+
             timer.Dispose();
 
             if (tests)
@@ -135,6 +141,16 @@ namespace RcloneApp
             }
         }
 
+        private static void CopyDirectory(string src, string dst)
+        {
+            foreach (var file in Directory.GetFiles(src, "*", SearchOption.AllDirectories))
+            {
+                var target = Path.Combine(dst, Path.GetRelativePath(src, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Copy(file, target, true);
+            }
+        }
+
         private static async Task<string> GetVersion(CancellationToken token)
         {
             try
@@ -167,9 +183,11 @@ namespace RcloneApp
             task.Defines.Add("RENDER_PREFER_HIGH_PERFORMANCE_GPU=0");
 
             task.IncludeDirectories.Add("src");
+            task.IncludeDirectories.Add("ext");
             task.IncludeDirectories.Add(TempBuildDirectory);
 
             task.ExternalLibs.Add("user32.lib");
+            task.ExternalLibs.Add("shell32.lib");
             task.ExternalLibs.Add("d3d11.lib");
             task.ExternalLibs.Add("dxgi.lib");
             task.ExternalLibs.Add("dxguid.lib");
@@ -178,6 +196,9 @@ namespace RcloneApp
             task.Sources.Add("src/Memory.c");
             task.Sources.Add("src/Input.c");
             task.Sources.Add("src/App.c");
+            task.Sources.Add("src/Image.c");
+            task.Sources.Add("src/Ui.c");
+            task.Sources.Add("src/UiScript.c");
             task.Sources.Add("src/D3D11Renderer.c");
 
             await CompileShadersAsync(token);

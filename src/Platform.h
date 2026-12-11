@@ -12,6 +12,9 @@ void* platformAllocPages(uptr size);
 // Takes a pointer platformAllocPages returned.
 void platformFreePages(void* memory);
 
+// Ends the main loop after the current iteration; the process exits.
+void platformQuit(void);
+
 // Seconds from an arbitrary start, high resolution.
 f64 platformGetSeconds(void);
 
@@ -93,6 +96,8 @@ typedef struct PlatformInput
 {
     ButtonState keys[Key_Count];
     ButtonState mouseButtons[MouseButton_Count];
+    u32 windowWidth; // NOTE: Client-area size in pixels.
+    u32 windowHeight;
     Vector2 mouse; // NOTE: Client-area pixels. Can be outside the window while a mouse button is held.
     b32 mouseInWindow;
     f32 wheel; // NOTE: In notches. Positive is away from the user.

@@ -4,6 +4,10 @@
 #include "Platform.h"
 #include "Renderer.h"
 
+// NOTE: Called once before the first update. exeDirectory ends with a separator; args are the command line
+// without the exe name. All UTF-8, valid only during the call. Returns 0 when the app can't start.
+b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount);
 // NOTE: Runs at a fixed step. Returns nonzero while the app needs ticks and redraws (an animation, a running job).
 b32 appUpdate(PlatformInput* input, f32 dt);
-void appRender(DrawList* list, u32 width, u32 height);
+// NOTE: Returns the draw list the last update built.
+const DrawList* appRender(void);
