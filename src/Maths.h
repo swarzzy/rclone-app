@@ -199,17 +199,3 @@ static inline Matrix4x4 MakeMatrix4x4(void)
     m._44 = 1.0f;
     return m;
 }
-
-// NOTE: Parameters are not named near/far: windows.h defines those as empty macros.
-static inline Matrix4x4 OrthoGLRH(f32 left, f32 right, f32 bottom, f32 top, f32 zNear, f32 zFar)
-{
-    Matrix4x4 m = {0};
-    m._11 = 2.0f / (right - left);
-    m._22 = 2.0f / (top - bottom);
-    m._33 = 2.0f / (zFar - zNear);
-    m._14 = -(right + left) / (right - left);
-    m._24 = -(top + bottom) / (top - bottom);
-    m._34 = -(zFar + zNear) / (zFar - zNear);
-    m._44 = 1.0f;
-    return m;
-}

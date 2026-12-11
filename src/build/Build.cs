@@ -169,6 +169,7 @@ namespace RcloneApp
 
             task.ExternalLibs.Add("user32.lib");
             task.ExternalLibs.Add("d3d11.lib");
+            task.ExternalLibs.Add("dxgi.lib");
             task.ExternalLibs.Add("dxguid.lib");
 
             task.Sources.Add("src/Win32Platform.c");

@@ -3,7 +3,7 @@
 
 #define COBJMACROS
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_6.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -33,10 +33,8 @@ typedef struct D3D11State
 
 static D3D11State g_D3D11;
 
-static b32 d3d11CreateDevice(void)
+static b32 d3d11TryCreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverType)
 {
-    // NOTE: WARP is the software rasterizer, for machines without a usable GPU driver (VMs, some RDP sessions).
-    static const D3D_DRIVER_TYPE driverTypes[] = {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 #if BUILD_DEBUG
     // NOTE: The debug layer needs the optional "Graphics Tools" Windows feature; without it, fall back to a plain device.
     static const UINT flagSets[] = {D3D11_CREATE_DEVICE_DEBUG, 0};
@@ -45,19 +43,63 @@ static b32 d3d11CreateDevice(void)
 #endif
     static const D3D_FEATURE_LEVEL featureLevels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
 
-    for (u32 i = 0; i < ArrayCount(driverTypes); i += 1)
+    for (u32 i = 0; i < ArrayCount(flagSets); i += 1)
     {
-        for (u32 j = 0; j < ArrayCount(flagSets); j += 1)
+        HRESULT result = D3D11CreateDevice(adapter, driverType, NULL, flagSets[i], featureLevels, (UINT)ArrayCount(featureLevels),
+                                           D3D11_SDK_VERSION, &g_D3D11.device, NULL, &g_D3D11.context);
+        if (SUCCEEDED(result))
         {
-            HRESULT result = D3D11CreateDevice(NULL, driverTypes[i], NULL, flagSets[j], featureLevels, (UINT)ArrayCount(featureLevels),
-                                               D3D11_SDK_VERSION, &g_D3D11.device, NULL, &g_D3D11.context);
-            if (SUCCEEDED(result))
+#if BUILD_DEBUG
+            // NOTE: Break on API misuse right where it happens; the debug layer prints the reason to the debugger output.
+            ID3D11InfoQueue* infoQueue = NULL;
+            if (SUCCEEDED(ID3D11Device_QueryInterface(g_D3D11.device, &IID_ID3D11InfoQueue, (void**)&infoQueue)))
             {
-                return 1;
+                ID3D11InfoQueue_SetBreakOnSeverity(infoQueue, D3D11_MESSAGE_SEVERITY_CORRUPTION, TRUE);
+                ID3D11InfoQueue_SetBreakOnSeverity(infoQueue, D3D11_MESSAGE_SEVERITY_ERROR, TRUE);
+                ID3D11InfoQueue_Release(infoQueue);
             }
+#endif
+            return 1;
         }
     }
     return 0;
+}
+
+static b32 d3d11CreateDevice(void)
+{
+    // NOTE: Prefer the lowest-power GPU (integrated before discrete): a file sync UI gains nothing from a discrete GPU
+    // but wakes it up and costs battery. A fresh factory each time also sees adapters that changed after a device loss.
+    IDXGIFactory6* factory = NULL;
+    if (SUCCEEDED(CreateDXGIFactory1(&IID_IDXGIFactory6, (void**)&factory)))
+    {
+        b32 created = 0;
+        IDXGIAdapter1* adapter = NULL;
+        for (u32 i = 0; !created; i += 1)
+        {
+            // NOTE: Fails with DXGI_ERROR_NOT_FOUND past the last adapter.
+            if (FAILED(IDXGIFactory6_EnumAdapterByGpuPreference(factory, i, DXGI_GPU_PREFERENCE_MINIMUM_POWER, &IID_IDXGIAdapter1, (void**)&adapter)))
+            {
+                break;
+            }
+            DXGI_ADAPTER_DESC1 desc = {0};
+            IDXGIAdapter1_GetDesc1(adapter, &desc);
+            if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+            {
+                // NOTE: With an explicit adapter the driver type must be UNKNOWN.
+                created = d3d11TryCreateDevice((IDXGIAdapter*)adapter, D3D_DRIVER_TYPE_UNKNOWN);
+            }
+            IDXGIAdapter1_Release(adapter);
+        }
+        IDXGIFactory6_Release(factory);
+        if (created)
+        {
+            return 1;
+        }
+    }
+
+    // NOTE: No IDXGIFactory6 (before Windows 10 1803) or no hardware adapter worked: let the system pick, then fall back
+    // to WARP, the software rasterizer, for machines without a usable GPU driver (VMs, some RDP sessions).
+    return d3d11TryCreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE) || d3d11TryCreateDevice(NULL, D3D_DRIVER_TYPE_WARP);
 }
 
 static b32 d3d11CreateSwapChain(HWND window)
@@ -152,11 +194,14 @@ static void d3d11Release(void)
         (IUnknown*)g_D3D11.vertexShader, (IUnknown*)g_D3D11.backBufferView, (IUnknown*)g_D3D11.swapChain,
         (IUnknown*)g_D3D11.context, (IUnknown*)g_D3D11.device,
     };
+    // NOTE: Each release must free its object: a nonzero count means something still holds it (a leaked
+    // reference), and for the device that includes any child object we forgot. The device goes last.
     for (u32 i = 0; i < ArrayCount(objects); i += 1)
     {
         if (objects[i])
         {
-            IUnknown_Release(objects[i]);
+            ULONG refCount = IUnknown_Release(objects[i]);
+            Assert(refCount == 0);
         }
     }
     HWND window = g_D3D11.window;
