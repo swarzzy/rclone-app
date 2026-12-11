@@ -1,4 +1,4 @@
-#include "Ui.h"
+#include "UiInternal.h"
 
 #include <string.h>
 
@@ -48,9 +48,20 @@ static UiRect uiMakeRect(f32 x, f32 y, f32 w, f32 h)
     return result;
 }
 
+UiContext* uiCreate(MemoryStack* stack)
+{
+    UiContext* ui = mmStackPush(stack, sizeof(UiContext));
+    if (ui)
+    {
+        memset(ui, 0, sizeof(UiContext));
+    }
+    return ui;
+}
+
 u32 uiHash(Str8 data, u32 seed)
 {
-    // NOTE: FNV-1a. 0 means "no widget", so it is never returned.
+    // NOTE: 32-bit FNV-1a (Fowler-Noll-Vo): offset basis 2166136261, prime 16777619. 0 means "no widget", so it is
+    // never returned.
     u32 hash = 2166136261u ^ seed;
     for (uptr i = 0; i < data.size; i += 1)
     {

@@ -53,6 +53,8 @@ static const TestCase g_Tests[] =
     TestEntry(UiScrollClipsAndMeasures),
     TestEntry(UiButtonClickInOneUpdate),
     TestEntry(UiScriptParse),
+    TestEntry(UiScriptDrivesWidgets),
+    TestEntry(UiScriptBadLineQuits),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

@@ -22,55 +22,19 @@
 // Errors (a target not found) are written to the dump as "error line <n>: ..." and the script goes on.
 
 #include "Base.h"
+#include "Memory.h"
 #include "Platform.h"
 #include "Ui.h"
 
-#define UI_SCRIPT_MAX_COMMANDS 1024
-#define UI_SCRIPT_DUMP_BYTES Megabytes(1)
-#define UI_SCRIPT_DRAG_STEPS 8
+typedef struct UiScript UiScript;
 
-typedef enum UiCommandType
-{
-    UiCommandType_Click,
-    UiCommandType_Drag,
-    UiCommandType_Scroll,
-    UiCommandType_Key,
-    UiCommandType_Frames,
-    UiCommandType_Dump,
-    UiCommandType_Quit,
-    UiCommandType_Count
-} UiCommandType;
-
-typedef struct UiCommand
-{
-    UiCommandType type;
-    u32 line;
-    Str8 target; // NOTE: Points into the script text.
-    u32 targetId; // NOTE: Set for a #id target, 0 for a label.
-    f32 x; // NOTE: drag dx, scroll notches.
-    f32 y;
-    Key key;
-    u32 count;
-} UiCommand;
-
-typedef struct UiScript
-{
-    UiCommand commands[UI_SCRIPT_MAX_COMMANDS];
-    u32 commandCount;
-    u32 index;
-    u32 step; // NOTE: Updates the current command has run.
-    Vector2 mouse;
-    Vector2 dragStep;
-    ButtonState left;
-    f32 wheel;
-    b32 quit;
-    b32 dumpChanged; // NOTE: The caller writes dump to its file and clears this.
-    u8 dump[UI_SCRIPT_DUMP_BYTES];
-    uptr dumpSize;
-} UiScript;
-
-// NOTE: The commands point into text, which must outlive the script. On a bad line returns 0 and sets errorLine.
-b32 uiScriptParse(UiScript* script, Str8 text, u32* errorLine);
+// NOTE: text must outlive the script. A bad line writes "error line <n>: bad command" to the dump, and the script quits
+// on its first step. Returns 0 when the stack is full.
+UiScript* uiScriptCreate(MemoryStack* stack, Str8 text);
 // NOTE: Call once per update before uiBegin, on a copy of the platform input: while the script runs it replaces the
 // mouse with its own and adds its key presses. Returns 1 while commands are left, so the caller keeps updating.
 b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input);
+// NOTE: The whole dump text when it changed since the last call, else size 0. The caller writes it to its file.
+Str8 uiScriptTakeDump(UiScript* script);
+// NOTE: 1 once the script ran quit or failed to parse: the caller exits.
+b32 uiScriptQuit(UiScript* script);

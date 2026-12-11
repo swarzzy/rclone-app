@@ -27,7 +27,7 @@ Don't trust requests blindly. For any rclone-related ask, first check that it is
 
 ## Debugger step-through
 
-When a session implements a feature, it steps through the new code with a debugger once before opening the PR, on the debug build (cdb from Debugging Tools for Windows, installed with the Windows SDK), inspecting variables along the common-case flows. It then appends an entry to [docs/DebuggerLog.md](docs/DebuggerLog.md) in the same PR: date, feature/PR, what it stepped through, whether that was useful, and what it found, or "nothing found". The log is research on whether step-through pays off, so it is honest.
+When a session implements a feature, it steps through the new code with a debugger once before opening the PR, on the debug build (cdb from Debugging Tools for Windows, installed with the Windows SDK), inspecting variables along the common-case flows. It then appends an entry to [docs/DebuggerLog.md](docs/DebuggerLog.md) in the same PR: date, feature/PR, what it stepped through (one line), whether that was useful, and what it found, or "nothing found". The log is research on whether step-through pays off, so it is honest. Keep an entry short: give details only for findings that were useful (a bug, a wrong assumption); an entry that found nothing stays a few lines.
 
 Skip it for changes with no code (docs, rules). During the PR's review cycle, step through again only after a major code change.
 

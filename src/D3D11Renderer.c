@@ -247,7 +247,15 @@ static b32 d3d11CreateTexture(u32 slot)
 
 static b32 d3d11Create(void)
 {
-    if (!d3d11CreateDevice() || !d3d11CreateSwapChain(g_D3D11.window) || !d3d11CreatePipeline())
+    if (!d3d11CreateDevice())
+    {
+        return 0;
+    }
+    if (!d3d11CreateSwapChain(g_D3D11.window))
+    {
+        return 0;
+    }
+    if (!d3d11CreatePipeline())
     {
         return 0;
     }

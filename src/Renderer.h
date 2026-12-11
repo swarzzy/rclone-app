@@ -31,7 +31,8 @@ typedef struct DrawRect
     i32 y1;
 } DrawRect;
 
-// NOTE: A run of indices drawn with one clip rect and one texture.
+// NOTE: A run of indices drawn with one clip rect and one texture. The clip is a scissor rect in window pixels: a
+// scrollview sets it to its own rect, so rows scrolled partly out of view are cut at the view's edge.
 typedef struct DrawCommand
 {
     DrawRect clip;

@@ -1,4 +1,4 @@
-// UI IDs, layout and the script parser (Ui.c, UiScript.c).
+// UI IDs, layout, and the script channel (Ui.c, UiScript.c).
 
 static DrawList g_TestDrawList;
 static UiContext g_TestUi;
@@ -212,4 +212,105 @@ Test(UiScriptParse)
     Expect(!uiScriptParse(&script, Str8Lit("drag A 1\n"), &errorLine));
     Expect(!uiScriptParse(&script, Str8Lit("frames x\n"), &errorLine));
     Expect(!uiScriptParse(&script, Str8Lit("key f13\n"), &errorLine));
+}
+
+static b32 testContains(Str8 text, const char* part)
+{
+    uptr partSize = strlen(part);
+    for (uptr i = 0; i + partSize <= text.size; i += 1)
+    {
+        if (memcmp(text.data + i, part, partSize) == 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+typedef struct TestScriptScreen
+{
+    u32 clicks;
+    u32 escapes;
+    f32 value;
+    UiScroll scroll;
+} TestScriptScreen;
+
+// NOTE: One update the way App.c runs it: the script edits a copy of the input, then the screen is built.
+static b32 testScriptUpdate(UiContext* ui, UiScript* script, SysInput* input, TestScriptScreen* screen)
+{
+    SysInput frameInput = *input;
+    b32 running = uiScriptStep(script, ui, &frameInput);
+    uiBegin(ui, &frameInput, &g_TestDrawList);
+    if (uiButton(ui, Str8Lit("A"), 100))
+    {
+        screen->clicks += 1;
+    }
+    uiSlider(ui, Str8Lit("S"), &screen->value, 0.0f, 100.0f, 200);
+    uiBeginScroll(ui, Str8Lit("V"), &screen->scroll, 200, 100);
+    for (u32 i = 0; i < 5; i += 1)
+    {
+        uiPushIndex(ui, i);
+        uiButton(ui, Str8Lit("Row"), 0);
+        uiPopId(ui);
+    }
+    uiEndScroll(ui);
+    uiEnd(ui);
+    if (frameInput.keys[Key_Escape].pressCount > 0)
+    {
+        screen->escapes += 1;
+    }
+    return running;
+}
+
+static u8 g_TestScriptMemory[Megabytes(2)];
+
+Test(UiScriptDrivesWidgets)
+{
+    UiContext* ui = testUiReset();
+    MemoryStack stack = mmStackCreate(g_TestScriptMemory, sizeof(g_TestScriptMemory));
+    Str8 text = Str8Lit("click A\ndrag S 50 0\nscroll V -2\nkey escape\nframes 3\ndump\nclick Missing\nquit\nframes 5\n");
+    UiScript* script = uiScriptCreate(&stack, text);
+    Require(script);
+    SysInput input = testUiInput(1.0f);
+    TestScriptScreen screen = {0};
+    screen.value = 50.0f;
+
+    // NOTE: 1 update to build a first frame to aim at, click 3, drag 1 + 1 + 8 + 1, scroll 2, key 1, frames 3. Then
+    // dump, the failed click and quit need no update of their own; they run in one more, and the frames after quit
+    // never run.
+    u32 updates = 0;
+    while (testScriptUpdate(ui, script, &input, &screen) && updates < 100)
+    {
+        updates += 1;
+    }
+    ExpectEq(updates, 22);
+    ExpectEq(screen.clicks, 1);
+    ExpectEq(screen.escapes, 1);
+    // NOTE: The press lands on the handle at 50, then the mouse moves 50 px right along the track.
+    Expect(screen.value > 60.0f && screen.value < 100.0f);
+    Expect(screen.scroll.offset > 0.0f);
+    Expect(uiScriptQuit(script));
+
+    Str8 dump = uiScriptTakeDump(script);
+    Expect(testContains(dump, "frame "));
+    char line[128];
+    stbsp_snprintf(line, sizeof(line), "%08x 00000000 button \"A\" 12 12 100 28 - 0\n", uiHash(Str8Lit("A"), 0));
+    Expect(testContains(dump, line));
+    Expect(testContains(dump, "error line 7: no visible widget \"Missing\""));
+    ExpectEq(uiScriptTakeDump(script).size, 0);
+}
+
+Test(UiScriptBadLineQuits)
+{
+    UiContext* ui = testUiReset();
+    MemoryStack stack = mmStackCreate(g_TestScriptMemory, sizeof(g_TestScriptMemory));
+    UiScript* script = uiScriptCreate(&stack, Str8Lit("click A\njump B\n"));
+    Require(script);
+    SysInput input = testUiInput(1.0f);
+    TestScriptScreen screen = {0};
+    Expect(!testScriptUpdate(ui, script, &input, &screen));
+    ExpectEq(screen.clicks, 0);
+    Expect(uiScriptQuit(script));
+    Str8 dump = uiScriptTakeDump(script);
+    Expect(dump.size == 26 && memcmp(dump.data, "error line 2: bad command\n", 26) == 0);
 }

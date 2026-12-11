@@ -1,4 +1,5 @@
 #include "UiScript.h"
+#include "UiInternal.h"
 #include "Input.h" // NOTE: The script fills input the way the platform layer does.
 
 #include <stdarg.h>
@@ -17,6 +18,50 @@
 #else
 #pragma warning(pop)
 #endif
+
+#define UI_SCRIPT_MAX_COMMANDS 1024
+#define UI_SCRIPT_DUMP_BYTES Megabytes(1)
+#define UI_SCRIPT_DRAG_STEPS 8
+
+typedef enum UiCommandType
+{
+    UiCommandType_Click,
+    UiCommandType_Drag,
+    UiCommandType_Scroll,
+    UiCommandType_Key,
+    UiCommandType_Frames,
+    UiCommandType_Dump,
+    UiCommandType_Quit,
+    UiCommandType_Count
+} UiCommandType;
+
+typedef struct UiCommand
+{
+    UiCommandType type;
+    u32 line;
+    Str8 target; // NOTE: Points into the script text.
+    u32 targetId; // NOTE: Set for a #id target, 0 for a label.
+    f32 x; // NOTE: drag dx, scroll notches.
+    f32 y;
+    Key key;
+    u32 count;
+} UiCommand;
+
+struct UiScript
+{
+    UiCommand commands[UI_SCRIPT_MAX_COMMANDS];
+    u32 commandCount;
+    u32 index;
+    u32 step; // NOTE: Updates the current command has run.
+    Vector2 mouse;
+    Vector2 dragStep;
+    ButtonState left;
+    f32 wheel;
+    b32 quit;
+    b32 dumpChanged; // NOTE: Set by every print, cleared by uiScriptTakeDump.
+    u8 dump[UI_SCRIPT_DUMP_BYTES];
+    uptr dumpSize;
+};
 
 static b32 uiScriptIsSpace(u8 c)
 {
@@ -191,7 +236,7 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
     return 0;
 }
 
-b32 uiScriptParse(UiScript* script, Str8 text, u32* errorLine)
+static b32 uiScriptParse(UiScript* script, Str8 text, u32* errorLine)
 {
     script->commandCount = 0;
     script->index = 0;
@@ -397,7 +442,9 @@ b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input)
         return 0;
     }
 
-    while (script->index < script->commandCount && !script->quit)
+    // NOTE: Targets are aimed at the last finished frame, so the first update only lets the UI build one.
+    b32 hasFrame = ui->last != 0;
+    while (hasFrame && script->index < script->commandCount && !script->quit)
     {
         UiStepResult result = uiScriptRun(script, ui, &script->commands[script->index], input);
         if (result != UiStepResult_Busy)
@@ -417,4 +464,39 @@ b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input)
     input->mouseButtons[MouseButton_Left] = script->left;
     input->wheel = script->wheel;
     return 1;
+}
+
+UiScript* uiScriptCreate(MemoryStack* stack, Str8 text)
+{
+    UiScript* script = mmStackPush(stack, sizeof(UiScript));
+    if (!script)
+    {
+        return 0;
+    }
+    memset(script, 0, sizeof(UiScript));
+    u32 errorLine = 0;
+    if (!uiScriptParse(script, text, &errorLine))
+    {
+        script->commandCount = 0;
+        script->quit = 1;
+        uiScriptPrint(script, "error line %u: bad command\n", errorLine);
+    }
+    return script;
+}
+
+Str8 uiScriptTakeDump(UiScript* script)
+{
+    Str8 dump = {0};
+    if (script->dumpChanged)
+    {
+        dump.data = script->dump;
+        dump.size = script->dumpSize;
+        script->dumpChanged = 0;
+    }
+    return dump;
+}
+
+b32 uiScriptQuit(UiScript* script)
+{
+    return script->quit;
 }

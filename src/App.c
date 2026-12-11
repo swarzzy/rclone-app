@@ -31,11 +31,11 @@ typedef struct AppState
 {
     MemoryStack permanent;
     MemoryStack scratch; // NOTE: Rewound after every update.
-    UiContext ui;
+    UiContext* ui;
     DrawList list;
     UiIcon icons[AppIcon_Count];
 
-    UiScript script;
+    UiScript* script; // NOTE: 0 without --ui-script.
     Str8 dumpPath;
 
     // NOTE: Demo screen state.
@@ -116,25 +116,25 @@ static void appLoadScript(Str8* args, u32 argCount)
         return;
     }
 
-    UiScript* script = &g_App.script;
     Str8 text = {0};
-    u32 errorLine = 0;
     if (!sysReadFile(&g_App.permanent, scriptPath, &text))
     {
-        char* dump = (char*)script->dump;
+        // NOTE: Into the dump file too, so an automated run sees why it got no dump.
+        char* message = mmStackPush(&g_App.scratch, 1024);
         int pathSize = (int)scriptPath.size;
         const char* path = (const char*)scriptPath.data;
-        script->dumpSize = (uptr)stbsp_snprintf(dump, (int)sizeof(script->dump), "error: can't read the script \"%.*s\"\n", pathSize, path);
-        script->quit = 1;
-        script->dumpChanged = 1;
+        int messageSize = stbsp_snprintf(message, 1024, "error: can't read the script \"%.*s\"\n", pathSize, path);
+        Str8 dump =
+        {
+            .data = (u8*)message,
+            .size = (uptr)messageSize,
+        };
+        sysWriteFile(&g_App.scratch, g_App.dumpPath, dump);
+        mmStackRewind(&g_App.scratch, (MemoryStackMark){0});
+        sysQuit();
+        return;
     }
-    else if (!uiScriptParse(script, text, &errorLine))
-    {
-        char* dump = (char*)script->dump;
-        script->dumpSize = (uptr)stbsp_snprintf(dump, (int)sizeof(script->dump), "error line %u: bad command\n", errorLine);
-        script->quit = 1;
-        script->dumpChanged = 1;
-    }
+    g_App.script = uiScriptCreate(&g_App.permanent, text);
 }
 
 b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
@@ -144,6 +144,11 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     g_App.permanent = mmStackCreate(sysAllocPages(permanentSize), permanentSize);
     g_App.scratch = mmStackCreate(sysAllocPages(scratchSize), scratchSize);
     if (!g_App.permanent.memory || !g_App.scratch.memory)
+    {
+        return 0;
+    }
+    g_App.ui = uiCreate(&g_App.permanent);
+    if (!g_App.ui)
     {
         return 0;
     }
@@ -287,25 +292,27 @@ b32 appUpdate(SysInput* input, f32 dt)
     appLogInput(input);
     // NOTE: A copy, so a script can replace the mouse and press keys for this update only.
     SysInput frameInput = *input;
-    b32 scriptRunning = uiScriptStep(&g_App.script, &g_App.ui, &frameInput);
-
-    uiBegin(&g_App.ui, &frameInput, &g_App.list);
-    appDemo(&g_App.ui);
-    b32 changed = uiEnd(&g_App.ui);
-
-    if (g_App.script.dumpChanged)
+    b32 scriptRunning = 0;
+    if (g_App.script)
     {
-        Str8 dump =
-        {
-            .data = g_App.script.dump,
-            .size = g_App.script.dumpSize,
-        };
-        sysWriteFile(&g_App.scratch, g_App.dumpPath, dump);
-        g_App.script.dumpChanged = 0;
+        scriptRunning = uiScriptStep(g_App.script, g_App.ui, &frameInput);
     }
-    if (g_App.script.quit)
+
+    uiBegin(g_App.ui, &frameInput, &g_App.list);
+    appDemo(g_App.ui);
+    b32 changed = uiEnd(g_App.ui);
+
+    if (g_App.script)
     {
-        sysQuit();
+        Str8 dump = uiScriptTakeDump(g_App.script);
+        if (dump.size)
+        {
+            sysWriteFile(&g_App.scratch, g_App.dumpPath, dump);
+        }
+        if (uiScriptQuit(g_App.script))
+        {
+            sysQuit();
+        }
     }
     mmStackRewind(&g_App.scratch, (MemoryStackMark){0});
     return changed || scriptRunning;
