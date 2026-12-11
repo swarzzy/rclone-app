@@ -168,7 +168,6 @@ namespace RcloneApp
             task.IncludeDirectories.Add(TempBuildDirectory);
 
             task.ExternalLibs.Add("user32.lib");
-            task.ExternalLibs.Add("winmm.lib");
             task.ExternalLibs.Add("d3d11.lib");
             task.ExternalLibs.Add("dxguid.lib");
 

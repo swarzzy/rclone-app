@@ -3,7 +3,6 @@
 #include "App.h"
 
 #include <windows.h>
-#include <timeapi.h>
 
 #define UPDATE_STEP (1.0 / 120.0)
 // NOTE: Caps catch-up updates after a stall (a modal resize loop, a debugger break).
@@ -15,6 +14,7 @@ typedef struct Win32State
     u32 width;
     u32 height;
     b32 dirty; // NOTE: The window needs a repaint (resized, uncovered).
+    HANDLE timer;
     f64 secondsPerTick;
 } Win32State;
 
@@ -59,8 +59,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     (void)prevInstance;
     (void)cmdLine;
 
-    // NOTE: 1 ms sleep granularity; the default 15.6 ms tick oversleeps the 8.3 ms update step.
-    timeBeginPeriod(1);
+    // NOTE: A high-resolution timer sleeps accurately to the next update tick without timeBeginPeriod, which
+    // would raise the timer interrupt rate for the whole time the app runs. NULL before Windows 10 1803.
+    g_Win32.timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 
     LARGE_INTEGER frequency;
     QueryPerformanceFrequency(&frequency);
@@ -132,14 +133,31 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         {
             rListReset(&g_DrawList, (DrawRect){0, 0, (i32)g_Win32.width, (i32)g_Win32.height});
             appRender(&g_DrawList, g_Win32.width, g_Win32.height);
-            rBeginFrame(g_Win32.width, g_Win32.height, CLEAR_COLOR);
+            if (!rBeginFrame(g_Win32.width, g_Win32.height, CLEAR_COLOR))
+            {
+                MessageBoxW(window, L"Lost the Direct3D device and could not create a new one.", L"rclone-app", MB_ICONERROR);
+                return 1;
+            }
             rSubmit(&g_DrawList);
-            rEndFrame();
+            if (!rEndFrame())
+            {
+                // NOTE: The device was lost; the next rBeginFrame rebuilds it, so redraw right away.
+                g_Win32.dirty = 1;
+            }
         }
         else if (animating)
         {
+            // NOTE: Sleep until the next update tick, waking early for messages.
+            DWORD handleCount = 0;
             DWORD timeout = (DWORD)((UPDATE_STEP - lag) * 1000.0 + 1.0); // NOTE: Round up so we don't wake early and spin.
-            MsgWaitForMultipleObjectsEx(0, NULL, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            LARGE_INTEGER dueTime;
+            dueTime.QuadPart = -(LONGLONG)((UPDATE_STEP - lag) * 1.0e7); // NOTE: Negative is relative, in 100 ns units.
+            if (g_Win32.timer && SetWaitableTimer(g_Win32.timer, &dueTime, 0, NULL, NULL, FALSE))
+            {
+                handleCount = 1;
+                timeout = INFINITE;
+            }
+            MsgWaitForMultipleObjectsEx(handleCount, &g_Win32.timer, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
         else
         {

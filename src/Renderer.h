@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Base.h"
+#include "Maths.h"
 
 // NOTE: Render API. App code fills a DrawList, the backend draws it. One backend per build, picked by the build program.
 
@@ -14,8 +15,7 @@
 // NOTE: Positions are in pixels, origin at the top-left corner of the window.
 typedef struct DrawVertex
 {
-    f32 x;
-    f32 y;
+    Vector2 position;
     u32 color;
 } DrawVertex;
 
@@ -47,10 +47,12 @@ typedef struct DrawList
 
 // NOTE: window is the platform's window handle (an HWND on Windows). Returns 0 when no device could be created.
 b32 rInit(void* window);
-// NOTE: Resizes the back buffer when the size changed, then clears it.
-void rBeginFrame(u32 width, u32 height, u32 clearColor);
+// NOTE: Resizes the back buffer when the size changed, then clears it. Rebuilds the device first if it was lost;
+// returns 0 only when that fails, and then nothing can be drawn.
+b32 rBeginFrame(u32 width, u32 height, u32 clearColor);
 void rSubmit(const DrawList* list);
-void rEndFrame(void);
+// NOTE: Returns 0 when the device was lost during the frame; the next rBeginFrame rebuilds it.
+b32 rEndFrame(void);
 
 static inline void rListReset(DrawList* list, DrawRect clip)
 {
