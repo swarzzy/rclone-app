@@ -78,6 +78,9 @@ b32 rInit(void* window);
 void rWaitForFrame(void);
 b32 rBeginFrame(u32 width, u32 height, u32 clearColor);
 void rSubmit(const DrawList* list);
+// NOTE: Copies the back buffer, as drawn so far this frame, into pixels: RGBA8 in DrawColor byte order, alpha 255. Call
+// between rSubmit and rEndFrame. Returns 0 when width and height aren't the back buffer's or the copy failed.
+b32 rReadPixels(u32* pixels, u32 width, u32 height);
 // NOTE: Returns 0 when the device was lost during the frame; the next rBeginFrame rebuilds it.
 b32 rEndFrame(void);
 // NOTE: pixels are width * height pixels of the format. The renderer keeps the pointer and uploads again after a device

@@ -14,4 +14,3 @@ dump
 click "Markup: on"
 frames 1
 dump
-quit

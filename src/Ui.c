@@ -231,7 +231,7 @@ static Str8 uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRec
 
     UiWidget* widget = &frame->widgets[frame->count++];
     widget->id = id;
-    widget->parent = uiParentId(ui);
+    widget->parent = ui->container;
     widget->type = type;
     widget->rect = rect;
     widget->visible = uiIntersectClip(rect, uiClip(ui));
@@ -438,6 +438,7 @@ void uiBegin(UiContext* ui, SysInput* input, DrawList* list)
     ui->current->labelBytes = 0;
     ui->idCount = 0;
     ui->scrollCount = 0;
+    ui->container = 0;
     if (ui->text)
     {
         txtBeginFrame(ui->text);
@@ -524,7 +525,7 @@ b32 uiEnd(UiContext* ui)
     return ui->changed;
 }
 
-const UiWidget* uiFindWidget(UiContext* ui, u32 id, Str8 label)
+const UiWidget* uiFindWidget(UiContext* ui, u32 id)
 {
     if (!ui->last)
     {
@@ -532,19 +533,9 @@ const UiWidget* uiFindWidget(UiContext* ui, u32 id, Str8 label)
     }
     for (u32 i = 0; i < ui->last->count; i += 1)
     {
-        const UiWidget* widget = &ui->last->widgets[i];
-        if (id)
+        if (ui->last->widgets[i].id == id)
         {
-            if (widget->id == id)
-            {
-                return widget;
-            }
-            continue;
-        }
-        b32 sameSize = widget->label.size == label.size;
-        if (sameSize && memcmp(widget->label.data, label.data, label.size) == 0)
-        {
-            return widget;
+            return &ui->last->widgets[i];
         }
     }
     return 0;
@@ -700,6 +691,8 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
         uiPushRawId(ui, id);
         u32 savedClipCount = ui->clipCount;
         ui->clipCount = 1;
+        u32 savedContainer = ui->container;
+        ui->container = id;
         Vector2 mouse = ui->input->mouse;
         for (u32 i = 0; i < popup->itemCount; i += 1)
         {
@@ -728,6 +721,7 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
             popup->items[i].icon = items[i].icon;
         }
         ui->clipCount = savedClipCount;
+        ui->container = savedContainer;
         uiPopId(ui);
 
         // NOTE: A press anywhere else, or Escape, closes the list without picking.
@@ -886,6 +880,8 @@ void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 h
     }
     uiRecord(ui, id, UiWidgetType_Scroll, label, r, 0, scroll->offset);
     uiPushRawId(ui, id);
+    u32 container = ui->container;
+    ui->container = id;
     u32 barFlags = barHovered ? UiWidgetFlag_Hot : 0;
     uiRecord(ui, barId, UiWidgetType_Scrollbar, Str8Lit("#scrollbar"), bar, barFlags, scroll->offset);
 
@@ -897,6 +893,7 @@ void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 h
         .scroll = scroll,
         .rect = r,
         .contentTop = contentTop,
+        .container = container,
     };
     ui->scrolls[ui->scrollCount++] = frame;
     uiPushClip(ui, content);
@@ -912,6 +909,7 @@ void uiEndScroll(UiContext* ui)
     ui->layoutCount -= 1;
     uiPopClip(ui);
     uiPopId(ui);
+    ui->container = frame.container;
 
     // NOTE: Padding, the widgets, padding. The layout's y is one spacing past the last widget.
     f32 pad = UI_SPACING * ui->scale;

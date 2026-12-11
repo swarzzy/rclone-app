@@ -546,6 +546,50 @@ void rUpdateTexture(u32 texture)
     ID3D11Resource_Release(resource);
 }
 
+b32 rReadPixels(u32* pixels, u32 width, u32 height)
+{
+    if (g_D3D11.lost || width != g_D3D11.width || height != g_D3D11.height)
+    {
+        return 0;
+    }
+    ID3D11Texture2D* backBuffer = NULL;
+    if (FAILED(IDXGISwapChain1_GetBuffer(g_D3D11.swapChain, 0, &IID_ID3D11Texture2D, (void**)&backBuffer)))
+    {
+        return 0;
+    }
+    // NOTE: The CPU can't read the back buffer, so copy it to a staging texture first.
+    D3D11_TEXTURE2D_DESC desc;
+    ID3D11Texture2D_GetDesc(backBuffer, &desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0;
+    b32 ok = 0;
+    ID3D11Texture2D* staging = NULL;
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, NULL, &staging)))
+    {
+        ID3D11DeviceContext_CopyResource(g_D3D11.context, (ID3D11Resource*)staging, (ID3D11Resource*)backBuffer);
+        D3D11_MAPPED_SUBRESOURCE mapped;
+        if (SUCCEEDED(ID3D11DeviceContext_Map(g_D3D11.context, (ID3D11Resource*)staging, 0, D3D11_MAP_READ, 0, &mapped)))
+        {
+            for (u32 y = 0; y < height; y += 1)
+            {
+                const u32* row = (const u32*)((const u8*)mapped.pData + y * mapped.RowPitch);
+                for (u32 x = 0; x < width; x += 1)
+                {
+                    // NOTE: Blending leaves alpha below 255 where text is drawn; the window shows it opaque.
+                    pixels[y * width + x] = row[x] | 0xff000000u;
+                }
+            }
+            ID3D11DeviceContext_Unmap(g_D3D11.context, (ID3D11Resource*)staging, 0);
+            ok = 1;
+        }
+        ID3D11Texture2D_Release(staging);
+    }
+    ID3D11Texture2D_Release(backBuffer);
+    return ok;
+}
+
 b32 rEndFrame(void)
 {
     // NOTE: Sync interval 1 waits for vblank, which paces the main loop while it redraws every tick.

@@ -111,9 +111,16 @@ static const TestCase g_Tests[] =
     TestEntry(UiLayoutRowInScrollview),
     TestEntry(UiScrollClipsAndMeasures),
     TestEntry(UiButtonClickInOneUpdate),
+    TestEntry(UiParentIsContainer),
     TestEntry(UiScriptParse),
     TestEntry(UiScriptDrivesWidgets),
+    TestEntry(UiScriptMissingTargetFails),
     TestEntry(UiScriptBadLineQuits),
+    TestEntry(UiScriptExpectStopsAtFailure),
+    TestEntry(UiScriptWait),
+    TestEntry(UiScriptRunTimeout),
+    TestEntry(UiScriptShot),
+    TestEntry(UiScriptLocators),
     TestEntry(UiTextAndLabels),
 };
 

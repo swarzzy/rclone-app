@@ -1,32 +1,38 @@
-# Drives every widget on the demo screen. Run:
+# Drives every widget on the demo screen and checks what each did. Run from the repo root:
 #   rclone-app.exe --ui-script src/tests/ui/Demo.txt --ui-dump build/ui-dump.txt
-frames 2
-dump
+# Exit code 0 when every check passes. Values hold at any DPI: scripts run at scale 1.
+expect Bandwidth value 50
+expect Status value 3
 click Sync
-frames 1
-dump
+wait Status value 5
+
 drag Bandwidth -60 0
-dump
+wait Bandwidth value 25.8064
+
 click Remote
-frames 1
-dump
+wait Remote flags open
+expect "Remote/S3 bucket" present
 click "S3 bucket"
-frames 1
-dump
+wait Remote value 1
+wait Remote flags !open
+wait "S3 bucket" absent
 click Remote
+wait Remote flags open
 key escape
-frames 1
-dump
+wait Remote flags !open
+
+expect Limits flags hidden
 scroll Files -3
-frames 1
-dump
-drag #scrollbar 0 40
-frames 1
-dump
+wait Files value 120
+expect Limits flags !hidden
+drag Files/#scrollbar 0 40
+wait Files value 559.359
 scroll Limits -2
-frames 1
-dump
+wait Limits value 80
+click Files/Open[12]
+
 click Reset
-frames 1
+wait Bandwidth value 50
+expect Remote value 0
+shot build/ui-demo.png
 dump
-quit

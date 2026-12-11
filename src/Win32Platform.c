@@ -76,9 +76,23 @@ f64 sysGetSeconds(void)
     return (f64)counter.QuadPart * g_Win32.secondsPerTick;
 }
 
-void sysQuit(void)
+void sysQuit(i32 exitCode)
 {
-    PostQuitMessage(0);
+    PostQuitMessage(exitCode);
+}
+
+void sysSetWindowSize(u32 width, u32 height)
+{
+    UINT dpi = GetDpiForWindow(g_Win32.window);
+    RECT rect =
+    {
+        .left = 0,
+        .top = 0,
+        .right = (LONG)width,
+        .bottom = (LONG)height,
+    };
+    AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    SetWindowPos(g_Win32.window, NULL, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 void sysLog(LogLevel level, const char* format, ...)
@@ -582,7 +596,7 @@ static b32 win32RunFrame(b32* rendered)
             MessageBoxW(g_Win32.window, L"Lost the Direct3D device and could not create a new one.", L"rclone-app", MB_ICONERROR);
             return 0;
         }
-        rSubmit(appRender());
+        appRender();
         if (!rEndFrame())
         {
             // NOTE: The device was lost; the next rBeginFrame rebuilds it, so redraw right away.

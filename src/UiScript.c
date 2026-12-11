@@ -22,6 +22,7 @@
 #define UI_SCRIPT_MAX_COMMANDS 1024
 #define UI_SCRIPT_DUMP_BYTES Megabytes(1)
 #define UI_SCRIPT_DRAG_STEPS 8
+#define UI_SCRIPT_WAIT_TIMEOUT 5.0f
 
 typedef enum UiCommandType
 {
@@ -31,20 +32,39 @@ typedef enum UiCommandType
     UiCommandType_Key,
     UiCommandType_Frames,
     UiCommandType_Dump,
-    UiCommandType_Quit,
+    UiCommandType_Expect,
+    UiCommandType_Wait,
+    UiCommandType_Shot,
     UiCommandType_Count
 } UiCommandType;
+
+// NOTE: What expect and wait test.
+typedef enum UiCheck
+{
+    UiCheck_Present,
+    UiCheck_Absent,
+    UiCheck_Value,
+    UiCheck_Flags,
+    UiCheck_Count
+} UiCheck;
 
 typedef struct UiCommand
 {
     UiCommandType type;
     u32 line;
-    Str8 target; // NOTE: Points into the script text.
+    Str8 text; // NOTE: The whole line, for the trace. Strings point into the script text.
+    Str8 target; // NOTE: A label path, #id, or shot's file.
     u32 targetId; // NOTE: Set for a #id target, 0 for a label.
-    f32 x; // NOTE: drag dx, scroll notches.
+    f32 x; // NOTE: drag dx, scroll notches, expected value.
     f32 y;
     Key key;
     u32 count;
+    UiCheck check;
+    Str8 field; // NOTE: The check's field and value as written, for the failure message.
+    Str8 expected;
+    u32 flagsSet; // NOTE: A flags check passes when these are set and flagsClear are clear.
+    u32 flagsClear;
+    f32 timeout; // NOTE: wait, seconds.
 } UiCommand;
 
 struct UiScript
@@ -53,15 +73,22 @@ struct UiScript
     u32 commandCount;
     u32 index;
     u32 step; // NOTE: Updates the current command has run.
+    f64 timeout;
+    f64 start; // NOTE: Clock at the first step, -1 before it.
+    f64 commandStart; // NOTE: Clock at the current command's first step, for wait.
+    i32 exitCode; // NOTE: -1 while running.
     Vector2 mouse;
     Vector2 dragStep;
     ButtonState left;
     f32 wheel;
-    b32 quit;
+    Str8 shotPath; // NOTE: Set by shot until the caller takes it.
+    b32 shotPending; // NOTE: Set by shot until the caller says it's written.
     b32 dumpChanged; // NOTE: Set by every print, cleared by uiScriptTakeDump.
     u8 dump[UI_SCRIPT_DUMP_BYTES];
     uptr dumpSize;
 };
+
+static const char* g_UiFlagNames[] = {"hot", "active", "open", "hidden"};
 
 static b32 uiScriptIsSpace(u8 c)
 {
@@ -150,10 +177,153 @@ static Key uiScriptKey(Str8 name)
     return Key_None;
 }
 
+static b32 uiStrSame(Str8 a, Str8 b)
+{
+    return a.size == b.size && memcmp(a.data, b.data, a.size) == 0;
+}
+
+// NOTE: A label path, or #id with 8 hex digits.
+static b32 uiScriptParseTarget(Str8 token, UiCommand* command)
+{
+    command->target = token;
+    if (token.size != 9 || token.data[0] != '#')
+    {
+        return 1;
+    }
+    char hex[9] = {0};
+    memcpy(hex, token.data + 1, 8);
+    char* end = 0;
+    command->targetId = (u32)strtoul(hex, &end, 16);
+    return end == hex + 8;
+}
+
+// NOTE: A comma list of flag names, each with an optional ! for "must be clear".
+static b32 uiScriptParseFlags(Str8 list, UiCommand* command)
+{
+    while (list.size > 0)
+    {
+        uptr end = 0;
+        while (end < list.size && list.data[end] != ',')
+        {
+            end += 1;
+        }
+        Str8 name =
+        {
+            .data = list.data,
+            .size = end,
+        };
+        b32 clear = name.size > 0 && name.data[0] == '!';
+        if (clear)
+        {
+            name.data += 1;
+            name.size -= 1;
+        }
+        u32 flag = 0;
+        for (u32 bit = 0; bit < ArrayCount(g_UiFlagNames); bit += 1)
+        {
+            if (uiStrEq(name, g_UiFlagNames[bit]))
+            {
+                flag = 1u << bit;
+            }
+        }
+        if (!flag)
+        {
+            return 0;
+        }
+        if (clear)
+        {
+            command->flagsClear |= flag;
+        }
+        else
+        {
+            command->flagsSet |= flag;
+        }
+        uptr skip = end;
+        if (end < list.size)
+        {
+            skip += 1; // NOTE: The comma.
+        }
+        list.data += skip;
+        list.size -= skip;
+    }
+    return 1;
+}
+
+// NOTE: expect <target> <field> [value], wait <target> <field> [value] [timeout]. present and absent take no value.
+static b32 uiScriptParseCheck(Str8* args, u32 argCount, UiCommand* command)
+{
+    if (!uiScriptParseTarget(args[0], command))
+    {
+        return 0;
+    }
+    command->field = args[1];
+    command->timeout = UI_SCRIPT_WAIT_TIMEOUT;
+    u32 used = 2;
+    if (uiStrEq(args[1], "present"))
+    {
+        command->check = UiCheck_Present;
+    }
+    else if (uiStrEq(args[1], "absent"))
+    {
+        command->check = UiCheck_Absent;
+    }
+    else if (uiStrEq(args[1], "value"))
+    {
+        command->check = UiCheck_Value;
+        used = 3;
+    }
+    else if (uiStrEq(args[1], "flags"))
+    {
+        command->check = UiCheck_Flags;
+        used = 3;
+    }
+    else
+    {
+        return 0;
+    }
+    if (argCount < used)
+    {
+        return 0;
+    }
+    if (used == 3)
+    {
+        command->expected = args[2];
+        b32 ok = 0;
+        if (command->check == UiCheck_Value)
+        {
+            ok = uiScriptNumber(args[2], &command->x);
+        }
+        else
+        {
+            ok = uiScriptParseFlags(args[2], command);
+        }
+        if (!ok)
+        {
+            return 0;
+        }
+    }
+    if (argCount == used)
+    {
+        return 1;
+    }
+    if (command->type != UiCommandType_Wait || argCount != used + 1)
+    {
+        return 0;
+    }
+    return uiScriptNumber(args[used], &command->timeout) && command->timeout >= 0.0f;
+}
+
 static b32 uiScriptParseLine(Str8 line, UiCommand* command)
 {
+    // NOTE: The trace shows the line without its trailing spaces or \r.
+    command->text = line;
+    while (command->text.size > 0 && uiScriptIsSpace(command->text.data[command->text.size - 1]))
+    {
+        command->text.size -= 1;
+    }
+
     Str8 name = {0};
-    Str8 args[3] = {0};
+    Str8 args[4] = {0};
     u32 argCount = 0;
     uiScriptToken(&line, &name);
     while (argCount < ArrayCount(args) && uiScriptToken(&line, &args[argCount]))
@@ -166,11 +336,11 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
         return 0;
     }
 
-    static const struct { const char* name; UiCommandType type; u32 argCount; } commands[] =
+    static const struct { const char* name; UiCommandType type; u32 minArgs; u32 maxArgs; } commands[] =
     {
-        {"click", UiCommandType_Click, 1}, {"drag", UiCommandType_Drag, 3}, {"scroll", UiCommandType_Scroll, 2},
-        {"key", UiCommandType_Key, 1}, {"frames", UiCommandType_Frames, 1}, {"dump", UiCommandType_Dump, 0},
-        {"quit", UiCommandType_Quit, 0},
+        {"click", UiCommandType_Click, 1, 1}, {"drag", UiCommandType_Drag, 3, 3}, {"scroll", UiCommandType_Scroll, 2, 2},
+        {"key", UiCommandType_Key, 1, 1}, {"frames", UiCommandType_Frames, 1, 1}, {"dump", UiCommandType_Dump, 0, 0},
+        {"expect", UiCommandType_Expect, 2, 3}, {"wait", UiCommandType_Wait, 2, 4}, {"shot", UiCommandType_Shot, 1, 1},
     };
     for (u32 i = 0; i < ArrayCount(commands); i += 1)
     {
@@ -178,7 +348,7 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
         {
             continue;
         }
-        if (argCount != commands[i].argCount)
+        if (argCount < commands[i].minArgs || argCount > commands[i].maxArgs)
         {
             return 0;
         }
@@ -186,31 +356,17 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
         switch (command->type)
         {
             case UiCommandType_Click:
+            {
+                return uiScriptParseTarget(args[0], command);
+            }
             case UiCommandType_Drag:
+            {
+                b32 ok = uiScriptParseTarget(args[0], command);
+                return ok && uiScriptNumber(args[1], &command->x) && uiScriptNumber(args[2], &command->y);
+            }
             case UiCommandType_Scroll:
             {
-                command->target = args[0];
-                if (args[0].size == 9 && args[0].data[0] == '#')
-                {
-                    char hex[9] = {0};
-                    memcpy(hex, args[0].data + 1, 8);
-                    char* end = 0;
-                    command->targetId = (u32)strtoul(hex, &end, 16);
-                    if (end != hex + 8)
-                    {
-                        return 0;
-                    }
-                }
-                b32 ok = 1;
-                if (command->type == UiCommandType_Drag)
-                {
-                    ok = uiScriptNumber(args[1], &command->x) && uiScriptNumber(args[2], &command->y);
-                }
-                else if (command->type == UiCommandType_Scroll)
-                {
-                    ok = uiScriptNumber(args[1], &command->x);
-                }
-                return ok;
+                return uiScriptParseTarget(args[0], command) && uiScriptNumber(args[1], &command->x);
             }
             case UiCommandType_Key:
             {
@@ -225,6 +381,16 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
                     return 0;
                 }
                 command->count = (u32)count;
+                return 1;
+            }
+            case UiCommandType_Expect:
+            case UiCommandType_Wait:
+            {
+                return uiScriptParseCheck(args, argCount, command);
+            }
+            case UiCommandType_Shot:
+            {
+                command->target = args[0];
                 return 1;
             }
             default:
@@ -313,47 +479,240 @@ static void uiScriptPrint(UiScript* script, const char* format, ...)
     script->dumpChanged = 1;
 }
 
-static void uiScriptDump(UiScript* script, UiContext* ui)
+// NOTE: Ends the run: the last dump line says how, and the caller exits with the code.
+static void uiScriptEnd(UiScript* script, i32 exitCode)
 {
-    static const char* flagNames[] = {"hot", "active", "open", "hidden"};
-    uiScriptPrint(script, "frame %u\n", ui->frame);
-    for (u32 i = 0; ui->last && i < ui->last->count; i += 1)
+    if (exitCode == 0)
     {
-        const UiWidget* w = &ui->last->widgets[i];
-        char flags[64] = "-";
-        u32 flagsSize = 0;
-        for (u32 bit = 0; bit < ArrayCount(flagNames); bit += 1)
+        uiScriptPrint(script, "end pass\n");
+    }
+    else
+    {
+        uiScriptPrint(script, "end fail\n");
+    }
+    script->exitCode = exitCode;
+}
+
+// NOTE: Writes flags as the dump does: a comma list, or "-" for none.
+static void uiScriptFlagsText(u32 flags, char* text, int textSize)
+{
+    stbsp_snprintf(text, textSize, "-");
+    int size = 0;
+    for (u32 bit = 0; bit < ArrayCount(g_UiFlagNames); bit += 1)
+    {
+        if (flags & (1u << bit))
         {
-            if (w->flags & (1u << bit))
-            {
-                const char* separator = flagsSize > 0 ? "," : "";
-                int flagsLeft = (int)(sizeof(flags) - flagsSize);
-                flagsSize += (u32)stbsp_snprintf(flags + flagsSize, flagsLeft, "%s%s", separator, flagNames[bit]);
-            }
+            const char* separator = size > 0 ? "," : "";
+            size += stbsp_snprintf(text + size, textSize - size, "%s%s", separator, g_UiFlagNames[bit]);
         }
-        // NOTE: A label is cut at its first newline, so each widget stays one line.
-        int labelSize = 0;
-        while ((uptr)labelSize < w->label.size && w->label.data[labelSize] != '\n')
-        {
-            labelSize += 1;
-        }
-        uiScriptPrint(script, "%08x %08x %s \"%.*s\" %d %d %d %d %s %g\n", w->id, w->parent, uiWidgetTypeName(w->type),
-                      labelSize, (const char*)w->label.data, (int)w->rect.x, (int)w->rect.y, (int)w->rect.w, (int)w->rect.h,
-                      flags, (double)w->value);
     }
 }
 
-// NOTE: Aims the mouse at the centre of the command's target. Returns 0 and logs an error when it isn't on screen.
+static void uiScriptDumpWidget(UiScript* script, const UiWidget* w)
+{
+    char flags[64];
+    uiScriptFlagsText(w->flags, flags, sizeof(flags));
+    // NOTE: A label is cut at its first newline, so each widget stays one line.
+    int labelSize = 0;
+    while ((uptr)labelSize < w->label.size && w->label.data[labelSize] != '\n')
+    {
+        labelSize += 1;
+    }
+    uiScriptPrint(script, "%08x %08x %s \"%.*s\" %d %d %d %d %s %g\n", w->id, w->parent, uiWidgetTypeName(w->type),
+                  labelSize, (const char*)w->label.data, (int)w->rect.x, (int)w->rect.y, (int)w->rect.w, (int)w->rect.h,
+                  flags, (double)w->value);
+}
+
+static void uiScriptDump(UiScript* script, UiContext* ui)
+{
+    uiScriptPrint(script, "frame %u\n", ui->frame);
+    for (u32 i = 0; ui->last && i < ui->last->count; i += 1)
+    {
+        uiScriptDumpWidget(script, &ui->last->widgets[i]);
+    }
+}
+
+// NOTE: 1 when scope ("A/B", or empty) names containers around w, outermost first. Containers in between are skipped.
+static b32 uiScriptInScope(UiContext* ui, const UiWidget* w, Str8 scope)
+{
+    u32 parent = w->parent;
+    while (scope.size > 0)
+    {
+        // NOTE: The innermost name is the last one.
+        uptr start = scope.size;
+        while (start > 0 && scope.data[start - 1] != '/')
+        {
+            start -= 1;
+        }
+        Str8 name =
+        {
+            .data = scope.data + start,
+            .size = scope.size - start,
+        };
+        scope.size = 0;
+        if (start > 0)
+        {
+            scope.size = start - 1;
+        }
+
+        b32 found = 0;
+        while (parent && !found)
+        {
+            const UiWidget* container = uiFindWidget(ui, parent);
+            if (!container)
+            {
+                return 0;
+            }
+            found = uiStrSame(container->label, name);
+            parent = container->parent;
+        }
+        if (!found)
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// NOTE: The command's target in the last finished frame, or 0. "A/B/C" is a widget labelled C inside one labelled B (at
+// any depth) inside one labelled A. A trailing [n] takes the n-th match counting from 0; without it the first visible
+// match wins, else the first hidden one.
+static const UiWidget* uiScriptFind(UiContext* ui, UiCommand* command)
+{
+    if (command->targetId)
+    {
+        return uiFindWidget(ui, command->targetId);
+    }
+    if (!ui->last)
+    {
+        return 0;
+    }
+    Str8 path = command->target;
+    i32 index = -1;
+    if (path.size > 0 && path.data[path.size - 1] == ']')
+    {
+        uptr open = path.size - 1;
+        while (open > 0 && path.data[open - 1] >= '0' && path.data[open - 1] <= '9')
+        {
+            open -= 1;
+        }
+        uptr digitCount = path.size - 1 - open;
+        if (digitCount > 0 && digitCount <= 5 && open > 0 && path.data[open - 1] == '[')
+        {
+            index = 0;
+            for (uptr i = open; i + 1 < path.size; i += 1)
+            {
+                index = index * 10 + (i32)(path.data[i] - '0');
+            }
+            path.size = open - 1;
+        }
+    }
+    uptr labelStart = path.size;
+    while (labelStart > 0 && path.data[labelStart - 1] != '/')
+    {
+        labelStart -= 1;
+    }
+    Str8 label =
+    {
+        .data = path.data + labelStart,
+        .size = path.size - labelStart,
+    };
+    Str8 scope =
+    {
+        .data = path.data,
+        .size = 0,
+    };
+    if (labelStart > 0)
+    {
+        scope.size = labelStart - 1;
+    }
+
+    const UiWidget* firstHidden = 0;
+    i32 matches = 0;
+    for (u32 i = 0; i < ui->last->count; i += 1)
+    {
+        const UiWidget* w = &ui->last->widgets[i];
+        if (!uiStrSame(w->label, label) || !uiScriptInScope(ui, w, scope))
+        {
+            continue;
+        }
+        if (index >= 0)
+        {
+            if (matches == index)
+            {
+                return w;
+            }
+            matches += 1;
+        }
+        else if (!(w->flags & UiWidgetFlag_Hidden))
+        {
+            return w;
+        }
+        else if (!firstHidden)
+        {
+            firstHidden = w;
+        }
+    }
+    return firstHidden;
+}
+
+// NOTE: Aims the mouse at the centre of the command's target. When it isn't on screen, logs an error, ends the run and
+// returns 0.
 static b32 uiScriptAim(UiScript* script, UiContext* ui, UiCommand* command)
 {
-    const UiWidget* widget = uiFindWidget(ui, command->targetId, command->target);
+    const UiWidget* widget = uiScriptFind(ui, command);
     if (!widget || (widget->flags & UiWidgetFlag_Hidden))
     {
         uiScriptPrint(script, "error line %u: no visible widget \"%.*s\"\n", command->line, (int)command->target.size, (const char*)command->target.data);
+        uiScriptEnd(script, 1);
         return 0;
     }
     script->mouse = MakeVector2(widget->visible.x + 0.5f * widget->visible.w, widget->visible.y + 0.5f * widget->visible.h);
     return 1;
+}
+
+// NOTE: Tests the command's condition on the last finished frame. On a miss, got says what was there instead.
+static b32 uiScriptCheck(UiContext* ui, UiCommand* command, const UiWidget** widget, char* got, int gotSize)
+{
+    const UiWidget* w = uiScriptFind(ui, command);
+    *widget = w;
+    if (command->check == UiCheck_Absent)
+    {
+        stbsp_snprintf(got, gotSize, "present");
+        return w == 0;
+    }
+    stbsp_snprintf(got, gotSize, "absent");
+    if (!w)
+    {
+        return 0;
+    }
+    switch (command->check)
+    {
+        case UiCheck_Present:
+        {
+            return 1;
+        }
+        case UiCheck_Value:
+        {
+            // NOTE: Compared as the dump prints them, so a value copied from a dump matches.
+            char expected[32];
+            stbsp_snprintf(expected, sizeof(expected), "%g", (double)command->x);
+            stbsp_snprintf(got, gotSize, "%g", (double)w->value);
+            return strcmp(expected, got) == 0;
+        }
+        case UiCheck_Flags:
+        {
+            uiScriptFlagsText(w->flags, got, gotSize);
+            b32 set = (w->flags & command->flagsSet) == command->flagsSet;
+            b32 clear = (w->flags & command->flagsClear) == 0;
+            return set && clear;
+        }
+        default:
+        {
+            InvalidPath;
+            return 0;
+        }
+    }
 }
 
 typedef enum UiStepResult
@@ -363,7 +722,7 @@ typedef enum UiStepResult
     UiStepResult_Instant, // NOTE: Finished without needing an update; the next command can run now.
 } UiStepResult;
 
-static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* command, SysInput* input)
+static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* command, SysInput* input, f64 now)
 {
     u32 step = script->step++;
     switch (command->type)
@@ -425,10 +784,47 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
             uiScriptDump(script, ui);
             return UiStepResult_Instant;
         }
-        case UiCommandType_Quit:
+        case UiCommandType_Expect:
+        case UiCommandType_Wait:
         {
-            script->quit = 1;
+            if (step == 0)
+            {
+                script->commandStart = now;
+            }
+            const UiWidget* widget = 0;
+            char got[64];
+            if (uiScriptCheck(ui, command, &widget, got, sizeof(got)))
+            {
+                return step == 0 ? UiStepResult_Instant : UiStepResult_Done;
+            }
+            b32 timedOut = now - script->commandStart >= (f64)command->timeout;
+            if (command->type == UiCommandType_Wait && !timedOut)
+            {
+                return UiStepResult_Busy;
+            }
+            uiScriptPrint(script, "fail line %u: expected %.*s", command->line, (int)command->field.size, (const char*)command->field.data);
+            if (command->expected.size)
+            {
+                uiScriptPrint(script, " %.*s", (int)command->expected.size, (const char*)command->expected.data);
+            }
+            uiScriptPrint(script, ", got %s\n", got);
+            if (widget)
+            {
+                uiScriptDumpWidget(script, widget);
+            }
+            uiScriptEnd(script, 1);
             return UiStepResult_Instant;
+        }
+        case UiCommandType_Shot:
+        {
+            // NOTE: The caller takes the path after this update's frame is built and writes the shot when it renders it.
+            if (step == 0)
+            {
+                script->shotPath = command->target;
+                script->shotPending = 1;
+                return UiStepResult_Busy;
+            }
+            return script->shotPending ? UiStepResult_Busy : UiStepResult_Done;
         }
         default:
         {
@@ -438,21 +834,36 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
     }
 }
 
-b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input)
+b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input, f64 now)
 {
     script->left.pressCount = 0;
     script->left.releaseCount = 0;
     script->wheel = 0.0f;
-    if (script->index >= script->commandCount || script->quit)
+    if (script->exitCode >= 0)
     {
+        return 0;
+    }
+    if (script->start < 0.0)
+    {
+        script->start = now;
+    }
+    if (now - script->start > script->timeout)
+    {
+        uiScriptPrint(script, "error: timeout, the script ran over %g s\n", script->timeout);
+        uiScriptEnd(script, 2);
         return 0;
     }
 
     // NOTE: Targets are aimed at the last finished frame, so the first update only lets the UI build one.
     b32 hasFrame = ui->last != 0;
-    while (hasFrame && script->index < script->commandCount && !script->quit)
+    while (hasFrame && script->index < script->commandCount && script->exitCode < 0)
     {
-        UiStepResult result = uiScriptRun(script, ui, &script->commands[script->index], input);
+        UiCommand* command = &script->commands[script->index];
+        if (script->step == 0)
+        {
+            uiScriptPrint(script, "> line %u: %.*s\n", command->line, (int)command->text.size, (const char*)command->text.data);
+        }
+        UiStepResult result = uiScriptRun(script, ui, command, input, now);
         if (result != UiStepResult_Busy)
         {
             script->index += 1;
@@ -463,6 +874,10 @@ b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input)
             break;
         }
     }
+    if (script->index == script->commandCount && script->exitCode < 0)
+    {
+        uiScriptEnd(script, 0);
+    }
 
     // NOTE: The script owns the mouse while it runs; a real mouse over the window would fight it.
     input->mouse = script->mouse;
@@ -472,7 +887,7 @@ b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input)
     return 1;
 }
 
-UiScript* uiScriptCreate(MemoryStack* stack, Str8 text)
+UiScript* uiScriptCreate(MemoryStack* stack, Str8 text, f64 timeout)
 {
     UiScript* script = mmStackPush(stack, sizeof(UiScript));
     if (!script)
@@ -480,12 +895,15 @@ UiScript* uiScriptCreate(MemoryStack* stack, Str8 text)
         return 0;
     }
     memset(script, 0, sizeof(UiScript));
+    script->timeout = timeout;
+    script->start = -1.0;
+    script->exitCode = -1;
     u32 errorLine = 0;
     if (!uiScriptParse(script, text, &errorLine))
     {
         script->commandCount = 0;
-        script->quit = 1;
         uiScriptPrint(script, "error line %u: bad command\n", errorLine);
+        uiScriptEnd(script, 2);
     }
     return script;
 }
@@ -502,7 +920,25 @@ Str8 uiScriptTakeDump(UiScript* script)
     return dump;
 }
 
-b32 uiScriptQuit(UiScript* script)
+Str8 uiScriptTakeShot(UiScript* script)
 {
-    return script->quit;
+    Str8 path = script->shotPath;
+    script->shotPath = (Str8){0};
+    return path;
+}
+
+void uiScriptShotDone(UiScript* script, b32 ok)
+{
+    UiCommand* command = &script->commands[script->index];
+    script->shotPending = 0;
+    if (!ok)
+    {
+        uiScriptPrint(script, "error line %u: can't write the shot \"%.*s\"\n", command->line, (int)command->target.size, (const char*)command->target.data);
+        uiScriptEnd(script, 1);
+    }
+}
+
+i32 uiScriptExitCode(UiScript* script)
+{
+    return script->exitCode;
 }

@@ -3,7 +3,8 @@
 
 #include <string.h>
 
-// NOTE: stb_image allocates from this stack while imgLoadPng runs; free is a no-op and the stack is rewound after.
+// NOTE: stb_image and stb_image_write allocate from this stack while imgLoadPng or imgWritePng runs; free is a no-op and
+// the stack is rewound after.
 static MemoryStack* g_ImageScratch;
 
 static void* imgAlloc(uptr size)
@@ -43,6 +44,25 @@ static void* imgRealloc(void* old, uptr oldSize, uptr newSize)
 #pragma warning(pop)
 #endif
 
+#define STBIW_MALLOC(size) imgAlloc(size)
+#define STBIW_REALLOC_SIZED(p, oldSize, newSize) imgRealloc(p, oldSize, newSize)
+#define STBIW_FREE(p) ((void)(p))
+#define STBIW_ASSERT(c) Assert(c)
+#define STBI_WRITE_NO_STDIO
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+#else
+#pragma warning(push, 0)
+#endif
+#include <stb/stb_image_write.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#else
+#pragma warning(pop)
+#endif
+
 b32 imgLoadPng(MemoryStack* stack, MemoryStack* scratch, Str8 path, Image* image)
 {
     Assert(stack != scratch);
@@ -72,5 +92,26 @@ b32 imgLoadPng(MemoryStack* stack, MemoryStack* scratch, Str8 path, Image* image
         }
     }
     mmStackRewind(scratch, scratchMark);
+    return ok;
+}
+
+// NOTE: stb_image_write encodes the whole PNG, hands it over in one call, then frees it, which is a no-op here.
+static void imgPngOut(void* context, void* data, int size)
+{
+    Str8* png = context;
+    png->data = data;
+    png->size = (uptr)size;
+}
+
+b32 imgWritePng(MemoryStack* scratch, Str8 path, const Image* image)
+{
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    g_ImageScratch = scratch;
+    Str8 png = {0};
+    int stride = (int)(image->width * sizeof(u32));
+    int encoded = stbi_write_png_to_func(imgPngOut, &png, (int)image->width, (int)image->height, 4, image->pixels, stride);
+    g_ImageScratch = 0;
+    b32 ok = encoded && png.size > 0 && sysWriteFile(scratch, path, png);
+    mmStackRewind(scratch, mark);
     return ok;
 }
