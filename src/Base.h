@@ -24,3 +24,6 @@ _Static_assert(sizeof(f32) == 4 && sizeof(f64) == 8, "float sizes");
 #define Assert(c) ((void)sizeof(!(c))) // NOTE: Keeps variables used only in asserts referenced in release (C4189).
 #endif
 #define InvalidPath Assert(!"invalid path")
+
+// NOTE: For HRESULT calls that fail only on programmer error. HRESULT is a long, so this needs no windows.h.
+#define Win32Call(x) do { long win32CallResult = (x); Assert(win32CallResult >= 0); } while (0)

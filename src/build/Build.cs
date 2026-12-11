@@ -13,6 +13,14 @@ namespace RcloneApp
         const string RootDirectory = "build";
         const string TempBuildDirectory = "build/temp";
         const string ObjectFilesDirectory = "build/temp/obj";
+        const string ShadersDirectory = "build/temp/shaders";
+
+        // NOTE: Shaders are compiled to C byte arrays (fxc /Fh) and linked into the exe; no runtime compiler, no shader files to ship.
+        static readonly (string Source, string Entry, string Profile, string Name)[] Shaders =
+        {
+            ("src/shaders/Basic.hlsl", "vsMain", "vs_4_0", "BasicVS"),
+            ("src/shaders/Basic.hlsl", "psMain", "ps_4_0", "BasicPS"),
+        };
 
         // Usage: build.bat [debug|release] [tests]. Debug by default.
         // "tests" builds the test runner instead of the app and runs it; the exit code is the runner's.
@@ -155,13 +163,35 @@ namespace RcloneApp
 
             task.Defines.Add($"APP_VERSION=\"\\\"{version}\\\"\"");
             AddCommonDefines(task, buildMode);
+            // NOTE: Set to 1 to test on the most powerful GPU instead of the lowest-power one.
+            task.Defines.Add("RENDER_PREFER_HIGH_PERFORMANCE_GPU=0");
+
+            task.IncludeDirectories.Add("src");
+            task.IncludeDirectories.Add(TempBuildDirectory);
 
             task.ExternalLibs.Add("user32.lib");
+            task.ExternalLibs.Add("d3d11.lib");
+            task.ExternalLibs.Add("dxgi.lib");
+            task.ExternalLibs.Add("dxguid.lib");
 
             task.Sources.Add("src/Win32Platform.c");
             task.Sources.Add("src/Memory.c");
+            task.Sources.Add("src/App.c");
+            task.Sources.Add("src/D3D11Renderer.c");
+
+            await CompileShadersAsync(token);
 
             await compiler.CompileAsync(task, token).Unwrap();
+        }
+
+        private static async Task CompileShadersAsync(CancellationToken token)
+        {
+            Directory.CreateDirectory(ShadersDirectory);
+            foreach (var shader in Shaders)
+            {
+                var args = $"/nologo /WX /O3 /T {shader.Profile} /E {shader.Entry} /Vn g_{shader.Name} /Fh {ShadersDirectory}/{shader.Name}.h {shader.Source}";
+                await Utils.ExecuteCommandAsync($"Shader {shader.Name}", "fxc", args, token).Unwrap();
+            }
         }
 
         private static async Task BuildTestsAsync(Compiler compiler, BuildMode buildMode, CancellationToken token)
