@@ -7,7 +7,7 @@
 //     uiSlider(&ui, Str8Lit("Bandwidth"), &limit, 0.0f, 100.0f, 200);
 //     uiEnd(&ui);
 //
-// IDs hash the label with the ID stack (uiPushId, and every scrollview or dropdown pushes its own), so a label
+// IDs hash the label with the ID stack (uiPushIndex, and every scrollview or dropdown pushes its own), so a label
 // must be unique within its scope. There is no text rendering yet: labels name widgets for IDs and the test dump,
 // and widgets draw a placeholder bar where the text will go.
 //
@@ -160,7 +160,6 @@ void uiBegin(UiContext* ui, PlatformInput* input, DrawList* list);
 // NOTE: Returns ui->changed: run one more update so what the widgets changed gets drawn.
 b32 uiEnd(UiContext* ui);
 
-void uiPushId(UiContext* ui, Str8 label);
 // NOTE: For widgets made in a loop: the index makes their labels unique.
 void uiPushIndex(UiContext* ui, u32 index);
 void uiPopId(UiContext* ui);

@@ -63,11 +63,6 @@ static void uiPushRawId(UiContext* ui, u32 id)
     ui->ids[ui->idCount++] = id;
 }
 
-void uiPushId(UiContext* ui, Str8 label)
-{
-    uiPushRawId(ui, uiMakeId(ui, label));
-}
-
 void uiPushIndex(UiContext* ui, u32 index)
 {
     uiPushRawId(ui, uiHash((Str8){(u8*)&index, sizeof(index)}, uiParentId(ui)));
@@ -154,7 +149,7 @@ static Str8 uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRec
 #if BUILD_DEBUG
     for (u32 i = 0; i < frame->count; i += 1)
     {
-        // NOTE: Two widgets with one ID share hot/active state. Give one a different label or uiPushId around it.
+        // NOTE: Two widgets with one ID share hot/active state. Give one a different label or uiPushIndex around it.
         Assert(frame->widgets[i].id != id);
     }
 #endif
