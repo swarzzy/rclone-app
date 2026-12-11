@@ -72,6 +72,12 @@ typedef struct AppState
     f32 textWidth;
     b32 textMarkup;
     UiScroll textPreview;
+    u8 nameBytes[256];
+    u8 secretBytes[256];
+    u8 notesBytes[4096];
+    UiTextBuffer name;
+    UiTextBuffer secret;
+    UiTextBuffer notes;
 } AppState;
 
 static AppState g_App;
@@ -256,6 +262,12 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     g_App.textLineHeight = 1.0f;
     g_App.textWidth = 640.0f;
     g_App.textMarkup = 1;
+    g_App.name.data = g_App.nameBytes;
+    g_App.name.capacity = sizeof(g_App.nameBytes);
+    g_App.secret.data = g_App.secretBytes;
+    g_App.secret.capacity = sizeof(g_App.secretBytes);
+    g_App.notes.data = g_App.notesBytes;
+    g_App.notes.capacity = sizeof(g_App.notesBytes);
     return 1;
 }
 
@@ -454,6 +466,17 @@ static void appDemo(UiContext* ui)
     uiSlider(ui, Str8Lit("Bandwidth"), &g_App.bandwidth, 0.0f, 100.0f, 260);
     uiEndRow(ui);
 
+    uiBeginRow(ui);
+    appLabel(ui, "Name:", 0.0f, 50);
+    uiTextField(ui, Str8Lit("Name"), &g_App.name, 0, 300, 0);
+    appLabel(ui, "Secret:", 0.0f, 50);
+    uiTextField(ui, Str8Lit("Secret"), &g_App.secret, UiTextFlag_Password, 300, 0);
+    uiEndRow(ui);
+    uiBeginRow(ui);
+    appLabel(ui, "Notes:", 0.0f, 50);
+    uiTextField(ui, Str8Lit("Notes"), &g_App.notes, UiTextFlag_Multiline, 662, 64);
+    uiEndRow(ui);
+
     appTextDemo(ui);
 
     uiBeginScroll(ui, Str8Lit("Files"), &g_App.files, 0, 0);
@@ -496,10 +519,25 @@ b32 appUpdate(SysInput* input, f32 dt)
         frameInput.dpiScale = 1.0f; // NOTE: Scale 1, so a script's rects and values match on any monitor.
         scriptRunning = uiScriptStep(g_App.script, g_App.ui, &frameInput, sysGetSeconds());
     }
+    // NOTE: The UI keeps its own clipboard. A script run leaves the OS one alone, so tests use only the UI's.
+    if (!g_App.script && uiWantsPaste(g_App.ui, &frameInput))
+    {
+        Str8 clipboard = {0};
+        if (!sysGetClipboardText(&g_App.frame, &clipboard))
+        {
+            clipboard.size = 0; // NOTE: Busy or no text: paste nothing.
+        }
+        uiSetClipboard(g_App.ui, clipboard);
+    }
 
     uiBegin(g_App.ui, &frameInput, &g_App.list);
     appDemo(g_App.ui);
     b32 changed = uiEnd(g_App.ui);
+    Str8 copied = uiGetCopied(g_App.ui);
+    if (!g_App.script && copied.size)
+    {
+        sysSetClipboardText(copied);
+    }
 
     if (g_App.script)
     {

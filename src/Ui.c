@@ -24,6 +24,13 @@
 #define UI_COLOR_TEXT DrawColor(225, 227, 232, 255)
 #define UI_COLOR_POPUP DrawColor(36, 37, 42, 255)
 #define UI_COLOR_NO_ICON DrawColor(120, 90, 160, 255)
+#define UI_COLOR_FIELD DrawColor(30, 31, 35, 255)
+#define UI_COLOR_SELECTION DrawColor(48, 90, 160, 255)
+
+static b32 uiIsContinuation(u8 c)
+{
+    return (c & 0xC0) == 0x80;
+}
 
 static Str8 uiBytesOf(u32* value)
 {
@@ -74,7 +81,7 @@ u32 uiHash(Str8 data, u32 seed)
 
 const char* uiWidgetTypeName(UiWidgetType type)
 {
-    static const char* names[UiWidgetType_Count] = {"button", "icon", "slider", "dropdown", "item", "scroll", "scrollbar", "text"};
+    static const char* names[UiWidgetType_Count] = {"button", "icon", "slider", "dropdown", "item", "scroll", "scrollbar", "text", "field"};
     return type < UiWidgetType_Count ? names[type] : "?";
 }
 
@@ -206,8 +213,37 @@ static void uiSetActive(UiContext* ui, u32 id)
     ui->changed = 1;
 }
 
-// NOTE: Returns the label's copy in the frame's label buffer (empty when the buffer is full).
-static Str8 uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRect rect, u32 flags, f32 value)
+// NOTE: Copies s into the frame's label buffer, as one star per character when mask is set. Empty when the buffer is
+// full.
+static Str8 uiFrameCopy(UiContext* ui, Str8 s, b32 mask)
+{
+    UiFrameWidgets* frame = ui->current;
+    Str8 copy = {0};
+    if (s.size > UI_MAX_LABEL_BYTES - frame->labelBytes)
+    {
+        return copy;
+    }
+    copy.data = frame->labels + frame->labelBytes;
+    for (uptr i = 0; i < s.size; i += 1)
+    {
+        u8 c = s.data[i];
+        if (mask && uiIsContinuation(c))
+        {
+            continue;
+        }
+        if (mask)
+        {
+            c = '*';
+        }
+        copy.data[copy.size] = c;
+        copy.size += 1;
+    }
+    frame->labelBytes += copy.size;
+    return copy;
+}
+
+// NOTE: Returns the widget's record, 0 when the frame is full.
+static UiWidget* uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRect rect, u32 flags, f32 value)
 {
     UiFrameWidgets* frame = ui->current;
 #if BUILD_DEBUG
@@ -220,8 +256,7 @@ static Str8 uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRec
     if (frame->count == UI_MAX_WIDGETS)
     {
         InvalidPath;
-        Str8 empty = {0};
-        return empty;
+        return 0;
     }
     if (id == ui->active)
     {
@@ -241,19 +276,10 @@ static Str8 uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRec
     }
     widget->flags = flags;
     widget->value = value;
-    widget->label.data = 0;
-    widget->label.size = 0;
-    if (label.size <= UI_MAX_LABEL_BYTES - frame->labelBytes)
-    {
-        widget->label.data = frame->labels + frame->labelBytes;
-        widget->label.size = label.size;
-        for (uptr i = 0; i < label.size; i += 1)
-        {
-            frame->labels[frame->labelBytes + i] = label.data[i];
-        }
-        frame->labelBytes += label.size;
-    }
-    return widget->label;
+    widget->label = uiFrameCopy(ui, label, 0);
+    widget->text.data = 0;
+    widget->text.size = 0;
+    return widget;
 }
 
 // Drawing. Everything goes through these, so the clip and texture state is set in one place.
@@ -433,6 +459,8 @@ void uiBegin(UiContext* ui, SysInput* input, DrawList* list)
     ui->changed = 0;
     ui->activeSeen = 0;
     ui->popup.ownerSeen = 0;
+    ui->focusSeen = 0;
+    ui->copied = 0;
     ui->wheelTargetNext = 0;
     ui->current->count = 0;
     ui->current->labelBytes = 0;
@@ -507,6 +535,11 @@ b32 uiEnd(UiContext* ui)
         ui->changed = 1;
     }
 
+    if (ui->focus && !ui->focusSeen)
+    {
+        ui->focus = 0;
+        ui->changed = 1;
+    }
     // NOTE: Active ends with the mouse button, or when its widget stopped being drawn.
     if (ui->active && (!ui->activeSeen || !ui->input->mouseButtons[MouseButton_Left].down))
     {
@@ -717,7 +750,13 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
                 ui->changed = 1;
             }
             u32 itemFlags = itemHovered ? UiWidgetFlag_Hot : 0;
-            popup->items[i].label = uiRecord(ui, itemId, UiWidgetType_DropdownItem, items[i].label, itemRect, itemFlags, (f32)i);
+            UiWidget* item = uiRecord(ui, itemId, UiWidgetType_DropdownItem, items[i].label, itemRect, itemFlags, (f32)i);
+            Str8 itemLabel = {0};
+            if (item)
+            {
+                itemLabel = item->label;
+            }
+            popup->items[i].label = itemLabel;
             popup->items[i].icon = items[i].icon;
         }
         ui->clipCount = savedClipCount;
@@ -927,4 +966,669 @@ void uiEndScroll(UiContext* ui)
     {
         ui->wheelTargetNext = frame.id;
     }
+}
+
+// Text fields. Offsets are bytes into the text. The edit code keeps them at character starts: bytes that aren't UTF-8
+// continuation bytes, so it never splits a character, even in broken UTF-8.
+
+static Str8 uiTextOf(UiTextBuffer* text)
+{
+    Str8 s =
+    {
+        .data = text->data,
+        .size = text->size,
+    };
+    return s;
+}
+
+static uptr uiEditPrev(Str8 s, uptr at)
+{
+    if (at == 0)
+    {
+        return 0;
+    }
+    at -= 1;
+    while (at > 0 && uiIsContinuation(s.data[at]))
+    {
+        at -= 1;
+    }
+    return at;
+}
+
+static uptr uiEditNext(Str8 s, uptr at)
+{
+    if (at >= s.size)
+    {
+        return s.size;
+    }
+    at += 1;
+    while (at < s.size && uiIsContinuation(s.data[at]))
+    {
+        at += 1;
+    }
+    return at;
+}
+
+// NOTE: at, clamped to the text, moved back to the start of its character.
+static uptr uiEditSnap(Str8 s, uptr at)
+{
+    if (at > s.size)
+    {
+        at = s.size;
+    }
+    while (at > 0 && at < s.size && uiIsContinuation(s.data[at]))
+    {
+        at -= 1;
+    }
+    return at;
+}
+
+static uptr uiEditLineStart(Str8 s, uptr at)
+{
+    while (at > 0 && s.data[at - 1] != '\n')
+    {
+        at -= 1;
+    }
+    return at;
+}
+
+static uptr uiEditLineEnd(Str8 s, uptr at)
+{
+    while (at < s.size && s.data[at] != '\n')
+    {
+        at += 1;
+    }
+    return at;
+}
+
+static Str8 uiEditLine(Str8 s, uptr start)
+{
+    Str8 line =
+    {
+        .data = s.data + start,
+        .size = uiEditLineEnd(s, start) - start,
+    };
+    return line;
+}
+
+static uptr uiEditSelectionStart(UiContext* ui)
+{
+    return ui->caret < ui->anchor ? ui->caret : ui->anchor;
+}
+
+static uptr uiEditSelectionEnd(UiContext* ui)
+{
+    return ui->caret > ui->anchor ? ui->caret : ui->anchor;
+}
+
+// NOTE: Moves the caret; without shift the selection collapses onto it.
+static void uiEditMoveTo(UiContext* ui, uptr at, b32 shift)
+{
+    ui->caret = at;
+    if (!shift)
+    {
+        ui->anchor = at;
+    }
+}
+
+// NOTE: Returns 1 when there was a selection to delete.
+static b32 uiEditDeleteSelection(UiContext* ui, UiTextBuffer* text)
+{
+    uptr start = uiEditSelectionStart(ui);
+    uptr end = uiEditSelectionEnd(ui);
+    if (start == end)
+    {
+        return 0;
+    }
+    memmove(text->data + start, text->data + end, text->size - end);
+    text->size -= end - start;
+    ui->caret = start;
+    ui->anchor = start;
+    return 1;
+}
+
+// NOTE: Replaces the selection with src, minus control characters ('\n' stays in a multiline field). What doesn't fit
+// the capacity is cut at a character boundary. The caret ends after the inserted text. Returns 1 when the text changed.
+static b32 uiEditInsert(UiContext* ui, UiTextBuffer* text, Str8 src, b32 multiline)
+{
+    b32 deleted = uiEditDeleteSelection(ui, text);
+    uptr at = ui->caret;
+    uptr tail = text->size - at;
+    uptr room = text->capacity - text->size;
+    // NOTE: The tail moves to the end of the buffer, the insert fills the gap, then the tail moves back after it.
+    memmove(text->data + text->capacity - tail, text->data + at, tail);
+    uptr written = 0;
+    for (uptr i = 0; i < src.size && written < room; i += 1)
+    {
+        u8 c = src.data[i];
+        b32 keep = c >= 0x20 && c != 0x7F;
+        if (c == '\n' && multiline)
+        {
+            keep = 1;
+        }
+        if (keep)
+        {
+            text->data[at + written] = c;
+            written += 1;
+        }
+    }
+    // NOTE: A character the capacity cut short is dropped whole.
+    uptr lead = written;
+    while (lead > 0 && uiIsContinuation(text->data[at + lead - 1]))
+    {
+        lead -= 1;
+    }
+    if (lead > 0)
+    {
+        u8 c = text->data[at + lead - 1];
+        uptr length = 1;
+        if (c >= 0xF0)
+        {
+            length = 4;
+        }
+        else if (c >= 0xE0)
+        {
+            length = 3;
+        }
+        else if (c >= 0xC0)
+        {
+            length = 2;
+        }
+        if (lead - 1 + length > written)
+        {
+            written = lead - 1;
+        }
+    }
+    memmove(text->data + at + written, text->data + text->capacity - tail, tail);
+    text->size = at + written + tail;
+    ui->caret = at + written;
+    ui->anchor = ui->caret;
+    return deleted || written > 0;
+}
+
+void uiSetClipboard(UiContext* ui, Str8 text)
+{
+    uptr size = text.size;
+    if (size > UI_MAX_CLIPBOARD)
+    {
+        size = uiEditSnap(text, UI_MAX_CLIPBOARD);
+    }
+    memcpy(ui->clipboard, text.data, size);
+    ui->clipboardSize = size;
+}
+
+Str8 uiGetCopied(UiContext* ui)
+{
+    Str8 copied = {0};
+    if (ui->copied)
+    {
+        copied.data = ui->clipboard;
+        copied.size = ui->clipboardSize;
+    }
+    return copied;
+}
+
+// NOTE: AltGr arrives as Ctrl+Alt, so a shortcut is Ctrl without Alt, and AltGr letters still type.
+static b32 uiCtrlDown(SysInput* input)
+{
+    return input->keys[Key_Ctrl].down && !input->keys[Key_Alt].down;
+}
+
+b32 uiWantsPaste(UiContext* ui, SysInput* input)
+{
+    return ui->focus && uiCtrlDown(input) && input->keys[Key_V].pressCount > 0;
+}
+
+static TextStyle uiFieldStyle(UiContext* ui)
+{
+    TextStyle style =
+    {
+        .font = ui->font,
+        .size = UI_FONT_SIZE,
+        .color = UI_COLOR_TEXT,
+        .scale = ui->scale,
+    };
+    return style;
+}
+
+static f32 uiEditLineHeight(UiContext* ui)
+{
+    f32 height = 0.0f;
+    if (ui->text)
+    {
+        TextStyle style = uiFieldStyle(ui);
+        TextBox box = {0};
+        height = txtDraw(ui->text, 0, uiClip(ui), Str8Lit(" "), &style, box).y;
+    }
+    if (height <= 0.0f)
+    {
+        height = UI_FONT_SIZE * ui->scale;
+    }
+    return height;
+}
+
+// NOTE: Pixels from the line's start to the caret at byte at of it. A password is one star per character.
+static f32 uiEditWidth(UiContext* ui, Str8 line, uptr at, b32 password)
+{
+    if (!ui->text)
+    {
+        return 0.0f;
+    }
+    TextStyle style = uiFieldStyle(ui);
+    if (password)
+    {
+        u32 count = 0;
+        for (uptr i = 0; i < at; i += 1)
+        {
+            if (!uiIsContinuation(line.data[i]))
+            {
+                count += 1;
+            }
+        }
+        return (f32)count * txtWidth(ui->text, Str8Lit("*"), &style);
+    }
+    Str8 prefix =
+    {
+        .data = line.data,
+        .size = at,
+    };
+    return txtWidth(ui->text, prefix, &style);
+}
+
+// NOTE: The offset in line whose caret is nearest x. Widths grow with the offset, so a binary search finds it.
+static uptr uiEditHitLine(UiContext* ui, Str8 line, f32 x, b32 password)
+{
+    uptr lo = 0;
+    uptr hi = line.size;
+    if (uiEditWidth(ui, line, hi, password) <= x)
+    {
+        return hi;
+    }
+    for (;;)
+    {
+        uptr mid = uiEditSnap(line, lo + (hi - lo) / 2);
+        if (mid <= lo)
+        {
+            mid = uiEditNext(line, lo);
+        }
+        if (mid >= hi)
+        {
+            break;
+        }
+        if (uiEditWidth(ui, line, mid, password) <= x)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    f32 left = x - uiEditWidth(ui, line, lo, password);
+    f32 right = uiEditWidth(ui, line, hi, password) - x;
+    return left <= right ? lo : hi;
+}
+
+// NOTE: The offset under a point given from the text's top-left.
+static uptr uiEditHit(UiContext* ui, Str8 s, f32 x, f32 y, f32 lineHeight, b32 password)
+{
+    uptr start = 0;
+    while (y >= lineHeight)
+    {
+        uptr end = uiEditLineEnd(s, start);
+        if (end == s.size)
+        {
+            break;
+        }
+        start = end + 1;
+        y -= lineHeight;
+    }
+    return start + uiEditHitLine(ui, uiEditLine(s, start), x, password);
+}
+
+// NOTE: The offset on the line above (up) or below the caret nearest the caret's x; the text's start or end when there
+// is no such line.
+static uptr uiEditUpDown(UiContext* ui, Str8 s, b32 up)
+{
+    uptr start = uiEditLineStart(s, ui->caret);
+    f32 x = uiEditWidth(ui, uiEditLine(s, start), ui->caret - start, 0);
+    uptr target = 0;
+    if (up)
+    {
+        if (start == 0)
+        {
+            return 0;
+        }
+        target = uiEditLineStart(s, start - 1);
+    }
+    else
+    {
+        uptr end = uiEditLineEnd(s, ui->caret);
+        if (end == s.size)
+        {
+            return s.size;
+        }
+        target = end + 1;
+    }
+    return target + uiEditHitLine(ui, uiEditLine(s, target), x, 0);
+}
+
+static u32 uiKeyPresses(UiContext* ui, Key key)
+{
+    return ui->input->keys[key].pressCount;
+}
+
+// NOTE: The focused field's keyboard: typing, shortcuts, editing and caret keys. Returns 1 when the text changed.
+static b32 uiEditKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b32 password)
+{
+    SysInput* input = ui->input;
+    b32 shift = input->keys[Key_Shift].down;
+    b32 ctrl = uiCtrlDown(input);
+    b32 edited = 0;
+    if (uiKeyPresses(ui, Key_Escape))
+    {
+        ui->focus = 0;
+        return 0;
+    }
+    if (input->textSize > 0)
+    {
+        Str8 typed =
+        {
+            .data = input->text,
+            .size = input->textSize,
+        };
+        edited |= uiEditInsert(ui, text, typed, multiline);
+    }
+    if (ctrl && uiKeyPresses(ui, Key_A))
+    {
+        ui->anchor = 0;
+        ui->caret = text->size;
+    }
+    b32 cut = ctrl && uiKeyPresses(ui, Key_X);
+    b32 copy = ctrl && (uiKeyPresses(ui, Key_C) || cut);
+    uptr start = uiEditSelectionStart(ui);
+    uptr end = uiEditSelectionEnd(ui);
+    if (copy && !password && start < end)
+    {
+        Str8 selection =
+        {
+            .data = text->data + start,
+            .size = end - start,
+        };
+        uiSetClipboard(ui, selection);
+        ui->copied = 1;
+        if (cut)
+        {
+            edited |= uiEditDeleteSelection(ui, text);
+        }
+    }
+    if (ctrl && uiKeyPresses(ui, Key_V))
+    {
+        Str8 clipboard =
+        {
+            .data = ui->clipboard,
+            .size = ui->clipboardSize,
+        };
+        edited |= uiEditInsert(ui, text, clipboard, multiline);
+    }
+    for (u32 i = 0; multiline && i < uiKeyPresses(ui, Key_Enter); i += 1)
+    {
+        edited |= uiEditInsert(ui, text, Str8Lit("\n"), multiline);
+    }
+    for (u32 i = 0; i < uiKeyPresses(ui, Key_Backspace); i += 1)
+    {
+        if (ui->caret == ui->anchor)
+        {
+            ui->anchor = uiEditPrev(uiTextOf(text), ui->caret);
+        }
+        edited |= uiEditDeleteSelection(ui, text);
+    }
+    for (u32 i = 0; i < uiKeyPresses(ui, Key_Delete); i += 1)
+    {
+        if (ui->caret == ui->anchor)
+        {
+            ui->anchor = uiEditNext(uiTextOf(text), ui->caret);
+        }
+        edited |= uiEditDeleteSelection(ui, text);
+    }
+
+    Str8 s = uiTextOf(text);
+    for (u32 i = 0; i < uiKeyPresses(ui, Key_Left); i += 1)
+    {
+        // NOTE: Without shift, a selection collapses to its end on that side first.
+        if (!shift && ui->caret != ui->anchor)
+        {
+            uiEditMoveTo(ui, uiEditSelectionStart(ui), 0);
+        }
+        else
+        {
+            uiEditMoveTo(ui, uiEditPrev(s, ui->caret), shift);
+        }
+    }
+    for (u32 i = 0; i < uiKeyPresses(ui, Key_Right); i += 1)
+    {
+        if (!shift && ui->caret != ui->anchor)
+        {
+            uiEditMoveTo(ui, uiEditSelectionEnd(ui), 0);
+        }
+        else
+        {
+            uiEditMoveTo(ui, uiEditNext(s, ui->caret), shift);
+        }
+    }
+    if (uiKeyPresses(ui, Key_Home))
+    {
+        uiEditMoveTo(ui, uiEditLineStart(s, ui->caret), shift);
+    }
+    if (uiKeyPresses(ui, Key_End))
+    {
+        uiEditMoveTo(ui, uiEditLineEnd(s, ui->caret), shift);
+    }
+    for (u32 i = 0; multiline && i < uiKeyPresses(ui, Key_Up); i += 1)
+    {
+        uiEditMoveTo(ui, uiEditUpDown(ui, s, 1), shift);
+    }
+    for (u32 i = 0; multiline && i < uiKeyPresses(ui, Key_Down); i += 1)
+    {
+        uiEditMoveTo(ui, uiEditUpDown(ui, s, 0), shift);
+    }
+    return edited;
+}
+
+b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 width, f32 height)
+{
+    b32 multiline = (flags & UiTextFlag_Multiline) != 0;
+    b32 password = (flags & UiTextFlag_Password) != 0;
+    Assert(!(multiline && password));
+    u32 id = uiMakeId(ui, label);
+    f32 h = UI_WIDGET_HEIGHT * ui->scale;
+    if (height > 0.0f)
+    {
+        h = height * ui->scale;
+    }
+    UiRect r = uiLayoutNext(ui, width * ui->scale, h);
+    f32 pad = UI_SPACING * ui->scale;
+    f32 lineHeight = uiEditLineHeight(ui);
+    // NOTE: The view is where text shows: inside the paddings, and for one line the whole height, centred.
+    UiRect view = uiMakeRect(r.x + pad, r.y, fMax(r.w - 2.0f * pad, 0.0f), r.h);
+    f32 top = r.y + fFloor((r.h - lineHeight) * 0.5f);
+    if (multiline)
+    {
+        view.y += pad;
+        view.h = fMax(r.h - 2.0f * pad, 0.0f);
+        top = view.y;
+    }
+    SysInput* input = ui->input;
+    b32 hovered = uiHovered(ui, id, r);
+    u32 oldFocus = ui->focus;
+    uptr oldCaret = ui->caret;
+    uptr oldAnchor = ui->anchor;
+    b32 edited = 0;
+
+    if (ui->focus == id)
+    {
+        ui->focusSeen = 1;
+        // NOTE: The caller may have changed the text since last frame.
+        ui->caret = uiEditSnap(uiTextOf(text), ui->caret);
+        ui->anchor = uiEditSnap(uiTextOf(text), ui->anchor);
+    }
+    b32 shift = input->keys[Key_Shift].down;
+    if (hovered && uiPressed(ui) && !ui->active)
+    {
+        uiSetActive(ui, id);
+        if (ui->focus != id)
+        {
+            ui->focus = id;
+            ui->focusSeen = 1;
+            ui->caret = 0;
+            ui->anchor = 0;
+            ui->editScroll = MakeVector2(0.0f, 0.0f);
+            shift = 0;
+        }
+    }
+    else if (ui->focus == id && uiPressed(ui) && !hovered)
+    {
+        ui->focus = 0;
+    }
+    if (ui->active == id && ui->focus == id)
+    {
+        // NOTE: The press puts the caret under the mouse and, without shift, the anchor too; dragging moves the caret,
+        // which selects.
+        f32 x = input->mouse.x - view.x + ui->editScroll.x;
+        f32 y = input->mouse.y - top + ui->editScroll.y;
+        ui->caret = uiEditHit(ui, uiTextOf(text), x, y, lineHeight, password);
+        if (uiPressed(ui) && !shift)
+        {
+            ui->anchor = ui->caret;
+        }
+    }
+    if (ui->focus == id)
+    {
+        edited = uiEditKeys(ui, text, multiline, password);
+    }
+
+    Str8 s = uiTextOf(text);
+    b32 focused = ui->focus == id;
+    f32 caretW = fMax(fFloor(ui->scale), 1.0f);
+    f32 caretX = 0.0f;
+    f32 caretY = 0.0f;
+    Vector2 scroll = {0};
+    if (focused)
+    {
+        // NOTE: Scroll just enough to keep the caret in view.
+        uptr lineStart = uiEditLineStart(s, ui->caret);
+        caretX = uiEditWidth(ui, uiEditLine(s, lineStart), ui->caret - lineStart, password);
+        for (uptr i = 0; i < lineStart; i += 1)
+        {
+            if (s.data[i] == '\n')
+            {
+                caretY += lineHeight;
+            }
+        }
+        scroll = ui->editScroll;
+        if (caretX < scroll.x)
+        {
+            scroll.x = caretX;
+        }
+        if (caretX + caretW > scroll.x + view.w)
+        {
+            scroll.x = caretX + caretW - view.w;
+        }
+        if (caretY < scroll.y)
+        {
+            scroll.y = caretY;
+        }
+        if (caretY + lineHeight > scroll.y + view.h)
+        {
+            scroll.y = caretY + lineHeight - view.h;
+        }
+        scroll.x = fMax(scroll.x, 0.0f);
+        scroll.y = fMax(scroll.y, 0.0f);
+        if (!multiline)
+        {
+            scroll.y = 0.0f;
+        }
+        ui->editScroll = scroll;
+    }
+
+    b32 hot = uiIsHot(ui, id, hovered);
+    u32 frameColor = UI_COLOR_WIDGET;
+    if (hot)
+    {
+        frameColor = UI_COLOR_HOT;
+    }
+    if (focused)
+    {
+        frameColor = UI_COLOR_ACTIVE;
+    }
+    uiDrawRect(ui, r, frameColor);
+    uiDrawRect(ui, uiMakeRect(r.x + caretW, r.y + caretW, r.w - 2.0f * caretW, r.h - 2.0f * caretW), UI_COLOR_FIELD);
+
+    Str8 shown = uiFrameCopy(ui, s, password);
+    f32 originX = view.x - scroll.x;
+    f32 originY = top - scroll.y;
+    uiPushClip(ui, view);
+    if (focused && ui->caret != ui->anchor)
+    {
+        uptr start = uiEditSelectionStart(ui);
+        uptr end = uiEditSelectionEnd(ui);
+        uptr lineStart = 0;
+        f32 y = originY;
+        for (;;)
+        {
+            uptr lineEnd = uiEditLineEnd(s, lineStart);
+            if (start <= lineEnd && end >= lineStart)
+            {
+                Str8 line = uiEditLine(s, lineStart);
+                uptr from = (start > lineStart ? start : lineStart) - lineStart;
+                uptr to = (end < lineEnd ? end : lineEnd) - lineStart;
+                f32 x0 = uiEditWidth(ui, line, from, password);
+                f32 x1 = uiEditWidth(ui, line, to, password);
+                uiDrawRect(ui, uiMakeRect(originX + x0, y, x1 - x0, lineHeight), UI_COLOR_SELECTION);
+            }
+            if (lineEnd >= end || lineEnd >= s.size)
+            {
+                break;
+            }
+            lineStart = lineEnd + 1;
+            y += lineHeight;
+        }
+    }
+    if (ui->text)
+    {
+        TextStyle style = uiFieldStyle(ui);
+        TextBox box =
+        {
+            .x = originX,
+            .y = originY,
+            .w = view.w,
+            .h = view.h,
+        };
+        txtDraw(ui->text, ui->list, uiClip(ui), shown, &style, box);
+    }
+    if (focused)
+    {
+        uiDrawRect(ui, uiMakeRect(fFloor(originX + caretX), originY + caretY, caretW, lineHeight), UI_COLOR_TEXT);
+    }
+    uiPopClip(ui);
+
+    u32 recordFlags = 0;
+    if (hot)
+    {
+        recordFlags |= UiWidgetFlag_Hot;
+    }
+    if (focused)
+    {
+        recordFlags |= UiWidgetFlag_Focused;
+    }
+    UiWidget* widget = uiRecord(ui, id, UiWidgetType_TextField, label, r, recordFlags, 0.0f);
+    if (widget)
+    {
+        widget->text = shown;
+    }
+    if (edited || ui->focus != oldFocus || ui->caret != oldCaret || ui->anchor != oldAnchor)
+    {
+        ui->changed = 1;
+    }
+    return edited;
 }

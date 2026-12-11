@@ -395,3 +395,16 @@ Test(TextAlign)
     Expect(testNear(testQuad(2)->position.x - leftBb, 0.5f * slack));
     Expect(testNear(testQuad(6)->position.x, leftDd));
 }
+
+Test(TextWidth)
+{
+    TextContext* text = testText();
+    Require(text);
+    TextStyle style = testTextStyle();
+    // NOTE: The same width as a layout of the line, but trailing spaces count: a caret after them must move.
+    f32 hello = txtWidth(text, Str8Lit("hello"), &style);
+    Expect(testNear(hello, testMeasure(text, "hello", &style, 1000.0f).x));
+    Expect(txtWidth(text, Str8Lit("hello "), &style) > hello + 1.0f);
+    Expect(txtWidth(text, Str8Lit("hello  "), &style) > txtWidth(text, Str8Lit("hello "), &style) + 1.0f);
+    ExpectEq(txtWidth(text, Str8Lit(""), &style), 0);
+}

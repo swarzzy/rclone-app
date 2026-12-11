@@ -731,3 +731,448 @@ Test(UiTextAndLabels)
     }
     ExpectEq(labelCommands, 1);
 }
+
+// Text fields and the clipboard.
+
+static u8 g_TestFieldBytes[64];
+
+static UiTextBuffer testField(const char* initial, uptr capacity)
+{
+    Assert(capacity <= sizeof(g_TestFieldBytes));
+    UiTextBuffer text =
+    {
+        .data = g_TestFieldBytes,
+        .size = strlen(initial),
+        .capacity = capacity,
+    };
+    memcpy(text.data, initial, text.size);
+    return text;
+}
+
+static b32 testFieldIs(UiTextBuffer* text, const char* expected)
+{
+    uptr size = strlen(expected);
+    return text->size == size && memcmp(text->data, expected, size) == 0;
+}
+
+// NOTE: One update: the field "F" (300 wide at 12, 12; 100 high when multiline), then a button "B" below it. The
+// input's edges are cleared afterwards, the way the platform layer does. Returns what uiTextField returned.
+static b32 testFieldFrame(UiContext* ui, SysInput* input, UiTextBuffer* text, u32 flags)
+{
+    f32 height = 0.0f;
+    if (flags & UiTextFlag_Multiline)
+    {
+        height = 100.0f;
+    }
+    uiBegin(ui, input, &g_TestDrawList);
+    b32 changed = uiTextField(ui, Str8Lit("F"), text, flags, 300, height);
+    uiButton(ui, Str8Lit("B"), 100);
+    uiEnd(ui);
+    inpEndUpdate(input);
+    return changed;
+}
+
+static void testFieldClick(UiContext* ui, SysInput* input, UiTextBuffer* text, u32 flags, f32 x, f32 y)
+{
+    input->mouse = MakeVector2(x, y);
+    inpButton(&input->mouseButtons[MouseButton_Left], 1);
+    testFieldFrame(ui, input, text, flags);
+    inpButton(&input->mouseButtons[MouseButton_Left], 0);
+    testFieldFrame(ui, input, text, flags);
+}
+
+// NOTE: Presses key for one update with the modifier held (Key_None for none).
+static b32 testFieldKey(UiContext* ui, SysInput* input, UiTextBuffer* text, u32 flags, Key modifier, Key key)
+{
+    if (modifier != Key_None)
+    {
+        inpButton(&input->keys[modifier], 1);
+    }
+    inpButton(&input->keys[key], 1);
+    inpButton(&input->keys[key], 0);
+    b32 changed = testFieldFrame(ui, input, text, flags);
+    if (modifier != Key_None)
+    {
+        inpButton(&input->keys[modifier], 0);
+    }
+    return changed;
+}
+
+static b32 testFieldType(UiContext* ui, SysInput* input, UiTextBuffer* text, u32 flags, const char* typed)
+{
+    input->textSize = (u32)strlen(typed);
+    memcpy(input->text, typed, input->textSize);
+    return testFieldFrame(ui, input, text, flags);
+}
+
+static b32 testClipboardIs(UiContext* ui, const char* expected)
+{
+    uptr size = strlen(expected);
+    return ui->clipboardSize == size && memcmp(ui->clipboard, expected, size) == 0;
+}
+
+Test(UiEditUtf8Steps)
+{
+    // NOTE: 1, 2, 3 and 4 byte characters at 0, 1, 3 and 6; the text is 10 bytes.
+    Str8 s = Str8Lit("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
+    ExpectEq(uiEditNext(s, 0), 1);
+    ExpectEq(uiEditNext(s, 1), 3);
+    ExpectEq(uiEditNext(s, 3), 6);
+    ExpectEq(uiEditNext(s, 6), 10);
+    ExpectEq(uiEditNext(s, 10), 10);
+    ExpectEq(uiEditPrev(s, 10), 6);
+    ExpectEq(uiEditPrev(s, 6), 3);
+    ExpectEq(uiEditPrev(s, 3), 1);
+    ExpectEq(uiEditPrev(s, 1), 0);
+    ExpectEq(uiEditPrev(s, 0), 0);
+    ExpectEq(uiEditSnap(s, 2), 1);
+    ExpectEq(uiEditSnap(s, 8), 6);
+    ExpectEq(uiEditSnap(s, 99), 10);
+    // NOTE: Broken UTF-8: a lone continuation byte is skipped with the character before it, never split.
+    Str8 broken = Str8Lit("a\x80" "b");
+    ExpectEq(uiEditNext(broken, 0), 2);
+    ExpectEq(uiEditPrev(broken, 2), 0);
+}
+
+Test(UiEditInsertFiltersAndCuts)
+{
+    UiContext* ui = testUiReset();
+    UiTextBuffer text = testField("ab", 8);
+    ui->caret = 1;
+    ui->anchor = 1;
+    // NOTE: A single line drops '\r', '\n' and other control characters.
+    Expect(uiEditInsert(ui, &text, Str8Lit("x\r\n\ty"), 0));
+    Expect(testFieldIs(&text, "axyb"));
+    ExpectEq(ui->caret, 3);
+    ExpectEq(ui->anchor, 3);
+
+    // NOTE: Multiline keeps '\n' and still drops '\r'.
+    Expect(uiEditInsert(ui, &text, Str8Lit("\r\n"), 1));
+    Expect(testFieldIs(&text, "axy\nb"));
+
+    // NOTE: The selection is replaced, whichever way it was made.
+    ui->caret = 0;
+    ui->anchor = 4;
+    Expect(uiEditInsert(ui, &text, Str8Lit("Z"), 0));
+    Expect(testFieldIs(&text, "Zb"));
+    ExpectEq(ui->caret, 1);
+
+    // NOTE: What doesn't fit is cut at a character boundary: 2 bytes left, so "x" goes in and the 2-byte e-acute doesn't.
+    text = testField("abcdef", 8);
+    ui->caret = 6;
+    ui->anchor = 6;
+    Expect(uiEditInsert(ui, &text, Str8Lit("x\xC3\xA9"), 0));
+    Expect(testFieldIs(&text, "abcdefx"));
+    Expect(!uiEditInsert(ui, &text, Str8Lit("\xC3\xA9"), 0));
+    Expect(testFieldIs(&text, "abcdefx"));
+    ui->caret = 0;
+    ui->anchor = 0;
+    Expect(!uiEditInsert(ui, &text, Str8Lit("\xE2\x82\xAC"), 0));
+    Expect(testFieldIs(&text, "abcdefx"));
+    Expect(uiEditInsert(ui, &text, Str8Lit("1"), 0));
+    Expect(testFieldIs(&text, "1abcdefx"));
+    ExpectEq(ui->caret, 1);
+}
+
+Test(UiTextFieldFocus)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("", 32);
+    testFieldFrame(ui, &input, &text, 0);
+    u32 id = ui->last->widgets[0].id;
+    ExpectEq(ui->last->widgets[0].type, UiWidgetType_TextField);
+    ExpectEq(ui->focus, 0);
+
+    // NOTE: Typing goes nowhere until a click focuses the field.
+    Expect(!testFieldType(ui, &input, &text, 0, "x"));
+    Expect(testFieldIs(&text, ""));
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+    ExpectEq(ui->focus, id);
+    Expect(ui->last->widgets[0].flags & UiWidgetFlag_Focused);
+    Expect(testFieldType(ui, &input, &text, 0, "x"));
+    Expect(testFieldIs(&text, "x"));
+
+    // NOTE: A click elsewhere unfocuses, and so does Escape.
+    testFieldClick(ui, &input, &text, 0, 50, 60);
+    ExpectEq(ui->focus, 0);
+    Expect(!(ui->last->widgets[0].flags & UiWidgetFlag_Focused));
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+    ExpectEq(ui->focus, id);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Escape);
+    ExpectEq(ui->focus, 0);
+
+    // NOTE: A field that isn't drawn loses the focus.
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiEnd(ui);
+    ExpectEq(ui->focus, 0);
+}
+
+Test(UiTextFieldEditing)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("", 32);
+    testFieldFrame(ui, &input, &text, 0);
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+
+    testFieldType(ui, &input, &text, 0, "h\xC3\xA9llo");
+    Expect(testFieldIs(&text, "h\xC3\xA9llo"));
+    ExpectEq(ui->caret, 6);
+    Expect(testFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace));
+    Expect(testFieldIs(&text, "h\xC3\xA9ll"));
+    // NOTE: Left steps over whole characters: two lefts from the end land after the e-acute.
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
+    ExpectEq(ui->caret, 3);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace);
+    Expect(testFieldIs(&text, "hll"));
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Home);
+    ExpectEq(ui->caret, 0);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Delete);
+    Expect(testFieldIs(&text, "ll"));
+    // NOTE: Nothing to delete is no change.
+    Expect(!testFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace));
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_End);
+    ExpectEq(ui->caret, 2);
+
+    // NOTE: Shift extends the selection; Left without shift collapses it to its left end.
+    testFieldKey(ui, &input, &text, 0, Key_Shift, Key_Left);
+    ExpectEq(ui->caret, 1);
+    ExpectEq(ui->anchor, 2);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
+    ExpectEq(ui->caret, 1);
+    ExpectEq(ui->anchor, 1);
+
+    // NOTE: Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V.
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_A);
+    ExpectEq(ui->anchor, 0);
+    ExpectEq(ui->caret, 2);
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_C);
+    Expect(testClipboardIs(ui, "ll"));
+    ExpectEq(uiGetCopied(ui).size, 2);
+    Expect(testFieldIs(&text, "ll"));
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_X);
+    Expect(testFieldIs(&text, ""));
+    ExpectEq(uiGetCopied(ui).size, 2);
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_V);
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_V);
+    Expect(testFieldIs(&text, "llll"));
+    ExpectEq(uiGetCopied(ui).size, 0);
+
+    // NOTE: AltGr is Ctrl+Alt: no shortcut, but its letters type.
+    inpButton(&input.keys[Key_Alt], 1);
+    Expect(!uiWantsPaste(ui, &input));
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_V);
+    Expect(testFieldIs(&text, "llll"));
+    inpButton(&input.keys[Key_Ctrl], 1);
+    testFieldType(ui, &input, &text, 0, "\xE2\x82\xAC");
+    Expect(testFieldIs(&text, "llll\xE2\x82\xAC"));
+    inpButton(&input.keys[Key_Ctrl], 0);
+    inpButton(&input.keys[Key_Alt], 0);
+
+    // NOTE: The app asks for the OS clipboard only for a Ctrl+V into a focused field.
+    inpButton(&input.keys[Key_Ctrl], 1);
+    inpButton(&input.keys[Key_V], 1);
+    Expect(uiWantsPaste(ui, &input));
+    inpEndUpdate(&input);
+    inpButton(&input.keys[Key_V], 0);
+    inpButton(&input.keys[Key_Ctrl], 0);
+    uiSetClipboard(ui, Str8Lit("pasted"));
+    Expect(testClipboardIs(ui, "pasted"));
+}
+
+Test(UiTextFieldPassword)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("", 32);
+    u32 flags = UiTextFlag_Password;
+    testFieldFrame(ui, &input, &text, flags);
+    testFieldClick(ui, &input, &text, flags, 50, 20);
+    testFieldType(ui, &input, &text, flags, "s\xC3\xA9" "cret");
+    Expect(testFieldIs(&text, "s\xC3\xA9" "cret"));
+
+    // NOTE: Never copied or cut, and recorded as one star per character.
+    testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_A);
+    testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_C);
+    Expect(testClipboardIs(ui, ""));
+    ExpectEq(uiGetCopied(ui).size, 0);
+    testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_X);
+    Expect(testFieldIs(&text, "s\xC3\xA9" "cret"));
+    Str8 recorded = ui->last->widgets[0].text;
+    Expect(recorded.size == 6 && memcmp(recorded.data, "******", 6) == 0);
+
+    // NOTE: Paste works.
+    uiSetClipboard(ui, Str8Lit("x"));
+    testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_V);
+    Expect(testFieldIs(&text, "x"));
+}
+
+Test(UiTextFieldMultiline)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("", 32);
+    u32 flags = UiTextFlag_Multiline;
+    testFieldFrame(ui, &input, &text, flags);
+    testFieldClick(ui, &input, &text, flags, 50, 20);
+    testFieldType(ui, &input, &text, flags, "ab");
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Enter);
+    testFieldType(ui, &input, &text, flags, "cd");
+    Expect(testFieldIs(&text, "ab\ncd"));
+
+    // NOTE: Home and End are the line's; Up and Down move between lines. Without a font every x is 0, which every
+    // character boundary matches, so they land at the line's end (UiTextFieldHitTest checks the x with a font).
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Home);
+    ExpectEq(ui->caret, 3);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Up);
+    ExpectEq(ui->caret, 2);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Home);
+    ExpectEq(ui->caret, 0);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Down);
+    ExpectEq(ui->caret, 5);
+    testFieldKey(ui, &input, &text, flags, Key_Shift, Key_Up);
+    ExpectEq(ui->caret, 2);
+    ExpectEq(ui->anchor, 5);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_End);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Down);
+    ExpectEq(ui->caret, 5);
+
+    uiSetClipboard(ui, Str8Lit("1\r\n2"));
+    testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_V);
+    Expect(testFieldIs(&text, "ab\ncd1\n2"));
+
+    // NOTE: A single-line field ignores Enter and strips pasted newlines.
+    text = testField("", 32);
+    testFieldFrame(ui, &input, &text, 0);
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Enter);
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_V);
+    Expect(testFieldIs(&text, "12"));
+}
+
+// NOTE: A context with Roboto for its labels, so text has widths.
+static UiContext* testUiWithFont(void)
+{
+    UiContext* ui = testUiReset();
+    ui->text = testText();
+    ui->font = g_TestRoboto;
+    return ui;
+}
+
+Test(UiTextFieldHitTest)
+{
+    UiContext* ui = testUiWithFont();
+    Require(ui->text);
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("hello world", 32);
+    testFieldFrame(ui, &input, &text, 0);
+    TextStyle style = uiFieldStyle(ui);
+    // NOTE: The text starts at the field's x (12) plus a padding of 6.
+    f32 left = 18.0f;
+    f32 hel = txtWidth(ui->text, Str8Lit("hel"), &style);
+    f32 hell = txtWidth(ui->text, Str8Lit("hell"), &style);
+    Require(hell > hel && hel > 0.0f);
+
+    // NOTE: A click lands on the nearest character boundary.
+    testFieldClick(ui, &input, &text, 0, left + hel + 0.3f * (hell - hel), 20);
+    ExpectEq(ui->caret, 3);
+    testFieldClick(ui, &input, &text, 0, left + hel + 0.7f * (hell - hel), 20);
+    ExpectEq(ui->caret, 4);
+    testFieldClick(ui, &input, &text, 0, left - 4.0f + 1.0f, 20);
+    ExpectEq(ui->caret, 0);
+    testFieldClick(ui, &input, &text, 0, 300, 20);
+    ExpectEq(ui->caret, 11);
+
+    // NOTE: A drag selects from the press to the mouse.
+    input.mouse = MakeVector2(left + 1.0f, 20);
+    inpButton(&input.mouseButtons[MouseButton_Left], 1);
+    testFieldFrame(ui, &input, &text, 0);
+    input.mouse = MakeVector2(left + hel, 20);
+    testFieldFrame(ui, &input, &text, 0);
+    inpButton(&input.mouseButtons[MouseButton_Left], 0);
+    testFieldFrame(ui, &input, &text, 0);
+    ExpectEq(ui->anchor, 0);
+    ExpectEq(ui->caret, 3);
+
+    // NOTE: Multiline: the second line is one line height lower; Up keeps the x.
+    text = testField("hello\nhello", 32);
+    u32 flags = UiTextFlag_Multiline;
+    testFieldFrame(ui, &input, &text, flags);
+    f32 lineH = uiEditLineHeight(ui);
+    f32 top = 12.0f + 6.0f;
+    testFieldClick(ui, &input, &text, flags, left + hel + 1.0f, top + 1.5f * lineH);
+    ExpectEq(ui->caret, 9);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Up);
+    ExpectEq(ui->caret, 3);
+}
+
+Test(UiTextFieldScrollsToCaret)
+{
+    UiContext* ui = testUiWithFont();
+    Require(ui->text);
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("", 64);
+    testFieldFrame(ui, &input, &text, 0);
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+    testFieldType(ui, &input, &text, 0, "a long line that is much wider than the field it is in");
+    TextStyle style = uiFieldStyle(ui);
+    f32 width = txtWidth(ui->text, Str8Lit("a long line that is much wider than the field it is in"), &style);
+    Require(width > 300.0f);
+    // NOTE: The caret at the end stays inside the 288 pixels between the paddings.
+    Expect(ui->editScroll.x > 0.0f);
+    Expect(width - ui->editScroll.x <= 288.0f);
+    Expect(width - ui->editScroll.x > 250.0f);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Home);
+    Expect(ui->editScroll.x == 0.0f);
+}
+
+Test(UiScriptTextCommands)
+{
+    static UiScript script;
+    u32 errorLine = 0;
+    Str8 good = Str8Lit("type \"a \\\"b\\\" \\\\ \\n\"\nkey ctrl+a\nkey ctrl+shift+left\nkey backspace\nkey delete\nkey home\n"
+                        "key end\nexpect F text \"x\\\"\"\n");
+    Require(uiScriptParse(&script, good, &errorLine));
+    ExpectEq(script.commandCount, 8);
+    ExpectEq(script.commands[0].type, UiCommandType_Type);
+    ExpectEq(script.commands[1].key, Key_A);
+    ExpectEq(script.commands[1].modifiers, 1u << Key_Ctrl);
+    ExpectEq(script.commands[2].key, Key_Left);
+    ExpectEq(script.commands[2].modifiers, (1u << Key_Ctrl) | (1u << Key_Shift));
+    ExpectEq(script.commands[3].key, Key_Backspace);
+    ExpectEq(script.commands[7].check, UiCheck_Text);
+
+    // NOTE: type unescapes into the typed text.
+    SysInput input = {0};
+    uiScriptType(&script.commands[0], &input);
+    Expect(input.textSize == 9 && memcmp(input.text, "a \"b\" \\ \n", 9) == 0);
+
+    // NOTE: The text check and the dump use the same escapes.
+    UiWidget field =
+    {
+        .type = UiWidgetType_TextField,
+        .label = Str8Lit("F"),
+        .text = Str8Lit("x\""),
+    };
+    Expect(uiScriptTextEq(script.commands[7].expected, field.text));
+    Expect(!uiScriptTextEq(script.commands[7].expected, Str8Lit("x")));
+    Expect(!uiScriptTextEq(script.commands[7].expected, Str8Lit("x\"y")));
+    script.dumpSize = 0;
+    field.text = Str8Lit("a\"b\\c\nd");
+    uiScriptDumpWidget(&script, &field);
+    Str8 dump =
+    {
+        .data = script.dump,
+        .size = script.dumpSize,
+    };
+    Expect(testEndsWith(dump, " - \"a\\\"b\\\\c\\nd\"\n"));
+
+    // NOTE: Last: a failed parse leaves the commands half written.
+    Expect(!uiScriptParse(&script, Str8Lit("type\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("key ctrl+\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("key ctrl+bogus\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("expect F text\n"), &errorLine));
+}

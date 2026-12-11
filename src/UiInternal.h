@@ -9,6 +9,7 @@
 #define UI_MAX_LABEL_BYTES Kilobytes(32)
 #define UI_MAX_DEPTH 32
 #define UI_MAX_POPUP_ITEMS 64
+#define UI_MAX_CLIPBOARD Kilobytes(64)
 
 typedef struct UiRect
 {
@@ -28,6 +29,7 @@ typedef enum UiWidgetType
     UiWidgetType_Scroll,
     UiWidgetType_Scrollbar,
     UiWidgetType_Text,
+    UiWidgetType_TextField,
     UiWidgetType_Count
 } UiWidgetType;
 
@@ -37,6 +39,7 @@ typedef enum UiWidgetFlag
     UiWidgetFlag_Active = 1 << 1, // NOTE: Held: pressed and not yet released.
     UiWidgetFlag_Open = 1 << 2, // NOTE: A dropdown with its list showing.
     UiWidgetFlag_Hidden = 1 << 3, // NOTE: Clipped away entirely, so it can't be clicked.
+    UiWidgetFlag_Focused = 1 << 4, // NOTE: A text field taking the keyboard.
 } UiWidgetFlag;
 
 // NOTE: One per widget per frame, for hit-testing scripted input and for the test dump.
@@ -50,6 +53,7 @@ typedef struct UiWidget
     UiRect rect;
     UiRect visible; // NOTE: rect cut by the clip rects around it.
     f32 value; // NOTE: Slider value, scroll offset in pixels, selected dropdown index, icon texture, or text width.
+    Str8 text; // NOTE: A text field's text (stars for a password), in the frame's label buffer.
 } UiWidget;
 
 typedef struct UiLayout
@@ -109,6 +113,15 @@ struct UiContext
     u32 wheelTarget; // NOTE: The innermost scrollview under the mouse last frame; it takes the wheel.
     u32 wheelTargetNext;
     UiPopup popup;
+
+    u32 focus; // NOTE: The text field taking the keyboard, 0 when none.
+    b32 focusSeen; // NOTE: The focused field ran this frame; if not, it loses the focus.
+    uptr caret; // NOTE: Byte offsets into the focused field's text, always at character boundaries. The selection is
+    uptr anchor; // between them.
+    Vector2 editScroll; // NOTE: Pixels the focused field's text is scrolled by, to keep the caret in view.
+    u8 clipboard[UI_MAX_CLIPBOARD];
+    uptr clipboardSize;
+    b32 copied; // NOTE: A field copied into the clipboard this frame.
 
     u32 ids[UI_MAX_DEPTH];
     u32 idCount;

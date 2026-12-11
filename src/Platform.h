@@ -95,6 +95,9 @@ typedef enum Key
     Key_Ctrl,
     Key_Alt,
     Key_A, // NOTE: Key_A..Key_Z and Key_F1..Key_F12 are contiguous.
+    Key_C = Key_A + 2, // NOTE: The letters the text field shortcuts use.
+    Key_V = Key_A + 21,
+    Key_X = Key_A + 23,
     Key_Z = Key_A + 25,
     Key_F1,
     Key_F12 = Key_F1 + 11,

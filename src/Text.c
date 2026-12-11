@@ -694,3 +694,18 @@ Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str8 string, c
     }
     return size;
 }
+
+f32 txtWidth(TextContext* text, Str8 string, const TextStyle* style)
+{
+    if (!style->font)
+    {
+        return 0.0f;
+    }
+    u32 charCount = txtBuildChars(text, string, style);
+    f32 width = 0.0f;
+    for (u32 i = 0; i < charCount; i += 1)
+    {
+        width += text->chars[i].advance;
+    }
+    return width;
+}

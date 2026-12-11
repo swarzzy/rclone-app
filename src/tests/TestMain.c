@@ -99,6 +99,7 @@ static const TestCase g_Tests[] =
     TestEntry(TextFonts),
     TestEntry(TextLines),
     TestEntry(TextAlign),
+    TestEntry(TextWidth),
     TestEntry(UiHashKnownValues),
     TestEntry(UiIdsDependOnScope),
     TestEntry(UiLayoutColumnAndRow),
@@ -122,6 +123,15 @@ static const TestCase g_Tests[] =
     TestEntry(UiScriptShot),
     TestEntry(UiScriptLocators),
     TestEntry(UiTextAndLabels),
+    TestEntry(UiEditUtf8Steps),
+    TestEntry(UiEditInsertFiltersAndCuts),
+    TestEntry(UiTextFieldFocus),
+    TestEntry(UiTextFieldEditing),
+    TestEntry(UiTextFieldPassword),
+    TestEntry(UiTextFieldMultiline),
+    TestEntry(UiTextFieldHitTest),
+    TestEntry(UiTextFieldScrollsToCaret),
+    TestEntry(UiScriptTextCommands),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.
