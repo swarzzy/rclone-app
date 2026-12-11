@@ -27,6 +27,7 @@ typedef enum UiWidgetType
     UiWidgetType_DropdownItem,
     UiWidgetType_Scroll,
     UiWidgetType_Scrollbar,
+    UiWidgetType_Text,
     UiWidgetType_Count
 } UiWidgetType;
 
@@ -48,7 +49,7 @@ typedef struct UiWidget
     Str8 label; // NOTE: Points into the frame's label buffer, so it outlives the caller's string.
     UiRect rect;
     UiRect visible; // NOTE: rect cut by the clip rects around it.
-    f32 value; // NOTE: Slider value, scroll offset in pixels, selected dropdown index, or icon texture.
+    f32 value; // NOTE: Slider value, scroll offset in pixels, selected dropdown index, icon texture, or text width.
 } UiWidget;
 
 typedef struct UiLayout
@@ -95,6 +96,8 @@ struct UiContext
 {
     SysInput* input;
     DrawList* list;
+    TextContext* text; // NOTE: 0 draws no text.
+    TextFont* font; // NOTE: For widget labels; 0 draws none.
     f32 scale;
     u32 frame;
     b32 changed; // NOTE: Some widget changed state this frame, so the caller should run another update to show it.

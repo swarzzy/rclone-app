@@ -18,7 +18,8 @@
 //
 //     <id> <parent> <type> "<label>" <x> <y> <w> <h> <flags> <value>
 //
-// with ids in hex, the rect in window pixels, and flags a comma list of hot, active, open, hidden, or "-".
+// with ids in hex, the rect in window pixels, and flags a comma list of hot, active, open, hidden, or "-". A label is cut
+// at its first newline.
 // Errors (a target not found) are written to the dump as "error line <n>: ..." and the script goes on.
 
 #include "Base.h"

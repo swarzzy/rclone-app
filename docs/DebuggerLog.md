@@ -55,3 +55,9 @@ The first pass did not break in the main loop's sleep/wake paths, and that is wh
 ## 2026-12-11: MemoryStack reserve-and-commit, permanent/frame stacks
 
 Stepped through: the commit branch of `mmStackPushAligned` in the debug app running `Demo.txt` (cdb breakpoints printing `committed`, `end`, `commitEnd`, `size` and the caller), plus the app stacks after `appInit` and at the frame rewind. Useful: a little, as confirmation only; nothing found. Four commits in the whole run (the init args stack, `uiCreate`, an icon path on the frame stack, the 1 MB `UiScript` on the permanent stack), each rounded to the next 64 KB.
+
+## 2026-12-11: Text rendering (#25)
+
+**Stepped through:** cdb breakpoints printing locals in `txtAddFont` (font metrics), `txtBakeGlyph` (font picked, SDF size and offsets, shelf position), `txtBreakLines` (each line's range, width, size, spaces, wrap) and `txtDraw`, while the demo ran a short `--ui-script`.
+
+**Useful?** A little; nothing found. It confirmed what the tests can't see: CJK falls through Segoe UI Symbol to YaHei (font 2), spaces bake no bitmap, the tag sizes reach the lines scaled by DPI (22 × 1.75 = 38.5), and the first frame uploads the atlas once. The D3D11 "live object" warnings at exit were already there before this change.

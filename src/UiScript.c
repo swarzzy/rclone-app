@@ -331,8 +331,14 @@ static void uiScriptDump(UiScript* script, UiContext* ui)
                 flagsSize += (u32)stbsp_snprintf(flags + flagsSize, flagsLeft, "%s%s", separator, flagNames[bit]);
             }
         }
+        // NOTE: A label is cut at its first newline, so each widget stays one line.
+        int labelSize = 0;
+        while ((uptr)labelSize < w->label.size && w->label.data[labelSize] != '\n')
+        {
+            labelSize += 1;
+        }
         uiScriptPrint(script, "%08x %08x %s \"%.*s\" %d %d %d %d %s %g\n", w->id, w->parent, uiWidgetTypeName(w->type),
-                      (int)w->label.size, (const char*)w->label.data, (int)w->rect.x, (int)w->rect.y, (int)w->rect.w, (int)w->rect.h,
+                      labelSize, (const char*)w->label.data, (int)w->rect.x, (int)w->rect.y, (int)w->rect.w, (int)w->rect.h,
                       flags, (double)w->value);
     }
 }

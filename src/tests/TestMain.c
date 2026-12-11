@@ -32,15 +32,34 @@ void sysFreePages(void* memory)
 // Code under test.
 #include "Memory.c"
 #include "Input.c"
+#include "Utf8.c"
+#include "Text.c"
 #include "Ui.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
+
+// NOTE: Text.c creates and updates its atlas texture; the tests have no renderer.
+u32 rCreateTexture(const void* pixels, u32 width, u32 height, RenderFormat format)
+{
+    (void)pixels;
+    (void)width;
+    (void)height;
+    (void)format;
+    return 1;
+}
+
+void rUpdateTexture(u32 texture)
+{
+    (void)texture;
+}
 
 // Tests.
 enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/BaseTests.c"
 #include "tests/MemoryTests.c"
 #include "tests/InputTests.c"
+#include "tests/Utf8Tests.c"
+#include "tests/TextTests.c"
 #include "tests/UiTests.c"
 
 static const TestCase g_Tests[] =
@@ -66,6 +85,19 @@ static const TestCase g_Tests[] =
     TestEntry(InputCharUtf8),
     TestEntry(InputCharDropsControlAndBrokenPairs),
     TestEntry(InputCharFullBufferDropsWholeChar),
+    TestEntry(Utf8DecodeValid),
+    TestEntry(Utf8DecodeBroken),
+    TestEntry(Utf8DecodeStaysInside),
+    TestEntry(Utf8Encode),
+    TestEntry(Utf8RoundTripAll),
+    TestEntry(Utf8DecodeAllShortStrings),
+    TestEntry(TextParseTag),
+    TestEntry(TextMarkup),
+    TestEntry(TextMarkupNesting),
+    TestEntry(TextGlyphCache),
+    TestEntry(TextFonts),
+    TestEntry(TextLines),
+    TestEntry(TextAlign),
     TestEntry(UiHashKnownValues),
     TestEntry(UiIdsDependOnScope),
     TestEntry(UiLayoutColumnAndRow),
@@ -81,6 +113,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiScriptParse),
     TestEntry(UiScriptDrivesWidgets),
     TestEntry(UiScriptBadLineQuits),
+    TestEntry(UiTextAndLabels),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.
