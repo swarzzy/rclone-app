@@ -4,7 +4,7 @@ Plain C17, structs and functions. No malloc; use stacks, arenas and other simple
 
 ## Naming
 
-No snake\_case except constants. Every function starts with its module prefix (`ui`, `rc`, `mm`), so a module's API sorts and searches together.
+No snake\_case except constants. Every function starts with its module prefix (`ui`, `rc`, `mm`, `sys`), so a module's API sorts and searches together. A module prefix is at most 4 characters, ideally 2-3. Layer prefixes name the OS or API they wrap (`win32`, `d3d11`) and keep that name.
 
 | Kind | Style | Example |
 | --- | --- | --- |
@@ -76,7 +76,20 @@ b32 rcJobStart(RcloneJob* job, Str8 src, Str8 dst)
 ```
 
 - Return type, name and parameters on one line; the opening brace on the next line.
-- Every `if`, `for` and `while` body goes on its own lines inside braces, even a single statement.
+- Every `if`, `for`, `while`, `switch` case and function body goes on its own lines inside braces, even a single statement. No one-line bodies, however short.
+- Keep code readable: no heavy one-liners. Split a long expression into named locals.
+- No inline compound literals such as `x = (Rect){f(a, b), c, d};`. Use a local with C17 designated initialisers, one field per line:
+
+```c
+DrawRect clip =
+{
+    .x0 = 0,
+    .y0 = 0,
+    .x1 = (i32)width,
+    .y1 = (i32)height,
+};
+rListReset(&list, clip);
+```
 - The `*` sticks to the type: `u8* data`. One pointer declaration per line.
 - Declare variables at first use. In C, zero-initialise with `= {0}` (C++ files use `{}`); prefer designated initialisers for config structs.
 - `//` comments only. They say why, not what. Markers: `// TODO:` and `// NOTE:`.
@@ -98,7 +111,7 @@ No `malloc` or `free`. Memory comes from `VirtualAlloc` pages carved up by simpl
 
 Three layers, each talking to the next through a small set of plain functions and structs.
 
-- **Platform** (`Win32Platform.c`) is the only file that includes `windows.h`. It owns `WinMain`, the window, input, the clock, file dialogs and spawning rclone. App code calls a short platform API (`platformReadFile`, `platformSpawnProcess`).
+- **Platform** (`Win32Platform.c`) is the only file that includes `windows.h`. It owns `WinMain`, the window, input, the clock, file dialogs and spawning rclone. App code calls a short platform API (`sysReadFile`, `sysSpawnProcess`).
 - **Renderer** sees only a draw list: vertices, indices, and commands with a clip rect and texture id. `Renderer.h` declares `rInit`, `rBeginFrame`, `rSubmit`, `rEndFrame`. Another backend is another file picked at build time; no vtables, one backend per build.
 - **D3D11 backend** (`D3D11Renderer.c`) is C using the `COBJMACROS` COM wrappers, compiled as its own translation unit. Shaders are precompiled by the build program (`fxc /Fh`) into byte arrays linked into the exe.
 - **UI** is immediate mode: a widget is a function call that draws and returns what happened, `if (uiButton("Sync")) ...`. Widget IDs come from the label hash plus an ID stack.

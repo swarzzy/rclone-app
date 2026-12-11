@@ -1,11 +1,27 @@
 #include "Base.h"
 #include "Platform.h"
+#include "Input.h"
 #include "Renderer.h"
 #include "App.h"
 
 #include <windows.h>
 #include <shellapi.h>
 #include <limits.h>
+#include <stdarg.h>
+
+#define STB_SPRINTF_IMPLEMENTATION
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+#else
+#pragma warning(push, 0)
+#endif
+#include <stb/stb_sprintf.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#else
+#pragma warning(pop)
+#endif
 
 #define UPDATE_STEP (1.0 / 120.0)
 // NOTE: Caps catch-up updates after a stall (a modal resize loop, a debugger break).
@@ -13,6 +29,7 @@
 #define CLEAR_COLOR DrawColor(30, 30, 34, 255)
 #define WINDOW_WIDTH 1280 // NOTE: At 96 DPI; scaled to the monitor's DPI.
 #define WINDOW_HEIGHT 720
+#define LOG_LINE_MAX 2048 // NOTE: Bytes per log line, newline included; longer messages are cut.
 
 typedef struct Win32State
 {
@@ -22,38 +39,133 @@ typedef struct Win32State
     b32 dirty; // NOTE: The window needs a repaint (resized, uncovered, input arrived).
     b32 trackingMouseLeave;
     HANDLE timer;
-    HANDLE wakeEvent;
+    HANDLE logOutput; // NOTE: Console or redirected stdout; 0 when there is neither.
+    b32 logToConsole;
+    HANDLE logFile; // NOTE: 0 when the exe's folder isn't writable.
     f64 secondsPerTick;
+    f64 startSeconds;
+    u16 highSurrogate; // NOTE: First half of a UTF-16 pair from WM_CHAR, waiting for the second.
 } Win32State;
 
 static Win32State g_Win32;
-static PlatformInput g_Input;
+static SysInput g_Input;
 
-void* platformAllocPages(uptr size)
+void* sysAllocPages(uptr size)
 {
     return VirtualAlloc(0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
 }
 
-void platformFreePages(void* memory)
+void sysFreePages(void* memory)
 {
     VirtualFree(memory, 0, MEM_RELEASE);
 }
 
-f64 platformGetSeconds(void)
+f64 sysGetSeconds(void)
 {
     LARGE_INTEGER counter;
     QueryPerformanceCounter(&counter);
     return (f64)counter.QuadPart * g_Win32.secondsPerTick;
 }
 
-void platformQuit(void)
+void sysQuit(void)
 {
     PostQuitMessage(0);
 }
 
-void platformWakeMainLoop(void)
+void sysLog(LogLevel level, const char* format, ...)
 {
-    SetEvent(g_Win32.wakeEvent);
+    static const char* levelNames[LogLevel_Count] =
+    {
+        [LogLevel_Debug] = "debug",
+        [LogLevel_Info] = "info ",
+        [LogLevel_Error] = "error",
+    };
+    Assert((u32)level < LogLevel_Count);
+
+    char line[LOG_LINE_MAX];
+    f64 seconds = sysGetSeconds() - g_Win32.startSeconds;
+    int size = stbsp_snprintf(line, LOG_LINE_MAX, "%9.3f %s ", seconds, levelNames[level]);
+
+    // NOTE: Leaves room for the newline. A longer message is cut.
+    int room = LOG_LINE_MAX - size - 1;
+    va_list args;
+    va_start(args, format);
+    int messageSize = stbsp_vsnprintf(line + size, room, format, args);
+    va_end(args);
+    if (messageSize > 0)
+    {
+        size += iMin(messageSize, room - 1);
+    }
+    line[size] = '\n';
+    size += 1;
+
+    wchar_t wide[LOG_LINE_MAX + 1];
+    int wideCount = MultiByteToWideChar(CP_UTF8, 0, line, size, wide, LOG_LINE_MAX);
+    wide[wideCount] = 0;
+    OutputDebugStringW(wide);
+    if (g_Win32.logToConsole)
+    {
+        // NOTE: WriteConsoleW prints UTF-8 text right whatever the console's code page is.
+        DWORD written;
+        WriteConsoleW(g_Win32.logOutput, wide, (DWORD)wideCount, &written, NULL);
+    }
+    else if (g_Win32.logOutput)
+    {
+        DWORD written;
+        WriteFile(g_Win32.logOutput, line, (DWORD)size, &written, NULL);
+    }
+    if (g_Win32.logFile)
+    {
+        DWORD written;
+        WriteFile(g_Win32.logFile, line, (DWORD)size, &written, NULL);
+    }
+}
+
+// NOTE: A GUI exe starts without a console. Logs go to stdout when it was redirected, else to the console the
+// app was started from; debug builds open their own console when there is none.
+static void win32InitLog(void)
+{
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!output || output == INVALID_HANDLE_VALUE)
+    {
+        output = 0;
+        if (AttachConsole(ATTACH_PARENT_PROCESS) || (BUILD_DEBUG && AllocConsole()))
+        {
+            output = GetStdHandle(STD_OUTPUT_HANDLE);
+        }
+    }
+    if (output == INVALID_HANDLE_VALUE)
+    {
+        output = 0;
+    }
+    DWORD mode;
+    g_Win32.logOutput = output;
+    g_Win32.logToConsole = output && GetConsoleMode(output, &mode);
+
+    // NOTE: rclone-app.log next to the exe, replaced each run. Opened for appending, so lines written from
+    // several threads land whole, one after another.
+    wchar_t path[1024];
+    DWORD length = GetModuleFileNameW(NULL, path, ArrayCount(path));
+    if (length == 0 || length == ArrayCount(path))
+    {
+        return;
+    }
+    DWORD folderLength = length;
+    while (folderLength > 0 && path[folderLength - 1] != L'\\')
+    {
+        folderLength -= 1;
+    }
+    const wchar_t* fileName = L"rclone-app.log";
+    if (folderLength + (DWORD)lstrlenW(fileName) >= ArrayCount(path))
+    {
+        return;
+    }
+    lstrcpyW(path + folderLength, fileName);
+    HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE)
+    {
+        g_Win32.logFile = file;
+    }
 }
 
 // Pushes a NUL-terminated UTF-16 copy of s with room for extraChars more characters. Returns 0
@@ -110,7 +222,7 @@ static b32 win32FromWide(MemoryStack* stack, const wchar_t* wide, int count, Str
 }
 
 // TODO: Paths over MAX_PATH need a \\?\ prefix or a longPathAware manifest.
-b32 platformReadFile(MemoryStack* stack, Str8 path, Str8* data)
+b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data)
 {
     MemoryStackMark mark = mmStackGetMark(stack);
     wchar_t* widePath = win32ToWide(stack, path, 0);
@@ -134,11 +246,21 @@ b32 platformReadFile(MemoryStack* stack, Str8 path, Str8* data)
         Str8 result = {0};
         result.size = (uptr)size.QuadPart;
         result.data = mmStackPushAligned(stack, result.size, 1);
-        DWORD bytesRead = 0;
-        if (result.size == 0 || (result.data && ReadFile(file, result.data, (DWORD)result.size, &bytesRead, NULL) && bytesRead == result.size))
+        if (result.size == 0)
+        {
+            ok = 1;
+        }
+        else if (result.data)
+        {
+            DWORD bytesRead = 0;
+            if (ReadFile(file, result.data, (DWORD)result.size, &bytesRead, NULL) && bytesRead == result.size)
+            {
+                ok = 1;
+            }
+        }
+        if (ok)
         {
             *data = result;
-            ok = 1;
         }
     }
     CloseHandle(file);
@@ -149,7 +271,7 @@ b32 platformReadFile(MemoryStack* stack, Str8 path, Str8* data)
     return ok;
 }
 
-b32 platformWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
+b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
 {
     if (data.size > 0xFFFFFFFF)
     {
@@ -165,12 +287,22 @@ b32 platformWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
         HANDLE file = CreateFileW(tempPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (file != INVALID_HANDLE_VALUE)
         {
-            DWORD written = 0;
-            b32 writeOk = (data.size == 0 || (WriteFile(file, data.data, (DWORD)data.size, &written, NULL) && written == data.size));
+            b32 written = 1;
+            if (data.size > 0)
+            {
+                DWORD writtenSize = 0;
+                written = WriteFile(file, data.data, (DWORD)data.size, &writtenSize, NULL) && writtenSize == data.size;
+            }
             // NOTE: Flush before the rename, or a power cut can leave the new name pointing at empty data.
-            writeOk = writeOk && FlushFileBuffers(file);
+            if (written)
+            {
+                written = FlushFileBuffers(file);
+            }
             CloseHandle(file);
-            ok = writeOk && MoveFileExW(tempPath, widePath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+            if (written)
+            {
+                ok = MoveFileExW(tempPath, widePath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+            }
             if (!ok)
             {
                 DeleteFileW(tempPath);
@@ -181,70 +313,7 @@ b32 platformWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
     return ok;
 }
 
-b32 platformListDirectory(MemoryStack* stack, Str8 path, DirEntry** first, u32* count)
-{
-    MemoryStackMark mark = mmStackGetMark(stack);
-    wchar_t* pattern = win32ToWide(stack, path, 2);
-    if (!pattern)
-    {
-        return 0;
-    }
-    if (path.size > 0 && path.data[path.size - 1] != '\\' && path.data[path.size - 1] != '/')
-    {
-        lstrcatW(pattern, L"\\");
-    }
-    lstrcatW(pattern, L"*");
-
-    WIN32_FIND_DATAW found;
-    HANDLE find = FindFirstFileExW(pattern, FindExInfoBasic, &found, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
-    mmStackRewind(stack, mark); // NOTE: FindNextFileW doesn't need the pattern anymore.
-    if (find == INVALID_HANDLE_VALUE)
-    {
-        return 0;
-    }
-
-    b32 ok = 1;
-    DirEntry* head = 0;
-    DirEntry** tail = &head;
-    u32 entryCount = 0;
-    do
-    {
-        const wchar_t* name = found.cFileName;
-        if (name[0] == L'.' && (name[1] == 0 || (name[1] == L'.' && name[2] == 0)))
-        {
-            continue;
-        }
-        DirEntry* entry = mmStackPushAligned(stack, sizeof(DirEntry), _Alignof(DirEntry));
-        if (!entry || !win32FromWide(stack, name, lstrlenW(name), &entry->name))
-        {
-            ok = 0;
-            break;
-        }
-        entry->next = 0;
-        entry->size = ((u64)found.nFileSizeHigh << 32) | found.nFileSizeLow;
-        entry->isDirectory = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        *tail = entry;
-        tail = &entry->next;
-        entryCount += 1;
-    } while (FindNextFileW(find, &found));
-
-    if (ok && GetLastError() != ERROR_NO_MORE_FILES)
-    {
-        ok = 0;
-    }
-    FindClose(find);
-
-    if (!ok)
-    {
-        mmStackRewind(stack, mark);
-        return 0;
-    }
-    *first = head;
-    *count = entryCount;
-    return 1;
-}
-
-b32 platformGetClipboardText(MemoryStack* stack, Str8* text)
+b32 sysGetClipboardText(MemoryStack* stack, Str8* text)
 {
     if (!OpenClipboard(g_Win32.window))
     {
@@ -272,7 +341,7 @@ b32 platformGetClipboardText(MemoryStack* stack, Str8* text)
     return ok;
 }
 
-b32 platformSetClipboardText(Str8 text)
+b32 sysSetClipboardText(Str8 text)
 {
     if (text.size > INT_MAX)
     {
@@ -310,7 +379,10 @@ b32 platformSetClipboardText(Str8 text)
     b32 ok = 0;
     if (OpenClipboard(g_Win32.window))
     {
-        ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory);
+        if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory))
+        {
+            ok = 1;
+        }
         CloseClipboard();
     }
     if (!ok)
@@ -332,37 +404,104 @@ static Key win32KeyFromVk(WPARAM vk)
     }
     switch (vk)
     {
-        case VK_TAB: return Key_Tab;
-        case VK_LEFT: return Key_Left;
-        case VK_RIGHT: return Key_Right;
-        case VK_UP: return Key_Up;
-        case VK_DOWN: return Key_Down;
-        case VK_PRIOR: return Key_PageUp;
-        case VK_NEXT: return Key_PageDown;
-        case VK_HOME: return Key_Home;
-        case VK_END: return Key_End;
-        case VK_INSERT: return Key_Insert;
-        case VK_DELETE: return Key_Delete;
-        case VK_BACK: return Key_Backspace;
-        case VK_SPACE: return Key_Space;
-        case VK_RETURN: return Key_Enter;
-        case VK_ESCAPE: return Key_Escape;
+        case VK_TAB:
+        {
+            return Key_Tab;
+        }
+        case VK_LEFT:
+        {
+            return Key_Left;
+        }
+        case VK_RIGHT:
+        {
+            return Key_Right;
+        }
+        case VK_UP:
+        {
+            return Key_Up;
+        }
+        case VK_DOWN:
+        {
+            return Key_Down;
+        }
+        case VK_PRIOR:
+        {
+            return Key_PageUp;
+        }
+        case VK_NEXT:
+        {
+            return Key_PageDown;
+        }
+        case VK_HOME:
+        {
+            return Key_Home;
+        }
+        case VK_END:
+        {
+            return Key_End;
+        }
+        case VK_INSERT:
+        {
+            return Key_Insert;
+        }
+        case VK_DELETE:
+        {
+            return Key_Delete;
+        }
+        case VK_BACK:
+        {
+            return Key_Backspace;
+        }
+        case VK_SPACE:
+        {
+            return Key_Space;
+        }
+        case VK_RETURN:
+        {
+            return Key_Enter;
+        }
+        case VK_ESCAPE:
+        {
+            return Key_Escape;
+        }
         // NOTE: Left and right modifiers share one key. Releasing one while holding the other reads as up.
-        case VK_SHIFT: return Key_Shift;
-        case VK_CONTROL: return Key_Ctrl;
-        case VK_MENU: return Key_Alt;
+        case VK_SHIFT:
+        {
+            return Key_Shift;
+        }
+        case VK_CONTROL:
+        {
+            return Key_Ctrl;
+        }
+        case VK_MENU:
+        {
+            return Key_Alt;
+        }
     }
     return Key_None;
 }
 
-static void win32MouseButton(HWND window, MouseButton button, b32 down)
+static void win32SetMousePosition(LPARAM lParam)
 {
+    i32 x = (i16)LOWORD(lParam);
+    i32 y = (i16)HIWORD(lParam);
+    g_Input.mouse = MakeVector2((f32)x, (f32)y);
+    b32 insideX = x >= 0 && x < (i32)g_Win32.width;
+    b32 insideY = y >= 0 && y < (i32)g_Win32.height;
+    g_Input.mouseInWindow = insideX && insideY;
+}
+
+// NOTE: Button messages carry their own position. Take it, so a click is where it happened even when no
+// WM_MOUSEMOVE came first (a click right after the window appears, or one made with a touch screen or a script).
+static void win32MouseButton(HWND window, MouseButton button, b32 down, LPARAM lParam)
+{
+    win32SetMousePosition(lParam);
     b32 anyDownBefore = 0;
     for (u32 i = 0; i < MouseButton_Count; i += 1)
     {
         anyDownBefore |= g_Input.mouseButtons[i].down;
     }
-    inputButton(&g_Input.mouseButtons[button], down);
+    inpButton(&g_Input.mouseButtons[button], down);
     b32 anyDownAfter = 0;
     for (u32 i = 0; i < MouseButton_Count; i += 1)
     {
@@ -397,6 +536,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
         case WM_DPICHANGED:
         {
             g_Input.dpiScale = (f32)HIWORD(wParam) / (f32)USER_DEFAULT_SCREEN_DPI;
+            LogInfo("DPI changed to %u", (u32)HIWORD(wParam));
             RECT* suggested = (RECT*)lParam;
             SetWindowPos(window, NULL, suggested->left, suggested->top, suggested->right - suggested->left,
                          suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -411,13 +551,15 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
         }
         case WM_MOUSEMOVE:
         {
-            i32 x = (i16)LOWORD(lParam);
-            i32 y = (i16)HIWORD(lParam);
-            g_Input.mouse = MakeVector2((f32)x, (f32)y);
-            g_Input.mouseInWindow = x >= 0 && y >= 0 && x < (i32)g_Win32.width && y < (i32)g_Win32.height;
+            win32SetMousePosition(lParam);
             if (!g_Win32.trackingMouseLeave)
             {
-                TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, window, 0};
+                TRACKMOUSEEVENT track =
+                {
+                    .cbSize = sizeof(track),
+                    .dwFlags = TME_LEAVE,
+                    .hwndTrack = window,
+                };
                 g_Win32.trackingMouseLeave = TrackMouseEvent(&track);
             }
             g_Win32.dirty = 1;
@@ -430,12 +572,36 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
             g_Win32.dirty = 1;
             return 0;
         }
-        case WM_LBUTTONDOWN: win32MouseButton(window, MouseButton_Left, 1); return 0;
-        case WM_LBUTTONUP: win32MouseButton(window, MouseButton_Left, 0); return 0;
-        case WM_RBUTTONDOWN: win32MouseButton(window, MouseButton_Right, 1); return 0;
-        case WM_RBUTTONUP: win32MouseButton(window, MouseButton_Right, 0); return 0;
-        case WM_MBUTTONDOWN: win32MouseButton(window, MouseButton_Middle, 1); return 0;
-        case WM_MBUTTONUP: win32MouseButton(window, MouseButton_Middle, 0); return 0;
+        case WM_LBUTTONDOWN:
+        {
+            win32MouseButton(window, MouseButton_Left, 1, lParam);
+            return 0;
+        }
+        case WM_LBUTTONUP:
+        {
+            win32MouseButton(window, MouseButton_Left, 0, lParam);
+            return 0;
+        }
+        case WM_RBUTTONDOWN:
+        {
+            win32MouseButton(window, MouseButton_Right, 1, lParam);
+            return 0;
+        }
+        case WM_RBUTTONUP:
+        {
+            win32MouseButton(window, MouseButton_Right, 0, lParam);
+            return 0;
+        }
+        case WM_MBUTTONDOWN:
+        {
+            win32MouseButton(window, MouseButton_Middle, 1, lParam);
+            return 0;
+        }
+        case WM_MBUTTONUP:
+        {
+            win32MouseButton(window, MouseButton_Middle, 0, lParam);
+            return 0;
+        }
         case WM_CAPTURECHANGED:
         {
             // NOTE: Someone else took the capture mid-drag (a message box, alt-tab), so our button ups go elsewhere.
@@ -443,7 +609,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
             {
                 for (u32 i = 0; i < MouseButton_Count; i += 1)
                 {
-                    inputButton(&g_Input.mouseButtons[i], 0);
+                    inpButton(&g_Input.mouseButtons[i], 0);
                 }
                 g_Win32.dirty = 1;
             }
@@ -469,7 +635,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
             Key key = win32KeyFromVk(wParam);
             if (key != Key_None)
             {
-                inputButton(&g_Input.keys[key], message == WM_KEYDOWN || message == WM_SYSKEYDOWN);
+                inpButton(&g_Input.keys[key], message == WM_KEYDOWN || message == WM_SYSKEYDOWN);
                 g_Win32.dirty = 1;
             }
             // NOTE: Only Alt+F4 and Alt+Space go to DefWindowProc. The rest of WM_SYSKEY* there (an Alt tap, F10)
@@ -482,7 +648,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
         }
         case WM_CHAR:
         {
-            inputChar16(&g_Input, (u32)wParam);
+            inpChar16(&g_Input, &g_Win32.highSurrogate, (u32)wParam);
             g_Win32.dirty = 1;
             return 0;
         }
@@ -492,7 +658,8 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
             {
                 ReleaseCapture();
             }
-            inputReleaseAll(&g_Input);
+            inpReleaseAll(&g_Input);
+            g_Win32.highSurrogate = 0;
             g_Win32.dirty = 1;
             return 0;
         }
@@ -509,7 +676,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
 static b32 win32InitApp(void)
 {
     uptr size = Megabytes(1);
-    MemoryStack stack = mmStackCreate(platformAllocPages(size), size);
+    MemoryStack stack = mmStackCreate(sysAllocPages(size), size);
     b32 ok = 0;
     wchar_t exePath[MAX_PATH * 4];
     DWORD exePathCount = GetModuleFileNameW(NULL, exePath, ArrayCount(exePath));
@@ -536,7 +703,7 @@ static b32 win32InitApp(void)
     {
         LocalFree(wideArgs);
     }
-    platformFreePages(stack.memory);
+    sysFreePages(stack.memory);
     return ok;
 }
 
@@ -545,21 +712,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     (void)prevInstance;
     (void)cmdLine;
 
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
+    g_Win32.secondsPerTick = 1.0 / (f64)frequency.QuadPart;
+    g_Win32.startSeconds = sysGetSeconds();
+    win32InitLog();
+    LogInfo("rclone-app %s", APP_VERSION);
+
     // NOTE: Before any window exists. Without it Windows bitmap-stretches the window on high-DPI monitors and text blurs.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     // NOTE: A high-resolution timer sleeps accurately to the next update tick without timeBeginPeriod, which
     // would raise the timer interrupt rate for the whole time the app runs. NULL before Windows 10 1803.
     g_Win32.timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    g_Win32.wakeEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (!g_Win32.wakeEvent)
-    {
-        return 1;
-    }
-
-    LARGE_INTEGER frequency;
-    QueryPerformanceFrequency(&frequency);
-    g_Win32.secondsPerTick = 1.0 / (f64)frequency.QuadPart;
 
     WNDCLASSEXW windowClass = {0};
     windowClass.cbSize = sizeof(windowClass);
@@ -569,6 +734,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     windowClass.lpszClassName = L"RcloneAppWindow";
     if (!RegisterClassExW(&windowClass))
     {
+        LogError("RegisterClassExW failed: %lu", GetLastError());
         return 1;
     }
 
@@ -576,6 +742,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
                                   CW_USEDEFAULT, CW_USEDEFAULT, NULL, NULL, instance, NULL);
     if (!window)
     {
+        LogError("CreateWindowExW failed: %lu", GetLastError());
         return 1;
     }
     g_Win32.window = window;
@@ -583,12 +750,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     // NOTE: The DPI is known only once the window sits on a monitor, so size it after creation.
     UINT dpi = GetDpiForWindow(window);
     g_Input.dpiScale = (f32)dpi / (f32)USER_DEFAULT_SCREEN_DPI;
-    RECT rect = {0, 0, MulDiv(WINDOW_WIDTH, (int)dpi, USER_DEFAULT_SCREEN_DPI), MulDiv(WINDOW_HEIGHT, (int)dpi, USER_DEFAULT_SCREEN_DPI)};
+    RECT rect =
+    {
+        .left = 0,
+        .top = 0,
+        .right = MulDiv(WINDOW_WIDTH, (int)dpi, USER_DEFAULT_SCREEN_DPI),
+        .bottom = MulDiv(WINDOW_HEIGHT, (int)dpi, USER_DEFAULT_SCREEN_DPI),
+    };
     AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
-    SetWindowPos(window, NULL, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    int windowWidth = rect.right - rect.left;
+    int windowHeight = rect.bottom - rect.top;
+    SetWindowPos(window, NULL, 0, 0, windowWidth, windowHeight, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    LogInfo("DPI %u, scale %.2f", dpi, g_Input.dpiScale);
 
     if (!rInit(window))
     {
+        LogError("No Direct3D 11 device");
         MessageBoxW(window, L"Could not create a Direct3D 11 device, not even the WARP software renderer.", L"rclone-app", MB_ICONERROR);
         return 1;
     }
@@ -599,8 +776,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     ShowWindow(window, showCmd);
 
     // NOTE: Fixed-step updates, rendering only when something changed. With nothing animating the loop
-    // sleeps in MsgWaitForMultipleObjectsEx until a message or platformWakeMainLoop arrives, so an idle app uses no CPU.
-    f64 lastTime = platformGetSeconds();
+    // sleeps in MsgWaitForMultipleObjectsEx until a message arrives, so an idle app uses no CPU.
+    f64 lastTime = sysGetSeconds();
     f64 lag = 0.0;
     b32 animating = 0;
     for (;;)
@@ -616,7 +793,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
             DispatchMessageW(&message);
         }
 
-        f64 now = platformGetSeconds();
+        f64 now = sysGetSeconds();
         lag += now - lastTime;
         lastTime = now;
         if (lag > MAX_UPDATE_LAG)
@@ -624,7 +801,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
             lag = MAX_UPDATE_LAG;
         }
 
-        // NOTE: Input or a wake while idle runs an update now; leaving it for the next tick would sleep through it.
+        // NOTE: Input while idle runs an update now; leaving it for the next tick would sleep through it.
         // While animating the next tick is due within UPDATE_STEP anyway, and forcing one would speed animations up.
         if (g_Win32.dirty && !animating && lag < UPDATE_STEP)
         {
@@ -636,7 +813,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         {
             animating = appUpdate(&g_Input, (f32)UPDATE_STEP);
             // NOTE: Edges go to exactly one update. With no update this pass they wait for the next one, so none is lost.
-            inputEndUpdate(&g_Input);
+            inpEndUpdate(&g_Input);
             redraw = 1; // NOTE: Even when it returns 0, the last update of an animation changed what's shown.
             lag -= UPDATE_STEP;
         }
@@ -645,6 +822,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         {
             if (!rBeginFrame(g_Win32.width, g_Win32.height, CLEAR_COLOR))
             {
+                LogError("Lost the Direct3D device and could not create a new one");
                 MessageBoxW(window, L"Lost the Direct3D device and could not create a new one.", L"rclone-app", MB_ICONERROR);
                 return 1;
             }
@@ -657,27 +835,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         }
         else if (animating)
         {
-            // NOTE: Sleep until the next update tick, waking early for messages and platformWakeMainLoop.
-            HANDLE handles[2] = {g_Win32.wakeEvent, g_Win32.timer};
-            DWORD handleCount = 1;
+            // NOTE: Sleep until the next update tick, waking early for messages.
+            DWORD handleCount = 0;
             DWORD timeout = (DWORD)((UPDATE_STEP - lag) * 1000.0 + 1.0); // NOTE: Round up so we don't wake early and spin.
             LARGE_INTEGER dueTime;
             dueTime.QuadPart = -(LONGLONG)((UPDATE_STEP - lag) * 1.0e7); // NOTE: Negative is relative, in 100 ns units.
             if (g_Win32.timer && SetWaitableTimer(g_Win32.timer, &dueTime, 0, NULL, NULL, FALSE))
             {
-                handleCount = 2;
+                handleCount = 1;
                 timeout = INFINITE;
             }
-            MsgWaitForMultipleObjectsEx(handleCount, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            MsgWaitForMultipleObjectsEx(handleCount, &g_Win32.timer, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
         else
         {
-            if (MsgWaitForMultipleObjectsEx(1, &g_Win32.wakeEvent, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0)
-            {
-                g_Win32.dirty = 1; // NOTE: A worker changed something the app shows.
-            }
+            MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             // NOTE: Nothing was running while asleep, so don't replay that time. What woke us set dirty if it needs an update.
-            lastTime = platformGetSeconds();
+            lastTime = sysGetSeconds();
             lag = 0.0;
         }
     }

@@ -3,9 +3,9 @@
 static DrawList g_TestDrawList;
 static UiContext g_TestUi;
 
-static PlatformInput testUiInput(f32 dpiScale)
+static SysInput testUiInput(f32 dpiScale)
 {
-    PlatformInput input = {0};
+    SysInput input = {0};
     input.windowWidth = 800;
     input.windowHeight = 600;
     input.dpiScale = dpiScale;
@@ -32,7 +32,7 @@ Test(UiHashKnownValues)
 Test(UiIdsDependOnScope)
 {
     UiContext* ui = testUiReset();
-    PlatformInput input = testUiInput(1.0f);
+    SysInput input = testUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
     uiButton(ui, Str8Lit("Open"), 0);
     uiPushIndex(ui, 0);
@@ -65,7 +65,7 @@ Test(UiIdsDependOnScope)
 Test(UiLayoutColumnAndRow)
 {
     UiContext* ui = testUiReset();
-    PlatformInput input = testUiInput(1.0f);
+    SysInput input = testUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
     uiButton(ui, Str8Lit("A"), 100);
     uiBeginRow(ui);
@@ -96,7 +96,7 @@ Test(UiLayoutColumnAndRow)
 Test(UiLayoutEmptyRowTakesNoSpace)
 {
     UiContext* ui = testUiReset();
-    PlatformInput input = testUiInput(1.0f);
+    SysInput input = testUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
     uiBeginRow(ui);
     uiEndRow(ui);
@@ -108,7 +108,7 @@ Test(UiLayoutEmptyRowTakesNoSpace)
 Test(UiLayoutScalesWithDpi)
 {
     UiContext* ui = testUiReset();
-    PlatformInput input = testUiInput(2.0f);
+    SysInput input = testUiInput(2.0f);
     uiBegin(ui, &input, &g_TestDrawList);
     uiButton(ui, Str8Lit("A"), 100);
     uiButton(ui, Str8Lit("B"), 100);
@@ -121,7 +121,7 @@ Test(UiLayoutScalesWithDpi)
     ExpectEq(w[1].rect.y, 24 + 56 + 12);
 }
 
-static void testUiScrollFrame(UiContext* ui, PlatformInput* input, UiScroll* scroll)
+static void testUiScrollFrame(UiContext* ui, SysInput* input, UiScroll* scroll)
 {
     uiBegin(ui, input, &g_TestDrawList);
     uiBeginScroll(ui, Str8Lit("List"), scroll, 200, 100);
@@ -138,7 +138,7 @@ static void testUiScrollFrame(UiContext* ui, PlatformInput* input, UiScroll* scr
 Test(UiScrollClipsAndMeasures)
 {
     UiContext* ui = testUiReset();
-    PlatformInput input = testUiInput(1.0f);
+    SysInput input = testUiInput(1.0f);
     UiScroll scroll = {0};
     testUiScrollFrame(ui, &input, &scroll);
     // NOTE: 6 padding, five 28 rows with 6 between, 6 padding.
@@ -164,10 +164,10 @@ Test(UiScrollClipsAndMeasures)
 Test(UiButtonClickInOneUpdate)
 {
     UiContext* ui = testUiReset();
-    PlatformInput input = testUiInput(1.0f);
+    SysInput input = testUiInput(1.0f);
     input.mouse = MakeVector2(20.0f, 20.0f);
-    inputButton(&input.mouseButtons[MouseButton_Left], 1);
-    inputButton(&input.mouseButtons[MouseButton_Left], 0);
+    inpButton(&input.mouseButtons[MouseButton_Left], 1);
+    inpButton(&input.mouseButtons[MouseButton_Left], 0);
     uiBegin(ui, &input, &g_TestDrawList);
     b32 clicked = uiButton(ui, Str8Lit("A"), 100);
     uiEnd(ui);
@@ -175,15 +175,15 @@ Test(UiButtonClickInOneUpdate)
     ExpectEq(ui->active, 0);
 
     // NOTE: Pressing on the button and releasing off it is not a click.
-    inputEndUpdate(&input);
-    inputButton(&input.mouseButtons[MouseButton_Left], 1);
+    inpEndUpdate(&input);
+    inpButton(&input.mouseButtons[MouseButton_Left], 1);
     uiBegin(ui, &input, &g_TestDrawList);
     Expect(!uiButton(ui, Str8Lit("A"), 100));
     uiEnd(ui);
     ExpectEq(ui->active, ui->last->widgets[0].id);
-    inputEndUpdate(&input);
+    inpEndUpdate(&input);
     input.mouse = MakeVector2(500.0f, 500.0f);
-    inputButton(&input.mouseButtons[MouseButton_Left], 0);
+    inpButton(&input.mouseButtons[MouseButton_Left], 0);
     uiBegin(ui, &input, &g_TestDrawList);
     Expect(!uiButton(ui, Str8Lit("A"), 100));
     uiEnd(ui);

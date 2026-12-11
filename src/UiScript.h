@@ -73,4 +73,4 @@ typedef struct UiScript
 b32 uiScriptParse(UiScript* script, Str8 text, u32* errorLine);
 // NOTE: Call once per update before uiBegin, on a copy of the platform input: while the script runs it replaces the
 // mouse with its own and adds its key presses. Returns 1 while commands are left, so the caller keeps updating.
-b32 uiScriptStep(UiScript* script, UiContext* ui, PlatformInput* input);
+b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input);

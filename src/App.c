@@ -3,8 +3,20 @@
 #include "Ui.h"
 #include "UiScript.h"
 
-#include <stdio.h>
 #include <string.h>
+
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+#else
+#pragma warning(push, 0)
+#endif
+#include <stb/stb_sprintf.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#else
+#pragma warning(pop)
+#endif
 
 typedef enum AppIcon
 {
@@ -107,15 +119,19 @@ static void appLoadScript(Str8* args, u32 argCount)
     UiScript* script = &g_App.script;
     Str8 text = {0};
     u32 errorLine = 0;
-    if (!platformReadFile(&g_App.permanent, scriptPath, &text))
+    if (!sysReadFile(&g_App.permanent, scriptPath, &text))
     {
-        script->dumpSize = (uptr)snprintf((char*)script->dump, sizeof(script->dump), "error: can't read the script \"%.*s\"\n", (int)scriptPath.size, (const char*)scriptPath.data);
+        char* dump = (char*)script->dump;
+        int pathSize = (int)scriptPath.size;
+        const char* path = (const char*)scriptPath.data;
+        script->dumpSize = (uptr)stbsp_snprintf(dump, (int)sizeof(script->dump), "error: can't read the script \"%.*s\"\n", pathSize, path);
         script->quit = 1;
         script->dumpChanged = 1;
     }
     else if (!uiScriptParse(script, text, &errorLine))
     {
-        script->dumpSize = (uptr)snprintf((char*)script->dump, sizeof(script->dump), "error line %u: bad command\n", errorLine);
+        char* dump = (char*)script->dump;
+        script->dumpSize = (uptr)stbsp_snprintf(dump, (int)sizeof(script->dump), "error line %u: bad command\n", errorLine);
         script->quit = 1;
         script->dumpChanged = 1;
     }
@@ -125,8 +141,8 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
 {
     uptr permanentSize = Megabytes(16);
     uptr scratchSize = Megabytes(16);
-    g_App.permanent = mmStackCreate(platformAllocPages(permanentSize), permanentSize);
-    g_App.scratch = mmStackCreate(platformAllocPages(scratchSize), scratchSize);
+    g_App.permanent = mmStackCreate(sysAllocPages(permanentSize), permanentSize);
+    g_App.scratch = mmStackCreate(sysAllocPages(scratchSize), scratchSize);
     if (!g_App.permanent.memory || !g_App.scratch.memory)
     {
         return 0;
@@ -135,6 +151,78 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     appLoadScript(args, argCount);
     g_App.bandwidth = 50.0f;
     return 1;
+}
+
+static const char* appKeyName(Key key, char* buffer, u32 bufferSize)
+{
+    static const char* names[Key_A] =
+    {
+        [Key_None] = "None",
+        [Key_Tab] = "Tab",
+        [Key_Left] = "Left",
+        [Key_Right] = "Right",
+        [Key_Up] = "Up",
+        [Key_Down] = "Down",
+        [Key_PageUp] = "PageUp",
+        [Key_PageDown] = "PageDown",
+        [Key_Home] = "Home",
+        [Key_End] = "End",
+        [Key_Insert] = "Insert",
+        [Key_Delete] = "Delete",
+        [Key_Backspace] = "Backspace",
+        [Key_Space] = "Space",
+        [Key_Enter] = "Enter",
+        [Key_Escape] = "Escape",
+        [Key_Shift] = "Shift",
+        [Key_Ctrl] = "Ctrl",
+        [Key_Alt] = "Alt",
+    };
+    if (key < Key_A)
+    {
+        return names[key];
+    }
+    if (key <= Key_Z)
+    {
+        stbsp_snprintf(buffer, (int)bufferSize, "%c", 'A' + (key - Key_A));
+    }
+    else
+    {
+        stbsp_snprintf(buffer, (int)bufferSize, "F%d", 1 + (key - Key_F1));
+    }
+    return buffer;
+}
+
+// NOTE: Test aid: every input event the app sees goes to the log (debug builds only).
+static void appLogInput(SysInput* input)
+{
+    char nameBuffer[8];
+    for (u32 i = 0; i < Key_Count; i += 1)
+    {
+        ButtonState* key = &input->keys[i];
+        if (key->pressCount || key->releaseCount)
+        {
+            const char* name = appKeyName((Key)i, nameBuffer, sizeof(nameBuffer));
+            LogDebug("key %s: down %d, pressed %u, released %u", name, key->down, key->pressCount, key->releaseCount);
+        }
+    }
+    static const char* buttonNames[MouseButton_Count] = {"left", "right", "middle"};
+    for (u32 i = 0; i < MouseButton_Count; i += 1)
+    {
+        ButtonState* button = &input->mouseButtons[i];
+        if (button->pressCount || button->releaseCount)
+        {
+            LogDebug("mouse %s: down %d, pressed %u, released %u at %.0f, %.0f", buttonNames[i], button->down,
+                     button->pressCount, button->releaseCount, input->mouse.x, input->mouse.y);
+        }
+    }
+    if (input->wheel != 0.0f || input->wheelX != 0.0f)
+    {
+        LogDebug("wheel %.2f, %.2f", input->wheel, input->wheelX);
+    }
+    if (input->textSize > 0)
+    {
+        LogDebug("text \"%.*s\"", (int)input->textSize, (const char*)input->text);
+    }
 }
 
 // NOTE: The demo screen uses every widget, so it doubles as the target for UI test scripts.
@@ -193,11 +281,12 @@ static void appDemo(UiContext* ui)
     uiEndScroll(ui);
 }
 
-b32 appUpdate(PlatformInput* input, f32 dt)
+b32 appUpdate(SysInput* input, f32 dt)
 {
     (void)dt;
+    appLogInput(input);
     // NOTE: A copy, so a script can replace the mouse and press keys for this update only.
-    PlatformInput frameInput = *input;
+    SysInput frameInput = *input;
     b32 scriptRunning = uiScriptStep(&g_App.script, &g_App.ui, &frameInput);
 
     uiBegin(&g_App.ui, &frameInput, &g_App.list);
@@ -211,12 +300,12 @@ b32 appUpdate(PlatformInput* input, f32 dt)
             .data = g_App.script.dump,
             .size = g_App.script.dumpSize,
         };
-        platformWriteFile(&g_App.scratch, g_App.dumpPath, dump);
+        sysWriteFile(&g_App.scratch, g_App.dumpPath, dump);
         g_App.script.dumpChanged = 0;
     }
     if (g_App.script.quit)
     {
-        platformQuit();
+        sysQuit();
     }
     mmStackRewind(&g_App.scratch, (MemoryStackMark){0});
     return changed || scriptRunning;

@@ -49,7 +49,7 @@ b32 imgLoadPng(MemoryStack* stack, MemoryStack* scratch, Str8 path, Image* image
     MemoryStackMark scratchMark = mmStackGetMark(scratch);
     b32 ok = 0;
     Str8 file = {0};
-    if (platformReadFile(scratch, path, &file) && file.size <= 0x7FFFFFFF)
+    if (sysReadFile(scratch, path, &file) && file.size <= 0x7FFFFFFF)
     {
         g_ImageScratch = scratch;
         int width = 0;

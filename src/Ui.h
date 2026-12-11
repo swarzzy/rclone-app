@@ -125,7 +125,7 @@ typedef struct UiFrameWidgets
 // NOTE: A zeroed UiContext is ready to use.
 typedef struct UiContext
 {
-    PlatformInput* input;
+    SysInput* input;
     DrawList* list;
     f32 scale;
     u32 frame;
@@ -156,7 +156,7 @@ typedef struct UiContext
 u32 uiHash(Str8 data, u32 seed);
 const char* uiWidgetTypeName(UiWidgetType type);
 
-void uiBegin(UiContext* ui, PlatformInput* input, DrawList* list);
+void uiBegin(UiContext* ui, SysInput* input, DrawList* list);
 // NOTE: Returns ui->changed: run one more update so what the widgets changed gets drawn.
 b32 uiEnd(UiContext* ui);
 

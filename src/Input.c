@@ -1,6 +1,6 @@
-#include "Platform.h"
+#include "Input.h"
 
-void inputButton(ButtonState* button, b32 down)
+void inpButton(ButtonState* button, b32 down)
 {
     if (down)
     {
@@ -14,38 +14,37 @@ void inputButton(ButtonState* button, b32 down)
     button->down = down;
 }
 
-void inputReleaseAll(PlatformInput* input)
+void inpReleaseAll(SysInput* input)
 {
     for (u32 i = 0; i < ArrayCount(input->keys); i += 1)
     {
-        inputButton(&input->keys[i], 0);
+        inpButton(&input->keys[i], 0);
     }
     for (u32 i = 0; i < ArrayCount(input->mouseButtons); i += 1)
     {
-        inputButton(&input->mouseButtons[i], 0);
+        inpButton(&input->mouseButtons[i], 0);
     }
-    input->highSurrogate = 0;
 }
 
-void inputChar16(PlatformInput* input, u32 c)
+void inpChar16(SysInput* input, u16* pendingHigh, u32 c)
 {
     if (c >= 0xD800 && c <= 0xDBFF)
     {
-        input->highSurrogate = (u16)c;
+        *pendingHigh = (u16)c;
         return;
     }
 
     u32 codepoint = c;
     if (c >= 0xDC00 && c <= 0xDFFF)
     {
-        if (!input->highSurrogate)
+        if (!*pendingHigh)
         {
             return; // NOTE: A low half without a high half is garbage; drop it.
         }
-        codepoint = 0x10000 + (((u32)input->highSurrogate - 0xD800) << 10) + (c - 0xDC00);
+        codepoint = 0x10000 + (((u32)*pendingHigh - 0xD800) << 10) + (c - 0xDC00);
     }
     // NOTE: A high half followed by anything but a low half is dropped too.
-    input->highSurrogate = 0;
+    *pendingHigh = 0;
 
     if (codepoint < 0x20 || codepoint == 0x7F)
     {
@@ -88,7 +87,7 @@ void inputChar16(PlatformInput* input, u32 c)
     }
 }
 
-void inputEndUpdate(PlatformInput* input)
+void inpEndUpdate(SysInput* input)
 {
     for (u32 i = 0; i < ArrayCount(input->keys); i += 1)
     {

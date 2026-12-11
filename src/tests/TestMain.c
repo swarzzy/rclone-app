@@ -15,6 +15,7 @@
 #include "Memory.c"
 #include "Input.c"
 #include "Ui.c"
+#define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
 
 // Tests.

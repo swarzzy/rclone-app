@@ -1,9 +1,22 @@
 #include "UiScript.h"
+#include "Input.h" // NOTE: The script fills input the way the platform layer does.
 
 #include <stdarg.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+#else
+#pragma warning(push, 0)
+#endif
+#include <stb/stb_sprintf.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#else
+#pragma warning(pop)
+#endif
 
 static b32 uiScriptIsSpace(u8 c)
 {
@@ -239,7 +252,8 @@ static void uiScriptPrint(UiScript* script, const char* format, ...)
     va_list args;
     va_start(args, format);
     uptr left = UI_SCRIPT_DUMP_BYTES - script->dumpSize;
-    int written = vsnprintf((char*)script->dump + script->dumpSize, left, format, args);
+    char* end = (char*)script->dump + script->dumpSize;
+    int written = stbsp_vsnprintf(end, (int)left, format, args);
     va_end(args);
     // NOTE: A full buffer keeps what fit; a line cut short is the sign.
     if (written > 0)
@@ -268,7 +282,8 @@ static void uiScriptDump(UiScript* script, UiContext* ui)
             if (w->flags & (1u << bit))
             {
                 const char* separator = flagsSize > 0 ? "," : "";
-                flagsSize += (u32)snprintf(flags + flagsSize, sizeof(flags) - flagsSize, "%s%s", separator, flagNames[bit]);
+                int flagsLeft = (int)(sizeof(flags) - flagsSize);
+                flagsSize += (u32)stbsp_snprintf(flags + flagsSize, flagsLeft, "%s%s", separator, flagNames[bit]);
             }
         }
         uiScriptPrint(script, "%08x %08x %s \"%.*s\" %d %d %d %d %s %g\n", w->id, w->parent, uiWidgetTypeName(w->type),
@@ -297,7 +312,7 @@ typedef enum UiStepResult
     UiStepResult_Instant, // NOTE: Finished without needing an update; the next command can run now.
 } UiStepResult;
 
-static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* command, PlatformInput* input)
+static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* command, SysInput* input)
 {
     u32 step = script->step++;
     switch (command->type)
@@ -308,7 +323,7 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
             {
                 return uiScriptAim(script, ui, command) ? UiStepResult_Busy : UiStepResult_Instant;
             }
-            inputButton(&script->left, step == 1);
+            inpButton(&script->left, step == 1);
             return step == 1 ? UiStepResult_Busy : UiStepResult_Done;
         }
         case UiCommandType_Drag:
@@ -320,7 +335,7 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
             }
             if (step == 1)
             {
-                inputButton(&script->left, 1);
+                inpButton(&script->left, 1);
                 return UiStepResult_Busy;
             }
             if (step <= 1 + UI_SCRIPT_DRAG_STEPS)
@@ -328,7 +343,7 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
                 script->mouse = v2Add(script->mouse, script->dragStep);
                 return UiStepResult_Busy;
             }
-            inputButton(&script->left, 0);
+            inpButton(&script->left, 0);
             return UiStepResult_Done;
         }
         case UiCommandType_Scroll:
@@ -343,7 +358,7 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
         case UiCommandType_Key:
         {
             // NOTE: input is the caller's per-update copy, so the key is up again in the next update's copy.
-            inputButton(&input->keys[command->key], 1);
+            inpButton(&input->keys[command->key], 1);
             return UiStepResult_Done;
         }
         case UiCommandType_Frames:
@@ -372,7 +387,7 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
     }
 }
 
-b32 uiScriptStep(UiScript* script, UiContext* ui, PlatformInput* input)
+b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input)
 {
     script->left.pressCount = 0;
     script->left.releaseCount = 0;

@@ -377,7 +377,7 @@ void uiEndRow(UiContext* ui)
     uiLayoutNext(ui, fMax(usedWidth, 1.0f), row.rowHeight);
 }
 
-void uiBegin(UiContext* ui, PlatformInput* input, DrawList* list)
+void uiBegin(UiContext* ui, SysInput* input, DrawList* list)
 {
     if (!ui->current)
     {

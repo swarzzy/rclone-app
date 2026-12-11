@@ -22,12 +22,14 @@ namespace RcloneApp
             ("src/shaders/Basic.hlsl", "psMain", "ps_4_0", "BasicPS"),
         };
 
-        // Usage: build.bat [debug|release] [tests]. Debug by default.
+        // Usage: build.bat [debug|release] [tests] [msvc|clang]. Debug and msvc by default.
         // "tests" builds the test runner instead of the app and runs it; the exit code is the runner's.
+        // "clang" builds with llvm-mingw (x86_64-w64-mingw32-clang must be on PATH); shaders still go through fxc.
         public static async Task<int> Main(string[] args)
         {
             var buildMode = BuildMode.Debug;
             var tests = false;
+            var toolchain = Toolchain.Msvc;
             foreach (var arg in args)
             {
                 if (arg.Equals("release", StringComparison.OrdinalIgnoreCase))
@@ -38,26 +40,37 @@ namespace RcloneApp
                 {
                     tests = true;
                 }
+                else if (arg.Equals("clang", StringComparison.OrdinalIgnoreCase))
+                {
+                    toolchain = Toolchain.Clang;
+                }
+                else if (arg.Equals("msvc", StringComparison.OrdinalIgnoreCase))
+                {
+                    toolchain = Toolchain.Msvc;
+                }
                 else if (!arg.Equals("debug", StringComparison.OrdinalIgnoreCase))
                 {
-                    Console.Error.WriteLine($"Unknown argument \"{arg}\". Usage: build.bat [debug|release] [tests]");
+                    Console.Error.WriteLine($"Unknown argument \"{arg}\". Usage: build.bat [debug|release] [tests] [msvc|clang]");
                     return 1;
                 }
             }
 
-            var outputBuildDirectory = $"build/{AppName}-{buildMode.ToString().ToLower()}";
+            // NOTE: Clang builds get their own folder, so one toolchain's build never silently replaces the other's.
+            var toolchainSuffix = toolchain == Toolchain.Clang ? "-clang" : string.Empty;
+            var outputBuildDirectory = $"build/{AppName}-{buildMode.ToString().ToLower()}{toolchainSuffix}";
             var resultName = tests ? TestsName : AppName;
             var timer = new Timer("Build finished in {time}s");
 
             var compiler = new Compiler();
             compiler.BuildMode = buildMode;
+            compiler.Toolchain = toolchain;
             compiler.ObjectFilesOutputDirectory = ObjectFilesDirectory;
             compiler.OutputDirectory = TempBuildDirectory;
             compiler.Debug = false;
 
             var version = await GetVersion(CancellationToken.None);
 
-            Console.WriteLine($"Building {resultName} ({buildMode}, Version: {version})");
+            Console.WriteLine($"Building {resultName} ({buildMode}, {toolchain}, Version: {version})");
 
             Directory.CreateDirectory(RootDirectory);
             Directory.CreateDirectory(TempBuildDirectory);
@@ -124,6 +137,9 @@ namespace RcloneApp
             task.Defines.Add(buildMode == BuildMode.Debug ? "BUILD_DEBUG=1" : "BUILD_DEBUG=0");
             task.Defines.Add("_CRT_SECURE_NO_WARNINGS");
             task.Defines.Add("WIN32_LEAN_AND_MEAN");
+            // NOTE: Windows 10 API set (per-monitor DPI v2). llvm-mingw's default version leaves those APIs out.
+            task.Defines.Add("_WIN32_WINNT=0x0A00");
+            task.Defines.Add("WINVER=0x0A00");
             task.Defines.Add("UNICODE");
             task.Defines.Add("_UNICODE");
         }
@@ -176,6 +192,7 @@ namespace RcloneApp
             task.Language = Language.C;
             task.OutputType = OutputType.Executable;
             task.ResultName = AppName;
+            task.Gui = true;
 
             task.Defines.Add($"APP_VERSION=\"\\\"{version}\\\"\"");
             AddCommonDefines(task, buildMode);
@@ -226,6 +243,7 @@ namespace RcloneApp
 
             AddCommonDefines(task, buildMode);
             task.IncludeDirectories.Add("src");
+            task.IncludeDirectories.Add("ext");
 
             // NOTE: Unity build. Code under test and test files are included by TestMain.c.
             task.Sources.Add("src/tests/TestMain.c");
