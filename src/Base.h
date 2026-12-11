@@ -21,6 +21,8 @@ typedef struct Str8
     uptr size;
 } Str8;
 
+#define Str8Lit(s) ((Str8){(u8*)(s), sizeof(s) - 1})
+
 #define ArrayCount(a) (sizeof(a) / sizeof((a)[0]))
 #define Kilobytes(n) ((u64)(n) << 10)
 #define Megabytes(n) ((u64)(n) << 20)

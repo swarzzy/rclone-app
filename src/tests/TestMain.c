@@ -14,12 +14,16 @@
 // Code under test.
 #include "Memory.c"
 #include "Input.c"
+#include "Ui.c"
+#define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
+#include "UiScript.c"
 
 // Tests.
 enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/BaseTests.c"
 #include "tests/MemoryTests.c"
 #include "tests/InputTests.c"
+#include "tests/UiTests.c"
 
 static const TestCase g_Tests[] =
 {
@@ -41,6 +45,21 @@ static const TestCase g_Tests[] =
     TestEntry(InputCharUtf8),
     TestEntry(InputCharDropsControlAndBrokenPairs),
     TestEntry(InputCharFullBufferDropsWholeChar),
+    TestEntry(UiHashKnownValues),
+    TestEntry(UiIdsDependOnScope),
+    TestEntry(UiLayoutColumnAndRow),
+    TestEntry(UiLayoutEmptyRowTakesNoSpace),
+    TestEntry(UiLayoutScalesWithDpi),
+    TestEntry(UiLayoutHeightZeroFillsWindow),
+    TestEntry(UiLayoutRowTakesTallestHeight),
+    TestEntry(UiLayoutRowOverflowGivesZeroWidth),
+    TestEntry(UiLayoutFractionalDpiFloors),
+    TestEntry(UiLayoutRowInScrollview),
+    TestEntry(UiScrollClipsAndMeasures),
+    TestEntry(UiButtonClickInOneUpdate),
+    TestEntry(UiScriptParse),
+    TestEntry(UiScriptDrivesWidgets),
+    TestEntry(UiScriptBadLineQuits),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

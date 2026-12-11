@@ -37,3 +37,9 @@ The first pass did not break in the main loop's sleep/wake paths, and that is wh
 **Stepped through:** cdb breakpoints in `win32InitLog` (module path, folder length, the final `rclone-app.log` path, the file handle) and on the log-file `WriteFile` in `sysLog` (line size and text), with the app driven by posted mouse, wheel, key and WM_CHAR messages.
 
 **Useful?** Yes. The file part was as expected: the path was the exe's folder, and a stale log was replaced. But the logged click positions did not match the posted ones (1508, 177 instead of 100, 120), and the right click reported the left button's release point. The cause: button messages carry their own position, and the code ignored it and used the last WM_MOUSEMOVE. Real mouse moves arriving between the posted messages made this visible. Fixed: button handlers now take the position from their own message. With real input a move almost always comes first, so the tests and earlier runs had not caught it.
+
+## 2026-12-11: UI widgets and test channel (#20)
+
+**Stepped through:** cdb breakpoints that print locals while `src/tests/ui/Demo.txt` ran through `--ui-script`: icon loading and texture slots, button click, slider drag, dropdown open and pick, scrollview wheel (outer and nested) and thumb drag, and `appUpdate`'s `changed` result.
+
+**Useful?** No; nothing found. Every value matched the dump and the unit tests. The script made reruns cheap: the same interactions every run, no hand-driven mouse.

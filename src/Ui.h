@@ -1,0 +1,115 @@
+#pragma once
+
+// UI framework. Keep this comment current: whoever changes the UI updates it in the same PR.
+//
+// ARCHITECTURE
+// Immediate mode, in the style of Dear ImGui. No widget objects: every update the app calls widget functions, each
+// lays itself out, draws into the DrawList, and returns what the user did. The app owns all state it cares about
+// (values, selection, UiScroll); UiContext keeps only interaction state (which widget is held, which popup is open)
+// and the widget records of the last two frames.
+//
+//     Ui.h          this API, for app code
+//     UiInternal.h  UiContext and the widget records, for Ui.c, UiScript.c and the tests only
+//     UiScript.h    the test channel: scripted input and the widget dump (format documented there)
+//
+// USAGE
+// One frame per update, between uiBegin and uiEnd. uiEnd returns 1 when a widget changed state: run one more update,
+// so the change gets drawn.
+//
+//     UiContext* ui = uiCreate(&permanentStack);                  // once
+//
+//     uiBegin(ui, input, &list);                                   // every update
+//     uiBeginRow(ui);
+//     if (uiButton(ui, Str8Lit("Sync"), 0)) { startSync(); }
+//     uiSlider(ui, Str8Lit("Bandwidth"), &limit, 0.0f, 100.0f, 200);
+//     uiEndRow(ui);
+//     uiBeginScroll(ui, Str8Lit("Files"), &filesScroll, 0, 0);
+//     for (u32 i = 0; i < fileCount; i += 1)
+//     {
+//         uiPushIndex(ui, i);                                      // same label in a loop: the index tells them apart
+//         uiIconButton(ui, Str8Lit("Open"), fileIcon, 0);
+//         uiPopId(ui);
+//     }
+//     uiEndScroll(ui);
+//     b32 redraw = uiEnd(ui);
+//
+// IDS
+// A widget's id is its label hashed (FNV-1a) with the id on top of the ID stack. uiPushIndex, every scrollview and
+// every dropdown push one, so a label must be unique only within its scope. Ids are how the UI recognises the same
+// widget across frames, so a label that changes between frames is a new widget.
+//
+// LAYOUT
+// Widgets flow down a column; uiBeginRow/uiEndRow lay them left to right. Sizes are 96-DPI units, scaled by the
+// input's dpiScale. Width 0 fills what is left of the row or column; a scrollview height of 0 fills the window height
+// that is left. Stored and dumped rects are window pixels.
+//
+// INTERACTION
+// "Hot" is the widget under the mouse that can take a click; "active" is the one being held. A press on a hot widget
+// makes it active; a release while active and still over it is a click. An active widget gets the mouse even when the
+// mouse leaves it, so a slider or scrollbar drag keeps going outside the widget.
+//
+// SCROLLVIEWS
+// The caller owns UiScroll. Content height is only known after the content ran, so the scrollbar uses last frame's
+// height. The wheel goes to the innermost scrollview the mouse was over last frame, so a nested view takes the wheel
+// from its parent. Content is clipped to the view (a scissor rect in the DrawList command).
+//
+// DROPDOWN POPUP
+// Only one dropdown list can be open. uiDropdown copies its items, and uiEnd draws the list last, on top of
+// everything and outside any clip. While it is open it takes every click: a pick selects, a click outside closes it.
+//
+// DRAWING
+// Widgets push quads into the caller's DrawList with a clip rect and a texture (slot 0 is plain white, icons come from
+// rCreateTexture). There is no text yet: labels name widgets for ids and the dump, and widgets draw a placeholder bar
+// where the text will go.
+
+#include "Base.h"
+#include "Maths.h"
+#include "Memory.h"
+#include "Platform.h"
+#include "Renderer.h"
+
+// NOTE: A texture from rCreateTexture and its size in pixels at 96 DPI. A zeroed icon is "no icon".
+typedef struct UiIcon
+{
+    u32 texture;
+    u32 width;
+    u32 height;
+} UiIcon;
+
+typedef struct UiItem
+{
+    Str8 label;
+    UiIcon icon;
+} UiItem;
+
+// NOTE: Owned by the caller, one per scrollview, zeroed to start at the top.
+typedef struct UiScroll
+{
+    f32 offset; // NOTE: Pixels scrolled down from the top.
+    f32 contentHeight; // NOTE: Pixels, measured last frame.
+} UiScroll;
+
+typedef struct UiContext UiContext;
+
+// NOTE: The UI state, zeroed, on the stack. 0 when the stack is full.
+UiContext* uiCreate(MemoryStack* stack);
+
+void uiBegin(UiContext* ui, SysInput* input, DrawList* list);
+// NOTE: Returns ui->changed: run one more update so what the widgets changed gets drawn.
+b32 uiEnd(UiContext* ui);
+
+// NOTE: For widgets made in a loop: the index makes their labels unique.
+void uiPushIndex(UiContext* ui, u32 index);
+void uiPopId(UiContext* ui);
+void uiBeginRow(UiContext* ui);
+void uiEndRow(UiContext* ui);
+
+b32 uiButton(UiContext* ui, Str8 label, f32 width);
+b32 uiIconButton(UiContext* ui, Str8 label, UiIcon icon, f32 width);
+void uiIcon(UiContext* ui, Str8 label, UiIcon icon);
+// NOTE: Returns 1 when the value changed. Clicking the track jumps there, then drags.
+b32 uiSlider(UiContext* ui, Str8 label, f32* value, f32 min, f32 max, f32 width);
+// NOTE: Returns 1 when the user picked a different item.
+b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u32* selected, f32 width);
+void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 height);
+void uiEndScroll(UiContext* ui);

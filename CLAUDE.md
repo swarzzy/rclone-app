@@ -7,6 +7,7 @@ Code style: [STYLE.md](STYLE.md). Follow it.
 ## Architecture
 
 - Custom immediate-mode UI framework, inspired by Dear ImGui (https://github.com/ocornut/imgui).
+- The UI framework is documented in the comment at the top of `src/Ui.h`: architecture, usage examples, and the tricky parts. Every change to the UI updates it in the same PR. Keep it short.
 - Rendering on DirectX 11, behind a separate rendering API layer so it can be replaced with OpenGL/Metal later.
 - Handmade, bloat-free style: compiles into one executable, no external deps (everything needed is vendored in the repo), minimal repo, no third-party build system; we use a simple custom build script.
 
@@ -25,9 +26,13 @@ Don't trust requests blindly. For any rclone-related ask, first check that it is
 - Keep code readable: no heavy one-liners. Details in STYLE.md.
 - No compiler warnings allowed: all builds treat warnings as errors (/WX). Fix the cause; don't silence warnings without a clear reason.
 
+## Validate first
+
+Before implementing anything, find how it will be checked: a unit test, a UI test script (`--ui-script`), a dump, a debugger run, a build. Write the check first when you can (test-driven), and see it fail before the change and pass after. If there is no way to check something yet, say so and add the missing tool or test hook first.
+
 ## Debugger step-through
 
-When a session implements a feature, it steps through the new code with a debugger once before opening the PR, on the debug build (cdb from Debugging Tools for Windows, installed with the Windows SDK), inspecting variables along the common-case flows. It then appends an entry to [docs/DebuggerLog.md](docs/DebuggerLog.md) in the same PR: date, feature/PR, what it stepped through, whether that was useful, and what it found, or "nothing found". The log is research on whether step-through pays off, so it is honest.
+When a session implements a feature, it steps through the new code with a debugger once before opening the PR, on the debug build (cdb from Debugging Tools for Windows, installed with the Windows SDK), inspecting variables along the common-case flows. It then appends an entry to [docs/DebuggerLog.md](docs/DebuggerLog.md) in the same PR: date, feature/PR, what it stepped through (one line), whether that was useful, and what it found, or "nothing found". The log is research on whether step-through pays off, so it is honest. Keep an entry short: give details only for findings that were useful (a bug, a wrong assumption); an entry that found nothing stays a few lines.
 
 Skip it for changes with no code (docs, rules). During the PR's review cycle, step through again only after a major code change.
 

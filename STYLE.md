@@ -51,6 +51,9 @@ typedef uintptr_t uptr;
 - `Assert` is for programmer errors only. Anything from outside (rclone exit codes and output, files, the network, user input) is checked and shown in the UI, never asserted.
 - A function that can fail returns `b32` and fills out-params, or returns a small result struct with an error `Str8`. No error-code enums unless the caller actually branches on them.
 - Constants in headers are `#define` or `static const`. A plain `const` in a C header has external linkage.
+- A header holds only what callers use. Types and functions private to a module stay in its `.c` file, and a struct
+  callers only pass around is declared opaque (`typedef struct UiContext UiContext;`). When a sibling file or the unit
+  tests need the internals, they go in a private header that says so (`Input.h`, `UiInternal.h`), never the public one.
 - Functions defined in headers are `static inline`. A C `inline` without `static` emits no definition.
 - `Win32Call(x)` wraps calls that return `HRESULT` and breaks into the debugger when they fail.
 
