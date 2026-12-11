@@ -76,7 +76,20 @@ b32 rcJobStart(RcloneJob* job, Str8 src, Str8 dst)
 ```
 
 - Return type, name and parameters on one line; the opening brace on the next line.
-- Every `if`, `for` and `while` body goes on its own lines inside braces, even a single statement.
+- Every `if`, `for`, `while`, `switch` case and function body goes on its own lines inside braces, even a single statement. No one-line bodies, however short.
+- Keep code readable: no heavy one-liners. Split a long expression into named locals.
+- No inline compound literals such as `x = (Rect){f(a, b), c, d};`. Use a local with C17 designated initialisers, one field per line:
+
+```c
+DrawRect clip =
+{
+    .x0 = 0,
+    .y0 = 0,
+    .x1 = (i32)width,
+    .y1 = (i32)height,
+};
+rListReset(&list, clip);
+```
 - The `*` sticks to the type: `u8* data`. One pointer declaration per line.
 - Declare variables at first use. In C, zero-initialise with `= {0}` (C++ files use `{}`); prefer designated initialisers for config structs.
 - `//` comments only. They say why, not what. Markers: `// TODO:` and `// NOTE:`.

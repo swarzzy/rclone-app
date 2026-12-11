@@ -184,6 +184,7 @@ namespace RcloneApp
             task.Defines.Add("RENDER_PREFER_HIGH_PERFORMANCE_GPU=0");
 
             task.IncludeDirectories.Add("src");
+            task.IncludeDirectories.Add("ext");
             task.IncludeDirectories.Add(TempBuildDirectory);
 
             task.ExternalLibs.Add("user32.lib");

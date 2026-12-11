@@ -19,7 +19,6 @@ typedef enum LogLevel
 {
     LogLevel_Debug,
     LogLevel_Info,
-    LogLevel_Warn,
     LogLevel_Error,
     LogLevel_Count
 } LogLevel;
@@ -30,23 +29,27 @@ typedef enum LogLevel
 #define PrintfFormat(formatIndex, argsIndex) // NOTE: MSVC checks printf formats only under /analyze.
 #endif
 
-// printf-style, UTF-8, one line per call, safe from any thread. Goes to the console the app was
-// started from (debug builds open one when there is none) and to the debugger's output.
-// Use the macros: LogDebug compiles to nothing in release builds.
+// printf-style (stb_sprintf), UTF-8, one line per call, safe from any thread. Goes to rclone-app.log
+// next to the exe (overwritten each run), to the console the app was started from (debug builds open
+// one when there is none) and to the debugger's output. Use the macros: LogDebug compiles to nothing
+// in release builds.
 void sysLog(LogLevel level, const char* format, ...) PrintfFormat(2, 3);
 
 #if BUILD_DEBUG
 #define LogDebug(...) sysLog(LogLevel_Debug, __VA_ARGS__)
 #else
-#define LogDebug(...) do { if (0) { sysLog(LogLevel_Debug, __VA_ARGS__); } } while (0) // NOTE: Args stay type-checked and referenced.
+// NOTE: The args stay type-checked and referenced, so release builds get no unused-variable warnings.
+#define LogDebug(...)                                 \
+    do                                                \
+    {                                                 \
+        if (0)                                        \
+        {                                             \
+            sysLog(LogLevel_Debug, __VA_ARGS__);      \
+        }                                             \
+    } while (0)
 #endif
 #define LogInfo(...) sysLog(LogLevel_Info, __VA_ARGS__)
-#define LogWarn(...) sysLog(LogLevel_Warn, __VA_ARGS__)
 #define LogError(...) sysLog(LogLevel_Error, __VA_ARGS__)
-
-// Safe to call from any thread. Wakes the main loop when it sleeps, so the app runs one update
-// (a worker finished a job, rclone printed progress). Many calls before the loop wakes count as one.
-void sysWakeMainLoop(void);
 
 // Reads a whole file into memory pushed on stack. Returns 0 and pushes nothing when the file
 // can't be read or doesn't fit.
@@ -54,18 +57,6 @@ b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data);
 // Replaces the whole file. Writes a temporary file next to it and renames it over the old one,
 // so a crash leaves either the old file or the new one, never half of it. scratch is rewound.
 b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data);
-
-typedef struct DirEntry
-{
-    struct DirEntry* next;
-    Str8 name;
-    u64 size;
-    b32 isDirectory;
-} DirEntry;
-
-// Lists a directory, without "." and "..", in the order the file system returns. The list and the
-// names are pushed on stack. Returns 0 and pushes nothing on failure; an empty directory gives first = 0.
-b32 sysListDirectory(MemoryStack* stack, Str8 path, DirEntry** first, u32* count);
 
 // Returns 0 when the clipboard is busy or holds no text. Empty text is an empty string.
 b32 sysGetClipboardText(MemoryStack* stack, Str8* text);

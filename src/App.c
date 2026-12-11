@@ -1,6 +1,17 @@
 #include "App.h"
 
-#include <stdio.h>
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+#else
+#pragma warning(push, 0)
+#endif
+#include <stb/stb_sprintf.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#else
+#pragma warning(pop)
+#endif
 
 typedef struct AppState
 {
@@ -15,10 +26,25 @@ static const char* appKeyName(Key key, char* buffer, u32 bufferSize)
 {
     static const char* names[Key_A] =
     {
-        [Key_None] = "None", [Key_Tab] = "Tab", [Key_Left] = "Left", [Key_Right] = "Right", [Key_Up] = "Up",
-        [Key_Down] = "Down", [Key_PageUp] = "PageUp", [Key_PageDown] = "PageDown", [Key_Home] = "Home", [Key_End] = "End",
-        [Key_Insert] = "Insert", [Key_Delete] = "Delete", [Key_Backspace] = "Backspace", [Key_Space] = "Space",
-        [Key_Enter] = "Enter", [Key_Escape] = "Escape", [Key_Shift] = "Shift", [Key_Ctrl] = "Ctrl", [Key_Alt] = "Alt",
+        [Key_None] = "None",
+        [Key_Tab] = "Tab",
+        [Key_Left] = "Left",
+        [Key_Right] = "Right",
+        [Key_Up] = "Up",
+        [Key_Down] = "Down",
+        [Key_PageUp] = "PageUp",
+        [Key_PageDown] = "PageDown",
+        [Key_Home] = "Home",
+        [Key_End] = "End",
+        [Key_Insert] = "Insert",
+        [Key_Delete] = "Delete",
+        [Key_Backspace] = "Backspace",
+        [Key_Space] = "Space",
+        [Key_Enter] = "Enter",
+        [Key_Escape] = "Escape",
+        [Key_Shift] = "Shift",
+        [Key_Ctrl] = "Ctrl",
+        [Key_Alt] = "Alt",
     };
     if (key < Key_A)
     {
@@ -26,11 +52,11 @@ static const char* appKeyName(Key key, char* buffer, u32 bufferSize)
     }
     if (key <= Key_Z)
     {
-        snprintf(buffer, bufferSize, "%c", 'A' + (key - Key_A));
+        stbsp_snprintf(buffer, (int)bufferSize, "%c", 'A' + (key - Key_A));
     }
     else
     {
-        snprintf(buffer, bufferSize, "F%d", 1 + (key - Key_F1));
+        stbsp_snprintf(buffer, (int)bufferSize, "F%d", 1 + (key - Key_F1));
     }
     return buffer;
 }
@@ -44,8 +70,8 @@ static void appLogInput(SysInput* input)
         ButtonState* key = &input->keys[i];
         if (key->pressCount || key->releaseCount)
         {
-            LogDebug("key %s: down %d, pressed %u, released %u", appKeyName((Key)i, nameBuffer, sizeof(nameBuffer)),
-                     key->down, key->pressCount, key->releaseCount);
+            const char* name = appKeyName((Key)i, nameBuffer, sizeof(nameBuffer));
+            LogDebug("key %s: down %d, pressed %u, released %u", name, key->down, key->pressCount, key->releaseCount);
         }
     }
     static const char* buttonNames[MouseButton_Count] = {"left", "right", "middle"};
