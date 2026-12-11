@@ -27,12 +27,21 @@ typedef enum AppIcon
     AppIcon_Count
 } AppIcon;
 
+typedef enum AppFont
+{
+    AppFont_Roboto,
+    AppFont_Neucha,
+    AppFont_Count
+} AppFont;
+
 typedef struct AppState
 {
     // NOTE: permanent lives as long as the app. frame is rewound after every update: put per-frame data
     // and scratch work there, the latter under a mark of its own.
     MemoryStack permanent;
     MemoryStack frame;
+    TextContext* text;
+    TextFont* fonts[AppFont_Count];
     UiContext* ui;
     DrawList list;
     UiIcon icons[AppIcon_Count];
@@ -47,6 +56,15 @@ typedef struct AppState
     UiScroll files;
     UiScroll limits;
     f32 limitValues[12];
+    u32 textFont;
+    u32 textAlign;
+    u32 textVAlign;
+    f32 textSize;
+    f32 textLineHeight;
+    f32 textSpacing;
+    f32 textWidth;
+    b32 textMarkup;
+    UiScroll textPreview;
 } AppState;
 
 static AppState g_App;
@@ -78,16 +96,46 @@ static void appLoadIcons(Str8 exeDirectory)
         };
         Str8 path = appConcat(&g_App.frame, appConcat(&g_App.frame, exeDirectory, Str8Lit("assets/icons/")), name);
         Image image = {0};
-        // NOTE: A missing or broken icon stays zeroed, and the UI draws a placeholder square for it.
+        // NOTE: A missing or broken icon keeps texture 0 with a size, and the UI draws a placeholder square for it.
+        UiIcon icon =
+        {
+            .width = 16,
+            .height = 16,
+        };
         if (path.data && imgLoadPng(&g_App.permanent, &g_App.frame, path, &image))
         {
-            UiIcon icon =
-            {
-                .texture = rCreateTexture(image.pixels, image.width, image.height),
-                .width = image.width,
-                .height = image.height,
-            };
-            g_App.icons[i] = icon;
+            icon.texture = rCreateTexture(image.pixels, image.width, image.height, RenderFormat_Rgba8);
+            icon.width = image.width;
+            icon.height = image.height;
+        }
+        g_App.icons[i] = icon;
+        mmStackRewind(&g_App.frame, mark);
+    }
+}
+
+// NOTE: Fonts ship in assets/fonts next to the exe. A missing one stays 0, and text in it isn't drawn.
+static void appLoadFonts(Str8 exeDirectory)
+{
+    static const char* names[AppFont_Count] = {"Roboto-Medium.ttf", "Neucha-Regular.ttf"};
+    for (u32 i = 0; i < AppFont_Count; i += 1)
+    {
+        MemoryStackMark mark = mmStackGetMark(&g_App.frame);
+        Str8 name =
+        {
+            .data = (u8*)names[i],
+            .size = strlen(names[i]),
+        };
+        Str8 path = appConcat(&g_App.frame, appConcat(&g_App.frame, exeDirectory, Str8Lit("assets/fonts/")), name);
+        MemoryStackMark fileMark = mmStackGetMark(&g_App.permanent);
+        Str8 file = {0};
+        if (path.data && sysReadFile(&g_App.permanent, path, &file))
+        {
+            g_App.fonts[i] = txtAddFont(g_App.text, file);
+        }
+        if (!g_App.fonts[i])
+        {
+            LogError("can't load the font %s", names[i]);
+            mmStackRewind(&g_App.permanent, fileMark);
         }
         mmStackRewind(&g_App.frame, mark);
     }
@@ -148,7 +196,13 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     {
         return 0;
     }
-    g_App.ui = uiCreate(&g_App.permanent);
+    g_App.text = txtCreate(&g_App.permanent);
+    if (!g_App.text)
+    {
+        return 0;
+    }
+    appLoadFonts(exeDirectory);
+    g_App.ui = uiCreate(&g_App.permanent, g_App.text, g_App.fonts[AppFont_Roboto]);
     if (!g_App.ui)
     {
         return 0;
@@ -156,6 +210,10 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     appLoadIcons(exeDirectory);
     appLoadScript(args, argCount);
     g_App.bandwidth = 50.0f;
+    g_App.textSize = 15.0f;
+    g_App.textLineHeight = 1.0f;
+    g_App.textWidth = 640.0f;
+    g_App.textMarkup = 1;
     return 1;
 }
 
@@ -231,6 +289,99 @@ static void appLogInput(SysInput* input)
     }
 }
 
+// NOTE: A label as tall as a button, so it lines up with the widgets in its row.
+static void appLabel(UiContext* ui, const char* format, f32 value, f32 width)
+{
+    char* buffer = mmStackPush(&g_App.frame, 64);
+    if (!buffer)
+    {
+        return;
+    }
+    int size = stbsp_snprintf(buffer, 64, format, (double)value);
+    Str8 label =
+    {
+        .data = (u8*)buffer,
+        .size = (uptr)size,
+    };
+    TextStyle style =
+    {
+        .font = g_App.fonts[AppFont_Roboto],
+        .size = 14.0f,
+        .color = DrawColor(160, 164, 176, 255),
+        .valign = TextVAlign_Center,
+    };
+    uiText(ui, label, &style, width, 28.0f);
+}
+
+// NOTE: Controls for every TextStyle field and a sample to try them on.
+static void appTextDemo(UiContext* ui)
+{
+    UiItem aligns[] =
+    {
+        {.label = Str8Lit("Left")},
+        {.label = Str8Lit("Center")},
+        {.label = Str8Lit("Right")},
+        {.label = Str8Lit("Justify")},
+    };
+    UiItem valigns[] =
+    {
+        {.label = Str8Lit("Top")},
+        {.label = Str8Lit("Middle")},
+        {.label = Str8Lit("Bottom")},
+    };
+    uiBeginRow(ui);
+    UiItem fonts[] =
+    {
+        {.label = Str8Lit("Roboto")},
+        {.label = Str8Lit("Neucha")},
+    };
+    appLabel(ui, "Text", 0.0f, 40);
+    uiDropdown(ui, Str8Lit("Font"), fonts, ArrayCount(fonts), &g_App.textFont, 120);
+    uiDropdown(ui, Str8Lit("Align"), aligns, ArrayCount(aligns), &g_App.textAlign, 120);
+    uiDropdown(ui, Str8Lit("Vertical"), valigns, ArrayCount(valigns), &g_App.textVAlign, 120);
+    Str8 markupLabel = g_App.textMarkup ? Str8Lit("Markup: on") : Str8Lit("Markup: off");
+    if (uiButton(ui, markupLabel, 130))
+    {
+        g_App.textMarkup = !g_App.textMarkup;
+    }
+    uiEndRow(ui);
+
+    uiBeginRow(ui);
+    appLabel(ui, "Size %.0f", g_App.textSize, 70);
+    uiSlider(ui, Str8Lit("Size"), &g_App.textSize, 8.0f, 48.0f, 150);
+    appLabel(ui, "Line height %.2f", g_App.textLineHeight, 120);
+    uiSlider(ui, Str8Lit("Line height"), &g_App.textLineHeight, 0.8f, 2.5f, 150);
+    appLabel(ui, "Spacing %.1f", g_App.textSpacing, 90);
+    uiSlider(ui, Str8Lit("Spacing"), &g_App.textSpacing, -2.0f, 10.0f, 150);
+    appLabel(ui, "Width %.0f", g_App.textWidth, 80);
+    uiSlider(ui, Str8Lit("Width"), &g_App.textWidth, 150.0f, 1200.0f, 150);
+    uiEndRow(ui);
+
+    Str8 sample = Str8Lit(
+        "<size=22><color=#7fb2ff>Text rendering</color></size>\n"
+        "The quick brown fox jumps over the lazy dog. <color=#ff9f43>Inline tags</color> change "
+        "<size=22>size</size> and <color=#5ee08a>color</color>, and they <size=19><color=#ff6b81>nest</color></size>. "
+        "Long lines wrap at the box edge; justify stretches the spaces of every wrapped line.\n"
+        "Кириллица, Ελληνικά, Tiếng Việt, Ærøskøbing, Straße, ½ € № ∑ √ ∞.");
+    TextStyle style =
+    {
+        .font = g_App.fonts[g_App.textFont],
+        .size = g_App.textSize,
+        .color = DrawColor(225, 227, 232, 255),
+        .lineHeight = g_App.textLineHeight,
+        .letterSpacing = g_App.textSpacing,
+        .align = (TextAlign)g_App.textAlign,
+        .valign = (TextVAlign)g_App.textVAlign,
+        .wrap = 1,
+        .markup = g_App.textMarkup,
+    };
+    // NOTE: In a scrollview for its background, sized to fit it exactly, so it never scrolls.
+    f32 height = 220.0f;
+    uiBeginScroll(ui, Str8Lit("Preview"), &g_App.textPreview, g_App.textWidth, height);
+    uiText(ui, sample, &style, 0, height - 12.0f);
+    uiEndScroll(ui);
+}
+
 // NOTE: The demo screen uses every widget, so it doubles as the target for UI test scripts.
 static void appDemo(UiContext* ui)
 {
@@ -254,12 +405,14 @@ static void appDemo(UiContext* ui)
         {Str8Lit("Local disk"), g_App.icons[AppIcon_Folder]},
         {Str8Lit("S3 bucket"), g_App.icons[AppIcon_Cloud]},
         {Str8Lit("Backup archive"), g_App.icons[AppIcon_File]},
-        {Str8Lit("Missing icon"), {0}},
+        {Str8Lit("Missing icon"), {.width = 16, .height = 16}},
     };
     uiBeginRow(ui);
     uiDropdown(ui, Str8Lit("Remote"), remotes, ArrayCount(remotes), &g_App.remote, 220);
     uiSlider(ui, Str8Lit("Bandwidth"), &g_App.bandwidth, 0.0f, 100.0f, 260);
     uiEndRow(ui);
+
+    appTextDemo(ui);
 
     uiBeginScroll(ui, Str8Lit("Files"), &g_App.files, 0, 0);
     for (u32 i = 0; i < 30; i += 1)

@@ -11,8 +11,7 @@
 #define UI_SCROLLBAR_WIDTH 10.0f
 #define UI_SCROLLBAR_MIN_THUMB 16.0f
 #define UI_WHEEL_STEP 40.0f
-#define UI_PLACEHOLDER_CHAR 6.0f
-#define UI_PLACEHOLDER_HEIGHT 6.0f
+#define UI_FONT_SIZE 14.0f
 
 #define UI_COLOR_WIDGET DrawColor(60, 62, 70, 255)
 #define UI_COLOR_HOT DrawColor(78, 82, 94, 255)
@@ -22,7 +21,7 @@
 #define UI_COLOR_FILL DrawColor(48, 110, 200, 255)
 #define UI_COLOR_HANDLE DrawColor(210, 212, 218, 255)
 #define UI_COLOR_HANDLE_HOT DrawColor(240, 242, 248, 255)
-#define UI_COLOR_TEXT DrawColor(170, 172, 180, 255)
+#define UI_COLOR_TEXT DrawColor(225, 227, 232, 255)
 #define UI_COLOR_POPUP DrawColor(36, 37, 42, 255)
 #define UI_COLOR_NO_ICON DrawColor(120, 90, 160, 255)
 
@@ -48,12 +47,14 @@ static UiRect uiMakeRect(f32 x, f32 y, f32 w, f32 h)
     return result;
 }
 
-UiContext* uiCreate(MemoryStack* stack)
+UiContext* uiCreate(MemoryStack* stack, TextContext* text, TextFont* font)
 {
     UiContext* ui = mmStackPush(stack, sizeof(UiContext));
     if (ui)
     {
         memset(ui, 0, sizeof(UiContext));
+        ui->text = text;
+        ui->font = font;
     }
     return ui;
 }
@@ -73,7 +74,7 @@ u32 uiHash(Str8 data, u32 seed)
 
 const char* uiWidgetTypeName(UiWidgetType type)
 {
-    static const char* names[UiWidgetType_Count] = {"button", "icon", "slider", "dropdown", "item", "scroll", "scrollbar"};
+    static const char* names[UiWidgetType_Count] = {"button", "icon", "slider", "dropdown", "item", "scroll", "scrollbar", "text"};
     return type < UiWidgetType_Count ? names[type] : "?";
 }
 
@@ -259,7 +260,7 @@ static Str8 uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRec
 
 static void uiDrawQuad(UiContext* ui, UiRect r, u32 texture, u32 color)
 {
-    rListSetState(ui->list, uiClip(ui), texture);
+    rListSetState(ui->list, uiClip(ui), texture, DrawShader_Textured);
     DrawVertex vertices[4] =
     {
         {.position = MakeVector2(r.x, r.y), .uv = MakeVector2(0.0f, 0.0f), .color = color},
@@ -299,17 +300,37 @@ static f32 uiDrawIcon(UiContext* ui, UiIcon icon, f32 x, UiRect r)
     return w;
 }
 
-// NOTE: Stands in for text until there is a font: a bar as wide as the label would roughly be, cut at maxX.
-static void uiDrawTextPlaceholder(UiContext* ui, Str8 label, f32 x, f32 maxX, UiRect r)
+static TextBox uiTextBox(UiRect r)
 {
-    f32 w = fMin((f32)label.size * UI_PLACEHOLDER_CHAR * ui->scale, maxX - x);
-    f32 h = UI_PLACEHOLDER_HEIGHT * ui->scale;
-    if (w > 0.0f)
+    TextBox box =
     {
-        f32 y = fFloor(r.y + (r.h - h) * 0.5f);
-        UiRect bar = uiMakeRect(fFloor(x), y, fFloor(w), fFloor(h));
-        uiDrawRect(ui, bar, UI_COLOR_TEXT);
+        .x = r.x,
+        .y = r.y,
+        .w = r.w,
+        .h = r.h,
+    };
+    return box;
+}
+
+// NOTE: The label on one line from x, centred vertically in r and cut at maxX.
+static void uiDrawLabel(UiContext* ui, Str8 label, f32 x, f32 maxX, UiRect r)
+{
+    if (!ui->text || maxX <= x)
+    {
+        return;
     }
+    TextStyle style =
+    {
+        .font = ui->font,
+        .size = UI_FONT_SIZE,
+        .color = UI_COLOR_TEXT,
+        .valign = TextVAlign_Center,
+        .scale = ui->scale,
+    };
+    UiRect box = uiMakeRect(x, r.y, maxX - x, r.h);
+    uiPushClip(ui, box);
+    txtDraw(ui->text, ui->list, uiClip(ui), label, &style, uiTextBox(box));
+    uiPopClip(ui);
 }
 
 // Layout.
@@ -336,17 +357,24 @@ static void uiPushLayout(UiContext* ui, UiRect rect, b32 row)
     ui->layouts[ui->layoutCount++] = layout;
 }
 
+// NOTE: Pixels; 0 is what is left of the row or column.
+static f32 uiLayoutWidth(UiContext* ui, f32 width)
+{
+    if (width > 0.0f)
+    {
+        return width;
+    }
+    UiLayout* layout = uiLayout(ui);
+    return layout->rect.x + layout->rect.w - layout->x;
+}
+
 // NOTE: Takes the next rect from the current row or column. width and height are pixels. Width 0 fills what is
 // left of the row or column; height 0 fills what is left of a column with a height (the window's, not a scrollview's).
 static UiRect uiLayoutNext(UiContext* ui, f32 width, f32 height)
 {
     UiLayout* layout = uiLayout(ui);
     f32 spacing = UI_SPACING * ui->scale;
-    f32 w = width;
-    if (w <= 0.0f)
-    {
-        w = layout->rect.x + layout->rect.w - layout->x;
-    }
+    f32 w = uiLayoutWidth(ui, width);
     f32 h = height;
     if (h <= 0.0f && !layout->row)
     {
@@ -410,6 +438,10 @@ void uiBegin(UiContext* ui, SysInput* input, DrawList* list)
     ui->current->labelBytes = 0;
     ui->idCount = 0;
     ui->scrollCount = 0;
+    if (ui->text)
+    {
+        txtBeginFrame(ui->text);
+    }
 
     DrawRect window =
     {
@@ -448,8 +480,11 @@ static void uiDrawPopup(UiContext* ui)
             uiDrawRect(ui, r, UI_COLOR_WIDGET);
         }
         f32 x = r.x + pad;
-        x += uiDrawIcon(ui, popup->items[i].icon, x, r) + pad;
-        uiDrawTextPlaceholder(ui, popup->items[i].label, x, r.x + r.w - pad, r);
+        if (popup->items[i].icon.width > 0)
+        {
+            x += uiDrawIcon(ui, popup->items[i].icon, x, r) + pad;
+        }
+        uiDrawLabel(ui, popup->items[i].label, x, r.x + r.w - pad, r);
     }
 }
 
@@ -464,6 +499,11 @@ b32 uiEnd(UiContext* ui)
     if (ui->popup.owner)
     {
         uiDrawPopup(ui);
+    }
+    // NOTE: Glyphs that didn't fit the atlas were skipped; the atlas starts over next frame, so draw one more.
+    if (ui->text && txtEndFrame(ui->text))
+    {
+        ui->changed = 1;
     }
 
     // NOTE: Active ends with the mouse button, or when its widget stopped being drawn.
@@ -536,7 +576,7 @@ static b32 uiButtonWithIcon(UiContext* ui, Str8 label, const UiIcon* icon, f32 w
     {
         x += uiDrawIcon(ui, *icon, x, r) + pad;
     }
-    uiDrawTextPlaceholder(ui, label, x, r.x + r.w - pad, r);
+    uiDrawLabel(ui, label, x, r.x + r.w - pad, r);
     u32 flags = hot ? UiWidgetFlag_Hot : 0;
     uiRecord(ui, id, UiWidgetType_Button, label, r, flags, 0.0f);
     return clicked;
@@ -717,13 +757,16 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
     f32 x = r.x + pad;
     if (*selected < itemCount)
     {
-        x += uiDrawIcon(ui, items[*selected].icon, x, r) + pad;
-        uiDrawTextPlaceholder(ui, items[*selected].label, x, r.x + r.w - 2.0f * pad - arrow, r);
+        if (items[*selected].icon.width > 0)
+        {
+            x += uiDrawIcon(ui, items[*selected].icon, x, r) + pad;
+        }
+        uiDrawLabel(ui, items[*selected].label, x, r.x + r.w - 2.0f * pad - arrow, r);
     }
     // NOTE: A down-pointing triangle at the right edge.
     f32 ax = r.x + r.w - pad - arrow;
     f32 ay = r.y + fFloor((r.h - 0.5f * arrow) * 0.5f);
-    rListSetState(ui->list, uiClip(ui), RENDER_WHITE_TEXTURE);
+    rListSetState(ui->list, uiClip(ui), RENDER_WHITE_TEXTURE, DrawShader_Textured);
     DrawVertex vertices[3] =
     {
         {.position = MakeVector2(ax, ay), .color = UI_COLOR_HANDLE},
@@ -744,6 +787,37 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
     }
     uiRecord(ui, id, UiWidgetType_Dropdown, label, r, flags, (f32)*selected);
     return picked;
+}
+
+void uiText(UiContext* ui, Str8 text, const TextStyle* style, f32 width, f32 height)
+{
+    u32 id = uiMakeId(ui, text);
+    TextStyle scaled = *style;
+    scaled.scale = ui->scale;
+    f32 w = fFloor(fMax(uiLayoutWidth(ui, width * ui->scale), 0.0f));
+    Vector2 size = {0};
+    if (ui->text)
+    {
+        TextBox measureBox =
+        {
+            .w = w,
+        };
+        size = txtDraw(ui->text, 0, uiClip(ui), text, &scaled, measureBox);
+    }
+    f32 h = height * ui->scale;
+    if (h <= 0.0f)
+    {
+        // NOTE: At least a pixel: height 0 would fill the column.
+        h = fMax(fCeil(size.y), 1.0f);
+    }
+    UiRect r = uiLayoutNext(ui, w, h);
+    if (ui->text)
+    {
+        uiPushClip(ui, r);
+        txtDraw(ui->text, ui->list, uiClip(ui), text, &scaled, uiTextBox(r));
+        uiPopClip(ui);
+    }
+    uiRecord(ui, id, UiWidgetType_Text, text, r, 0, size.x);
 }
 
 void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 height)

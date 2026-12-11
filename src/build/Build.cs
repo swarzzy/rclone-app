@@ -20,6 +20,7 @@ namespace RcloneApp
         {
             ("src/shaders/Basic.hlsl", "vsMain", "vs_4_0", "BasicVS"),
             ("src/shaders/Basic.hlsl", "psMain", "ps_4_0", "BasicPS"),
+            ("src/shaders/Basic.hlsl", "psDistanceField", "ps_4_0", "DistanceFieldPS"),
         };
 
         // Usage: build.bat [debug|release] [tests] [msvc|clang]. Debug and msvc by default.
@@ -212,8 +213,10 @@ namespace RcloneApp
             task.Sources.Add("src/Win32Platform.c");
             task.Sources.Add("src/Memory.c");
             task.Sources.Add("src/Input.c");
+            task.Sources.Add("src/Utf8.c");
             task.Sources.Add("src/App.c");
             task.Sources.Add("src/Image.c");
+            task.Sources.Add("src/Text.c");
             task.Sources.Add("src/Ui.c");
             task.Sources.Add("src/UiScript.c");
             task.Sources.Add("src/D3D11Renderer.c");

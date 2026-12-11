@@ -31,12 +31,30 @@ typedef struct DrawRect
     i32 y1;
 } DrawRect;
 
-// NOTE: A run of indices drawn with one clip rect and one texture. The clip is a scissor rect in window pixels: a
+typedef enum RenderFormat
+{
+    RenderFormat_Rgba8, // NOTE: R, G, B, A bytes (DrawColor order), alpha not premultiplied.
+    RenderFormat_R8, // NOTE: One byte per pixel.
+    RenderFormat_Count
+} RenderFormat;
+
+// NOTE: The pixel shader a command draws with.
+typedef enum DrawShader
+{
+    DrawShader_Textured, // NOTE: Texture times vertex color.
+    // NOTE: A distance field in the texture's R channel, 128 on the outline and more inside: the shape is filled with
+    // the vertex color and its edge antialiased at any scale.
+    DrawShader_DistanceField,
+    DrawShader_Count
+} DrawShader;
+
+// NOTE: A run of indices drawn with one clip rect, one texture and one shader. The clip is a scissor rect in window pixels: a
 // scrollview sets it to its own rect, so rows scrolled partly out of view are cut at the view's edge.
 typedef struct DrawCommand
 {
     DrawRect clip;
     u32 texture;
+    DrawShader shader;
     u32 indexOffset;
     u32 indexCount;
 } DrawCommand;
@@ -62,10 +80,12 @@ b32 rBeginFrame(u32 width, u32 height, u32 clearColor);
 void rSubmit(const DrawList* list);
 // NOTE: Returns 0 when the device was lost during the frame; the next rBeginFrame rebuilds it.
 b32 rEndFrame(void);
-// NOTE: pixels are width * height RGBA (DrawColor order), alpha not premultiplied. The renderer keeps the pointer and
-// uploads again after a device loss, so pixels must live as long as the renderer. Returns 0 (the white texture) when
-// all RENDER_MAX_TEXTURES slots are taken.
-u32 rCreateTexture(const u32* pixels, u32 width, u32 height);
+// NOTE: pixels are width * height pixels of the format. The renderer keeps the pointer and uploads again after a device
+// loss, so pixels must live as long as the renderer. Returns 0 (the white texture) when all RENDER_MAX_TEXTURES slots
+// are taken.
+u32 rCreateTexture(const void* pixels, u32 width, u32 height, RenderFormat format);
+// NOTE: Uploads the texture's pixels again, after the caller changed them.
+void rUpdateTexture(u32 texture);
 
 static inline void rListReset(DrawList* list, DrawRect clip)
 {
@@ -76,22 +96,24 @@ static inline void rListReset(DrawList* list, DrawRect clip)
     {
         .clip = clip,
         .texture = RENDER_WHITE_TEXTURE,
+        .shader = DrawShader_Textured,
     };
     list->commands[0] = first;
 }
 
 // NOTE: Starts a new command only when the state changes and the last one has indices.
-static inline void rListSetState(DrawList* list, DrawRect clip, u32 texture)
+static inline void rListSetState(DrawList* list, DrawRect clip, u32 texture, DrawShader shader)
 {
     DrawCommand* last = &list->commands[list->commandCount - 1];
     if (last->indexCount == 0)
     {
         last->clip = clip;
         last->texture = texture;
+        last->shader = shader;
         return;
     }
     b32 sameClip = last->clip.x0 == clip.x0 && last->clip.y0 == clip.y0 && last->clip.x1 == clip.x1 && last->clip.y1 == clip.y1;
-    if (sameClip && last->texture == texture)
+    if (sameClip && last->texture == texture && last->shader == shader)
     {
         return;
     }
@@ -104,6 +126,7 @@ static inline void rListSetState(DrawList* list, DrawRect clip, u32 texture)
     {
         .clip = clip,
         .texture = texture,
+        .shader = shader,
         .indexOffset = list->indexCount,
     };
     list->commands[list->commandCount] = next;

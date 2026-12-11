@@ -417,3 +417,49 @@ Test(UiScriptBadLineQuits)
     Str8 dump = uiScriptTakeDump(script);
     Expect(dump.size == 26 && memcmp(dump.data, "error line 2: bad command\n", 26) == 0);
 }
+
+Test(UiTextAndLabels)
+{
+    TextContext* text = testText();
+    Require(text);
+    UiContext* ui = testUiReset();
+    ui->text = text;
+    ui->font = g_TestRoboto;
+    SysInput input = testUiInput(1.0f);
+    TextStyle style =
+    {
+        .font = g_TestRoboto,
+        .size = 20.0f,
+        .color = DrawColor(255, 255, 255, 255),
+        .wrap = 1,
+        .scale = 1.0f,
+    };
+    f32 oneLine = testMeasure(text, "hello", &style, 1000.0f).y;
+    f32 helloWidth = testMeasure(text, "hello", &style, 1000.0f).x;
+
+    // NOTE: Height 0 fits the text: two lines when the width wraps it. The record's value is the text's width.
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiText(ui, Str8Lit("hello hello"), &style, helloWidth + 10.0f, 0);
+    uiButton(ui, Str8Lit("Open"), 60);
+    uiEnd(ui);
+    Require(ui->last->count == 2);
+    UiWidget* block = &ui->last->widgets[0];
+    ExpectEq(block->type, UiWidgetType_Text);
+    ExpectEq(block->rect.h, fCeil(2.0f * oneLine));
+    Expect(testNear(block->value, helloWidth));
+
+    // NOTE: The button's label is glyphs from the atlas, cut by a clip inside the button.
+    u32 labelCommands = 0;
+    UiRect button = ui->last->widgets[1].rect;
+    for (u32 i = 0; i < g_TestDrawList.commandCount; i += 1)
+    {
+        DrawCommand* command = &g_TestDrawList.commands[i];
+        b32 inButton = command->clip.y0 >= (i32)button.y && command->clip.y1 <= (i32)(button.y + button.h);
+        if (command->texture == text->texture && command->indexCount > 0 && inButton)
+        {
+            labelCommands += 1;
+            Expect(command->clip.x1 <= (i32)(button.x + button.w));
+        }
+    }
+    ExpectEq(labelCommands, 1);
+}

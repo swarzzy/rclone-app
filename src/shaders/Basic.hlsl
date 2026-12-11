@@ -33,3 +33,13 @@ float4 psMain(VsOut input) : SV_Target
 {
     return tex.Sample(texSampler, input.uv) * input.color;
 }
+
+// NOTE: DrawShader_DistanceField, for SDF glyphs: the R channel is 128/255 on the outline, more inside. The distance's change per
+// screen pixel sets the edge's width, so the edge stays one pixel soft at any text size.
+float4 psDistanceField(VsOut input) : SV_Target
+{
+    float distance = tex.Sample(texSampler, input.uv).r - 128.0 / 255.0;
+    float width = max(length(float2(ddx(distance), ddy(distance))), 1e-5);
+    float coverage = saturate(distance / width + 0.5);
+    return float4(input.color.rgb, input.color.a * coverage);
+}

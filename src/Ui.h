@@ -16,7 +16,7 @@
 // One frame per update, between uiBegin and uiEnd. uiEnd returns 1 when a widget changed state: run one more update,
 // so the change gets drawn.
 //
-//     UiContext* ui = uiCreate(&permanentStack);                  // once
+//     UiContext* ui = uiCreate(&permanentStack, text, font);      // once; text and font from Text.h
 //
 //     uiBegin(ui, input, &list);                                   // every update
 //     uiBeginRow(ui);
@@ -59,14 +59,20 @@
 //
 // DRAWING
 // Widgets push quads into the caller's DrawList with a clip rect and a texture (slot 0 is plain white, icons come from
-// rCreateTexture). There is no text yet: labels name widgets for ids and the dump, and widgets draw a placeholder bar
-// where the text will go.
+// rCreateTexture, glyphs from the text atlas).
+//
+// TEXT
+// Text.h does fonts, layout and the glyph atlas; the UI passes it the DrawList and the clip. Widgets draw their label on
+// one line, cut at the widget's edge. uiText draws a text block: it wraps, aligns and takes markup as its TextStyle
+// says, and with height 0 measures the text first to size itself. uiBegin and uiEnd begin and end the text frame:
+// when the glyph atlas overflowed, uiEnd returns 1 so the next frame draws the glyphs it skipped.
 
 #include "Base.h"
 #include "Maths.h"
 #include "Memory.h"
 #include "Platform.h"
 #include "Renderer.h"
+#include "Text.h"
 
 // NOTE: A texture from rCreateTexture and its size in pixels at 96 DPI. A zeroed icon is "no icon".
 typedef struct UiIcon
@@ -76,6 +82,7 @@ typedef struct UiIcon
     u32 height;
 } UiIcon;
 
+// NOTE: A zeroed icon draws none; an icon with a size but texture 0 (failed to load) draws the placeholder square.
 typedef struct UiItem
 {
     Str8 label;
@@ -91,8 +98,9 @@ typedef struct UiScroll
 
 typedef struct UiContext UiContext;
 
-// NOTE: The UI state, zeroed, on the stack. 0 when the stack is full.
-UiContext* uiCreate(MemoryStack* stack);
+// NOTE: The UI state, zeroed, on the stack. 0 when the stack is full. Labels are drawn with font from text; 0 for
+// either draws no labels.
+UiContext* uiCreate(MemoryStack* stack, TextContext* text, TextFont* font);
 
 void uiBegin(UiContext* ui, SysInput* input, DrawList* list);
 // NOTE: Returns ui->changed: run one more update so what the widgets changed gets drawn.
@@ -111,5 +119,7 @@ void uiIcon(UiContext* ui, Str8 label, UiIcon icon);
 b32 uiSlider(UiContext* ui, Str8 label, f32* value, f32 min, f32 max, f32 width);
 // NOTE: Returns 1 when the user picked a different item.
 b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u32* selected, f32 width);
+// NOTE: The text is also the label. Width 0 fills the row or column; height 0 fits the text. The UI sets style.scale.
+void uiText(UiContext* ui, Str8 text, const TextStyle* style, f32 width, f32 height);
 void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 height);
 void uiEndScroll(UiContext* ui);

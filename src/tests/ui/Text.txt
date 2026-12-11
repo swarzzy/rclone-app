@@ -1,0 +1,17 @@
+# Text demo: alignment, line height, letter spacing, box width and markup. The dump shows the preview text's width
+# (value) and the labels that follow the sliders.
+frames 2
+dump
+click Align
+click Justify
+click Vertical
+click Middle
+drag Width -25 0
+drag "Line height" 15 0
+drag Spacing 10 0
+frames 1
+dump
+click "Markup: on"
+frames 1
+dump
+quit
