@@ -11,6 +11,24 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <windows.h>
+
+// NOTE: Copies of the Win32Platform.c page functions, which Memory.c calls; the tests leave that file out.
+void* sysReservePages(uptr size)
+{
+    return VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
+}
+
+b32 sysCommitPages(void* memory, uptr size)
+{
+    return VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
+}
+
+void sysFreePages(void* memory)
+{
+    VirtualFree(memory, 0, MEM_RELEASE);
+}
+
 // Code under test.
 #include "Memory.c"
 #include "Input.c"
@@ -38,6 +56,9 @@ static const TestCase g_Tests[] =
     TestEntry(MemoryNestedMarks),
     TestEntry(MemoryHugePushFails),
     TestEntry(MemoryUnalignedBase),
+    TestEntry(MemoryReserveCommitsOnPush),
+    TestEntry(MemoryReserveOddSize),
+    TestEntry(MemoryReserveFails),
     TestEntry(InputPressAndReleaseInOneUpdate),
     TestEntry(InputRepeatAndStrayRelease),
     TestEntry(InputEndUpdateKeepsHeldState),

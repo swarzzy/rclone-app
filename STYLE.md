@@ -103,7 +103,7 @@ rListReset(&list, clip);
 No `malloc` or `free`. Memory comes from `VirtualAlloc` pages carved up by simple structures: stacks, arenas, pools. Specifics come later.
 
 - Strings and other temporary data are built on a stack or arena and released in one go.
-- The main tool is a stack: a bump allocator over `VirtualAlloc` pages with mark and rewind. One permanent stack, one scratch stack rewound every frame, and one per rclone job that dies with the job.
+- The main tool is a stack: a bump allocator over reserved `VirtualAlloc` pages, committed as it grows, with mark and rewind. One permanent stack, one frame stack rewound every frame, and one per rclone job that dies with the job. Scratch work is a mark and a rewind on the frame stack, not a stack of its own.
 - A zeroed struct is a valid empty state, so `= {0}` is all the setup most things need.
 - Prefer fixed-capacity arrays where a hard limit makes sense (jobs, remotes). No container library.
 - Vendored libs allocate from stacks through their hooks (`STBI_MALLOC`, `STBTT_malloc`); their free is a no-op.

@@ -1,4 +1,5 @@
 #include "Memory.h"
+#include "Platform.h"
 
 MemoryStack mmStackCreate(void* memory, uptr size)
 {
@@ -6,6 +7,18 @@ MemoryStack mmStackCreate(void* memory, uptr size)
     if (memory)
     {
         stack.memory = memory;
+        stack.size = size;
+        stack.committed = size;
+    }
+    return stack;
+}
+
+MemoryStack mmStackReserve(uptr size)
+{
+    MemoryStack stack = {0};
+    stack.memory = sysReservePages(size);
+    if (stack.memory)
+    {
         stack.size = size;
     }
     return stack;
@@ -23,7 +36,22 @@ void* mmStackPushAligned(MemoryStack* stack, uptr size, uptr alignment)
     {
         return 0;
     }
-    stack->used += padding + size;
+    uptr end = stack->used + padding + size;
+    if (end > stack->committed)
+    {
+        // NOTE: end <= stack->size, a real reserve, so rounding up can't wrap.
+        uptr commitEnd = (end + MM_COMMIT_STEP - 1) & ~(MM_COMMIT_STEP - 1);
+        if (commitEnd > stack->size)
+        {
+            commitEnd = stack->size;
+        }
+        if (!sysCommitPages(stack->memory + stack->committed, commitEnd - stack->committed))
+        {
+            return 0;
+        }
+        stack->committed = commitEnd;
+    }
+    stack->used = end;
     return (void*)(top + padding);
 }
 

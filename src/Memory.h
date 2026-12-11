@@ -1,23 +1,28 @@
 #pragma once
 
-// Stack allocator: a bump allocator over one fixed-size block the caller owns
-// (sysAllocPages, or any buffer). It never grows.
+// Stack allocator: a bump allocator over one fixed-size block. mmStackReserve takes the block as
+// reserved address space and commits pages as pushes reach them, so a stack can reserve far more
+// than it will use. mmStackCreate takes a buffer the caller owns, all usable from the start.
 //
-//     MemoryStack scratch = mmStackCreate(sysAllocPages(Megabytes(4)), Megabytes(4));
-//     MemoryStackMark mark = mmStackGetMark(&scratch);
-//     u8* text = mmStackPush(&scratch, 256);
-//     mmStackRewind(&scratch, mark);
+//     MemoryStack stack = mmStackReserve(Gigabytes(1));
+//     MemoryStackMark mark = mmStackGetMark(&stack);
+//     u8* text = mmStackPush(&stack, 256);
+//     mmStackRewind(&stack, mark);
 //
-// Pushed memory is not zeroed. A zeroed MemoryStack has no memory, so every push fails.
+// Scratch memory is a mark and a rewind on a stack that outlives the work, usually the frame stack.
+// Rewind keeps pages committed. Pushed memory is not zeroed. A zeroed MemoryStack has no memory, so
+// every push fails.
 
 #include "Base.h"
 
 #define MM_DEFAULT_ALIGNMENT 16
+#define MM_COMMIT_STEP Kilobytes(64)
 
 typedef struct MemoryStack
 {
     u8* memory;
     uptr size;
+    uptr committed; // NOTE: Equals size for a caller's buffer.
     uptr used;
 } MemoryStack;
 
@@ -28,7 +33,9 @@ typedef struct MemoryStackMark
 } MemoryStackMark;
 
 MemoryStack mmStackCreate(void* memory, uptr size);
-// Returns 0 when the push does not fit.
+// Free with sysFreePages(stack.memory).
+MemoryStack mmStackReserve(uptr size);
+// Returns 0 when the push does not fit or the OS can't commit the pages.
 void* mmStackPushAligned(MemoryStack* stack, uptr size, uptr alignment);
 void* mmStackPush(MemoryStack* stack, uptr size);
 MemoryStackMark mmStackGetMark(MemoryStack* stack);

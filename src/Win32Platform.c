@@ -54,9 +54,14 @@ typedef struct Win32State
 static Win32State g_Win32;
 static SysInput g_Input;
 
-void* sysAllocPages(uptr size)
+void* sysReservePages(uptr size)
 {
-    return VirtualAlloc(0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    return VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
+}
+
+b32 sysCommitPages(void* memory, uptr size)
+{
+    return VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
 }
 
 void sysFreePages(void* memory)
@@ -763,8 +768,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
 // NOTE: Hands the exe directory and the command line to appInit, converted to UTF-8 on a stack freed right after.
 static b32 win32InitApp(void)
 {
-    uptr size = Megabytes(1);
-    MemoryStack stack = mmStackCreate(sysAllocPages(size), size);
+    MemoryStack stack = mmStackReserve(Megabytes(1));
     b32 ok = 0;
     wchar_t exePath[MAX_PATH * 4];
     DWORD exePathCount = GetModuleFileNameW(NULL, exePath, ArrayCount(exePath));
