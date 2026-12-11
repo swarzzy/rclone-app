@@ -228,7 +228,7 @@ static b32 d3d11CreateTexture(u32 slot)
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_IMMUTABLE;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA data = {source->pixels, source->width * sizeof(u32), 0};
+    D3D11_SUBRESOURCE_DATA data = {source->pixels, (UINT)(source->width * sizeof(u32)), 0};
 
     ID3D11Texture2D* texture = NULL;
     if (FAILED(ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, &data, &texture)))

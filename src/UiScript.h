@@ -66,7 +66,7 @@ typedef struct UiScript
     b32 quit;
     b32 dumpChanged; // NOTE: The caller writes dump to its file and clears this.
     u8 dump[UI_SCRIPT_DUMP_BYTES];
-    u32 dumpSize;
+    uptr dumpSize;
 } UiScript;
 
 // NOTE: The commands point into text, which must outlive the script. On a bad line returns 0 and sets errorLine.

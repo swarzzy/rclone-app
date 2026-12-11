@@ -97,13 +97,13 @@ static void appLoadScript(Str8* args, u32 argCount)
     u32 errorLine = 0;
     if (!platformReadFile(&g_App.permanent, scriptPath, &text))
     {
-        script->dumpSize = (u32)snprintf((char*)script->dump, sizeof(script->dump), "error: can't read the script \"%.*s\"\n", (int)scriptPath.size, (const char*)scriptPath.data);
+        script->dumpSize = (uptr)snprintf((char*)script->dump, sizeof(script->dump), "error: can't read the script \"%.*s\"\n", (int)scriptPath.size, (const char*)scriptPath.data);
         script->quit = 1;
         script->dumpChanged = 1;
     }
     else if (!uiScriptParse(script, text, &errorLine))
     {
-        script->dumpSize = (u32)snprintf((char*)script->dump, sizeof(script->dump), "error line %u: bad command\n", errorLine);
+        script->dumpSize = (uptr)snprintf((char*)script->dump, sizeof(script->dump), "error line %u: bad command\n", errorLine);
         script->quit = 1;
         script->dumpChanged = 1;
     }

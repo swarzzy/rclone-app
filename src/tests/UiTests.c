@@ -92,6 +92,18 @@ Test(UiLayoutColumnAndRow)
     ExpectEq(w[3].rect.h, 20);
 }
 
+Test(UiLayoutEmptyRowTakesNoSpace)
+{
+    UiContext* ui = testUiReset();
+    PlatformInput input = testUiInput(1.0f);
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiBeginRow(ui);
+    uiEndRow(ui);
+    uiButton(ui, Str8Lit("A"), 100);
+    uiEnd(ui);
+    ExpectEq(ui->last->widgets[0].rect.y, 12);
+}
+
 Test(UiLayoutScalesWithDpi)
 {
     UiContext* ui = testUiReset();

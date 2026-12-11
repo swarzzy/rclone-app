@@ -18,6 +18,7 @@
 #define UI_COLOR_HOT DrawColor(78, 82, 94, 255)
 #define UI_COLOR_ACTIVE DrawColor(48, 110, 200, 255)
 #define UI_COLOR_TRACK DrawColor(44, 45, 50, 255)
+#define UI_COLOR_SLIDER_TRACK DrawColor(24, 25, 28, 255)
 #define UI_COLOR_FILL DrawColor(48, 110, 200, 255)
 #define UI_COLOR_HANDLE DrawColor(210, 212, 218, 255)
 #define UI_COLOR_TEXT DrawColor(170, 172, 180, 255)
@@ -146,7 +147,8 @@ static void uiSetActive(UiContext* ui, u32 id)
     ui->changed = 1;
 }
 
-static void uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRect rect, u32 flags, f32 value)
+// NOTE: Returns the label's copy in the frame's label buffer (empty when the buffer is full).
+static Str8 uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRect rect, u32 flags, f32 value)
 {
     UiFrameWidgets* frame = ui->current;
 #if BUILD_DEBUG
@@ -159,7 +161,7 @@ static void uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRec
     if (frame->count == UI_MAX_WIDGETS)
     {
         InvalidPath;
-        return;
+        return (Str8){0};
     }
     if (id == ui->active)
     {
@@ -183,8 +185,9 @@ static void uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRec
         {
             frame->labels[frame->labelBytes + i] = label.data[i];
         }
-        frame->labelBytes += (u32)label.size;
+        frame->labelBytes += label.size;
     }
+    return widget->label;
 }
 
 // Drawing. Everything goes through these, so the clip and texture state is set in one place.
@@ -291,8 +294,13 @@ void uiEndRow(UiContext* ui)
     Assert(ui->layoutCount > 1 && uiLayout(ui)->row);
     UiLayout row = *uiLayout(ui);
     ui->layoutCount -= 1;
+    if (row.rowHeight <= 0.0f)
+    {
+        // NOTE: An empty row takes no space. Passing height 0 on would mean "fill the column".
+        return;
+    }
     f32 usedWidth = fMax(row.x - row.rect.x - UI_SPACING * ui->scale, 0.0f);
-    // NOTE: A row is one widget to its parent; an empty row takes no space but its spacing.
+    // NOTE: A row is one widget to its parent.
     uiLayoutNext(ui, fMax(usedWidth, 1.0f), row.rowHeight);
 }
 
@@ -448,7 +456,7 @@ void uiIcon(UiContext* ui, Str8 label, UiIcon icon)
     f32 h = (f32)(icon.height ? icon.height : 16) * ui->scale;
     UiRect r = uiLayoutNext(ui, w, h);
     uiDrawIcon(ui, icon, r.x, r);
-    uiRecord(ui, id, UiWidgetType_Icon, label, r, uiHovered(ui, id, r) ? UiWidgetFlag_Hot : 0, 0.0f);
+    uiRecord(ui, id, UiWidgetType_Icon, label, r, uiHovered(ui, id, r) ? UiWidgetFlag_Hot : 0, (f32)icon.texture);
 }
 
 b32 uiSlider(UiContext* ui, Str8 label, f32* value, f32 min, f32 max, f32 width)
@@ -479,7 +487,7 @@ b32 uiSlider(UiContext* ui, Str8 label, f32* value, f32 min, f32 max, f32 width)
     f32 handleX = fFloor(r.x + t * (r.w - handleW));
     f32 trackH = fFloor(r.h / 3.0f);
     UiRect track = {r.x, r.y + fFloor((r.h - trackH) * 0.5f), r.w, trackH};
-    uiDrawRect(ui, track, UI_COLOR_TRACK);
+    uiDrawRect(ui, track, UI_COLOR_SLIDER_TRACK);
     uiDrawRect(ui, (UiRect){track.x, track.y, handleX - r.x + 0.5f * handleW, track.h}, UI_COLOR_FILL);
     b32 hot = hovered && (!ui->active || ui->active == id);
     uiDrawRect(ui, (UiRect){handleX, r.y, handleW, r.h}, ui->active == id ? UI_COLOR_ACTIVE : hot ? DrawColor(240, 242, 248, 255) : UI_COLOR_HANDLE);
@@ -508,7 +516,7 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
     {
         popup->ownerSeen = 1;
         f32 itemHeight = UI_WIDGET_HEIGHT * ui->scale;
-        f32 listH = (f32)itemCount * itemHeight;
+        f32 listH = (f32)popup->itemCount * itemHeight;
         // NOTE: Below the button, or above it when the window is too short.
         f32 y = r.y + r.h;
         if (y + listH > (f32)ui->input->windowHeight && r.y - listH >= 0.0f)
@@ -516,8 +524,7 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
             y = r.y - listH;
         }
         popup->rect = (UiRect){r.x, y, r.w, listH};
-        popup->items = items;
-        popup->itemCount = itemCount;
+        popup->itemCount = itemCount < UI_MAX_POPUP_ITEMS ? itemCount : UI_MAX_POPUP_ITEMS;
         popup->selected = *selected;
         popup->hovered = -1;
 
@@ -526,7 +533,7 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
         u32 savedClipCount = ui->clipCount;
         ui->clipCount = 1;
         Vector2 mouse = ui->input->mouse;
-        for (u32 i = 0; i < itemCount; i += 1)
+        for (u32 i = 0; i < popup->itemCount; i += 1)
         {
             UiRect itemRect = {r.x, y + (f32)i * itemHeight, r.w, itemHeight};
             u32 itemId = uiHash((Str8){(u8*)&i, sizeof(i)}, id);
@@ -546,7 +553,8 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
                 popup->owner = 0;
                 ui->changed = 1;
             }
-            uiRecord(ui, itemId, UiWidgetType_DropdownItem, items[i].label, itemRect, itemHovered ? UiWidgetFlag_Hot : 0, (f32)i);
+            Str8 itemLabel = uiRecord(ui, itemId, UiWidgetType_DropdownItem, items[i].label, itemRect, itemHovered ? UiWidgetFlag_Hot : 0, (f32)i);
+            popup->items[i] = (UiItem){itemLabel, items[i].icon};
         }
         ui->clipCount = savedClipCount;
         uiPopId(ui);

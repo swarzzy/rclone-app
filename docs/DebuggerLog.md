@@ -19,3 +19,17 @@ Each feature is stepped through with a debugger at least once (see CLAUDE.md). O
 **Useful?** A little. Everything behaved as intended; no bugs found. One thing seen that tests and reading had not shown: our own `ReleaseCapture` sends WM_CAPTURECHANGED, which runs the "release all mouse buttons" path once more after every click. It is harmless (an up without a down is ignored), so it stays. The unit tests and a screen-capture drag test had already covered the logic; the debugger mainly confirmed the Win32 message order matched the assumptions.
 
 The first pass did not break in the main loop's sleep/wake paths, and that is where the independent review then found three real bugs: input arriving mid-iteration could sit unprocessed in the idle sleep, the frame after an animation stopped was never drawn, and an Alt tap froze the app in the window-menu loop. Reading the code found them, not stepping. Lesson: put breakpoints on the control flow that decides *whether* code runs (sleeps, early-outs), not only on the code that runs.
+
+## 2026-12-11: UI widgets and test channel (#20)
+
+**Tool:** cdb on the debug build with scripted breakpoints that print locals and continue, while the app ran `src/tests/ui/Demo.txt` through the new `--ui-script` channel, so every stop was a real widget interaction rather than a hand-driven one.
+
+**Stepped through:**
+- Icon loading: `imgLoadPng` for the four 20x20 PNGs (`channels = 4`, `size = 0x640`, scratch at 0x1dc0 bytes during decode and rewound after), and `rCreateTexture` handing out slots 1 to 4 after the built-in white texture in slot 0.
+- Button click: the release check in `uiButtonWithIcon` for "Sync" and "Reset" on the press update (`down 1, pressCount 1`) and the release update (`down 0, releaseCount 1`, `hovered 1`).
+- Slider drag on "Bandwidth": mouse x from 643.5 to 538.5 in 13.125 px steps (-60 units at 1.75 DPI over 8 updates), value 50 -> 25.806 in steps of about 3.02; the press at the centre left the value at 50, as the jump-to-click maths says it should.
+- Dropdown: the toggle (`open 0 -> owner 0x0da0f373`), then the item press and release on "S3 bucket" (`i = 1`, item rect y 178, mouse inside it on both updates).
+- Following last entry's lesson, the control flow that decides whether the idle loop keeps running: `appUpdate`'s `changed` result. It was 1 on the first frame (the scrollviews measuring their content), on the press and the click update of "Sync" (frames 4 and 5) and of "Remote" (10 and 11), and 0 otherwise, so the update after a click (where the app's new state gets drawn) always runs.
+- Scrollview: the wheel going to the outer "Files" view (`-3` notches -> offset 210 of `maxOffset 952`) and later to the nested "Limits" view (`id 0x821a0f15`) instead of its parent; the scrollbar thumb drag (`grab 436.97`, `travel 510.1`, `t 0.2206 -> 0.3578`).
+
+**Useful?** Not much this time; nothing found. Every value matched what the dump already showed and what the unit tests check. The run did confirm two things reading had left open: the nested scrollview really takes the wheel from its parent (the one-frame-late `wheelTarget` works with the scripted mouse), and the scripted click lands on the item inside the popup, outside the scrollview's clip. The test channel made the step-through cheap: one script gave the same interactions every run, so breakpoints could be adjusted and rerun without driving the mouse by hand.

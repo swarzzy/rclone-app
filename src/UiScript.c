@@ -225,13 +225,13 @@ static void uiScriptPrint(UiScript* script, const char* format, ...)
 {
     va_list args;
     va_start(args, format);
-    u32 left = UI_SCRIPT_DUMP_BYTES - script->dumpSize;
+    uptr left = UI_SCRIPT_DUMP_BYTES - script->dumpSize;
     int written = vsnprintf((char*)script->dump + script->dumpSize, left, format, args);
     va_end(args);
     // NOTE: A full buffer keeps what fit; a line cut short is the sign.
     if (written > 0)
     {
-        script->dumpSize += (u32)written < left ? (u32)written : left - 1;
+        script->dumpSize += (uptr)written < left ? (uptr)written : left - 1;
     }
     script->dumpChanged = 1;
 }

@@ -22,6 +22,7 @@
 #define UI_MAX_WIDGETS 1024
 #define UI_MAX_LABEL_BYTES Kilobytes(32)
 #define UI_MAX_DEPTH 32
+#define UI_MAX_POPUP_ITEMS 64
 
 typedef struct UiRect
 {
@@ -82,7 +83,7 @@ typedef struct UiWidget
     Str8 label; // NOTE: Points into the frame's label buffer, so it outlives the caller's string.
     UiRect rect;
     UiRect visible; // NOTE: rect cut by the clip rects around it.
-    f32 value; // NOTE: Slider value, scroll offset in pixels, or selected dropdown index.
+    f32 value; // NOTE: Slider value, scroll offset in pixels, selected dropdown index, or icon texture.
 } UiWidget;
 
 typedef struct UiLayout
@@ -107,7 +108,7 @@ typedef struct UiPopup
     u32 owner; // NOTE: The dropdown whose list is open, 0 when none is.
     b32 ownerSeen; // NOTE: The owner ran this frame; if not, the popup closes.
     UiRect rect;
-    const UiItem* items; // NOTE: The caller's array, valid until uiEnd draws it.
+    UiItem items[UI_MAX_POPUP_ITEMS]; // NOTE: Copies, labels in the frame's label buffer: the caller's array may be gone by uiEnd.
     u32 itemCount;
     u32 selected;
     i32 hovered;
@@ -118,7 +119,7 @@ typedef struct UiFrameWidgets
     UiWidget widgets[UI_MAX_WIDGETS];
     u32 count;
     u8 labels[UI_MAX_LABEL_BYTES];
-    u32 labelBytes;
+    uptr labelBytes;
 } UiFrameWidgets;
 
 // NOTE: A zeroed UiContext is ready to use.
