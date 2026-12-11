@@ -48,8 +48,9 @@ Test(UiIdsDependOnScope)
     ExpectEq(w[0].id, uiHash(Str8Lit("Open"), 0));
     Expect(w[1].id != w[0].id);
     Expect(w[2].id != w[1].id && w[2].id != w[0].id);
+    // NOTE: An index scopes ids but isn't a widget, so it isn't a parent.
     ExpectEq(w[0].parent, 0);
-    Expect(w[1].parent != 0);
+    ExpectEq(w[1].parent, 0);
 
     // NOTE: The same calls next frame give the same ids, so hot/active state carries over.
     u32 first = w[1].id;
@@ -293,28 +294,97 @@ Test(UiButtonClickInOneUpdate)
     ExpectEq(ui->active, 0);
 }
 
+Test(UiParentIsContainer)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiItem items[] =
+    {
+        {.label = Str8Lit("One")},
+        {.label = Str8Lit("Two")},
+    };
+    u32 selected = 0;
+    UiScroll outer = {0};
+    UiScroll inner = {0};
+    ui->popup.owner = uiHash(Str8Lit("D"), 0);
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiDropdown(ui, Str8Lit("D"), items, ArrayCount(items), &selected, 100);
+    uiBeginScroll(ui, Str8Lit("Outer"), &outer, 300, 300);
+    uiPushIndex(ui, 0);
+    uiBeginScroll(ui, Str8Lit("Inner"), &inner, 200, 100);
+    uiButton(ui, Str8Lit("Row"), 0);
+    uiEndScroll(ui);
+    uiPopId(ui);
+    uiButton(ui, Str8Lit("After"), 0);
+    uiEndScroll(ui);
+    uiButton(ui, Str8Lit("Top"), 0);
+    uiEnd(ui);
+
+    // NOTE: Recorded as: items One, Two, then D; Outer, its bar, Inner, its bar, Row, After, Top.
+    Require(ui->last->count == 10);
+    UiWidget* w = ui->last->widgets;
+    u32 dropdown = w[2].id;
+    u32 outerId = w[3].id;
+    u32 innerId = w[5].id;
+    ExpectEq(w[0].parent, dropdown);
+    ExpectEq(w[1].parent, dropdown);
+    ExpectEq(w[2].parent, 0);
+    ExpectEq(w[3].parent, 0);
+    ExpectEq(w[4].parent, outerId);
+    ExpectEq(w[5].parent, outerId);
+    ExpectEq(w[6].parent, innerId);
+    ExpectEq(w[7].parent, innerId);
+    ExpectEq(w[8].parent, outerId);
+    ExpectEq(w[9].parent, 0);
+}
+
 Test(UiScriptParse)
 {
     static UiScript script;
     u32 errorLine = 0;
-    Str8 good = Str8Lit("# comment\n\nclick \"Add folder\"\r\ndrag Bandwidth 30 -2.5\nscroll #0000abcd -3\nkey escape\nframes 4\ndump\nquit\n");
+    Str8 good = Str8Lit("# comment\n\nclick \"Add folder\"\r\ndrag Bandwidth 30 -2.5\nscroll #0000abcd -3\nkey escape\nframes 4\n"
+                        "dump\nexpect Files/Open[2] present\nexpect S value 25.5\nwait Remote flags open,!hot 2.5 \nwait A absent\n"
+                        "shot \"build/a shot.png\"\n");
     Require(uiScriptParse(&script, good, &errorLine));
-    ExpectEq(script.commandCount, 7);
+    ExpectEq(script.commandCount, 11);
     ExpectEq(script.commands[0].type, UiCommandType_Click);
     Expect(script.commands[0].target.size == 10 && memcmp(script.commands[0].target.data, "Add folder", 10) == 0);
     ExpectEq(script.commands[0].line, 3);
+    Expect(uiStrEq(script.commands[0].text, "click \"Add folder\""));
     Expect(script.commands[1].x == 30.0f && script.commands[1].y == -2.5f);
     ExpectEq(script.commands[2].targetId, 0xabcd);
     Expect(script.commands[2].x == -3.0f);
     ExpectEq(script.commands[3].key, Key_Escape);
     ExpectEq(script.commands[4].count, 4);
-    ExpectEq(script.commands[6].type, UiCommandType_Quit);
+    ExpectEq(script.commands[6].type, UiCommandType_Expect);
+    ExpectEq(script.commands[6].check, UiCheck_Present);
+    Expect(uiStrEq(script.commands[6].target, "Files/Open[2]"));
+    ExpectEq(script.commands[7].check, UiCheck_Value);
+    Expect(script.commands[7].x == 25.5f);
+    ExpectEq(script.commands[8].type, UiCommandType_Wait);
+    ExpectEq(script.commands[8].check, UiCheck_Flags);
+    ExpectEq(script.commands[8].flagsSet, UiWidgetFlag_Open);
+    ExpectEq(script.commands[8].flagsClear, UiWidgetFlag_Hot);
+    Expect(script.commands[8].timeout == 2.5f);
+    Expect(uiStrEq(script.commands[8].text, "wait Remote flags open,!hot 2.5"));
+    ExpectEq(script.commands[9].check, UiCheck_Absent);
+    Expect(script.commands[9].timeout == UI_SCRIPT_WAIT_TIMEOUT);
+    ExpectEq(script.commands[10].type, UiCommandType_Shot);
+    Expect(uiStrEq(script.commands[10].target, "build/a shot.png"));
 
     Expect(!uiScriptParse(&script, Str8Lit("click A\njump B\n"), &errorLine));
     ExpectEq(errorLine, 2);
     Expect(!uiScriptParse(&script, Str8Lit("drag A 1\n"), &errorLine));
     Expect(!uiScriptParse(&script, Str8Lit("frames x\n"), &errorLine));
     Expect(!uiScriptParse(&script, Str8Lit("key f13\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("quit\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("expect A size 3\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("expect A value\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("expect A value 1 2\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("expect A present 2\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("expect A flags open,shiny\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("wait A present soon\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("wait A present 1 2\n"), &errorLine));
 }
 
 static b32 testContains(Str8 text, const char* part)
@@ -330,23 +400,41 @@ static b32 testContains(Str8 text, const char* part)
     return 0;
 }
 
+static b32 testEndsWith(Str8 text, const char* part)
+{
+    uptr partSize = strlen(part);
+    return text.size >= partSize && memcmp(text.data + text.size - partSize, part, partSize) == 0;
+}
+
 typedef struct TestScriptScreen
 {
     u32 clicks;
     u32 escapes;
+    u32 sinceClick; // NOTE: Updates since the first click; "Late" shows up 10 updates after it.
     f32 value;
     UiScroll scroll;
+    b32 shotFails;
+    u32 shots;
 } TestScriptScreen;
 
-// NOTE: One update the way App.c runs it: the script edits a copy of the input, then the screen is built.
-static b32 testScriptUpdate(UiContext* ui, UiScript* script, SysInput* input, TestScriptScreen* screen)
+// NOTE: One update the way App.c runs it: the script edits a copy of the input, then the screen is built, then the
+// frame is "rendered", which takes a requested shot.
+static b32 testScriptUpdate(UiContext* ui, UiScript* script, SysInput* input, TestScriptScreen* screen, f64 now)
 {
     SysInput frameInput = *input;
-    b32 running = uiScriptStep(script, ui, &frameInput);
+    b32 running = uiScriptStep(script, ui, &frameInput, now);
     uiBegin(ui, &frameInput, &g_TestDrawList);
     if (uiButton(ui, Str8Lit("A"), 100))
     {
         screen->clicks += 1;
+    }
+    if (screen->clicks > 0)
+    {
+        screen->sinceClick += 1;
+    }
+    if (screen->sinceClick > 10)
+    {
+        uiButton(ui, Str8Lit("Late"), 100);
     }
     uiSlider(ui, Str8Lit("S"), &screen->value, 0.0f, 100.0f, 200);
     uiBeginScroll(ui, Str8Lit("V"), &screen->scroll, 200, 100);
@@ -362,60 +450,240 @@ static b32 testScriptUpdate(UiContext* ui, UiScript* script, SysInput* input, Te
     {
         screen->escapes += 1;
     }
+    Str8 shot = uiScriptTakeShot(script);
+    if (shot.size)
+    {
+        screen->shots += 1;
+        uiScriptShotDone(script, !screen->shotFails);
+    }
     return running;
+}
+
+// NOTE: Runs the script to its end, 1/60 s of fake clock per update. Returns the updates it took.
+static u32 testScriptRun(UiContext* ui, UiScript* script, TestScriptScreen* screen)
+{
+    SysInput input = testUiInput(1.0f);
+    u32 updates = 0;
+    while (updates < 1000 && testScriptUpdate(ui, script, &input, screen, (f64)updates / 60.0))
+    {
+        updates += 1;
+    }
+    return updates;
 }
 
 static u8 g_TestScriptMemory[Megabytes(2)];
 
+static UiScript* testScriptCreate(const char* text, f64 timeout)
+{
+    MemoryStack stack = mmStackCreate(g_TestScriptMemory, sizeof(g_TestScriptMemory));
+    Str8 source =
+    {
+        .data = (u8*)text,
+        .size = strlen(text),
+    };
+    return uiScriptCreate(&stack, source, timeout);
+}
+
 Test(UiScriptDrivesWidgets)
 {
     UiContext* ui = testUiReset();
-    MemoryStack stack = mmStackCreate(g_TestScriptMemory, sizeof(g_TestScriptMemory));
-    Str8 text = Str8Lit("click A\ndrag S 50 0\nscroll V -2\nkey escape\nframes 3\ndump\nclick Missing\nquit\nframes 5\n");
-    UiScript* script = uiScriptCreate(&stack, text);
+    UiScript* script = testScriptCreate("click A\ndrag S 50 0\nscroll V -2\nkey escape\nframes 3\ndump\n", 60.0);
     Require(script);
-    SysInput input = testUiInput(1.0f);
     TestScriptScreen screen = {0};
     screen.value = 50.0f;
 
     // NOTE: 1 update to build a first frame to aim at, click 3, drag 1 + 1 + 8 + 1, scroll 2, key 1, frames 3. Then
-    // dump, the failed click and quit need no update of their own; they run in one more, and the frames after quit
-    // never run.
-    u32 updates = 0;
-    while (testScriptUpdate(ui, script, &input, &screen) && updates < 100)
-    {
-        updates += 1;
-    }
-    ExpectEq(updates, 22);
+    // dump needs no update of its own: it runs in one more, which ends the script.
+    ExpectEq(testScriptRun(ui, script, &screen), 22);
     ExpectEq(screen.clicks, 1);
     ExpectEq(screen.escapes, 1);
     // NOTE: The press lands on the handle at 50, then the mouse moves 50 px right along the track.
     Expect(screen.value > 60.0f && screen.value < 100.0f);
     Expect(screen.scroll.offset > 0.0f);
-    Expect(uiScriptQuit(script));
+    ExpectEq(uiScriptExitCode(script), 0);
 
     Str8 dump = uiScriptTakeDump(script);
-    Expect(testContains(dump, "frame "));
+    Expect(testContains(dump, "> line 1: click A\n"));
+    Expect(testContains(dump, "> line 6: dump\nframe "));
     char line[128];
     stbsp_snprintf(line, sizeof(line), "%08x 00000000 button \"A\" 12 12 100 28 - 0\n", uiHash(Str8Lit("A"), 0));
     Expect(testContains(dump, line));
-    Expect(testContains(dump, "error line 7: no visible widget \"Missing\""));
+    Expect(testEndsWith(dump, "\nend pass\n"));
     ExpectEq(uiScriptTakeDump(script).size, 0);
+}
+
+Test(UiScriptMissingTargetFails)
+{
+    UiContext* ui = testUiReset();
+    UiScript* script = testScriptCreate("click Missing\nclick A\n", 60.0);
+    Require(script);
+    TestScriptScreen screen = {0};
+    testScriptRun(ui, script, &screen);
+    ExpectEq(screen.clicks, 0);
+    ExpectEq(uiScriptExitCode(script), 1);
+    Str8 dump = uiScriptTakeDump(script);
+    Expect(testContains(dump, "error line 1: no visible widget \"Missing\"\n"));
+    Expect(!testContains(dump, "> line 2"));
+    Expect(testEndsWith(dump, "\nend fail\n"));
 }
 
 Test(UiScriptBadLineQuits)
 {
     UiContext* ui = testUiReset();
-    MemoryStack stack = mmStackCreate(g_TestScriptMemory, sizeof(g_TestScriptMemory));
-    UiScript* script = uiScriptCreate(&stack, Str8Lit("click A\njump B\n"));
+    UiScript* script = testScriptCreate("click A\njump B\n", 60.0);
     Require(script);
-    SysInput input = testUiInput(1.0f);
     TestScriptScreen screen = {0};
-    Expect(!testScriptUpdate(ui, script, &input, &screen));
+    ExpectEq(testScriptRun(ui, script, &screen), 0);
     ExpectEq(screen.clicks, 0);
-    Expect(uiScriptQuit(script));
+    ExpectEq(uiScriptExitCode(script), 2);
     Str8 dump = uiScriptTakeDump(script);
-    Expect(dump.size == 26 && memcmp(dump.data, "error line 2: bad command\n", 26) == 0);
+    Expect(dump.size == 35 && memcmp(dump.data, "error line 2: bad command\nend fail\n", 35) == 0);
+}
+
+Test(UiScriptExpectStopsAtFailure)
+{
+    UiContext* ui = testUiReset();
+    UiScript* script = testScriptCreate("expect A present\nexpect S value 50\nexpect Missing absent\n"
+                                        "expect A flags !hot,!active\nexpect S value 51\nclick A\n", 60.0);
+    Require(script);
+    TestScriptScreen screen = {0};
+    screen.value = 50.0f;
+    testScriptRun(ui, script, &screen);
+    ExpectEq(screen.clicks, 0);
+    ExpectEq(uiScriptExitCode(script), 1);
+    Str8 dump = uiScriptTakeDump(script);
+    Expect(testContains(dump, "> line 4: expect A flags !hot,!active\n> line 5: expect S value 51\n"));
+    char line[160];
+    stbsp_snprintf(line, sizeof(line), "fail line 5: expected value 51, got 50\n%08x 00000000 slider \"S\"",
+                   uiHash(Str8Lit("S"), 0));
+    Expect(testContains(dump, line));
+    Expect(!testContains(dump, "> line 6"));
+    Expect(testEndsWith(dump, "\nend fail\n"));
+}
+
+Test(UiScriptWait)
+{
+    UiContext* ui = testUiReset();
+    UiScript* script = testScriptCreate("click A\nwait Late present\nexpect Late value 0\nwait Gone present 0.5\n", 60.0);
+    Require(script);
+    TestScriptScreen screen = {0};
+    u32 updates = testScriptRun(ui, script, &screen);
+    // NOTE: 1 + click 3, about 10 waiting for Late, then 30 (0.5 s) waiting for Gone.
+    Expect(updates >= 1 + 3 + 10 + 30 && updates <= 1 + 3 + 12 + 32);
+    ExpectEq(uiScriptExitCode(script), 1);
+    Str8 dump = uiScriptTakeDump(script);
+    Expect(testContains(dump, "> line 4: wait Gone present 0.5\nfail line 4: expected present, got absent\nend fail\n"));
+}
+
+Test(UiScriptRunTimeout)
+{
+    UiContext* ui = testUiReset();
+    UiScript* script = testScriptCreate("frames 1000\n", 1.0);
+    Require(script);
+    TestScriptScreen screen = {0};
+    u32 updates = testScriptRun(ui, script, &screen);
+    Expect(updates >= 60 && updates <= 62);
+    ExpectEq(uiScriptExitCode(script), 2);
+    Str8 dump = uiScriptTakeDump(script);
+    Expect(testEndsWith(dump, "error: timeout, the script ran over 1 s\nend fail\n"));
+}
+
+Test(UiScriptShot)
+{
+    UiContext* ui = testUiReset();
+    UiScript* script = testScriptCreate("shot a.png\nexpect A present\n", 60.0);
+    Require(script);
+    TestScriptScreen screen = {0};
+    testScriptRun(ui, script, &screen);
+    ExpectEq(screen.shots, 1);
+    ExpectEq(uiScriptExitCode(script), 0);
+
+    ui = testUiReset();
+    script = testScriptCreate("shot a.png\nexpect A present\n", 60.0);
+    Require(script);
+    screen = (TestScriptScreen){0};
+    screen.shotFails = 1;
+    testScriptRun(ui, script, &screen);
+    ExpectEq(screen.shots, 1);
+    ExpectEq(uiScriptExitCode(script), 1);
+    Str8 dump = uiScriptTakeDump(script);
+    Expect(testContains(dump, "error line 1: can't write the shot \"a.png\"\nend fail\n"));
+}
+
+// NOTE: The widget a target finds in the last frame, 0 when none.
+static const UiWidget* testFind(UiContext* ui, const char* target)
+{
+    UiCommand command =
+    {
+        .target =
+        {
+            .data = (u8*)target,
+            .size = strlen(target),
+        },
+    };
+    return uiScriptFind(ui, &command);
+}
+
+static void testLocatorFrame(UiContext* ui, SysInput* input, UiScroll* outer, UiScroll* inner)
+{
+    uiBegin(ui, input, &g_TestDrawList);
+    uiBeginScroll(ui, Str8Lit("Outer"), outer, 300, 300);
+    uiBeginScroll(ui, Str8Lit("V"), inner, 200, 60);
+    for (u32 i = 0; i < 5; i += 1)
+    {
+        uiPushIndex(ui, i);
+        uiButton(ui, Str8Lit("Row"), 0);
+        uiPopId(ui);
+    }
+    uiEndScroll(ui);
+    uiEndScroll(ui);
+    uiButton(ui, Str8Lit("Row"), 100);
+    uiEnd(ui);
+}
+
+Test(UiScriptLocators)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiScroll outer = {0};
+    UiScroll inner = {0};
+    testLocatorFrame(ui, &input, &outer, &inner);
+    // NOTE: Scrolled so the first rows of V are hidden above its top.
+    inner.offset = 100.0f;
+    testLocatorFrame(ui, &input, &outer, &inner);
+
+    const UiWidget* first = testFind(ui, "Row[0]");
+    Require(first);
+    Expect(first->flags & UiWidgetFlag_Hidden);
+    const UiWidget* row = testFind(ui, "Row");
+    Require(row);
+    ExpectEq(row->flags & UiWidgetFlag_Hidden, 0);
+    const UiWidget* v = testFind(ui, "V");
+    Require(v);
+    ExpectEq(row->parent, v->id);
+    Expect(row != first);
+
+    Expect(testFind(ui, "V/Row") == row);
+    Expect(testFind(ui, "Outer/Row") == row);
+    Expect(testFind(ui, "Outer/V/Row[0]") == first);
+    const UiWidget* fifth = testFind(ui, "Outer/V/Row[4]");
+    Require(fifth);
+    ExpectEq(fifth->parent, v->id);
+    Expect(fifth != row && fifth != first);
+    const UiWidget* top = testFind(ui, "Row[5]");
+    Require(top);
+    ExpectEq(top->parent, 0);
+    Expect(testFind(ui, "Row[6]") == 0);
+    Expect(testFind(ui, "V/Outer/Row") == 0);
+    Expect(testFind(ui, "Missing/Row") == 0);
+    Expect(testFind(ui, "V/Row[5]") == 0);
+
+    UiCommand byId =
+    {
+        .target = Str8Lit("#id"),
+        .targetId = fifth->id,
+    };
+    Expect(uiScriptFind(ui, &byId) == fifth);
 }
 
 Test(UiTextAndLabels)

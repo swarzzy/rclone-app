@@ -67,3 +67,9 @@ Stepped through: the commit branch of `mmStackPushAligned` in the debug app runn
 **Stepped through:** cdb breakpoints in the `txtPrewarm` loop, at the end of `txtBakeGlyph` (size, atlas spot, fits) and in `txtEndFrame`, while the debug app ran `Demo.txt`.
 
 **Useful?** A little, as confirmation; nothing found. The loop ran 0x20..0x7E once and stopped (95 glyphs, no overflow, atlas up to y 43), the first frame baked only the demo's 24 non-ASCII glyphs and no ASCII, and the atlas was uploaded once.
+
+## 2026-12-11: UI test channel checks, locators, shot (#24)
+
+**Stepped through:** cdb one-shot breakpoints printing locals in `uiScriptCheck` (value and flags compare), `uiScriptInScope`, `uiScriptFind`'s hidden fallback, `uiEndScroll`'s container restore, `rReadPixels` after the map, `uiScriptShotDone` and the script's end, while the debug app ran `Demo.txt`.
+
+**Useful?** A little; no bug found. Confirmed the value compare sees "50" vs "50", the dropdown items' parent is the dropdown (0x0da0f373), the readback is 1280x720 with RowPitch 0x1400 and opaque pixels, and the shot finishes on line 38 before the script ends at command 32 of 32. One surprise: a breakpoint that stops the app (a bad command in its action) let the 60 s run timeout fire, since it is wall clock. Pass a big `--ui-timeout` when debugging a script.

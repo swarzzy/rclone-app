@@ -43,7 +43,7 @@ typedef enum UiWidgetFlag
 typedef struct UiWidget
 {
     u32 id;
-    u32 parent; // NOTE: The enclosing scrollview or dropdown, 0 at the top level.
+    u32 parent; // NOTE: Id of the innermost scrollview or dropdown around it, 0 at the top level.
     UiWidgetType type;
     u32 flags;
     Str8 label; // NOTE: Points into the frame's label buffer, so it outlives the caller's string.
@@ -67,6 +67,7 @@ typedef struct UiScrollFrame
     UiScroll* scroll;
     UiRect rect;
     f32 contentTop;
+    u32 container; // NOTE: ui->container before this scrollview began, restored at its end.
 } UiScrollFrame;
 
 // NOTE: The open list of a dropdown. Only one can be open. It is drawn in uiEnd, after everything else, so it sits on
@@ -111,6 +112,7 @@ struct UiContext
 
     u32 ids[UI_MAX_DEPTH];
     u32 idCount;
+    u32 container; // NOTE: The scrollview or dropdown that new widgets are inside; their parent.
     UiLayout layouts[UI_MAX_DEPTH];
     u32 layoutCount;
     DrawRect clips[UI_MAX_DEPTH];
@@ -127,5 +129,5 @@ struct UiContext
 u32 uiHash(Str8 data, u32 seed);
 const char* uiWidgetTypeName(UiWidgetType type);
 
-// NOTE: The last finished frame's widget with this id, or the first one with this label. 0 when none.
-const UiWidget* uiFindWidget(UiContext* ui, u32 id, Str8 label);
+// NOTE: The last finished frame's widget with this id. 0 when none.
+const UiWidget* uiFindWidget(UiContext* ui, u32 id);

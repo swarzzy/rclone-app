@@ -14,8 +14,11 @@ b32 sysCommitPages(void* memory, uptr size);
 // Takes a pointer sysReservePages returned.
 void sysFreePages(void* memory);
 
-// Ends the main loop after the current iteration; the process exits.
-void sysQuit(void);
+// Ends the main loop after the current iteration; the process exits with exitCode.
+void sysQuit(i32 exitCode);
+// Resizes the window so its client area is width x height pixels. Called before the window shows, it also opens
+// normal, never minimized or maximized.
+void sysSetWindowSize(u32 width, u32 height);
 
 // Seconds from an arbitrary start, high resolution.
 f64 sysGetSeconds(void);

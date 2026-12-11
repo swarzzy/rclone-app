@@ -6,11 +6,12 @@
 // Immediate mode, in the style of Dear ImGui. No widget objects: every update the app calls widget functions, each
 // lays itself out, draws into the DrawList, and returns what the user did. The app owns all state it cares about
 // (values, selection, UiScroll); UiContext keeps only interaction state (which widget is held, which popup is open)
-// and the widget records of the last two frames.
+// and the widget records of the last two frames. Each record keeps its parent: the innermost scrollview or dropdown
+// around it (ui->container), which the test channel's "Files/Open" paths walk.
 //
 //     Ui.h          this API, for app code
 //     UiInternal.h  UiContext and the widget records, for Ui.c, UiScript.c and the tests only
-//     UiScript.h    the test channel: scripted input and the widget dump (format documented there)
+//     UiScript.h    the test channel: scripted input, checks, and the widget dump (commands and format there)
 //
 // USAGE
 // One frame per update, between uiBegin and uiEnd. uiEnd returns 1 when a widget changed state: run one more update,

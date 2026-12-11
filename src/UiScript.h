@@ -1,26 +1,44 @@
 #pragma once
 
-// UI test channel (#8): a script drives the UI with synthetic input aimed at widgets' last-frame rects, and the
-// widget dump writes one line per widget so tests read the UI as text instead of screenshots.
+// UI test channel (#8, #24): a script drives the UI with synthetic input aimed at widgets' last-frame rects, checks
+// widgets, and the dump writes one line per widget, so tests read the UI as text. The run ends by itself and the app
+// exits with its code, so an agent or a CI job can run scripts unattended.
 //
-// Script, one command per line, # starts a comment. A target is a widget label ("quoted" if it has spaces; the
-// first widget with that label wins) or #id with the hex id from the dump.
+//     rclone-app.exe --ui-script <file> [--ui-dump <file>] [--ui-timeout <seconds, 60 by default>]
 //
-//     click <target>              move there, press, release: 3 updates
-//     drag <target> <dx> <dy>     press at the centre, move by dx, dy (96-DPI units) over 8 updates, release
-//     scroll <target> <notches>   wheel over the target; positive scrolls up
-//     key <name>                  press for one update: escape, enter, tab, space, up, down, left, right, a..z
-//     frames <n>                  let n updates pass
-//     dump                        append the last finished frame's widgets to the dump text
-//     quit                        exit the app
+// Under --ui-script the app lays out at scale 1 in a 1280x720 window, so rects and values match on any monitor.
 //
-// Dump: a "frame <n>" line, then per widget
+// Script, one command per line, # starts a comment. A target is a widget label ("quoted" if it has spaces), a path
+// "Files/Open" (a widget labelled Open inside a scrollview or dropdown labelled Files, at any depth), either with [n]
+// for the n-th match counting from 0, or #id with the hex id from the dump. Without [n] the first visible match wins,
+// else the first hidden one. A label with a / in it, or ending in [n], can only be targeted by #id.
+//
+//     click <target>                       move there, press, release: 3 updates
+//     drag <target> <dx> <dy>              press at the centre, move by dx, dy (96-DPI units) over 8 updates, release
+//     scroll <target> <notches>            wheel over the target; positive scrolls up
+//     key <name>                           press for one update: escape, enter, tab, space, up, down, left, right, a..z
+//     frames <n>                           let n updates pass
+//     dump                                 append the last finished frame's widgets to the dump
+//     expect <target> <check>              fail unless the check holds on the last finished frame
+//     wait <target> <check> [seconds]      re-check every update until it holds; fail after the timeout (5 s default,
+//                                          wall clock, so it also covers real jobs)
+//     shot <file.png>                      write the next frame as drawn to a PNG
+//
+// A check is one of: present, absent, value <number> (compared as the dump prints it), flags <list> (a comma list of
+// flag names that must be set, !name for must be clear: "open,!hot"). An action takes effect in the frame after it, so
+// check it with wait, or with expect after "frames 1".
+//
+// Dump: each command is traced as "> line <n>: <the line>" before it runs. dump writes a "frame <n>" line, then per
+// widget
 //
 //     <id> <parent> <type> "<label>" <x> <y> <w> <h> <flags> <value>
 //
-// with ids in hex, the rect in window pixels, and flags a comma list of hot, active, open, hidden, or "-". A label is cut
-// at its first newline.
-// Errors (a target not found) are written to the dump as "error line <n>: ..." and the script goes on.
+// with ids in hex, parent the id of the innermost scrollview or dropdown around it (0 at the top level), the rect in
+// window pixels, and flags a comma list of hot, active, open, hidden, or "-". A label is cut at its first newline.
+//
+// The run stops at the first failure: "fail line <n>: expected <check>, got <what was there>" and the widget's line, or
+// "error line <n>: ..." for a target that isn't on screen or a shot that can't be written. The last line is "end pass"
+// or "end fail", so a cut-off dump shows. Exit code: 0 pass, 1 failure or error, 2 bad script or run timeout.
 
 #include "Base.h"
 #include "Memory.h"
@@ -29,13 +47,18 @@
 
 typedef struct UiScript UiScript;
 
-// NOTE: text must outlive the script. A bad line writes "error line <n>: bad command" to the dump, and the script quits
-// on its first step. Returns 0 when the stack is full.
-UiScript* uiScriptCreate(MemoryStack* stack, Str8 text);
-// NOTE: Call once per update before uiBegin, on a copy of the platform input: while the script runs it replaces the
-// mouse with its own and adds its key presses. Returns 1 while commands are left, so the caller keeps updating.
-b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input);
+// NOTE: text must outlive the script. A bad line writes "error line <n>: bad command" to the dump and ends the run with
+// exit code 2. timeout is the whole run's limit in seconds. Returns 0 when the stack is full.
+UiScript* uiScriptCreate(MemoryStack* stack, Str8 text, f64 timeout);
+// NOTE: Call once per update before uiBegin, on a copy of the platform input, with the clock (sysGetSeconds): while the
+// script runs it replaces the mouse with its own and adds its key presses. Returns 1 while it runs, so the caller keeps
+// updating.
+b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input, f64 now);
 // NOTE: The whole dump text when it changed since the last call, else size 0. The caller writes it to its file.
 Str8 uiScriptTakeDump(UiScript* script);
-// NOTE: 1 once the script ran quit or failed to parse: the caller exits.
-b32 uiScriptQuit(UiScript* script);
+// NOTE: The file a shot command wants the frame just built written to, once, else size 0. The caller writes it when it
+// draws that frame, then calls uiScriptShotDone; the script waits until then.
+Str8 uiScriptTakeShot(UiScript* script);
+void uiScriptShotDone(UiScript* script, b32 ok);
+// NOTE: -1 while running, then the code the caller exits with.
+i32 uiScriptExitCode(UiScript* script);

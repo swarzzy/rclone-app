@@ -9,5 +9,5 @@
 b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount);
 // NOTE: Runs at a fixed step. Returns nonzero while the app needs ticks and redraws (an animation, a running job).
 b32 appUpdate(SysInput* input, f32 dt);
-// NOTE: Returns the draw list the last update built.
-const DrawList* appRender(void);
+// NOTE: Submits the draw list the last update built. Call between rBeginFrame and rEndFrame.
+void appRender(void);

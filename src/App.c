@@ -3,6 +3,7 @@
 #include "Ui.h"
 #include "UiScript.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(__clang__)
@@ -17,6 +18,10 @@
 #else
 #pragma warning(pop)
 #endif
+
+// NOTE: The window's client size under --ui-script, so rects match on any machine.
+#define APP_SCRIPT_WINDOW_WIDTH 1280
+#define APP_SCRIPT_WINDOW_HEIGHT 720
 
 typedef enum AppIcon
 {
@@ -48,6 +53,8 @@ typedef struct AppState
 
     UiScript* script; // NOTE: 0 without --ui-script.
     Str8 dumpPath;
+    u32 windowWidth; // NOTE: The last update's, for shots.
+    u32 windowHeight;
 
     // NOTE: Demo screen state.
     b32 syncing;
@@ -141,10 +148,31 @@ static void appLoadFonts(Str8 exeDirectory)
     }
 }
 
-// NOTE: --ui-script <file> runs a UI test script (UiScript.h); --ui-dump <file> is where its dump goes.
+// NOTE: For a script run that can't start: the reason goes into the dump file, so an automated run sees why, and the
+// app exits with 2, like for a bad script.
+static void appScriptError(const char* format, Str8 value)
+{
+    char* message = mmStackPush(&g_App.frame, 1024);
+    if (message)
+    {
+        int messageSize = stbsp_snprintf(message, 1024, format, (int)value.size, (const char*)value.data);
+        Str8 dump =
+        {
+            .data = (u8*)message,
+            .size = (uptr)messageSize,
+        };
+        sysWriteFile(&g_App.frame, g_App.dumpPath, dump);
+    }
+    mmStackRewind(&g_App.frame, (MemoryStackMark){0});
+    sysQuit(2);
+}
+
+// NOTE: --ui-script <file> runs a UI test script (UiScript.h); --ui-dump <file> is where its dump goes; --ui-timeout
+// <seconds> limits the run.
 static void appLoadScript(Str8* args, u32 argCount)
 {
     Str8 scriptPath = {0};
+    Str8 timeoutArg = {0};
     g_App.dumpPath = Str8Lit("ui-dump.txt");
     for (u32 i = 0; i + 1 < argCount; i += 1)
     {
@@ -160,31 +188,40 @@ static void appLoadScript(Str8* args, u32 argCount)
             Str8 copy = appConcat(&g_App.permanent, value, (Str8){0});
             g_App.dumpPath = copy.data ? copy : g_App.dumpPath;
         }
+        else if (arg.size == 12 && memcmp(arg.data, "--ui-timeout", 12) == 0)
+        {
+            timeoutArg = value;
+        }
     }
     if (!scriptPath.size)
     {
         return;
     }
 
+    f64 timeout = 60.0;
+    if (timeoutArg.size)
+    {
+        char number[32] = {0};
+        char* end = 0;
+        if (timeoutArg.size < sizeof(number))
+        {
+            memcpy(number, timeoutArg.data, timeoutArg.size);
+            timeout = strtod(number, &end);
+        }
+        if (end != number + timeoutArg.size || timeout <= 0.0)
+        {
+            appScriptError("error: bad --ui-timeout \"%.*s\"\nend fail\n", timeoutArg);
+            return;
+        }
+    }
     Str8 text = {0};
     if (!sysReadFile(&g_App.permanent, scriptPath, &text))
     {
-        // NOTE: Into the dump file too, so an automated run sees why it got no dump.
-        char* message = mmStackPush(&g_App.frame, 1024);
-        int pathSize = (int)scriptPath.size;
-        const char* path = (const char*)scriptPath.data;
-        int messageSize = stbsp_snprintf(message, 1024, "error: can't read the script \"%.*s\"\n", pathSize, path);
-        Str8 dump =
-        {
-            .data = (u8*)message,
-            .size = (uptr)messageSize,
-        };
-        sysWriteFile(&g_App.frame, g_App.dumpPath, dump);
-        mmStackRewind(&g_App.frame, (MemoryStackMark){0});
-        sysQuit();
+        appScriptError("error: can't read the script \"%.*s\"\nend fail\n", scriptPath);
         return;
     }
-    g_App.script = uiScriptCreate(&g_App.permanent, text);
+    g_App.script = uiScriptCreate(&g_App.permanent, text, timeout);
+    sysSetWindowSize(APP_SCRIPT_WINDOW_WIDTH, APP_SCRIPT_WINDOW_HEIGHT);
 }
 
 b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
@@ -449,12 +486,15 @@ b32 appUpdate(SysInput* input, f32 dt)
 {
     (void)dt;
     appLogInput(input);
+    g_App.windowWidth = input->windowWidth;
+    g_App.windowHeight = input->windowHeight;
     // NOTE: A copy, so a script can replace the mouse and press keys for this update only.
     SysInput frameInput = *input;
     b32 scriptRunning = 0;
     if (g_App.script)
     {
-        scriptRunning = uiScriptStep(g_App.script, g_App.ui, &frameInput);
+        frameInput.dpiScale = 1.0f; // NOTE: Scale 1, so a script's rects and values match on any monitor.
+        scriptRunning = uiScriptStep(g_App.script, g_App.ui, &frameInput, sysGetSeconds());
     }
 
     uiBegin(g_App.ui, &frameInput, &g_App.list);
@@ -468,16 +508,43 @@ b32 appUpdate(SysInput* input, f32 dt)
         {
             sysWriteFile(&g_App.frame, g_App.dumpPath, dump);
         }
-        if (uiScriptQuit(g_App.script))
+        i32 exitCode = uiScriptExitCode(g_App.script);
+        if (exitCode >= 0)
         {
-            sysQuit();
+            sysQuit(exitCode);
         }
     }
     mmStackRewind(&g_App.frame, (MemoryStackMark){0});
     return changed || scriptRunning;
 }
 
-const DrawList* appRender(void)
+// NOTE: Writes the back buffer, which holds the frame just submitted, to a PNG.
+static b32 appWriteShot(Str8 path)
 {
-    return &g_App.list;
+    MemoryStackMark mark = mmStackGetMark(&g_App.frame);
+    uptr size = (uptr)g_App.windowWidth * g_App.windowHeight * sizeof(u32);
+    Image shot =
+    {
+        .pixels = mmStackPushAligned(&g_App.frame, size, _Alignof(u32)),
+        .width = g_App.windowWidth,
+        .height = g_App.windowHeight,
+    };
+    b32 ok = shot.pixels && rReadPixels(shot.pixels, shot.width, shot.height);
+    ok = ok && imgWritePng(&g_App.frame, path, &shot);
+    mmStackRewind(&g_App.frame, mark);
+    return ok;
+}
+
+void appRender(void)
+{
+    rSubmit(&g_App.list);
+    if (!g_App.script)
+    {
+        return;
+    }
+    Str8 path = uiScriptTakeShot(g_App.script);
+    if (path.size)
+    {
+        uiScriptShotDone(g_App.script, appWriteShot(path));
+    }
 }
