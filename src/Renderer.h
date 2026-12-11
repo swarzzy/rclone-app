@@ -55,6 +55,9 @@ typedef struct DrawList
 b32 rInit(void* window);
 // NOTE: Resizes the back buffer when the size changed, then clears it. Rebuilds the device first if it was lost;
 // returns 0 only when that fails, and then nothing can be drawn.
+// NOTE: Blocks until the display can take a new frame (at most one frame is in flight). Call it once before reading
+// input for a frame that will be drawn, then always draw it: each wait must pair with one rEndFrame.
+void rWaitForFrame(void);
 b32 rBeginFrame(u32 width, u32 height, u32 clearColor);
 void rSubmit(const DrawList* list);
 // NOTE: Returns 0 when the device was lost during the frame; the next rBeginFrame rebuilds it.

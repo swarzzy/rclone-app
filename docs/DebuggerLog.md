@@ -49,3 +49,5 @@ The first pass did not break in the main loop's sleep/wake paths, and that is wh
 **Stepped through:** cdb breakpoints on the WM_SIZE frame call and in `win32Frame` (now `win32RunFrame`) while a script dragged the right border: size, dirty, lag, animating, the forced update and the render.
 
 **Useful?** No; nothing found. The first WM_SIZE inside the size loop had the new size, dirty set, lag 0, and rendered once. The catch-up updates between WM_SIZE messages were found by the code review, not the debugger: the first hit comes right after the main loop reset lag, so it couldn't show them.
+
+**Follow-up (frame latency 1, SCALING_NONE):** cdb breakpoints on swap chain creation and after every `rWaitForFrame` wait, during a border drag. Creation returned S_OK with a wait handle, and every wait ended signaled (no 1 s timeout), so the waits pair with Presents. The debug layer reported nothing. Useful as a check; nothing found.
