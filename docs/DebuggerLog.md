@@ -61,3 +61,9 @@ Stepped through: the commit branch of `mmStackPushAligned` in the debug app runn
 **Stepped through:** cdb breakpoints printing locals in `txtAddFont` (font metrics), `txtBakeGlyph` (font picked, SDF size and offsets, shelf position), `txtBreakLines` (each line's range, width, size, spaces, wrap) and `txtDraw`, while the demo ran a short `--ui-script`.
 
 **Useful?** A little; nothing found. It confirmed what the tests can't see: CJK falls through Segoe UI Symbol to YaHei (font 2), spaces bake no bitmap, the tag sizes reach the lines scaled by DPI (22 × 1.75 = 38.5), and the first frame uploads the atlas once. The D3D11 "live object" warnings at exit were already there before this change.
+
+## 2026-12-11: Fonts prewarming (#31)
+
+**Stepped through:** cdb breakpoints in the `txtPrewarm` loop, at the end of `txtBakeGlyph` (size, atlas spot, fits) and in `txtEndFrame`, while the debug app ran `Demo.txt`.
+
+**Useful?** A little, as confirmation; nothing found. The loop ran 0x20..0x7E once and stopped (95 glyphs, no overflow, atlas up to y 43), the first frame baked only the demo's 24 non-ASCII glyphs and no ASCII, and the atlas was uploaded once.

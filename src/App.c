@@ -202,6 +202,11 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
         return 0;
     }
     appLoadFonts(exeDirectory);
+    if (g_App.fonts[AppFont_Roboto])
+    {
+        // NOTE: Printable ASCII, so the first frames don't stall baking the UI's common glyphs.
+        txtPrewarm(g_App.text, g_App.fonts[AppFont_Roboto], ' ', '~');
+    }
     g_App.ui = uiCreate(&g_App.permanent, g_App.text, g_App.fonts[AppFont_Roboto]);
     if (!g_App.ui)
     {

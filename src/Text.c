@@ -414,6 +414,15 @@ static const TextGlyph* txtGetGlyph(TextContext* text, TextFont* font, u32 codep
     return &text->cache[slot];
 }
 
+void txtPrewarm(TextContext* text, TextFont* font, u32 first, u32 last)
+{
+    Assert(last <= 0x10FFFF); // NOTE: Also keeps codepoint += 1 from wrapping past last.
+    for (u32 codepoint = first; codepoint <= last; codepoint += 1)
+    {
+        txtGetGlyph(text, font, codepoint);
+    }
+}
+
 // NOTE: Decodes the string into text->chars, applying tags. Returns the character count.
 static u32 txtBuildChars(TextContext* text, Str8 string, const TextStyle* style)
 {

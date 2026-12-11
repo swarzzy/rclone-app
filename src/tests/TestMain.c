@@ -95,6 +95,7 @@ static const TestCase g_Tests[] =
     TestEntry(TextMarkup),
     TestEntry(TextMarkupNesting),
     TestEntry(TextGlyphCache),
+    TestEntry(TextPrewarm),
     TestEntry(TextFonts),
     TestEntry(TextLines),
     TestEntry(TextAlign),
