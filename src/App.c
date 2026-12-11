@@ -29,8 +29,10 @@ typedef enum AppIcon
 
 typedef struct AppState
 {
+    // NOTE: permanent lives as long as the app. frame is rewound after every update: put per-frame data
+    // and scratch work there, the latter under a mark of its own.
     MemoryStack permanent;
-    MemoryStack scratch; // NOTE: Rewound after every update.
+    MemoryStack frame;
     UiContext* ui;
     DrawList list;
     UiIcon icons[AppIcon_Count];
@@ -68,16 +70,16 @@ static void appLoadIcons(Str8 exeDirectory)
     static const char* names[AppIcon_Count] = {"folder.png", "file.png", "cloud.png", "sync.png"};
     for (u32 i = 0; i < AppIcon_Count; i += 1)
     {
-        MemoryStackMark mark = mmStackGetMark(&g_App.scratch);
+        MemoryStackMark mark = mmStackGetMark(&g_App.frame);
         Str8 name =
         {
             .data = (u8*)names[i],
             .size = strlen(names[i]),
         };
-        Str8 path = appConcat(&g_App.scratch, appConcat(&g_App.scratch, exeDirectory, Str8Lit("assets/icons/")), name);
+        Str8 path = appConcat(&g_App.frame, appConcat(&g_App.frame, exeDirectory, Str8Lit("assets/icons/")), name);
         Image image = {0};
         // NOTE: A missing or broken icon stays zeroed, and the UI draws a placeholder square for it.
-        if (path.data && imgLoadPng(&g_App.permanent, &g_App.scratch, path, &image))
+        if (path.data && imgLoadPng(&g_App.permanent, &g_App.frame, path, &image))
         {
             UiIcon icon =
             {
@@ -87,7 +89,7 @@ static void appLoadIcons(Str8 exeDirectory)
             };
             g_App.icons[i] = icon;
         }
-        mmStackRewind(&g_App.scratch, mark);
+        mmStackRewind(&g_App.frame, mark);
     }
 }
 
@@ -120,7 +122,7 @@ static void appLoadScript(Str8* args, u32 argCount)
     if (!sysReadFile(&g_App.permanent, scriptPath, &text))
     {
         // NOTE: Into the dump file too, so an automated run sees why it got no dump.
-        char* message = mmStackPush(&g_App.scratch, 1024);
+        char* message = mmStackPush(&g_App.frame, 1024);
         int pathSize = (int)scriptPath.size;
         const char* path = (const char*)scriptPath.data;
         int messageSize = stbsp_snprintf(message, 1024, "error: can't read the script \"%.*s\"\n", pathSize, path);
@@ -129,8 +131,8 @@ static void appLoadScript(Str8* args, u32 argCount)
             .data = (u8*)message,
             .size = (uptr)messageSize,
         };
-        sysWriteFile(&g_App.scratch, g_App.dumpPath, dump);
-        mmStackRewind(&g_App.scratch, (MemoryStackMark){0});
+        sysWriteFile(&g_App.frame, g_App.dumpPath, dump);
+        mmStackRewind(&g_App.frame, (MemoryStackMark){0});
         sysQuit();
         return;
     }
@@ -139,11 +141,10 @@ static void appLoadScript(Str8* args, u32 argCount)
 
 b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
 {
-    uptr permanentSize = Megabytes(16);
-    uptr scratchSize = Megabytes(16);
-    g_App.permanent = mmStackCreate(sysAllocPages(permanentSize), permanentSize);
-    g_App.scratch = mmStackCreate(sysAllocPages(scratchSize), scratchSize);
-    if (!g_App.permanent.memory || !g_App.scratch.memory)
+    // NOTE: Address space only; pages are committed as the stacks grow.
+    g_App.permanent = mmStackReserve(Gigabytes(1));
+    g_App.frame = mmStackReserve(Gigabytes(1));
+    if (!g_App.permanent.memory || !g_App.frame.memory)
     {
         return 0;
     }
@@ -307,14 +308,14 @@ b32 appUpdate(SysInput* input, f32 dt)
         Str8 dump = uiScriptTakeDump(g_App.script);
         if (dump.size)
         {
-            sysWriteFile(&g_App.scratch, g_App.dumpPath, dump);
+            sysWriteFile(&g_App.frame, g_App.dumpPath, dump);
         }
         if (uiScriptQuit(g_App.script))
         {
             sysQuit();
         }
     }
-    mmStackRewind(&g_App.scratch, (MemoryStackMark){0});
+    mmStackRewind(&g_App.frame, (MemoryStackMark){0});
     return changed || scriptRunning;
 }
 

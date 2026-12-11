@@ -26,6 +26,7 @@ typedef struct Str8
 #define ArrayCount(a) (sizeof(a) / sizeof((a)[0]))
 #define Kilobytes(n) ((u64)(n) << 10)
 #define Megabytes(n) ((u64)(n) << 20)
+#define Gigabytes(n) ((u64)(n) << 30)
 
 #if BUILD_DEBUG
 #define Assert(c) do { if (!(c)) __debugbreak(); } while (0)

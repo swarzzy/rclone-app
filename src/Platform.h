@@ -7,9 +7,11 @@
 #include "Maths.h"
 #include "Memory.h"
 
-// Returns zeroed, read-write pages, or 0 when the OS is out of memory.
-void* sysAllocPages(uptr size);
-// Takes a pointer sysAllocPages returned.
+// Reserves address space with no memory behind it, or returns 0. Commit pages before touching them.
+void* sysReservePages(uptr size);
+// Backs reserved pages with zeroed, read-write memory. Returns 0 when the OS is out of memory.
+b32 sysCommitPages(void* memory, uptr size);
+// Takes a pointer sysReservePages returned.
 void sysFreePages(void* memory);
 
 // Ends the main loop after the current iteration; the process exits.

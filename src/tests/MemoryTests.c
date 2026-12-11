@@ -114,3 +114,66 @@ Test(MemoryUnalignedBase)
     u8* b = mmStackPushAligned(&stack, 1, 64);
     Expect(b == raw + 64);
 }
+
+// NOTE: Asks the OS, so a commit the stack only thinks it made shows up.
+static b32 testIsCommitted(void* address)
+{
+    MEMORY_BASIC_INFORMATION info = {0};
+    VirtualQuery(address, &info, sizeof(info));
+    return info.State == MEM_COMMIT;
+}
+
+Test(MemoryReserveCommitsOnPush)
+{
+    MemoryStack stack = mmStackReserve(Megabytes(1));
+    Require(stack.memory);
+    ExpectEq(stack.committed, 0);
+    Expect(!testIsCommitted(stack.memory));
+
+    u8* a = mmStackPush(&stack, 1);
+    Require(a);
+    a[0] = 1;
+    ExpectEq(stack.committed, MM_COMMIT_STEP);
+    Expect(testIsCommitted(stack.memory + MM_COMMIT_STEP - 1));
+    Expect(!testIsCommitted(stack.memory + MM_COMMIT_STEP));
+
+    // NOTE: A push across the committed end commits up to the next step past it.
+    u8* b = mmStackPush(&stack, MM_COMMIT_STEP);
+    Require(b);
+    b[MM_COMMIT_STEP - 1] = 1;
+    ExpectEq(stack.committed, 2 * MM_COMMIT_STEP);
+    Expect(!testIsCommitted(stack.memory + 2 * MM_COMMIT_STEP));
+
+    // NOTE: Rewind keeps the pages, and the whole reserve is usable, nothing past it.
+    mmStackRewind(&stack, (MemoryStackMark){0});
+    ExpectEq(stack.committed, 2 * MM_COMMIT_STEP);
+    u8* all = mmStackPush(&stack, Megabytes(1));
+    Require(all);
+    all[Megabytes(1) - 1] = 1;
+    ExpectEq(stack.committed, Megabytes(1));
+    Expect(mmStackPush(&stack, 1) == 0);
+
+    sysFreePages(stack.memory);
+}
+
+Test(MemoryReserveOddSize)
+{
+    // NOTE: The last commit stops at the reserve's end, which need not be a whole step.
+    uptr size = MM_COMMIT_STEP + 100;
+    MemoryStack stack = mmStackReserve(size);
+    Require(stack.memory);
+    u8* a = mmStackPush(&stack, size);
+    Require(a);
+    a[size - 1] = 1;
+    ExpectEq(stack.committed, size);
+    Expect(mmStackPush(&stack, 1) == 0);
+    sysFreePages(stack.memory);
+}
+
+Test(MemoryReserveFails)
+{
+    // NOTE: A failed reserve gives the empty stack.
+    MemoryStack failed = mmStackReserve((uptr)1 << 62);
+    Expect(failed.memory == 0);
+    Expect(mmStackPush(&failed, 1) == 0);
+}
