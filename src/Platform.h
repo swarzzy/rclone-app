@@ -33,7 +33,8 @@ typedef enum LogLevel
 // next to the exe (overwritten each run), to the console the app was started from (debug builds open
 // one when there is none) and to the debugger's output. Use the macros: LogDebug compiles to nothing
 // in release builds.
-void sysLog(LogLevel level, const char* format, ...) PrintfFormat(2, 3);
+PrintfFormat(2, 3)
+void sysLog(LogLevel level, const char* format, ...);
 
 #if BUILD_DEBUG
 #define LogDebug(...) sysLog(LogLevel_Debug, __VA_ARGS__)
