@@ -7,6 +7,7 @@ Code style: [STYLE.md](STYLE.md). Follow it.
 ## Architecture
 
 - Custom immediate-mode UI framework, inspired by Dear ImGui (https://github.com/ocornut/imgui).
+- The UI framework is documented in the comment at the top of `src/Ui.h`: architecture, usage examples, and the tricky parts. Every change to the UI updates it in the same PR. Keep it short.
 - Rendering on DirectX 11, behind a separate rendering API layer so it can be replaced with OpenGL/Metal later.
 - Handmade, bloat-free style: compiles into one executable, no external deps (everything needed is vendored in the repo), minimal repo, no third-party build system; we use a simple custom build script.
 

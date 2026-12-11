@@ -1,18 +1,66 @@
 #pragma once
 
-// Immediate-mode UI. A widget is a function call that lays itself out, draws, and returns what happened:
+// UI framework. Keep this comment current: whoever changes the UI updates it in the same PR.
 //
-//     uiBegin(ui, input, &list);
-//     if (uiButton(ui, Str8Lit("Sync"), 0)) { ... }
+// ARCHITECTURE
+// Immediate mode, in the style of Dear ImGui. No widget objects: every update the app calls widget functions, each
+// lays itself out, draws into the DrawList, and returns what the user did. The app owns all state it cares about
+// (values, selection, UiScroll); UiContext keeps only interaction state (which widget is held, which popup is open)
+// and the widget records of the last two frames.
+//
+//     Ui.h          this API, for app code
+//     UiInternal.h  UiContext and the widget records, for Ui.c, UiScript.c and the tests only
+//     UiScript.h    the test channel: scripted input and the widget dump (format documented there)
+//
+// USAGE
+// One frame per update, between uiBegin and uiEnd. uiEnd returns 1 when a widget changed state: run one more update,
+// so the change gets drawn.
+//
+//     UiContext* ui = uiCreate(&permanentStack);                  // once
+//
+//     uiBegin(ui, input, &list);                                   // every update
+//     uiBeginRow(ui);
+//     if (uiButton(ui, Str8Lit("Sync"), 0)) { startSync(); }
 //     uiSlider(ui, Str8Lit("Bandwidth"), &limit, 0.0f, 100.0f, 200);
-//     uiEnd(ui);
+//     uiEndRow(ui);
+//     uiBeginScroll(ui, Str8Lit("Files"), &filesScroll, 0, 0);
+//     for (u32 i = 0; i < fileCount; i += 1)
+//     {
+//         uiPushIndex(ui, i);                                      // same label in a loop: the index tells them apart
+//         uiIconButton(ui, Str8Lit("Open"), fileIcon, 0);
+//         uiPopId(ui);
+//     }
+//     uiEndScroll(ui);
+//     b32 redraw = uiEnd(ui);
 //
-// IDs hash the label with the ID stack (uiPushIndex, and every scrollview or dropdown pushes its own), so a label
-// must be unique within its scope. There is no text rendering yet: labels name widgets for IDs and the test dump,
-// and widgets draw a placeholder bar where the text will go.
+// IDS
+// A widget's id is its label hashed (FNV-1a) with the id on top of the ID stack. uiPushIndex, every scrollview and
+// every dropdown push one, so a label must be unique only within its scope. Ids are how the UI recognises the same
+// widget across frames, so a label that changes between frames is a new widget.
 //
-// Sizes passed in are 96-DPI units, scaled by the input's dpiScale. A width of 0 fills the space left in the row
-// or column; a scrollview height of 0 fills the window's height that is left. Rects stored and dumped are window pixels.
+// LAYOUT
+// Widgets flow down a column; uiBeginRow/uiEndRow lay them left to right. Sizes are 96-DPI units, scaled by the
+// input's dpiScale. Width 0 fills what is left of the row or column; a scrollview height of 0 fills the window height
+// that is left. Stored and dumped rects are window pixels.
+//
+// INTERACTION
+// "Hot" is the widget under the mouse that can take a click; "active" is the one being held. A press on a hot widget
+// makes it active; a release while active and still over it is a click. An active widget gets the mouse even when the
+// mouse leaves it, so a slider or scrollbar drag keeps going outside the widget.
+//
+// SCROLLVIEWS
+// The caller owns UiScroll. Content height is only known after the content ran, so the scrollbar uses last frame's
+// height. The wheel goes to the innermost scrollview the mouse was over last frame, so a nested view takes the wheel
+// from its parent. Content is clipped to the view (a scissor rect in the DrawList command).
+//
+// DROPDOWN POPUP
+// Only one dropdown list can be open. uiDropdown copies its items, and uiEnd draws the list last, on top of
+// everything and outside any clip. While it is open it takes every click: a pick selects, a click outside closes it.
+//
+// DRAWING
+// Widgets push quads into the caller's DrawList with a clip rect and a texture (slot 0 is plain white, icons come from
+// rCreateTexture). There is no text yet: labels name widgets for ids and the dump, and widgets draw a placeholder bar
+// where the text will go.
 
 #include "Base.h"
 #include "Maths.h"
