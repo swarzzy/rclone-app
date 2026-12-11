@@ -29,7 +29,14 @@ build.bat release tests  same, release build
 
 Output goes to `build/rclone-app-<mode>/rclone-app.exe`. `build.bat` finds `cl.exe` through `vswhere` when it is not run from a developer prompt.
 
-Add `clang` to any of these to build with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) instead of `cl.exe` (`msvc` is the default). Unzip a `ucrt-x86_64` release and put its `bin` on PATH; the build calls `x86_64-w64-mingw32-clang`. Shaders still compile with `fxc`, so the Windows SDK is still needed for the app. Output goes to `build/rclone-app-<mode>-clang/`, with a PDB, so cdb and Visual Studio debug it the same way. The exe links compiler-rt statically and uses the system UCRT, so it needs only system DLLs.
+### Clang (llvm-mingw)
+
+Add `clang` to any command above to build with clang instead of `cl.exe`, e.g. `build.bat release clang`. `msvc` is the default. One-time setup:
+
+1. Download `llvm-mingw-<version>-ucrt-x86_64.zip` from the [llvm-mingw releases](https://github.com/mstorsjo/llvm-mingw/releases) and unzip it anywhere, e.g. `C:\llvm-mingw`.
+2. Add its `bin` folder (e.g. `C:\llvm-mingw\bin`) to PATH. The build calls `x86_64-w64-mingw32-clang` from there.
+
+Visual Studio is still needed: `build.bat` still sets up the VS environment, because shaders compile with `fxc` from the Windows SDK. Output goes to `build/rclone-app-<mode>-clang/` with a PDB, so cdb and Visual Studio debug it like the cl build. The exe needs only system DLLs: compiler-rt is linked in, and the CRT is the UCRT that ships with Windows 10+.
 
 The build program (`src/build/`) calls the compiler once per target and always rebuilds everything. To add a source file, add it to the task in `src/build/Build.cs`.
 
