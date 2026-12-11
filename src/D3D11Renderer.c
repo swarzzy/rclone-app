@@ -67,6 +67,13 @@ static b32 d3d11TryCreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverTyp
 
 static b32 d3d11CreateDevice(void)
 {
+    // NOTE: RENDER_PREFER_HIGH_PERFORMANCE_GPU=1 in Build.cs picks the most powerful GPU instead, for testing.
+#if RENDER_PREFER_HIGH_PERFORMANCE_GPU
+    DXGI_GPU_PREFERENCE gpuPreference = DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE;
+#else
+    DXGI_GPU_PREFERENCE gpuPreference = DXGI_GPU_PREFERENCE_MINIMUM_POWER;
+#endif
+
     // NOTE: Prefer the lowest-power GPU (integrated before discrete): a file sync UI gains nothing from a discrete GPU
     // but wakes it up and costs battery. A fresh factory each time also sees adapters that changed after a device loss.
     IDXGIFactory6* factory = NULL;
@@ -77,7 +84,7 @@ static b32 d3d11CreateDevice(void)
         for (u32 i = 0; !created; i += 1)
         {
             // NOTE: Fails with DXGI_ERROR_NOT_FOUND past the last adapter.
-            if (FAILED(IDXGIFactory6_EnumAdapterByGpuPreference(factory, i, DXGI_GPU_PREFERENCE_MINIMUM_POWER, &IID_IDXGIAdapter1, (void**)&adapter)))
+            if (FAILED(IDXGIFactory6_EnumAdapterByGpuPreference(factory, i, gpuPreference, &IID_IDXGIAdapter1, (void**)&adapter)))
             {
                 break;
             }

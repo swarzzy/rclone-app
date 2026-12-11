@@ -163,6 +163,8 @@ namespace RcloneApp
 
             task.Defines.Add($"APP_VERSION=\"\\\"{version}\\\"\"");
             AddCommonDefines(task, buildMode);
+            // NOTE: Set to 1 to test on the most powerful GPU instead of the lowest-power one.
+            task.Defines.Add("RENDER_PREFER_HIGH_PERFORMANCE_GPU=0");
 
             task.IncludeDirectories.Add("src");
             task.IncludeDirectories.Add(TempBuildDirectory);
