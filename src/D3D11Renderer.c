@@ -74,7 +74,7 @@ static b32 d3d11CreateDevice(void)
     DXGI_GPU_PREFERENCE gpuPreference = DXGI_GPU_PREFERENCE_MINIMUM_POWER;
 #endif
 
-    // NOTE: Prefer the lowest-power GPU (integrated before discrete): a file sync UI gains nothing from a discrete GPU
+    // NOTE: By default prefer the lowest-power GPU (integrated before discrete): a file sync UI gains nothing from a discrete GPU
     // but wakes it up and costs battery. A fresh factory each time also sees adapters that changed after a device loss.
     IDXGIFactory6* factory = NULL;
     if (SUCCEEDED(CreateDXGIFactory1(&IID_IDXGIFactory6, (void**)&factory)))

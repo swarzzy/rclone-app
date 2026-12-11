@@ -1,0 +1,116 @@
+// MemoryStack tests, over buffers on the C stack.
+
+Test(MemoryPushAlignment)
+{
+    _Alignas(64) u8 buffer[1024];
+    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
+
+    u8* a = mmStackPushAligned(&stack, 1, 1);
+    u8* b = mmStackPush(&stack, 3);
+    u8* c = mmStackPushAligned(&stack, 8, 64);
+    u8* d = mmStackPushAligned(&stack, 1, 1);
+    Require(a && b && c && d);
+
+    Expect(a == buffer);
+    ExpectEq(b - buffer, MM_DEFAULT_ALIGNMENT);
+    ExpectEq(c - buffer, 64);
+    ExpectEq(d - buffer, 72);
+    ExpectEq(stack.used, 73);
+}
+
+Test(MemoryZeroStackIsEmpty)
+{
+    MemoryStack stack = {0};
+    Expect(mmStackPush(&stack, 1) == 0);
+    ExpectEq(mmStackGetMark(&stack).used, 0);
+
+    // NOTE: A failed page allocation gives the same empty stack.
+    MemoryStack failed = mmStackCreate(0, Megabytes(1));
+    ExpectEq(failed.size, 0);
+    Expect(mmStackPush(&failed, 1) == 0);
+}
+
+Test(MemoryFillsExactly)
+{
+    _Alignas(16) u8 buffer[64];
+    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
+
+    Expect(mmStackPush(&stack, 48) == buffer);
+    // NOTE: 16 bytes left: a 16-byte push fits exactly, one more byte does not.
+    Expect(mmStackPush(&stack, 17) == 0);
+    ExpectEq(stack.used, 48);
+    Expect(mmStackPush(&stack, 16) == buffer + 48);
+    ExpectEq(stack.used, 64);
+    Expect(mmStackPushAligned(&stack, 1, 1) == 0);
+}
+
+Test(MemoryPaddingDoesNotFit)
+{
+    _Alignas(128) u8 buffer[80];
+    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
+
+    mmStackPushAligned(&stack, 1, 1);
+    // NOTE: 79 bytes left, but aligning to 128 needs 127 bytes of padding.
+    Expect(mmStackPushAligned(&stack, 1, 128) == 0);
+    ExpectEq(stack.used, 1);
+}
+
+Test(MemoryRewind)
+{
+    _Alignas(16) u8 buffer[256];
+    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
+
+    mmStackPushAligned(&stack, 10, 1);
+    MemoryStackMark mark = mmStackGetMark(&stack);
+    mmStackPush(&stack, 100);
+    mmStackPush(&stack, 50);
+
+    mmStackRewind(&stack, mark);
+    ExpectEq(stack.used, 10);
+    // NOTE: The next push lands right after the memory still in use.
+    Expect(mmStackPushAligned(&stack, 1, 1) == buffer + 10);
+}
+
+Test(MemoryNestedMarks)
+{
+    _Alignas(16) u8 buffer[256];
+    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
+
+    MemoryStackMark outer = mmStackGetMark(&stack);
+    mmStackPush(&stack, 32);
+    MemoryStackMark inner = mmStackGetMark(&stack);
+    mmStackPush(&stack, 64);
+
+    mmStackRewind(&stack, inner);
+    ExpectEq(stack.used, 32);
+    mmStackRewind(&stack, outer);
+    ExpectEq(stack.used, 0);
+}
+
+Test(MemoryHugePushFails)
+{
+    _Alignas(16) u8 buffer[64];
+    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
+    mmStackPush(&stack, 8);
+
+    // NOTE: Sizes that would wrap the address math must fail, not return memory past the end.
+    Expect(mmStackPush(&stack, (uptr)-1) == 0);
+    Expect(mmStackPush(&stack, (uptr)-1 - 8) == 0);
+    Expect(mmStackPushAligned(&stack, (uptr)0 - (uptr)buffer, 1) == 0);
+    ExpectEq(stack.used, 8);
+}
+
+Test(MemoryUnalignedBase)
+{
+    _Alignas(64) u8 raw[256];
+    MemoryStack stack = mmStackCreate(raw + 1, sizeof(raw) - 1);
+
+    // NOTE: Alignment is of the address, not of the offset into the block.
+    u8* a = mmStackPush(&stack, 4);
+    Require(a);
+    Expect(a == raw + 16);
+    ExpectEq(stack.used, 15 + 4);
+
+    u8* b = mmStackPushAligned(&stack, 1, 64);
+    Expect(b == raw + 64);
+}

@@ -175,6 +175,7 @@ namespace RcloneApp
             task.ExternalLibs.Add("dxguid.lib");
 
             task.Sources.Add("src/Win32Platform.c");
+            task.Sources.Add("src/Memory.c");
             task.Sources.Add("src/App.c");
             task.Sources.Add("src/D3D11Renderer.c");
 

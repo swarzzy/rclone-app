@@ -1,4 +1,5 @@
 #include "Base.h"
+#include "Platform.h"
 #include "Renderer.h"
 #include "App.h"
 
@@ -8,6 +9,16 @@
 // NOTE: Caps catch-up updates after a stall (a modal resize loop, a debugger break).
 #define MAX_UPDATE_LAG (8.0 * UPDATE_STEP)
 #define CLEAR_COLOR DrawColor(30, 30, 34, 255)
+
+void* platformAllocPages(uptr size)
+{
+    return VirtualAlloc(0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+}
+
+void platformFreePages(void* memory)
+{
+    VirtualFree(memory, 0, MEM_RELEASE);
+}
 
 typedef struct Win32State
 {
