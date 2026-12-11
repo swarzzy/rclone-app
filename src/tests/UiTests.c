@@ -135,6 +135,109 @@ static void testUiScrollFrame(UiContext* ui, SysInput* input, UiScroll* scroll)
     uiEnd(ui);
 }
 
+Test(UiLayoutHeightZeroFillsWindow)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiScroll scroll = {0};
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiButton(ui, Str8Lit("A"), 100);
+    uiBeginScroll(ui, Str8Lit("V"), &scroll, 0, 0);
+    uiEndScroll(ui);
+    uiEnd(ui);
+
+    // NOTE: Starts below A (12 + 28 + 6) and ends at the bottom padding: 600 - 12 - 46.
+    UiWidget* w = ui->last->widgets;
+    ExpectEq(w[1].type, UiWidgetType_Scroll);
+    ExpectEq(w[1].rect.y, 46);
+    ExpectEq(w[1].rect.h, 542);
+    ExpectEq(w[1].rect.w, 776);
+}
+
+Test(UiLayoutRowTakesTallestHeight)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    f32 value = 0.0f;
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiBeginRow(ui);
+    uiSlider(ui, Str8Lit("S"), &value, 0.0f, 1.0f, 200);
+    uiButton(ui, Str8Lit("B"), 100);
+    uiEndRow(ui);
+    uiButton(ui, Str8Lit("C"), 100);
+    uiEnd(ui);
+
+    UiWidget* w = ui->last->widgets;
+    ExpectEq(w[0].rect.y, 12);
+    ExpectEq(w[0].rect.h, 20);
+    ExpectEq(w[1].rect.x, 12 + 200 + 6);
+    // NOTE: The row is 28 high (the button), not 20 (the slider, which came first).
+    ExpectEq(w[2].rect.y, 12 + 28 + 6);
+}
+
+Test(UiLayoutRowOverflowGivesZeroWidth)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiBeginRow(ui);
+    uiButton(ui, Str8Lit("A"), 900);
+    uiButton(ui, Str8Lit("B"), 0);
+    uiEndRow(ui);
+    uiEnd(ui);
+
+    UiWidget* w = ui->last->widgets;
+    ExpectEq(w[0].rect.w, 900);
+    ExpectEq(w[1].rect.w, 0);
+}
+
+Test(UiLayoutFractionalDpiFloors)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.75f);
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiButton(ui, Str8Lit("A"), 100);
+    uiBeginRow(ui);
+    uiButton(ui, Str8Lit("B"), 100);
+    uiButton(ui, Str8Lit("C"), 100);
+    uiEndRow(ui);
+    uiEnd(ui);
+
+    // NOTE: Padding 21, size 175 x 49, spacing 10.5: positions land on halves and round down.
+    UiWidget* w = ui->last->widgets;
+    ExpectEq(w[0].rect.x, 21);
+    ExpectEq(w[0].rect.w, 175);
+    ExpectEq(w[0].rect.h, 49);
+    ExpectEq(w[1].rect.y, 80);
+    ExpectEq(w[2].rect.x, 206);
+}
+
+Test(UiLayoutRowInScrollview)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiScroll scroll = {0};
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiBeginScroll(ui, Str8Lit("V"), &scroll, 300, 200);
+    uiBeginRow(ui);
+    uiButton(ui, Str8Lit("A"), 100);
+    uiButton(ui, Str8Lit("B"), 0);
+    uiEndRow(ui);
+    uiButton(ui, Str8Lit("C"), 0);
+    uiEndScroll(ui);
+    uiEnd(ui);
+
+    // NOTE: The view's content is 290 wide (300 minus a 10 scrollbar), padded by 6: x 18, width 278.
+    Require(ui->last->count == 5);
+    UiWidget* w = ui->last->widgets;
+    ExpectEq(w[2].rect.x, 18);
+    ExpectEq(w[2].rect.y, 18);
+    ExpectEq(w[3].rect.x, 18 + 100 + 6);
+    ExpectEq(w[3].rect.w, 278 - 106);
+    ExpectEq(w[4].rect.y, 18 + 28 + 6);
+    ExpectEq(w[4].rect.w, 278);
+}
+
 Test(UiScrollClipsAndMeasures)
 {
     UiContext* ui = testUiReset();
