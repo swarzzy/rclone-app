@@ -14,7 +14,8 @@
 // TEXT_ATLAS_SIZE square R8 texture; any size draws from that one bake (the pixel shader turns distance into
 // coverage). Glyphs are cached per font and codepoint. When the atlas or the cache table fills up, glyphs that don't
 // fit are skipped for that frame and the cache starts over empty on the next txtBeginFrame; txtEndFrame returns 1
-// then, so the caller draws once more.
+// then, so the caller draws once more. txtPrewarm bakes a range of codepoints ahead of time, so their first draw
+// doesn't pay for the bake; after the cache starts over they are baked on demand again.
 //
 // LAYOUT
 // Lines break at '\n' and, when the style wraps, before a word that would cross the box's right edge (a word wider
@@ -86,6 +87,9 @@ typedef struct TextContext TextContext;
 TextContext* txtCreate(MemoryStack* stack);
 // NOTE: Returns 0 when the bytes aren't a font stb_truetype reads, or 8 fonts are added already.
 TextFont* txtAddFont(TextContext* text, Str8 file);
+
+// NOTE: Bakes the font's glyphs for codepoints first..last into the cache, as if they were drawn.
+void txtPrewarm(TextContext* text, TextFont* font, u32 first, u32 last);
 
 // NOTE: Call once per frame around the text calls.
 void txtBeginFrame(TextContext* text);

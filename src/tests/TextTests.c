@@ -269,6 +269,22 @@ Test(TextGlyphCache)
     ExpectEq(txtEndFrame(text), 0);
 }
 
+Test(TextPrewarm)
+{
+    TextContext* text = testText();
+    Require(text);
+    txtPrewarm(text, g_TestRoboto, ' ', '~');
+    ExpectEq(text->cacheCount, 95);
+    Expect(text->dirty);
+
+    // NOTE: Drawing prewarmed characters bakes nothing new.
+    TextStyle style = testTextStyle();
+    txtBeginFrame(text);
+    testMeasure(text, "Hello, world! {123} ~", &style, 1000.0f);
+    ExpectEq(text->cacheCount, 95);
+    ExpectEq(txtEndFrame(text), 0);
+}
+
 Test(TextFonts)
 {
     TextContext* text = testText();
