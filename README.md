@@ -12,13 +12,13 @@ Code style: [STYLE.md](STYLE.md).
 - **Main loop**: game-style update/render loop, throttled when idle: render only when something changed, otherwise sleep until the next tick.
 - **Memory**: no `malloc`. Pages come from `VirtualAlloc` and are carved by stacks, arenas and pools.
 - **Dependencies**: none outside the repo. Third-party code is vendored as source in `ext/`.
-- **Build**: no third-party build system; a small C# program drives `cl.exe` (see below).
+- **Build**: no third-party build system; a small C# program drives `cl.exe`, or llvm-mingw clang (see below).
 
 Planned: a text-based UI test channel. Each frame the app can dump its widget tree (id, type, label, rect, state) to a text file, and read commands (click, type, key, step frames, dump) that become synthetic input on a widget by id.
 
 ## Build
 
-Needs the .NET 10 SDK and Visual Studio 2022 (or Build Tools) with the C++ workload.
+Needs the .NET 10 SDK and Visual Studio 2022 (or Build Tools) with the C++ workload. The clang build below uses VS only for `fxc` from the Windows SDK.
 
 ```
 build.bat                debug build

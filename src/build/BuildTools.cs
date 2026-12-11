@@ -126,7 +126,7 @@ namespace RcloneApp
         private (string, string) GetClangCommand(BuildTask task)
         {
             var optimizationFlags = BuildMode == BuildMode.Debug ? "-O0" : "-O2 -flto";
-            var language = task.Language == Language.C ? "-std=c17" : "-std=c++20 -fno-exceptions -fno-rtti";
+            var language = task.Language == Language.C ? "-std=c17" : "-std=c++20 -fno-rtti";
             // NOTE: -fno-strict-aliasing matches cl, which never optimizes on aliasing rules.
             var compilerFlags = $"{language} -Wall -Wextra -Werror {optimizationFlags} -g -gcodeview -ffast-math -fno-strict-aliasing -mavx";
             var output = $"{OutputDirectory}/{task.ResultName}.{GetResultExtension(task.OutputType)}";
