@@ -13,11 +13,13 @@
 
 // Code under test.
 #include "Memory.c"
+#include "Input.c"
 
 // Tests.
 enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/BaseTests.c"
 #include "tests/MemoryTests.c"
+#include "tests/InputTests.c"
 
 static const TestCase g_Tests[] =
 {
@@ -32,6 +34,13 @@ static const TestCase g_Tests[] =
     TestEntry(MemoryNestedMarks),
     TestEntry(MemoryHugePushFails),
     TestEntry(MemoryUnalignedBase),
+    TestEntry(InputPressAndReleaseInOneUpdate),
+    TestEntry(InputRepeatAndStrayRelease),
+    TestEntry(InputEndUpdateKeepsHeldState),
+    TestEntry(InputReleaseAll),
+    TestEntry(InputCharUtf8),
+    TestEntry(InputCharDropsControlAndBrokenPairs),
+    TestEntry(InputCharFullBufferDropsWholeChar),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

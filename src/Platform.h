@@ -1,10 +1,125 @@
 #pragma once
 
 // Platform API: the few calls app code makes into the OS layer (Win32Platform.c).
+// Strings are UTF-8; the platform layer converts them for the OS.
 
 #include "Base.h"
+#include "Maths.h"
+#include "Memory.h"
 
 // Returns zeroed, read-write pages, or 0 when the OS is out of memory.
-void* platformAllocPages(uptr size);
-// Takes a pointer platformAllocPages returned.
-void platformFreePages(void* memory);
+void* sysAllocPages(uptr size);
+// Takes a pointer sysAllocPages returned.
+void sysFreePages(void* memory);
+
+// Seconds from an arbitrary start, high resolution.
+f64 sysGetSeconds(void);
+
+typedef enum LogLevel
+{
+    LogLevel_Debug,
+    LogLevel_Info,
+    LogLevel_Error,
+    LogLevel_Count
+} LogLevel;
+
+#if defined(__clang__)
+#define PrintfFormat(formatIndex, argsIndex) __attribute__((format(printf, formatIndex, argsIndex)))
+#else
+#define PrintfFormat(formatIndex, argsIndex) // NOTE: MSVC checks printf formats only under /analyze.
+#endif
+
+// printf-style (stb_sprintf), UTF-8, one line per call, safe from any thread. Goes to rclone-app.log
+// next to the exe (overwritten each run), to the console the app was started from (debug builds open
+// one when there is none) and to the debugger's output. Use the macros: LogDebug compiles to nothing
+// in release builds.
+PrintfFormat(2, 3)
+void sysLog(LogLevel level, const char* format, ...);
+
+#if BUILD_DEBUG
+#define LogDebug(...) sysLog(LogLevel_Debug, __VA_ARGS__)
+#else
+// NOTE: The args stay type-checked and referenced, so release builds get no unused-variable warnings.
+#define LogDebug(...)                                 \
+    do                                                \
+    {                                                 \
+        if (0)                                        \
+        {                                             \
+            sysLog(LogLevel_Debug, __VA_ARGS__);      \
+        }                                             \
+    } while (0)
+#endif
+#define LogInfo(...) sysLog(LogLevel_Info, __VA_ARGS__)
+#define LogError(...) sysLog(LogLevel_Error, __VA_ARGS__)
+
+// Reads a whole file into memory pushed on stack. Returns 0 and pushes nothing when the file
+// can't be read or doesn't fit.
+b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data);
+// Replaces the whole file. Writes a temporary file next to it and renames it over the old one,
+// so a crash leaves either the old file or the new one, never half of it. scratch is rewound.
+b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data);
+
+// Returns 0 when the clipboard is busy or holds no text. Empty text is an empty string.
+b32 sysGetClipboardText(MemoryStack* stack, Str8* text);
+b32 sysSetClipboardText(Str8 text);
+
+// Input, collected by the platform layer and handed to appUpdate.
+
+typedef enum Key
+{
+    Key_None,
+    Key_Tab,
+    Key_Left,
+    Key_Right,
+    Key_Up,
+    Key_Down,
+    Key_PageUp,
+    Key_PageDown,
+    Key_Home,
+    Key_End,
+    Key_Insert,
+    Key_Delete,
+    Key_Backspace,
+    Key_Space,
+    Key_Enter,
+    Key_Escape,
+    Key_Shift,
+    Key_Ctrl,
+    Key_Alt,
+    Key_A, // NOTE: Key_A..Key_Z and Key_F1..Key_F12 are contiguous.
+    Key_Z = Key_A + 25,
+    Key_F1,
+    Key_F12 = Key_F1 + 11,
+    Key_Count
+} Key;
+
+typedef enum MouseButton
+{
+    MouseButton_Left,
+    MouseButton_Right,
+    MouseButton_Middle,
+    MouseButton_Count
+} MouseButton;
+
+// The counts are the edges since the last update, so a press and release that both land between
+// two updates still show up: down = 0, pressCount = 1, releaseCount = 1.
+typedef struct ButtonState
+{
+    b32 down;
+    u32 pressCount; // NOTE: Includes keyboard auto-repeat.
+    u32 releaseCount;
+} ButtonState;
+
+typedef struct SysInput
+{
+    ButtonState keys[Key_Count];
+    ButtonState mouseButtons[MouseButton_Count];
+    Vector2 mouse; // NOTE: Client-area pixels. Can be outside the window while a mouse button is held.
+    b32 mouseInWindow;
+    f32 wheel; // NOTE: In notches. Positive is away from the user.
+    f32 wheelX; // NOTE: Positive is to the right.
+    f32 dpiScale; // NOTE: 1.0 at 96 DPI. Sizes are physical pixels; the app scales its layout by this.
+    u8 text[256]; // NOTE: Typed text, UTF-8, control characters removed (they arrive as keys).
+    u32 textSize;
+} SysInput;
+

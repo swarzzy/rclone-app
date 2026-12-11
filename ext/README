@@ -1,0 +1,3 @@
+Vendored third-party code. Each lib is used unmodified.
+
+stb/stb_sprintf.h  v1.10   https://github.com/nothings/stb_sprintf   public domain / MIT. Owned by src/Win32Platform.c.

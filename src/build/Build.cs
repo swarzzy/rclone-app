@@ -131,6 +131,9 @@ namespace RcloneApp
             task.Defines.Add(buildMode == BuildMode.Debug ? "BUILD_DEBUG=1" : "BUILD_DEBUG=0");
             task.Defines.Add("_CRT_SECURE_NO_WARNINGS");
             task.Defines.Add("WIN32_LEAN_AND_MEAN");
+            // NOTE: Windows 10 API set (per-monitor DPI v2). llvm-mingw's default version leaves those APIs out.
+            task.Defines.Add("_WIN32_WINNT=0x0A00");
+            task.Defines.Add("WINVER=0x0A00");
             task.Defines.Add("UNICODE");
             task.Defines.Add("_UNICODE");
         }
@@ -181,6 +184,7 @@ namespace RcloneApp
             task.Defines.Add("RENDER_PREFER_HIGH_PERFORMANCE_GPU=0");
 
             task.IncludeDirectories.Add("src");
+            task.IncludeDirectories.Add("ext");
             task.IncludeDirectories.Add(TempBuildDirectory);
 
             task.ExternalLibs.Add("user32.lib");
@@ -190,6 +194,7 @@ namespace RcloneApp
 
             task.Sources.Add("src/Win32Platform.c");
             task.Sources.Add("src/Memory.c");
+            task.Sources.Add("src/Input.c");
             task.Sources.Add("src/App.c");
             task.Sources.Add("src/D3D11Renderer.c");
 

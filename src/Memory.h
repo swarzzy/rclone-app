@@ -1,9 +1,9 @@
 #pragma once
 
 // Stack allocator: a bump allocator over one fixed-size block the caller owns
-// (platformAllocPages, or any buffer). It never grows.
+// (sysAllocPages, or any buffer). It never grows.
 //
-//     MemoryStack scratch = mmStackCreate(platformAllocPages(Megabytes(4)), Megabytes(4));
+//     MemoryStack scratch = mmStackCreate(sysAllocPages(Megabytes(4)), Megabytes(4));
 //     MemoryStackMark mark = mmStackGetMark(&scratch);
 //     u8* text = mmStackPush(&scratch, 256);
 //     mmStackRewind(&scratch, mark);
