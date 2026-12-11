@@ -24,7 +24,7 @@
 #endif
 
 #define UPDATE_STEP (1.0 / 120.0)
-// NOTE: Caps catch-up updates after a stall (a modal resize loop, a debugger break).
+// NOTE: Caps catch-up updates after a stall (a window move, a debugger break).
 #define MAX_UPDATE_LAG (8.0 * UPDATE_STEP)
 #define CLEAR_COLOR DrawColor(30, 30, 34, 255)
 #define WINDOW_WIDTH 1280 // NOTE: At 96 DPI; scaled to the monitor's DPI.
@@ -38,6 +38,10 @@ typedef struct Win32State
     u32 height;
     b32 dirty; // NOTE: The window needs a repaint (resized, uncovered, input arrived).
     b32 trackingMouseLeave;
+    b32 sizing; // NOTE: Inside the modal move/size loop, between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE.
+    f64 lastTime;
+    f64 lag; // NOTE: Time not yet consumed by fixed-step updates.
+    b32 animating;
     HANDLE timer;
     HANDLE logOutput; // NOTE: Console or redirected stdout; 0 when there is neither.
     b32 logToConsole;
@@ -520,6 +524,64 @@ static void win32MouseButton(HWND window, MouseButton button, b32 down, LPARAM l
     g_Win32.dirty = 1;
 }
 
+// NOTE: Runs the updates that are due and renders when anything changed. Returns 0 when the device is lost
+// and can't be rebuilt, after telling the user.
+static b32 win32RunFrame(b32* rendered)
+{
+    *rendered = 0;
+    f64 now = sysGetSeconds();
+    g_Win32.lag += now - g_Win32.lastTime;
+    g_Win32.lastTime = now;
+    if (g_Win32.lag > MAX_UPDATE_LAG)
+    {
+        g_Win32.lag = MAX_UPDATE_LAG;
+    }
+
+    // NOTE: Input while idle runs one update now; leaving it for the next tick would sleep through it. Idle time
+    // isn't replayed, which matters in the modal size loop, where nothing resets lag between WM_SIZE messages.
+    // While animating the next tick is due within UPDATE_STEP anyway, and forcing one would speed animations up.
+    if (!g_Win32.animating)
+    {
+        if (g_Win32.dirty)
+        {
+            g_Win32.lag = UPDATE_STEP;
+        }
+        else
+        {
+            g_Win32.lag = 0.0;
+        }
+    }
+    b32 redraw = g_Win32.dirty;
+    g_Win32.dirty = 0;
+    while (g_Win32.lag >= UPDATE_STEP)
+    {
+        g_Win32.animating = appUpdate(&g_Input, (f32)UPDATE_STEP);
+        // NOTE: Edges go to exactly one update. With no update this pass they wait for the next one, so none is lost.
+        inpEndUpdate(&g_Input);
+        redraw = 1; // NOTE: Even when it returns 0, the last update of an animation changed what's shown.
+        g_Win32.lag -= UPDATE_STEP;
+    }
+
+    if (redraw && g_Win32.width > 0 && g_Win32.height > 0)
+    {
+        if (!rBeginFrame(g_Win32.width, g_Win32.height, CLEAR_COLOR))
+        {
+            g_Win32.sizing = 0; // NOTE: The message box runs a message loop; a WM_SIZE from it must not land here again.
+            LogError("Lost the Direct3D device and could not create a new one");
+            MessageBoxW(g_Win32.window, L"Lost the Direct3D device and could not create a new one.", L"rclone-app", MB_ICONERROR);
+            return 0;
+        }
+        rSubmit(appRender());
+        if (!rEndFrame())
+        {
+            // NOTE: The device was lost; the next rBeginFrame rebuilds it, so redraw right away.
+            g_Win32.dirty = 1;
+        }
+        *rendered = 1;
+    }
+    return 1;
+}
+
 static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
@@ -531,6 +593,26 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
             g_Input.windowWidth = g_Win32.width;
             g_Input.windowHeight = g_Win32.height;
             g_Win32.dirty = 1;
+            // NOTE: While the user drags the border, Windows runs its own message loop and the main loop waits
+            // in DispatchMessage. Draw at the new size here, or DWM shows the last frame stretched.
+            if (g_Win32.sizing)
+            {
+                b32 rendered;
+                if (!win32RunFrame(&rendered))
+                {
+                    PostQuitMessage(1);
+                }
+            }
+            return 0;
+        }
+        case WM_ENTERSIZEMOVE:
+        {
+            g_Win32.sizing = 1;
+            return 0;
+        }
+        case WM_EXITSIZEMOVE:
+        {
+            g_Win32.sizing = 0;
             return 0;
         }
         case WM_DPICHANGED:
@@ -777,9 +859,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
 
     // NOTE: Fixed-step updates, rendering only when something changed. With nothing animating the loop
     // sleeps in MsgWaitForMultipleObjectsEx until a message arrives, so an idle app uses no CPU.
-    f64 lastTime = sysGetSeconds();
-    f64 lag = 0.0;
-    b32 animating = 0;
+    g_Win32.lastTime = sysGetSeconds();
     for (;;)
     {
         MSG message;
@@ -793,53 +873,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
             DispatchMessageW(&message);
         }
 
-        f64 now = sysGetSeconds();
-        lag += now - lastTime;
-        lastTime = now;
-        if (lag > MAX_UPDATE_LAG)
+        b32 rendered;
+        if (!win32RunFrame(&rendered))
         {
-            lag = MAX_UPDATE_LAG;
+            return 1;
         }
-
-        // NOTE: Input while idle runs an update now; leaving it for the next tick would sleep through it.
-        // While animating the next tick is due within UPDATE_STEP anyway, and forcing one would speed animations up.
-        if (g_Win32.dirty && !animating && lag < UPDATE_STEP)
+        if (rendered)
         {
-            lag = UPDATE_STEP;
+            continue;
         }
-        b32 redraw = g_Win32.dirty;
-        g_Win32.dirty = 0;
-        while (lag >= UPDATE_STEP)
-        {
-            animating = appUpdate(&g_Input, (f32)UPDATE_STEP);
-            // NOTE: Edges go to exactly one update. With no update this pass they wait for the next one, so none is lost.
-            inpEndUpdate(&g_Input);
-            redraw = 1; // NOTE: Even when it returns 0, the last update of an animation changed what's shown.
-            lag -= UPDATE_STEP;
-        }
-
-        if (redraw && g_Win32.width > 0 && g_Win32.height > 0)
-        {
-            if (!rBeginFrame(g_Win32.width, g_Win32.height, CLEAR_COLOR))
-            {
-                LogError("Lost the Direct3D device and could not create a new one");
-                MessageBoxW(window, L"Lost the Direct3D device and could not create a new one.", L"rclone-app", MB_ICONERROR);
-                return 1;
-            }
-            rSubmit(appRender());
-            if (!rEndFrame())
-            {
-                // NOTE: The device was lost; the next rBeginFrame rebuilds it, so redraw right away.
-                g_Win32.dirty = 1;
-            }
-        }
-        else if (animating)
+        if (g_Win32.animating)
         {
             // NOTE: Sleep until the next update tick, waking early for messages.
             DWORD handleCount = 0;
-            DWORD timeout = (DWORD)((UPDATE_STEP - lag) * 1000.0 + 1.0); // NOTE: Round up so we don't wake early and spin.
+            DWORD timeout = (DWORD)((UPDATE_STEP - g_Win32.lag) * 1000.0 + 1.0); // NOTE: Round up so we don't wake early and spin.
             LARGE_INTEGER dueTime;
-            dueTime.QuadPart = -(LONGLONG)((UPDATE_STEP - lag) * 1.0e7); // NOTE: Negative is relative, in 100 ns units.
+            dueTime.QuadPart = -(LONGLONG)((UPDATE_STEP - g_Win32.lag) * 1.0e7); // NOTE: Negative is relative, in 100 ns units.
             if (g_Win32.timer && SetWaitableTimer(g_Win32.timer, &dueTime, 0, NULL, NULL, FALSE))
             {
                 handleCount = 1;
@@ -851,8 +900,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         {
             MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             // NOTE: Nothing was running while asleep, so don't replay that time. What woke us set dirty if it needs an update.
-            lastTime = sysGetSeconds();
-            lag = 0.0;
+            g_Win32.lastTime = sysGetSeconds();
+            g_Win32.lag = 0.0;
         }
     }
 }
