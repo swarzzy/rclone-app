@@ -39,11 +39,13 @@ static AppState g_App;
 
 static Str8 appConcat(MemoryStack* stack, Str8 a, Str8 b)
 {
-    Str8 result = {mmStackPushAligned(stack, a.size + b.size, 1), a.size + b.size};
+    Str8 result = {0};
+    result.data = mmStackPushAligned(stack, a.size + b.size, 1);
     if (!result.data)
     {
-        return (Str8){0};
+        return result;
     }
+    result.size = a.size + b.size;
     memcpy(result.data, a.data, a.size);
     memcpy(result.data + a.size, b.data, b.size);
     return result;
@@ -55,13 +57,23 @@ static void appLoadIcons(Str8 exeDirectory)
     for (u32 i = 0; i < AppIcon_Count; i += 1)
     {
         MemoryStackMark mark = mmStackGetMark(&g_App.scratch);
-        Str8 name = {(u8*)names[i], strlen(names[i])};
+        Str8 name =
+        {
+            .data = (u8*)names[i],
+            .size = strlen(names[i]),
+        };
         Str8 path = appConcat(&g_App.scratch, appConcat(&g_App.scratch, exeDirectory, Str8Lit("assets/icons/")), name);
         Image image = {0};
         // NOTE: A missing or broken icon stays zeroed, and the UI draws a placeholder square for it.
         if (path.data && imgLoadPng(&g_App.permanent, &g_App.scratch, path, &image))
         {
-            g_App.icons[i] = (UiIcon){rCreateTexture(image.pixels, image.width, image.height), image.width, image.height};
+            UiIcon icon =
+            {
+                .texture = rCreateTexture(image.pixels, image.width, image.height),
+                .width = image.width,
+                .height = image.height,
+            };
+            g_App.icons[i] = icon;
         }
         mmStackRewind(&g_App.scratch, mark);
     }
@@ -194,7 +206,12 @@ b32 appUpdate(PlatformInput* input, f32 dt)
 
     if (g_App.script.dumpChanged)
     {
-        platformWriteFile(&g_App.scratch, g_App.dumpPath, (Str8){g_App.script.dump, g_App.script.dumpSize});
+        Str8 dump =
+        {
+            .data = g_App.script.dump,
+            .size = g_App.script.dumpSize,
+        };
+        platformWriteFile(&g_App.scratch, g_App.dumpPath, dump);
         g_App.script.dumpChanged = 0;
     }
     if (g_App.script.quit)

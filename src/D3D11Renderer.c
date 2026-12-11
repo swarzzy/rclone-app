@@ -228,7 +228,11 @@ static b32 d3d11CreateTexture(u32 slot)
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_IMMUTABLE;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA data = {source->pixels, (UINT)(source->width * sizeof(u32)), 0};
+    D3D11_SUBRESOURCE_DATA data =
+    {
+        .pSysMem = source->pixels,
+        .SysMemPitch = (UINT)(source->width * sizeof(u32)),
+    };
 
     ID3D11Texture2D* texture = NULL;
     if (FAILED(ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, &data, &texture)))
@@ -250,7 +254,13 @@ static b32 d3d11Create(void)
     if (g_TextureCount == 0)
     {
         static const u32 white = 0xFFFFFFFF;
-        g_TextureSources[RENDER_WHITE_TEXTURE] = (D3D11TextureSource){&white, 1, 1};
+        D3D11TextureSource whiteSource =
+        {
+            .pixels = &white,
+            .width = 1,
+            .height = 1,
+        };
+        g_TextureSources[RENDER_WHITE_TEXTURE] = whiteSource;
         g_TextureCount = 1;
     }
     for (u32 i = 0; i < g_TextureCount; i += 1)
@@ -446,7 +456,13 @@ u32 rCreateTexture(const u32* pixels, u32 width, u32 height)
         return RENDER_WHITE_TEXTURE;
     }
     u32 slot = g_TextureCount;
-    g_TextureSources[slot] = (D3D11TextureSource){pixels, width, height};
+    D3D11TextureSource source =
+    {
+        .pixels = pixels,
+        .width = width,
+        .height = height,
+    };
+    g_TextureSources[slot] = source;
     g_TextureCount += 1;
     // NOTE: A failure here is a lost device; the rebuild in rBeginFrame creates every texture again.
     if (!d3d11CreateTexture(slot))

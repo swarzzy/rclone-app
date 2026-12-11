@@ -64,7 +64,9 @@ b32 imgLoadPng(MemoryStack* stack, MemoryStack* scratch, Str8 path, Image* image
             if (pixels)
             {
                 memcpy(pixels, decoded, size);
-                *image = (Image){pixels, (u32)width, (u32)height};
+                image->pixels = pixels;
+                image->width = (u32)width;
+                image->height = (u32)height;
                 ok = 1;
             }
         }

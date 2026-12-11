@@ -36,8 +36,12 @@ static b32 uiScriptToken(Str8* line, Str8* token)
         {
             end += 1;
         }
-        *token = (Str8){line->data + 1, end - 1};
-        end = end < line->size ? end + 1 : end;
+        token->data = line->data + 1;
+        token->size = end - 1;
+        if (end < line->size)
+        {
+            end += 1; // NOTE: Past the closing quote.
+        }
     }
     else
     {
@@ -45,7 +49,8 @@ static b32 uiScriptToken(Str8* line, Str8* token)
         {
             end += 1;
         }
-        *token = (Str8){line->data, end};
+        token->data = line->data;
+        token->size = end;
     }
     line->data += end;
     line->size -= end;
@@ -187,8 +192,16 @@ b32 uiScriptParse(UiScript* script, Str8 text, u32* errorLine)
         {
             end += 1;
         }
-        Str8 line = {text.data, end};
-        uptr skip = end < text.size ? end + 1 : end;
+        Str8 line =
+        {
+            .data = text.data,
+            .size = end,
+        };
+        uptr skip = end;
+        if (end < text.size)
+        {
+            skip += 1; // NOTE: The newline.
+        }
         text.data += skip;
         text.size -= skip;
         lineNumber += 1;
@@ -231,7 +244,12 @@ static void uiScriptPrint(UiScript* script, const char* format, ...)
     // NOTE: A full buffer keeps what fit; a line cut short is the sign.
     if (written > 0)
     {
-        script->dumpSize += (uptr)written < left ? (uptr)written : left - 1;
+        uptr size = (uptr)written;
+        if (size >= left)
+        {
+            size = left - 1;
+        }
+        script->dumpSize += size;
     }
     script->dumpChanged = 1;
 }
@@ -249,7 +267,8 @@ static void uiScriptDump(UiScript* script, UiContext* ui)
         {
             if (w->flags & (1u << bit))
             {
-                flagsSize += (u32)snprintf(flags + flagsSize, sizeof(flags) - flagsSize, "%s%s", flagsSize ? "," : "", flagNames[bit]);
+                const char* separator = flagsSize > 0 ? "," : "";
+                flagsSize += (u32)snprintf(flags + flagsSize, sizeof(flags) - flagsSize, "%s%s", separator, flagNames[bit]);
             }
         }
         uiScriptPrint(script, "%08x %08x %s \"%.*s\" %d %d %d %d %s %g\n", w->id, w->parent, uiWidgetTypeName(w->type),

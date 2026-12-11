@@ -68,7 +68,12 @@ static inline void rListReset(DrawList* list, DrawRect clip)
     list->vertexCount = 0;
     list->indexCount = 0;
     list->commandCount = 1;
-    list->commands[0] = (DrawCommand){clip, RENDER_WHITE_TEXTURE, 0, 0};
+    DrawCommand first =
+    {
+        .clip = clip,
+        .texture = RENDER_WHITE_TEXTURE,
+    };
+    list->commands[0] = first;
 }
 
 // NOTE: Starts a new command only when the state changes and the last one has indices.
@@ -81,7 +86,8 @@ static inline void rListSetState(DrawList* list, DrawRect clip, u32 texture)
         last->texture = texture;
         return;
     }
-    if (last->texture == texture && last->clip.x0 == clip.x0 && last->clip.y0 == clip.y0 && last->clip.x1 == clip.x1 && last->clip.y1 == clip.y1)
+    b32 sameClip = last->clip.x0 == clip.x0 && last->clip.y0 == clip.y0 && last->clip.x1 == clip.x1 && last->clip.y1 == clip.y1;
+    if (sameClip && last->texture == texture)
     {
         return;
     }
@@ -90,7 +96,13 @@ static inline void rListSetState(DrawList* list, DrawRect clip, u32 texture)
         InvalidPath;
         return;
     }
-    list->commands[list->commandCount] = (DrawCommand){clip, texture, list->indexCount, 0};
+    DrawCommand next =
+    {
+        .clip = clip,
+        .texture = texture,
+        .indexOffset = list->indexCount,
+    };
+    list->commands[list->commandCount] = next;
     list->commandCount += 1;
 }
 

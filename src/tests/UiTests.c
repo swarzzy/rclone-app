@@ -72,7 +72,8 @@ Test(UiLayoutColumnAndRow)
     uiButton(ui, Str8Lit("B"), 100);
     uiButton(ui, Str8Lit("C"), 0);
     uiEndRow(ui);
-    uiSlider(ui, Str8Lit("D"), &(f32){0.0f}, 0.0f, 1.0f, 0);
+    f32 value = 0.0f;
+    uiSlider(ui, Str8Lit("D"), &value, 0.0f, 1.0f, 0);
     uiEnd(ui);
 
     Require(ui->last->count == 4);

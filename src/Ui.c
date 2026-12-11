@@ -21,9 +21,32 @@
 #define UI_COLOR_SLIDER_TRACK DrawColor(24, 25, 28, 255)
 #define UI_COLOR_FILL DrawColor(48, 110, 200, 255)
 #define UI_COLOR_HANDLE DrawColor(210, 212, 218, 255)
+#define UI_COLOR_HANDLE_HOT DrawColor(240, 242, 248, 255)
 #define UI_COLOR_TEXT DrawColor(170, 172, 180, 255)
 #define UI_COLOR_POPUP DrawColor(36, 37, 42, 255)
 #define UI_COLOR_NO_ICON DrawColor(120, 90, 160, 255)
+
+static Str8 uiBytesOf(u32* value)
+{
+    Str8 result =
+    {
+        .data = (u8*)value,
+        .size = sizeof(*value),
+    };
+    return result;
+}
+
+static UiRect uiMakeRect(f32 x, f32 y, f32 w, f32 h)
+{
+    UiRect result =
+    {
+        .x = x,
+        .y = y,
+        .w = w,
+        .h = h,
+    };
+    return result;
+}
 
 u32 uiHash(Str8 data, u32 seed)
 {
@@ -43,14 +66,18 @@ const char* uiWidgetTypeName(UiWidgetType type)
     return type < UiWidgetType_Count ? names[type] : "?";
 }
 
-static u32 uiMakeId(UiContext* ui, Str8 label)
-{
-    return uiHash(label, ui->idCount ? ui->ids[ui->idCount - 1] : 0);
-}
-
 static u32 uiParentId(UiContext* ui)
 {
-    return ui->idCount ? ui->ids[ui->idCount - 1] : 0;
+    if (ui->idCount == 0)
+    {
+        return 0;
+    }
+    return ui->ids[ui->idCount - 1];
+}
+
+static u32 uiMakeId(UiContext* ui, Str8 label)
+{
+    return uiHash(label, uiParentId(ui));
 }
 
 static void uiPushRawId(UiContext* ui, u32 id)
@@ -65,7 +92,8 @@ static void uiPushRawId(UiContext* ui, u32 id)
 
 void uiPushIndex(UiContext* ui, u32 index)
 {
-    uiPushRawId(ui, uiHash((Str8){(u8*)&index, sizeof(index)}, uiParentId(ui)));
+    u32 id = uiHash(uiBytesOf(&index), uiParentId(ui));
+    uiPushRawId(ui, id);
 }
 
 void uiPopId(UiContext* ui)
@@ -90,8 +118,7 @@ static UiRect uiIntersectClip(UiRect r, DrawRect clip)
     f32 y0 = fMax(r.y, (f32)clip.y0);
     f32 x1 = fMin(r.x + r.w, (f32)clip.x1);
     f32 y1 = fMin(r.y + r.h, (f32)clip.y1);
-    UiRect result = {x0, y0, fMax(x1 - x0, 0.0f), fMax(y1 - y0, 0.0f)};
-    return result;
+    return uiMakeRect(x0, y0, fMax(x1 - x0, 0.0f), fMax(y1 - y0, 0.0f));
 }
 
 static void uiPushClip(UiContext* ui, UiRect r)
@@ -102,7 +129,13 @@ static void uiPushClip(UiContext* ui, UiRect r)
         return;
     }
     UiRect cut = uiIntersectClip(r, uiClip(ui));
-    DrawRect clip = {(i32)cut.x, (i32)cut.y, (i32)(cut.x + cut.w), (i32)(cut.y + cut.h)};
+    DrawRect clip =
+    {
+        .x0 = (i32)cut.x,
+        .y0 = (i32)cut.y,
+        .x1 = (i32)(cut.x + cut.w),
+        .y1 = (i32)(cut.y + cut.h),
+    };
     ui->clips[ui->clipCount++] = clip;
 }
 
@@ -119,8 +152,27 @@ static b32 uiHovered(UiContext* ui, u32 id, UiRect r)
     {
         return 0;
     }
-    Vector2 mouse = ui->input->mouse;
-    return uiRectContains(r, mouse) && uiRectContains(uiIntersectClip(r, uiClip(ui)), mouse);
+    UiRect visible = uiIntersectClip(r, uiClip(ui));
+    return uiRectContains(visible, ui->input->mouse);
+}
+
+// NOTE: Hot draws the hover look: hovered, and no other widget is held.
+static b32 uiIsHot(UiContext* ui, u32 id, b32 hovered)
+{
+    return hovered && (ui->active == 0 || ui->active == id);
+}
+
+static u32 uiWidgetColor(UiContext* ui, u32 id, b32 hot)
+{
+    if (ui->active == id)
+    {
+        return UI_COLOR_ACTIVE;
+    }
+    if (hot)
+    {
+        return UI_COLOR_HOT;
+    }
+    return UI_COLOR_WIDGET;
 }
 
 static b32 uiPressed(UiContext* ui)
@@ -156,7 +208,8 @@ static Str8 uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRec
     if (frame->count == UI_MAX_WIDGETS)
     {
         InvalidPath;
-        return (Str8){0};
+        Str8 empty = {0};
+        return empty;
     }
     if (id == ui->active)
     {
@@ -170,12 +223,18 @@ static Str8 uiRecord(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRec
     widget->type = type;
     widget->rect = rect;
     widget->visible = uiIntersectClip(rect, uiClip(ui));
-    widget->flags = flags | (widget->visible.w <= 0.0f || widget->visible.h <= 0.0f ? UiWidgetFlag_Hidden : 0);
+    if (widget->visible.w <= 0.0f || widget->visible.h <= 0.0f)
+    {
+        flags |= UiWidgetFlag_Hidden;
+    }
+    widget->flags = flags;
     widget->value = value;
-    widget->label = (Str8){0};
+    widget->label.data = 0;
+    widget->label.size = 0;
     if (label.size <= UI_MAX_LABEL_BYTES - frame->labelBytes)
     {
-        widget->label = (Str8){frame->labels + frame->labelBytes, label.size};
+        widget->label.data = frame->labels + frame->labelBytes;
+        widget->label.size = label.size;
         for (uptr i = 0; i < label.size; i += 1)
         {
             frame->labels[frame->labelBytes + i] = label.data[i];
@@ -192,10 +251,10 @@ static void uiDrawQuad(UiContext* ui, UiRect r, u32 texture, u32 color)
     rListSetState(ui->list, uiClip(ui), texture);
     DrawVertex vertices[4] =
     {
-        {MakeVector2(r.x, r.y), MakeVector2(0.0f, 0.0f), color},
-        {MakeVector2(r.x + r.w, r.y), MakeVector2(1.0f, 0.0f), color},
-        {MakeVector2(r.x + r.w, r.y + r.h), MakeVector2(1.0f, 1.0f), color},
-        {MakeVector2(r.x, r.y + r.h), MakeVector2(0.0f, 1.0f), color},
+        {.position = MakeVector2(r.x, r.y), .uv = MakeVector2(0.0f, 0.0f), .color = color},
+        {.position = MakeVector2(r.x + r.w, r.y), .uv = MakeVector2(1.0f, 0.0f), .color = color},
+        {.position = MakeVector2(r.x + r.w, r.y + r.h), .uv = MakeVector2(1.0f, 1.0f), .color = color},
+        {.position = MakeVector2(r.x, r.y + r.h), .uv = MakeVector2(0.0f, 1.0f), .color = color},
     };
     u32 indices[6] = {0, 1, 2, 0, 2, 3};
     rListPush(ui->list, vertices, 4, indices, 6);
@@ -216,7 +275,8 @@ static f32 uiDrawIcon(UiContext* ui, UiIcon icon, f32 x, UiRect r)
         w = 16.0f * ui->scale;
         h = w;
     }
-    UiRect iconRect = {fFloor(x), fFloor(r.y + (r.h - h) * 0.5f), w, h};
+    f32 y = fFloor(r.y + (r.h - h) * 0.5f);
+    UiRect iconRect = uiMakeRect(fFloor(x), y, w, h);
     if (icon.width == 0 || icon.texture == RENDER_WHITE_TEXTURE)
     {
         uiDrawRect(ui, iconRect, UI_COLOR_NO_ICON);
@@ -235,7 +295,9 @@ static void uiDrawTextPlaceholder(UiContext* ui, Str8 label, f32 x, f32 maxX, Ui
     f32 h = UI_PLACEHOLDER_HEIGHT * ui->scale;
     if (w > 0.0f)
     {
-        uiDrawRect(ui, (UiRect){fFloor(x), fFloor(r.y + (r.h - h) * 0.5f), fFloor(w), fFloor(h)}, UI_COLOR_TEXT);
+        f32 y = fFloor(r.y + (r.h - h) * 0.5f);
+        UiRect bar = uiMakeRect(fFloor(x), y, fFloor(w), fFloor(h));
+        uiDrawRect(ui, bar, UI_COLOR_TEXT);
     }
 }
 
@@ -253,7 +315,14 @@ static void uiPushLayout(UiContext* ui, UiRect rect, b32 row)
         InvalidPath;
         return;
     }
-    ui->layouts[ui->layoutCount++] = (UiLayout){rect, rect.x, rect.y, row, 0.0f};
+    UiLayout layout =
+    {
+        .rect = rect,
+        .x = rect.x,
+        .y = rect.y,
+        .row = row,
+    };
+    ui->layouts[ui->layoutCount++] = layout;
 }
 
 // NOTE: Takes the next rect from the current row or column. width and height are pixels. Width 0 fills what is
@@ -262,9 +331,17 @@ static UiRect uiLayoutNext(UiContext* ui, f32 width, f32 height)
 {
     UiLayout* layout = uiLayout(ui);
     f32 spacing = UI_SPACING * ui->scale;
-    f32 w = width > 0.0f ? width : layout->rect.x + layout->rect.w - layout->x;
-    f32 h = height > 0.0f || layout->row ? height : layout->rect.y + layout->rect.h - layout->y;
-    UiRect r = {fFloor(layout->x), fFloor(layout->y), fFloor(fMax(w, 0.0f)), fFloor(fMax(h, 0.0f))};
+    f32 w = width;
+    if (w <= 0.0f)
+    {
+        w = layout->rect.x + layout->rect.w - layout->x;
+    }
+    f32 h = height;
+    if (h <= 0.0f && !layout->row)
+    {
+        h = layout->rect.y + layout->rect.h - layout->y;
+    }
+    UiRect r = uiMakeRect(fFloor(layout->x), fFloor(layout->y), fFloor(fMax(w, 0.0f)), fFloor(fMax(h, 0.0f)));
     if (layout->row)
     {
         layout->x += r.w + spacing;
@@ -280,7 +357,8 @@ static UiRect uiLayoutNext(UiContext* ui, f32 width, f32 height)
 void uiBeginRow(UiContext* ui)
 {
     UiLayout* parent = uiLayout(ui);
-    UiRect rect = {parent->x, parent->y, parent->rect.x + parent->rect.w - parent->x, 0.0f};
+    f32 width = parent->rect.x + parent->rect.w - parent->x;
+    UiRect rect = uiMakeRect(parent->x, parent->y, width, 0.0f);
     uiPushLayout(ui, rect, 1);
 }
 
@@ -308,7 +386,11 @@ void uiBegin(UiContext* ui, PlatformInput* input, DrawList* list)
     }
     ui->input = input;
     ui->list = list;
-    ui->scale = input->dpiScale > 0.0f ? input->dpiScale : 1.0f;
+    ui->scale = 1.0f;
+    if (input->dpiScale > 0.0f)
+    {
+        ui->scale = input->dpiScale;
+    }
     ui->changed = 0;
     ui->activeSeen = 0;
     ui->popup.ownerSeen = 0;
@@ -318,13 +400,19 @@ void uiBegin(UiContext* ui, PlatformInput* input, DrawList* list)
     ui->idCount = 0;
     ui->scrollCount = 0;
 
-    DrawRect window = {0, 0, (i32)input->windowWidth, (i32)input->windowHeight};
+    DrawRect window =
+    {
+        .x1 = (i32)input->windowWidth,
+        .y1 = (i32)input->windowHeight,
+    };
     rListReset(list, window);
     ui->clips[0] = window;
     ui->clipCount = 1;
 
     f32 padding = UI_PADDING * ui->scale;
-    UiRect area = {padding, padding, fMax((f32)input->windowWidth - 2.0f * padding, 0.0f), fMax((f32)input->windowHeight - 2.0f * padding, 0.0f)};
+    f32 areaW = fMax((f32)input->windowWidth - 2.0f * padding, 0.0f);
+    f32 areaH = fMax((f32)input->windowHeight - 2.0f * padding, 0.0f);
+    UiRect area = uiMakeRect(padding, padding, areaW, areaH);
     ui->layoutCount = 0;
     uiPushLayout(ui, area, 0);
 }
@@ -339,7 +427,7 @@ static void uiDrawPopup(UiContext* ui)
     uiDrawRect(ui, popup->rect, UI_COLOR_POPUP);
     for (u32 i = 0; i < popup->itemCount; i += 1)
     {
-        UiRect r = {popup->rect.x, popup->rect.y + (f32)i * itemHeight, popup->rect.w, itemHeight};
+        UiRect r = uiMakeRect(popup->rect.x, popup->rect.y + (f32)i * itemHeight, popup->rect.w, itemHeight);
         if ((i32)i == popup->hovered)
         {
             uiDrawRect(ui, r, UI_COLOR_HOT);
@@ -394,7 +482,16 @@ const UiWidget* uiFindWidget(UiContext* ui, u32 id, Str8 label)
     for (u32 i = 0; i < ui->last->count; i += 1)
     {
         const UiWidget* widget = &ui->last->widgets[i];
-        if (id ? widget->id == id : (widget->label.size == label.size && memcmp(widget->label.data, label.data, label.size) == 0))
+        if (id)
+        {
+            if (widget->id == id)
+            {
+                return widget;
+            }
+            continue;
+        }
+        b32 sameSize = widget->label.size == label.size;
+        if (sameSize && memcmp(widget->label.data, label.data, label.size) == 0)
         {
             return widget;
         }
@@ -420,9 +517,8 @@ static b32 uiButtonWithIcon(UiContext* ui, Str8 label, const UiIcon* icon, f32 w
         ui->changed = 1;
     }
 
-    b32 hot = hovered && (!ui->active || ui->active == id);
-    u32 color = ui->active == id ? UI_COLOR_ACTIVE : hot ? UI_COLOR_HOT : UI_COLOR_WIDGET;
-    uiDrawRect(ui, r, color);
+    b32 hot = uiIsHot(ui, id, hovered);
+    uiDrawRect(ui, r, uiWidgetColor(ui, id, hot));
     f32 pad = UI_SPACING * ui->scale;
     f32 x = r.x + pad;
     if (icon)
@@ -430,7 +526,8 @@ static b32 uiButtonWithIcon(UiContext* ui, Str8 label, const UiIcon* icon, f32 w
         x += uiDrawIcon(ui, *icon, x, r) + pad;
     }
     uiDrawTextPlaceholder(ui, label, x, r.x + r.w - pad, r);
-    uiRecord(ui, id, UiWidgetType_Button, label, r, hot ? UiWidgetFlag_Hot : 0, 0.0f);
+    u32 flags = hot ? UiWidgetFlag_Hot : 0;
+    uiRecord(ui, id, UiWidgetType_Button, label, r, flags, 0.0f);
     return clicked;
 }
 
@@ -447,11 +544,18 @@ b32 uiIconButton(UiContext* ui, Str8 label, UiIcon icon, f32 width)
 void uiIcon(UiContext* ui, Str8 label, UiIcon icon)
 {
     u32 id = uiMakeId(ui, label);
-    f32 w = (f32)(icon.width ? icon.width : 16) * ui->scale;
-    f32 h = (f32)(icon.height ? icon.height : 16) * ui->scale;
-    UiRect r = uiLayoutNext(ui, w, h);
+    // NOTE: A missing icon takes the 16x16 placeholder's space.
+    u32 iconW = 16;
+    u32 iconH = 16;
+    if (icon.width > 0 && icon.height > 0)
+    {
+        iconW = icon.width;
+        iconH = icon.height;
+    }
+    UiRect r = uiLayoutNext(ui, (f32)iconW * ui->scale, (f32)iconH * ui->scale);
     uiDrawIcon(ui, icon, r.x, r);
-    uiRecord(ui, id, UiWidgetType_Icon, label, r, uiHovered(ui, id, r) ? UiWidgetFlag_Hot : 0, (f32)icon.texture);
+    u32 flags = uiHovered(ui, id, r) ? UiWidgetFlag_Hot : 0;
+    uiRecord(ui, id, UiWidgetType_Icon, label, r, flags, (f32)icon.texture);
 }
 
 b32 uiSlider(UiContext* ui, Str8 label, f32* value, f32 min, f32 max, f32 width)
@@ -469,7 +573,9 @@ b32 uiSlider(UiContext* ui, Str8 label, f32* value, f32 min, f32 max, f32 width)
     f32 old = *value;
     if (ui->active == id && r.w > handleW)
     {
-        f32 t = fClamp(0.0f, (ui->input->mouse.x - r.x - 0.5f * handleW) / (r.w - handleW), 1.0f);
+        // NOTE: The handle's centre follows the mouse.
+        f32 handleLeft = ui->input->mouse.x - 0.5f * handleW;
+        f32 t = fClamp(0.0f, (handleLeft - r.x) / (r.w - handleW), 1.0f);
         *value = min + t * (max - min);
     }
     b32 changed = *value != old;
@@ -481,12 +587,24 @@ b32 uiSlider(UiContext* ui, Str8 label, f32* value, f32 min, f32 max, f32 width)
     f32 t = fClamp(0.0f, (*value - min) / (max - min), 1.0f);
     f32 handleX = fFloor(r.x + t * (r.w - handleW));
     f32 trackH = fFloor(r.h / 3.0f);
-    UiRect track = {r.x, r.y + fFloor((r.h - trackH) * 0.5f), r.w, trackH};
+    UiRect track = uiMakeRect(r.x, r.y + fFloor((r.h - trackH) * 0.5f), r.w, trackH);
+    UiRect fill = uiMakeRect(track.x, track.y, handleX - r.x + 0.5f * handleW, track.h);
+    UiRect handle = uiMakeRect(handleX, r.y, handleW, r.h);
+    b32 hot = uiIsHot(ui, id, hovered);
+    u32 handleColor = UI_COLOR_HANDLE;
+    if (ui->active == id)
+    {
+        handleColor = UI_COLOR_ACTIVE;
+    }
+    else if (hot)
+    {
+        handleColor = UI_COLOR_HANDLE_HOT;
+    }
     uiDrawRect(ui, track, UI_COLOR_SLIDER_TRACK);
-    uiDrawRect(ui, (UiRect){track.x, track.y, handleX - r.x + 0.5f * handleW, track.h}, UI_COLOR_FILL);
-    b32 hot = hovered && (!ui->active || ui->active == id);
-    uiDrawRect(ui, (UiRect){handleX, r.y, handleW, r.h}, ui->active == id ? UI_COLOR_ACTIVE : hot ? DrawColor(240, 242, 248, 255) : UI_COLOR_HANDLE);
-    uiRecord(ui, id, UiWidgetType_Slider, label, r, hot ? UiWidgetFlag_Hot : 0, *value);
+    uiDrawRect(ui, fill, UI_COLOR_FILL);
+    uiDrawRect(ui, handle, handleColor);
+    u32 flags = hot ? UiWidgetFlag_Hot : 0;
+    uiRecord(ui, id, UiWidgetType_Slider, label, r, flags, *value);
     return changed;
 }
 
@@ -503,13 +621,18 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
     {
         // NOTE: The press toggles the list. The dropdown is active until the release so nothing else takes it.
         uiSetActive(ui, id);
-        popup->owner = open ? 0 : id;
         open = !open;
+        popup->owner = open ? id : 0;
     }
 
     if (open)
     {
         popup->ownerSeen = 1;
+        popup->itemCount = itemCount;
+        if (popup->itemCount > UI_MAX_POPUP_ITEMS)
+        {
+            popup->itemCount = UI_MAX_POPUP_ITEMS;
+        }
         f32 itemHeight = UI_WIDGET_HEIGHT * ui->scale;
         f32 listH = (f32)popup->itemCount * itemHeight;
         // NOTE: Below the button, or above it when the window is too short.
@@ -518,8 +641,7 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
         {
             y = r.y - listH;
         }
-        popup->rect = (UiRect){r.x, y, r.w, listH};
-        popup->itemCount = itemCount < UI_MAX_POPUP_ITEMS ? itemCount : UI_MAX_POPUP_ITEMS;
+        popup->rect = uiMakeRect(r.x, y, r.w, listH);
         popup->selected = *selected;
         popup->hovered = -1;
 
@@ -530,9 +652,11 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
         Vector2 mouse = ui->input->mouse;
         for (u32 i = 0; i < popup->itemCount; i += 1)
         {
-            UiRect itemRect = {r.x, y + (f32)i * itemHeight, r.w, itemHeight};
-            u32 itemId = uiHash((Str8){(u8*)&i, sizeof(i)}, id);
-            b32 itemHovered = uiRectContains(itemRect, mouse) && (!ui->active || ui->active == id || ui->active == itemId);
+            UiRect itemRect = uiMakeRect(r.x, y + (f32)i * itemHeight, r.w, itemHeight);
+            u32 itemId = uiHash(uiBytesOf(&i), id);
+            // NOTE: The dropdown itself is active on the update that opened the list; that doesn't block hovering it.
+            b32 heldElsewhere = ui->active != 0 && ui->active != id && ui->active != itemId;
+            b32 itemHovered = uiRectContains(itemRect, mouse) && !heldElsewhere;
             if (itemHovered)
             {
                 popup->hovered = (i32)i;
@@ -548,8 +672,9 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
                 popup->owner = 0;
                 ui->changed = 1;
             }
-            Str8 itemLabel = uiRecord(ui, itemId, UiWidgetType_DropdownItem, items[i].label, itemRect, itemHovered ? UiWidgetFlag_Hot : 0, (f32)i);
-            popup->items[i] = (UiItem){itemLabel, items[i].icon};
+            u32 itemFlags = itemHovered ? UiWidgetFlag_Hot : 0;
+            popup->items[i].label = uiRecord(ui, itemId, UiWidgetType_DropdownItem, items[i].label, itemRect, itemFlags, (f32)i);
+            popup->items[i].icon = items[i].icon;
         }
         ui->clipCount = savedClipCount;
         uiPopId(ui);
@@ -569,8 +694,12 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
         open = popup->owner == id;
     }
 
-    b32 hot = hovered && (!ui->active || ui->active == id);
-    u32 color = ui->active == id || open ? UI_COLOR_ACTIVE : hot ? UI_COLOR_HOT : UI_COLOR_WIDGET;
+    b32 hot = uiIsHot(ui, id, hovered);
+    u32 color = uiWidgetColor(ui, id, hot);
+    if (open)
+    {
+        color = UI_COLOR_ACTIVE;
+    }
     uiDrawRect(ui, r, color);
     f32 pad = UI_SPACING * ui->scale;
     f32 arrow = 8.0f * ui->scale;
@@ -586,14 +715,22 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
     rListSetState(ui->list, uiClip(ui), RENDER_WHITE_TEXTURE);
     DrawVertex vertices[3] =
     {
-        {MakeVector2(ax, ay), MakeVector2(0.0f, 0.0f), UI_COLOR_HANDLE},
-        {MakeVector2(ax + arrow, ay), MakeVector2(0.0f, 0.0f), UI_COLOR_HANDLE},
-        {MakeVector2(ax + 0.5f * arrow, ay + 0.5f * arrow), MakeVector2(0.0f, 0.0f), UI_COLOR_HANDLE},
+        {.position = MakeVector2(ax, ay), .color = UI_COLOR_HANDLE},
+        {.position = MakeVector2(ax + arrow, ay), .color = UI_COLOR_HANDLE},
+        {.position = MakeVector2(ax + 0.5f * arrow, ay + 0.5f * arrow), .color = UI_COLOR_HANDLE},
     };
     u32 indices[3] = {0, 1, 2};
     rListPush(ui->list, vertices, 3, indices, 3);
 
-    u32 flags = (hot ? UiWidgetFlag_Hot : 0) | (open ? UiWidgetFlag_Open : 0);
+    u32 flags = 0;
+    if (hot)
+    {
+        flags |= UiWidgetFlag_Hot;
+    }
+    if (open)
+    {
+        flags |= UiWidgetFlag_Open;
+    }
     uiRecord(ui, id, UiWidgetType_Dropdown, label, r, flags, (f32)*selected);
     return picked;
 }
@@ -608,8 +745,8 @@ void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 h
     u32 id = uiMakeId(ui, label);
     UiRect r = uiLayoutNext(ui, width * ui->scale, height * ui->scale);
     f32 barW = UI_SCROLLBAR_WIDTH * ui->scale;
-    UiRect content = {r.x, r.y, fMax(r.w - barW, 0.0f), r.h};
-    UiRect bar = {r.x + content.w, r.y, r.w - content.w, r.h};
+    UiRect content = uiMakeRect(r.x, r.y, fMax(r.w - barW, 0.0f), r.h);
+    UiRect bar = uiMakeRect(r.x + content.w, r.y, r.w - content.w, r.h);
 
     // NOTE: The content height is last frame's, so a list that grew this frame scrolls fully only from the next one.
     f32 maxOffset = fMax(scroll->contentHeight - r.h, 0.0f);
@@ -620,18 +757,27 @@ void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 h
     }
 
     u32 barId = uiHash(Str8Lit("#scrollbar"), id);
-    f32 thumbH = maxOffset > 0.0f ? fMax(r.h * r.h / scroll->contentHeight, UI_SCROLLBAR_MIN_THUMB * ui->scale) : r.h;
-    thumbH = fMin(thumbH, r.h);
-    f32 travel = r.h - thumbH;
     scroll->offset = fClamp(0.0f, scroll->offset, maxOffset);
-    f32 thumbY = r.y + (maxOffset > 0.0f ? scroll->offset / maxOffset * travel : 0.0f);
+    // NOTE: The thumb is as tall as the visible share of the content, but never too small to grab.
+    f32 thumbH = r.h;
+    f32 thumbY = r.y;
+    if (maxOffset > 0.0f)
+    {
+        thumbH = fMax(r.h * r.h / scroll->contentHeight, UI_SCROLLBAR_MIN_THUMB * ui->scale);
+        thumbH = fMin(thumbH, r.h);
+        thumbY = r.y + scroll->offset / maxOffset * (r.h - thumbH);
+    }
+    f32 travel = r.h - thumbH;
     b32 barHovered = uiHovered(ui, barId, bar);
     if (barHovered && uiPressed(ui) && !ui->active && maxOffset > 0.0f)
     {
         // NOTE: Grabbing the thumb keeps the grab point under the mouse; a press on the track centres the thumb there first.
         f32 mouseY = ui->input->mouse.y;
-        b32 onThumb = mouseY >= thumbY && mouseY < thumbY + thumbH;
-        ui->grab = onThumb ? mouseY - thumbY : 0.5f * thumbH;
+        ui->grab = 0.5f * thumbH;
+        if (mouseY >= thumbY && mouseY < thumbY + thumbH)
+        {
+            ui->grab = mouseY - thumbY;
+        }
         uiSetActive(ui, barId);
     }
     if (ui->active == barId && travel > 0.0f)
@@ -649,19 +795,28 @@ void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 h
     uiDrawRect(ui, r, UI_COLOR_TRACK);
     if (maxOffset > 0.0f)
     {
-        b32 hot = barHovered && (!ui->active || ui->active == barId);
-        u32 color = ui->active == barId ? UI_COLOR_ACTIVE : hot ? UI_COLOR_HOT : UI_COLOR_WIDGET;
-        uiDrawRect(ui, (UiRect){bar.x, fFloor(thumbY), bar.w, fFloor(thumbH)}, color);
+        b32 hot = uiIsHot(ui, barId, barHovered);
+        UiRect thumb = uiMakeRect(bar.x, fFloor(thumbY), bar.w, fFloor(thumbH));
+        uiDrawRect(ui, thumb, uiWidgetColor(ui, barId, hot));
     }
     uiRecord(ui, id, UiWidgetType_Scroll, label, r, 0, scroll->offset);
     uiPushRawId(ui, id);
-    uiRecord(ui, barId, UiWidgetType_Scrollbar, Str8Lit("#scrollbar"), bar, barHovered ? UiWidgetFlag_Hot : 0, scroll->offset);
+    u32 barFlags = barHovered ? UiWidgetFlag_Hot : 0;
+    uiRecord(ui, barId, UiWidgetType_Scrollbar, Str8Lit("#scrollbar"), bar, barFlags, scroll->offset);
 
     f32 pad = UI_SPACING * ui->scale;
     f32 contentTop = r.y + pad - fFloor(scroll->offset);
-    ui->scrolls[ui->scrollCount++] = (UiScrollFrame){id, scroll, r, contentTop};
+    UiScrollFrame frame =
+    {
+        .id = id,
+        .scroll = scroll,
+        .rect = r,
+        .contentTop = contentTop,
+    };
+    ui->scrolls[ui->scrollCount++] = frame;
     uiPushClip(ui, content);
-    uiPushLayout(ui, (UiRect){content.x + pad, contentTop, fMax(content.w - 2.0f * pad, 0.0f), 0.0f}, 0);
+    UiRect inner = uiMakeRect(content.x + pad, contentTop, fMax(content.w - 2.0f * pad, 0.0f), 0.0f);
+    uiPushLayout(ui, inner, 0);
 }
 
 void uiEndScroll(UiContext* ui)
@@ -684,7 +839,8 @@ void uiEndScroll(UiContext* ui)
     }
 
     // NOTE: Inner scrollviews end first, so the first one to claim the mouse is the innermost.
-    if (!ui->wheelTargetNext && uiRectContains(uiIntersectClip(frame.rect, uiClip(ui)), ui->input->mouse))
+    UiRect visible = uiIntersectClip(frame.rect, uiClip(ui));
+    if (!ui->wheelTargetNext && uiRectContains(visible, ui->input->mouse))
     {
         ui->wheelTargetNext = frame.id;
     }
