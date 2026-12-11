@@ -1150,6 +1150,13 @@ Test(UiScriptTextCommands)
     uiScriptType(&script.commands[0], &input);
     Expect(input.textSize == 9 && memcmp(input.text, "a \"b\" \\ \n", 9) == 0);
 
+    // NOTE: A key with modifiers presses exactly those keys (F5 shares Ctrl's bit modulo 32).
+    SysInput keyInput = {0};
+    uiScriptRun(&script, &g_TestUi, &script.commands[1], &keyInput, 0.0);
+    ExpectEq(keyInput.keys[Key_A].pressCount, 1);
+    Expect(keyInput.keys[Key_Ctrl].down);
+    ExpectEq(keyInput.keys[Key_F1 + 4].pressCount, 0);
+
     // NOTE: The text check and the dump use the same escapes.
     UiWidget field =
     {
@@ -1175,4 +1182,5 @@ Test(UiScriptTextCommands)
     Expect(!uiScriptParse(&script, Str8Lit("key ctrl+\n"), &errorLine));
     Expect(!uiScriptParse(&script, Str8Lit("key ctrl+bogus\n"), &errorLine));
     Expect(!uiScriptParse(&script, Str8Lit("expect F text\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("expect F text \"a\\\"\n"), &errorLine));
 }

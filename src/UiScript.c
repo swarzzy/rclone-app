@@ -107,7 +107,8 @@ static b32 uiStrEq(Str8 a, const char* b)
 }
 
 // NOTE: Splits off the next token of line: a "quoted" string or a run of non-spaces. Returns 0 at the end of the line.
-static b32 uiScriptToken(Str8* line, Str8* token)
+// Sets *unclosed for a quoted string the line ends inside.
+static b32 uiScriptToken(Str8* line, Str8* token, b32* unclosed)
 {
     while (line->size > 0 && uiScriptIsSpace(line->data[0]))
     {
@@ -135,6 +136,10 @@ static b32 uiScriptToken(Str8* line, Str8* token)
         if (end < line->size)
         {
             end += 1; // NOTE: Past the closing quote.
+        }
+        else
+        {
+            *unclosed = 1;
         }
     }
     else
@@ -436,13 +441,14 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
     Str8 name = {0};
     Str8 args[4] = {0};
     u32 argCount = 0;
-    uiScriptToken(&line, &name);
-    while (argCount < ArrayCount(args) && uiScriptToken(&line, &args[argCount]))
+    b32 unclosed = 0;
+    uiScriptToken(&line, &name, &unclosed);
+    while (argCount < ArrayCount(args) && uiScriptToken(&line, &args[argCount], &unclosed))
     {
         argCount += 1;
     }
     Str8 rest = {0};
-    if (uiScriptToken(&line, &rest))
+    if (uiScriptToken(&line, &rest, &unclosed) || unclosed)
     {
         return 0;
     }
@@ -494,7 +500,6 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
             {
                 // NOTE: The whole text arrives in one update, so it must fit the input's typed text.
                 command->target = args[0];
-                SysInput probe;
                 Str8 raw = args[0];
                 uptr size = 0;
                 while (raw.size > 0)
@@ -502,7 +507,7 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
                     uiScriptUnescape(&raw);
                     size += 1;
                 }
-                return size <= sizeof(probe.text);
+                return size <= SYS_INPUT_TEXT_BYTES;
             }
             case UiCommandType_Frames:
             {
@@ -934,11 +939,12 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
         case UiCommandType_Key:
         {
             // NOTE: input is the caller's per-update copy, so the key is up again in the next update's copy.
-            for (u32 key = 0; key < Key_Count; key += 1)
+            static const Key modifiers[] = {Key_Shift, Key_Ctrl, Key_Alt};
+            for (u32 i = 0; i < ArrayCount(modifiers); i += 1)
             {
-                if (command->modifiers & (1u << key))
+                if (command->modifiers & (1u << modifiers[i]))
                 {
-                    inpButton(&input->keys[key], 1);
+                    inpButton(&input->keys[modifiers[i]], 1);
                 }
             }
             inpButton(&input->keys[command->key], 1);

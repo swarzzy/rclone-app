@@ -23,7 +23,7 @@
 //     uiBeginRow(ui);
 //     if (uiButton(ui, Str8Lit("Sync"), 0)) { startSync(); }
 //     uiSlider(ui, Str8Lit("Bandwidth"), &limit, 0.0f, 100.0f, 200);
-//     uiTextField(ui, Str8Lit("Bucket"), &bucket, 0, 300, 0);      // UiTextBuffer bucket = {bytes, 0, sizeof(bytes)}
+//     uiTextField(ui, Str8Lit("Bucket"), &bucket, 0, 300, 0);      // bucket: UiTextBuffer over the caller's bytes
 //     uiEndRow(ui);
 //     uiBeginScroll(ui, Str8Lit("Files"), &filesScroll, 0, 0);
 //     for (u32 i = 0; i < fileCount; i += 1)

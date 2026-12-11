@@ -1371,9 +1371,12 @@ static b32 uiEditKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b32 pass
         };
         edited |= uiEditInsert(ui, text, clipboard, multiline);
     }
-    for (u32 i = 0; multiline && i < uiKeyPresses(ui, Key_Enter); i += 1)
+    if (multiline)
     {
-        edited |= uiEditInsert(ui, text, Str8Lit("\n"), multiline);
+        for (u32 i = 0; i < uiKeyPresses(ui, Key_Enter); i += 1)
+        {
+            edited |= uiEditInsert(ui, text, Str8Lit("\n"), multiline);
+        }
     }
     for (u32 i = 0; i < uiKeyPresses(ui, Key_Backspace); i += 1)
     {
@@ -1424,13 +1427,16 @@ static b32 uiEditKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b32 pass
     {
         uiEditMoveTo(ui, uiEditLineEnd(s, ui->caret), shift);
     }
-    for (u32 i = 0; multiline && i < uiKeyPresses(ui, Key_Up); i += 1)
+    if (multiline)
     {
-        uiEditMoveTo(ui, uiEditUpDown(ui, s, 1), shift);
-    }
-    for (u32 i = 0; multiline && i < uiKeyPresses(ui, Key_Down); i += 1)
-    {
-        uiEditMoveTo(ui, uiEditUpDown(ui, s, 0), shift);
+        for (u32 i = 0; i < uiKeyPresses(ui, Key_Up); i += 1)
+        {
+            uiEditMoveTo(ui, uiEditUpDown(ui, s, 1), shift);
+        }
+        for (u32 i = 0; i < uiKeyPresses(ui, Key_Down); i += 1)
+        {
+            uiEditMoveTo(ui, uiEditUpDown(ui, s, 0), shift);
+        }
     }
     return edited;
 }
@@ -1561,10 +1567,12 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
     {
         frameColor = UI_COLOR_ACTIVE;
     }
+    // NOTE: A border one caret wide in the frame colour, the field's background inside it.
+    f32 border = caretW;
+    UiRect inside = uiMakeRect(r.x + border, r.y + border, r.w - 2.0f * border, r.h - 2.0f * border);
     uiDrawRect(ui, r, frameColor);
-    uiDrawRect(ui, uiMakeRect(r.x + caretW, r.y + caretW, r.w - 2.0f * caretW, r.h - 2.0f * caretW), UI_COLOR_FIELD);
+    uiDrawRect(ui, inside, UI_COLOR_FIELD);
 
-    Str8 shown = uiFrameCopy(ui, s, password);
     f32 originX = view.x - scroll.x;
     f32 originY = top - scroll.y;
     uiPushClip(ui, view);
@@ -1604,7 +1612,35 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
             .w = view.w,
             .h = view.h,
         };
-        txtDraw(ui->text, ui->list, uiClip(ui), shown, &style, box);
+        if (password)
+        {
+            // NOTE: Stars in chunks from a fixed string, so a long secret needs no buffer.
+            Str8 stars = Str8Lit("****************************************************************");
+            f32 starW = txtWidth(ui->text, Str8Lit("*"), &style);
+            uptr count = 0;
+            for (uptr i = 0; i < s.size; i += 1)
+            {
+                if (!uiIsContinuation(s.data[i]))
+                {
+                    count += 1;
+                }
+            }
+            while (count > 0)
+            {
+                Str8 chunk = stars;
+                if (chunk.size > count)
+                {
+                    chunk.size = count;
+                }
+                txtDraw(ui->text, ui->list, uiClip(ui), chunk, &style, box);
+                box.x += (f32)chunk.size * starW;
+                count -= chunk.size;
+            }
+        }
+        else
+        {
+            txtDraw(ui->text, ui->list, uiClip(ui), s, &style, box);
+        }
     }
     if (focused)
     {
@@ -1624,7 +1660,8 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
     UiWidget* widget = uiRecord(ui, id, UiWidgetType_TextField, label, r, recordFlags, 0.0f);
     if (widget)
     {
-        widget->text = shown;
+        // NOTE: Only the record uses the frame's label buffer, so a full buffer empties the dump's text, not the field.
+        widget->text = uiFrameCopy(ui, s, password);
     }
     if (edited || ui->focus != oldFocus || ui->caret != oldCaret || ui->anchor != oldAnchor)
     {
