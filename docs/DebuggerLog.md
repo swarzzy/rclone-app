@@ -50,6 +50,8 @@ The first pass did not break in the main loop's sleep/wake paths, and that is wh
 
 **Useful?** No; nothing found. The first WM_SIZE inside the size loop had the new size, dirty set, lag 0, and rendered once. The catch-up updates between WM_SIZE messages were found by the code review, not the debugger: the first hit comes right after the main loop reset lag, so it couldn't show them.
 
+**Follow-up (frame latency 1, SCALING_NONE):** cdb breakpoints on swap chain creation and after every `rWaitForFrame` wait, during a border drag. Creation returned S_OK with a wait handle, and every wait ended signaled (no 1 s timeout), so the waits pair with Presents. The debug layer reported nothing. Useful as a check; nothing found.
+
 ## 2026-12-11: MemoryStack reserve-and-commit, permanent/frame stacks
 
 Stepped through: the commit branch of `mmStackPushAligned` in the debug app running `Demo.txt` (cdb breakpoints printing `committed`, `end`, `commitEnd`, `size` and the caller), plus the app stacks after `appInit` and at the frame rewind. Useful: a little, as confirmation only; nothing found. Four commits in the whole run (the init args stack, `uiCreate`, an icon path on the frame stack, the 1 MB `UiScript` on the permanent stack), each rounded to the next 64 KB.
