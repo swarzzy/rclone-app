@@ -22,12 +22,14 @@ namespace RcloneApp
             ("src/shaders/Basic.hlsl", "psMain", "ps_4_0", "BasicPS"),
         };
 
-        // Usage: build.bat [debug|release] [tests]. Debug by default.
+        // Usage: build.bat [debug|release] [tests] [msvc|clang]. Debug and msvc by default.
         // "tests" builds the test runner instead of the app and runs it; the exit code is the runner's.
+        // "clang" builds with llvm-mingw (x86_64-w64-mingw32-clang must be on PATH); shaders still go through fxc.
         public static async Task<int> Main(string[] args)
         {
             var buildMode = BuildMode.Debug;
             var tests = false;
+            var toolchain = Toolchain.Msvc;
             foreach (var arg in args)
             {
                 if (arg.Equals("release", StringComparison.OrdinalIgnoreCase))
@@ -38,26 +40,37 @@ namespace RcloneApp
                 {
                     tests = true;
                 }
+                else if (arg.Equals("clang", StringComparison.OrdinalIgnoreCase))
+                {
+                    toolchain = Toolchain.Clang;
+                }
+                else if (arg.Equals("msvc", StringComparison.OrdinalIgnoreCase))
+                {
+                    toolchain = Toolchain.Msvc;
+                }
                 else if (!arg.Equals("debug", StringComparison.OrdinalIgnoreCase))
                 {
-                    Console.Error.WriteLine($"Unknown argument \"{arg}\". Usage: build.bat [debug|release] [tests]");
+                    Console.Error.WriteLine($"Unknown argument \"{arg}\". Usage: build.bat [debug|release] [tests] [msvc|clang]");
                     return 1;
                 }
             }
 
-            var outputBuildDirectory = $"build/{AppName}-{buildMode.ToString().ToLower()}";
+            // NOTE: Clang builds get their own folder, so one toolchain's build never silently replaces the other's.
+            var toolchainSuffix = toolchain == Toolchain.Clang ? "-clang" : string.Empty;
+            var outputBuildDirectory = $"build/{AppName}-{buildMode.ToString().ToLower()}{toolchainSuffix}";
             var resultName = tests ? TestsName : AppName;
             var timer = new Timer("Build finished in {time}s");
 
             var compiler = new Compiler();
             compiler.BuildMode = buildMode;
+            compiler.Toolchain = toolchain;
             compiler.ObjectFilesOutputDirectory = ObjectFilesDirectory;
             compiler.OutputDirectory = TempBuildDirectory;
             compiler.Debug = false;
 
             var version = await GetVersion(CancellationToken.None);
 
-            Console.WriteLine($"Building {resultName} ({buildMode}, Version: {version})");
+            Console.WriteLine($"Building {resultName} ({buildMode}, {toolchain}, Version: {version})");
 
             Directory.CreateDirectory(RootDirectory);
             Directory.CreateDirectory(TempBuildDirectory);
@@ -160,6 +173,7 @@ namespace RcloneApp
             task.Language = Language.C;
             task.OutputType = OutputType.Executable;
             task.ResultName = AppName;
+            task.Gui = true;
 
             task.Defines.Add($"APP_VERSION=\"\\\"{version}\\\"\"");
             AddCommonDefines(task, buildMode);
