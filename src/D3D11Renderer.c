@@ -11,11 +11,15 @@
 #include "shaders/BasicVS.h"
 #include "shaders/BasicPS.h"
 
+// NOTE: ResizeBuffers must get the same flags the swap chain was created with.
+#define SWAP_CHAIN_FLAGS DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+
 typedef struct D3D11State
 {
     ID3D11Device* device;
     ID3D11DeviceContext* context;
     IDXGISwapChain1* swapChain;
+    HANDLE frameWait; // NOTE: Signaled when the swap chain can take another frame (frame latency 1).
     ID3D11RenderTargetView* backBufferView;
     ID3D11VertexShader* vertexShader;
     ID3D11PixelShader* pixelShader;
@@ -134,17 +138,29 @@ static b32 d3d11CreateSwapChain(HWND window)
     HRESULT result = IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory2, (void**)&factory);
     if (SUCCEEDED(result))
     {
-        // NOTE: Width and height 0 take the window's client size.
+        // NOTE: Width and height 0 take the window's client size. SCALING_NONE: while the window is resized faster
+        // than we draw, DWM shows a late frame unscaled at the top-left instead of stretching it.
         DXGI_SWAP_CHAIN_DESC1 desc = {0};
         desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
         desc.SampleDesc.Count = 1;
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         desc.BufferCount = 2;
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        desc.Scaling = DXGI_SCALING_NONE;
+        desc.Flags = SWAP_CHAIN_FLAGS;
         result = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown*)g_D3D11.device, window, &desc, NULL, NULL, &g_D3D11.swapChain);
         if (SUCCEEDED(result))
         {
             IDXGIFactory2_MakeWindowAssociation(factory, window, DXGI_MWA_NO_ALT_ENTER);
+            // NOTE: The default latency lets up to 3 frames queue, so what's shown lags input by up to 3 vblanks.
+            IDXGISwapChain2* swapChain2 = NULL;
+            result = IDXGISwapChain1_QueryInterface(g_D3D11.swapChain, &IID_IDXGISwapChain2, (void**)&swapChain2);
+            if (SUCCEEDED(result))
+            {
+                result = IDXGISwapChain2_SetMaximumFrameLatency(swapChain2, 1);
+                g_D3D11.frameWait = IDXGISwapChain2_GetFrameLatencyWaitableObject(swapChain2);
+                IDXGISwapChain2_Release(swapChain2);
+            }
         }
         IDXGIFactory2_Release(factory);
     }
@@ -316,6 +332,10 @@ static void d3d11Release(void)
             Assert(refCount == 0);
         }
     }
+    if (g_D3D11.frameWait)
+    {
+        CloseHandle(g_D3D11.frameWait);
+    }
     HWND window = g_D3D11.window;
     g_D3D11 = (D3D11State){0};
     g_D3D11.window = window;
@@ -337,7 +357,7 @@ static b32 d3d11Resize(u32 width, u32 height)
         g_D3D11.backBufferView = NULL;
     }
     // NOTE: These fail only when the device is removed.
-    if (FAILED(IDXGISwapChain1_ResizeBuffers(g_D3D11.swapChain, 0, width, height, DXGI_FORMAT_UNKNOWN, 0)))
+    if (FAILED(IDXGISwapChain1_ResizeBuffers(g_D3D11.swapChain, 0, width, height, DXGI_FORMAT_UNKNOWN, SWAP_CHAIN_FLAGS)))
     {
         return 0;
     }
@@ -478,6 +498,15 @@ u32 rCreateTexture(const u32* pixels, u32 width, u32 height)
         g_D3D11.lost = 1;
     }
     return slot;
+}
+
+void rWaitForFrame(void)
+{
+    // NOTE: The timeout is a guard against a hang if a wait ever goes unpaired with a Present; it never fires normally.
+    if (g_D3D11.frameWait && !g_D3D11.lost)
+    {
+        WaitForSingleObjectEx(g_D3D11.frameWait, 1000, TRUE);
+    }
 }
 
 b32 rEndFrame(void)

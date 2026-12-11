@@ -551,18 +551,24 @@ static b32 win32RunFrame(b32* rendered)
             g_Win32.lag = 0.0;
         }
     }
-    b32 redraw = g_Win32.dirty;
+    // NOTE: Any update redraws: even when it returns 0, the last update of an animation changed what's shown.
+    b32 redraw = g_Win32.dirty || g_Win32.lag >= UPDATE_STEP;
+    b32 visible = g_Win32.width > 0 && g_Win32.height > 0;
     g_Win32.dirty = 0;
+    if (redraw && visible)
+    {
+        // NOTE: Before the updates, so the frame is built from the newest input and shown at the next vblank.
+        rWaitForFrame();
+    }
     while (g_Win32.lag >= UPDATE_STEP)
     {
         g_Win32.animating = appUpdate(&g_Input, (f32)UPDATE_STEP);
         // NOTE: Edges go to exactly one update. With no update this pass they wait for the next one, so none is lost.
         inpEndUpdate(&g_Input);
-        redraw = 1; // NOTE: Even when it returns 0, the last update of an animation changed what's shown.
         g_Win32.lag -= UPDATE_STEP;
     }
 
-    if (redraw && g_Win32.width > 0 && g_Win32.height > 0)
+    if (redraw && visible)
     {
         if (!rBeginFrame(g_Win32.width, g_Win32.height, CLEAR_COLOR))
         {
