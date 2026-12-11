@@ -1,10 +1,113 @@
 #pragma once
 
 // Platform API: the few calls app code makes into the OS layer (Win32Platform.c).
+// Strings are UTF-8; the platform layer converts them for the OS.
 
 #include "Base.h"
+#include "Maths.h"
+#include "Memory.h"
 
 // Returns zeroed, read-write pages, or 0 when the OS is out of memory.
 void* platformAllocPages(uptr size);
 // Takes a pointer platformAllocPages returned.
 void platformFreePages(void* memory);
+
+// Seconds from an arbitrary start, high resolution.
+f64 platformGetSeconds(void);
+
+// Safe to call from any thread. Wakes the main loop when it sleeps, so the app runs one update
+// (a worker finished a job, rclone printed progress). Many calls before the loop wakes count as one.
+void platformWakeMainLoop(void);
+
+// Reads a whole file into memory pushed on stack. Returns 0 and pushes nothing when the file
+// can't be read or doesn't fit.
+b32 platformReadFile(MemoryStack* stack, Str8 path, Str8* data);
+// Replaces the whole file. Writes a temporary file next to it and renames it over the old one,
+// so a crash leaves either the old file or the new one, never half of it. scratch is rewound.
+b32 platformWriteFile(MemoryStack* scratch, Str8 path, Str8 data);
+
+typedef struct DirEntry
+{
+    struct DirEntry* next;
+    Str8 name;
+    u64 size;
+    b32 isDirectory;
+} DirEntry;
+
+// Lists a directory, without "." and "..", in the order the file system returns. The list and the
+// names are pushed on stack. Returns 0 and pushes nothing on failure; an empty directory gives first = 0.
+b32 platformListDirectory(MemoryStack* stack, Str8 path, DirEntry** first, u32* count);
+
+// Returns 0 when the clipboard is busy or holds no text. Empty text is an empty string.
+b32 platformGetClipboardText(MemoryStack* stack, Str8* text);
+b32 platformSetClipboardText(Str8 text);
+
+// Input, collected by the platform layer and handed to appUpdate.
+
+typedef enum Key
+{
+    Key_None,
+    Key_Tab,
+    Key_Left,
+    Key_Right,
+    Key_Up,
+    Key_Down,
+    Key_PageUp,
+    Key_PageDown,
+    Key_Home,
+    Key_End,
+    Key_Insert,
+    Key_Delete,
+    Key_Backspace,
+    Key_Space,
+    Key_Enter,
+    Key_Escape,
+    Key_Shift,
+    Key_Ctrl,
+    Key_Alt,
+    Key_A, // NOTE: Key_A..Key_Z and Key_F1..Key_F12 are contiguous.
+    Key_Z = Key_A + 25,
+    Key_F1,
+    Key_F12 = Key_F1 + 11,
+    Key_Count
+} Key;
+
+typedef enum MouseButton
+{
+    MouseButton_Left,
+    MouseButton_Right,
+    MouseButton_Middle,
+    MouseButton_Count
+} MouseButton;
+
+// The counts are the edges since the last update, so a press and release that both land between
+// two updates still show up: down = 0, pressCount = 1, releaseCount = 1.
+typedef struct ButtonState
+{
+    b32 down;
+    u32 pressCount; // NOTE: Includes keyboard auto-repeat.
+    u32 releaseCount;
+} ButtonState;
+
+typedef struct PlatformInput
+{
+    ButtonState keys[Key_Count];
+    ButtonState mouseButtons[MouseButton_Count];
+    Vector2 mouse; // NOTE: Client-area pixels. Can be outside the window while a mouse button is held.
+    b32 mouseInWindow;
+    f32 wheel; // NOTE: In notches. Positive is away from the user.
+    f32 wheelX; // NOTE: Positive is to the right.
+    f32 dpiScale; // NOTE: 1.0 at 96 DPI. Sizes are physical pixels; the app scales its layout by this.
+    u8 text[256]; // NOTE: Typed text, UTF-8, control characters removed (they arrive as keys).
+    u32 textSize;
+    u16 highSurrogate; // NOTE: inputChar16's state between the two halves of a UTF-16 pair.
+} PlatformInput;
+
+// Called by the platform layer; plain logic in Input.c, so it is unit-tested.
+void inputButton(ButtonState* button, b32 down);
+// Releases everything held: the window lost focus, so the key and button ups will go elsewhere.
+void inputReleaseAll(PlatformInput* input);
+// Takes one UTF-16 unit from WM_CHAR; a pair arrives as two calls.
+void inputChar16(PlatformInput* input, u32 c);
+// Clears the per-update edges, wheel and text after an update consumed them.
+void inputEndUpdate(PlatformInput* input);

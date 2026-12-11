@@ -1,15 +1,41 @@
 #include "App.h"
 
-b32 appUpdate(f32 dt)
+typedef struct AppState
+{
+    b32 dragging;
+    Vector2 lastMouse;
+    Vector2 offset; // NOTE: Test triangle offset from the window center, moved by dragging it with the left button.
+} AppState;
+
+static AppState g_App;
+
+b32 appUpdate(PlatformInput* input, f32 dt)
 {
     (void)dt;
+    if (input->mouseButtons[MouseButton_Left].pressCount > 0)
+    {
+        g_App.dragging = 1;
+    }
+    if (g_App.dragging)
+    {
+        g_App.offset = v2Add(g_App.offset, v2Sub(input->mouse, g_App.lastMouse));
+    }
+    if (!input->mouseButtons[MouseButton_Left].down)
+    {
+        g_App.dragging = 0;
+    }
+    if (input->keys[Key_Escape].pressCount > 0)
+    {
+        g_App.offset = MakeVector2(0.0f, 0.0f);
+    }
+    g_App.lastMouse = input->mouse;
     return 0;
 }
 
 void appRender(DrawList* list, u32 width, u32 height)
 {
     // NOTE: Test triangle, centered and scaled with the window.
-    Vector2 center = v2Scale(MakeVector2u(width, height), 0.5f);
+    Vector2 center = v2Add(v2Scale(MakeVector2u(width, height), 0.5f), g_App.offset);
     f32 r = 0.4f * fMin((f32)width, (f32)height);
     DrawVertex vertices[3] =
     {
