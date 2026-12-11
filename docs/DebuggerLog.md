@@ -43,3 +43,9 @@ The first pass did not break in the main loop's sleep/wake paths, and that is wh
 **Stepped through:** cdb breakpoints that print locals while `src/tests/ui/Demo.txt` ran through `--ui-script`: icon loading and texture slots, button click, slider drag, dropdown open and pick, scrollview wheel (outer and nested) and thumb drag, and `appUpdate`'s `changed` result.
 
 **Useful?** No; nothing found. Every value matched the dump and the unit tests. The script made reruns cheap: the same interactions every run, no hand-driven mouse.
+
+## 2026-12-11: Render while resizing (#27)
+
+**Stepped through:** cdb breakpoints on the WM_SIZE frame call and in `win32Frame` (now `win32RunFrame`) while a script dragged the right border: size, dirty, lag, animating, the forced update and the render.
+
+**Useful?** No; nothing found. The first WM_SIZE inside the size loop had the new size, dirty set, lag 0, and rendered once. The catch-up updates between WM_SIZE messages were found by the code review, not the debugger: the first hit comes right after the main loop reset lag, so it couldn't show them.
