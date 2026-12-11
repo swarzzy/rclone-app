@@ -1,10 +1,13 @@
 #include "Base.h"
 #include "Platform.h"
+#include "Input.h"
 #include "Renderer.h"
 #include "App.h"
 
 #include <windows.h>
 #include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
 
 #define UPDATE_STEP (1.0 / 120.0)
 // NOTE: Caps catch-up updates after a stall (a modal resize loop, a debugger break).
@@ -12,6 +15,7 @@
 #define CLEAR_COLOR DrawColor(30, 30, 34, 255)
 #define WINDOW_WIDTH 1280 // NOTE: At 96 DPI; scaled to the monitor's DPI.
 #define WINDOW_HEIGHT 720
+#define LOG_LINE_MAX 2048 // NOTE: Bytes per log line, newline included; longer messages are cut.
 
 typedef struct Win32State
 {
@@ -22,31 +26,92 @@ typedef struct Win32State
     b32 trackingMouseLeave;
     HANDLE timer;
     HANDLE wakeEvent;
+    HANDLE logOutput; // NOTE: 0 when there is no console or redirected stdout; logs then go to the debugger only.
+    b32 logToConsole;
     f64 secondsPerTick;
+    f64 startSeconds;
+    u16 highSurrogate; // NOTE: First half of a UTF-16 pair from WM_CHAR, waiting for the second.
 } Win32State;
 
 static Win32State g_Win32;
-static PlatformInput g_Input;
+static SysInput g_Input;
 static DrawList g_DrawList;
 
-void* platformAllocPages(uptr size)
+void* sysAllocPages(uptr size)
 {
     return VirtualAlloc(0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
 }
 
-void platformFreePages(void* memory)
+void sysFreePages(void* memory)
 {
     VirtualFree(memory, 0, MEM_RELEASE);
 }
 
-f64 platformGetSeconds(void)
+f64 sysGetSeconds(void)
 {
     LARGE_INTEGER counter;
     QueryPerformanceCounter(&counter);
     return (f64)counter.QuadPart * g_Win32.secondsPerTick;
 }
 
-void platformWakeMainLoop(void)
+void sysLog(LogLevel level, const char* format, ...)
+{
+    static const char* levelNames[LogLevel_Count] = {"debug", "info ", "warn ", "error"};
+    Assert((u32)level < LogLevel_Count);
+
+    char line[LOG_LINE_MAX];
+    int size = snprintf(line, sizeof(line), "%9.3f %s ", sysGetSeconds() - g_Win32.startSeconds, levelNames[level]);
+    va_list args;
+    va_start(args, format);
+    // NOTE: Leaves room for the newline. A longer message is cut; vsnprintf returns the uncut size.
+    int messageSize = vsnprintf(line + size, sizeof(line) - (uptr)size - 1, format, args);
+    va_end(args);
+    if (messageSize > 0)
+    {
+        size += iMin(messageSize, (int)sizeof(line) - size - 2);
+    }
+    line[size++] = '\n';
+
+    wchar_t wide[LOG_LINE_MAX + 1];
+    int wideCount = MultiByteToWideChar(CP_UTF8, 0, line, size, wide, LOG_LINE_MAX);
+    wide[wideCount] = 0;
+    OutputDebugStringW(wide);
+    if (g_Win32.logToConsole)
+    {
+        // NOTE: WriteConsoleW prints UTF-8 text right whatever the console's code page is.
+        DWORD written;
+        WriteConsoleW(g_Win32.logOutput, wide, (DWORD)wideCount, &written, NULL);
+    }
+    else if (g_Win32.logOutput)
+    {
+        DWORD written;
+        WriteFile(g_Win32.logOutput, line, (DWORD)size, &written, NULL);
+    }
+}
+
+// NOTE: A GUI exe starts without a console. Logs go to stdout when it was redirected, else to the console the
+// app was started from; debug builds open their own console when there is none.
+static void win32InitLog(void)
+{
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!output || output == INVALID_HANDLE_VALUE)
+    {
+        output = 0;
+        if (AttachConsole(ATTACH_PARENT_PROCESS) || (BUILD_DEBUG && AllocConsole()))
+        {
+            output = GetStdHandle(STD_OUTPUT_HANDLE);
+        }
+    }
+    if (output == INVALID_HANDLE_VALUE)
+    {
+        output = 0;
+    }
+    DWORD mode;
+    g_Win32.logOutput = output;
+    g_Win32.logToConsole = output && GetConsoleMode(output, &mode);
+}
+
+void sysWakeMainLoop(void)
 {
     SetEvent(g_Win32.wakeEvent);
 }
@@ -105,7 +170,7 @@ static b32 win32FromWide(MemoryStack* stack, const wchar_t* wide, int count, Str
 }
 
 // TODO: Paths over MAX_PATH need a \\?\ prefix or a longPathAware manifest.
-b32 platformReadFile(MemoryStack* stack, Str8 path, Str8* data)
+b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data)
 {
     MemoryStackMark mark = mmStackGetMark(stack);
     wchar_t* widePath = win32ToWide(stack, path, 0);
@@ -144,7 +209,7 @@ b32 platformReadFile(MemoryStack* stack, Str8 path, Str8* data)
     return ok;
 }
 
-b32 platformWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
+b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
 {
     if (data.size > 0xFFFFFFFF)
     {
@@ -176,7 +241,7 @@ b32 platformWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
     return ok;
 }
 
-b32 platformListDirectory(MemoryStack* stack, Str8 path, DirEntry** first, u32* count)
+b32 sysListDirectory(MemoryStack* stack, Str8 path, DirEntry** first, u32* count)
 {
     MemoryStackMark mark = mmStackGetMark(stack);
     wchar_t* pattern = win32ToWide(stack, path, 2);
@@ -239,7 +304,7 @@ b32 platformListDirectory(MemoryStack* stack, Str8 path, DirEntry** first, u32* 
     return 1;
 }
 
-b32 platformGetClipboardText(MemoryStack* stack, Str8* text)
+b32 sysGetClipboardText(MemoryStack* stack, Str8* text)
 {
     if (!OpenClipboard(g_Win32.window))
     {
@@ -267,7 +332,7 @@ b32 platformGetClipboardText(MemoryStack* stack, Str8* text)
     return ok;
 }
 
-b32 platformSetClipboardText(Str8 text)
+b32 sysSetClipboardText(Str8 text)
 {
     if (text.size > INT_MAX)
     {
@@ -357,7 +422,7 @@ static void win32MouseButton(HWND window, MouseButton button, b32 down)
     {
         anyDownBefore |= g_Input.mouseButtons[i].down;
     }
-    inputButton(&g_Input.mouseButtons[button], down);
+    inpButton(&g_Input.mouseButtons[button], down);
     b32 anyDownAfter = 0;
     for (u32 i = 0; i < MouseButton_Count; i += 1)
     {
@@ -390,6 +455,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
         case WM_DPICHANGED:
         {
             g_Input.dpiScale = (f32)HIWORD(wParam) / (f32)USER_DEFAULT_SCREEN_DPI;
+            LogInfo("DPI changed to %u", (u32)HIWORD(wParam));
             RECT* suggested = (RECT*)lParam;
             SetWindowPos(window, NULL, suggested->left, suggested->top, suggested->right - suggested->left,
                          suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -436,7 +502,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
             {
                 for (u32 i = 0; i < MouseButton_Count; i += 1)
                 {
-                    inputButton(&g_Input.mouseButtons[i], 0);
+                    inpButton(&g_Input.mouseButtons[i], 0);
                 }
                 g_Win32.dirty = 1;
             }
@@ -462,7 +528,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
             Key key = win32KeyFromVk(wParam);
             if (key != Key_None)
             {
-                inputButton(&g_Input.keys[key], message == WM_KEYDOWN || message == WM_SYSKEYDOWN);
+                inpButton(&g_Input.keys[key], message == WM_KEYDOWN || message == WM_SYSKEYDOWN);
                 g_Win32.dirty = 1;
             }
             // NOTE: Only Alt+F4 and Alt+Space go to DefWindowProc. The rest of WM_SYSKEY* there (an Alt tap, F10)
@@ -475,7 +541,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
         }
         case WM_CHAR:
         {
-            inputChar16(&g_Input, (u32)wParam);
+            inpChar16(&g_Input, &g_Win32.highSurrogate, (u32)wParam);
             g_Win32.dirty = 1;
             return 0;
         }
@@ -485,7 +551,8 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
             {
                 ReleaseCapture();
             }
-            inputReleaseAll(&g_Input);
+            inpReleaseAll(&g_Input);
+            g_Win32.highSurrogate = 0;
             g_Win32.dirty = 1;
             return 0;
         }
@@ -503,6 +570,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     (void)prevInstance;
     (void)cmdLine;
 
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
+    g_Win32.secondsPerTick = 1.0 / (f64)frequency.QuadPart;
+    g_Win32.startSeconds = sysGetSeconds();
+    win32InitLog();
+    LogInfo("rclone-app %s", APP_VERSION);
+
     // NOTE: Before any window exists. Without it Windows bitmap-stretches the window on high-DPI monitors and text blurs.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
@@ -512,12 +586,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     g_Win32.wakeEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!g_Win32.wakeEvent)
     {
+        LogError("CreateEventW failed: %lu", GetLastError());
         return 1;
     }
-
-    LARGE_INTEGER frequency;
-    QueryPerformanceFrequency(&frequency);
-    g_Win32.secondsPerTick = 1.0 / (f64)frequency.QuadPart;
 
     WNDCLASSEXW windowClass = {0};
     windowClass.cbSize = sizeof(windowClass);
@@ -527,6 +598,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     windowClass.lpszClassName = L"RcloneAppWindow";
     if (!RegisterClassExW(&windowClass))
     {
+        LogError("RegisterClassExW failed: %lu", GetLastError());
         return 1;
     }
 
@@ -534,6 +606,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
                                   CW_USEDEFAULT, CW_USEDEFAULT, NULL, NULL, instance, NULL);
     if (!window)
     {
+        LogError("CreateWindowExW failed: %lu", GetLastError());
         return 1;
     }
     g_Win32.window = window;
@@ -544,17 +617,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     RECT rect = {0, 0, MulDiv(WINDOW_WIDTH, (int)dpi, USER_DEFAULT_SCREEN_DPI), MulDiv(WINDOW_HEIGHT, (int)dpi, USER_DEFAULT_SCREEN_DPI)};
     AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     SetWindowPos(window, NULL, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    LogInfo("DPI %u, scale %.2f", dpi, g_Input.dpiScale);
 
     if (!rInit(window))
     {
+        LogError("No Direct3D 11 device");
         MessageBoxW(window, L"Could not create a Direct3D 11 device, not even the WARP software renderer.", L"rclone-app", MB_ICONERROR);
         return 1;
     }
     ShowWindow(window, showCmd);
 
     // NOTE: Fixed-step updates, rendering only when something changed. With nothing animating the loop
-    // sleeps in MsgWaitForMultipleObjectsEx until a message or platformWakeMainLoop arrives, so an idle app uses no CPU.
-    f64 lastTime = platformGetSeconds();
+    // sleeps in MsgWaitForMultipleObjectsEx until a message or sysWakeMainLoop arrives, so an idle app uses no CPU.
+    f64 lastTime = sysGetSeconds();
     f64 lag = 0.0;
     b32 animating = 0;
     for (;;)
@@ -570,7 +645,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
             DispatchMessageW(&message);
         }
 
-        f64 now = platformGetSeconds();
+        f64 now = sysGetSeconds();
         lag += now - lastTime;
         lastTime = now;
         if (lag > MAX_UPDATE_LAG)
@@ -590,7 +665,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         {
             animating = appUpdate(&g_Input, (f32)UPDATE_STEP);
             // NOTE: Edges go to exactly one update. With no update this pass they wait for the next one, so none is lost.
-            inputEndUpdate(&g_Input);
+            inpEndUpdate(&g_Input);
             redraw = 1; // NOTE: Even when it returns 0, the last update of an animation changed what's shown.
             lag -= UPDATE_STEP;
         }
@@ -601,6 +676,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
             appRender(&g_DrawList, g_Win32.width, g_Win32.height);
             if (!rBeginFrame(g_Win32.width, g_Win32.height, CLEAR_COLOR))
             {
+                LogError("Lost the Direct3D device and could not create a new one");
                 MessageBoxW(window, L"Lost the Direct3D device and could not create a new one.", L"rclone-app", MB_ICONERROR);
                 return 1;
             }
@@ -613,7 +689,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         }
         else if (animating)
         {
-            // NOTE: Sleep until the next update tick, waking early for messages and platformWakeMainLoop.
+            // NOTE: Sleep until the next update tick, waking early for messages and sysWakeMainLoop.
             HANDLE handles[2] = {g_Win32.wakeEvent, g_Win32.timer};
             DWORD handleCount = 1;
             DWORD timeout = (DWORD)((UPDATE_STEP - lag) * 1000.0 + 1.0); // NOTE: Round up so we don't wake early and spin.
@@ -633,7 +709,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
                 g_Win32.dirty = 1; // NOTE: A worker changed something the app shows.
             }
             // NOTE: Nothing was running while asleep, so don't replay that time. What woke us set dirty if it needs an update.
-            lastTime = platformGetSeconds();
+            lastTime = sysGetSeconds();
             lag = 0.0;
         }
     }

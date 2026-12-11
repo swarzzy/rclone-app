@@ -8,23 +8,52 @@
 #include "Memory.h"
 
 // Returns zeroed, read-write pages, or 0 when the OS is out of memory.
-void* platformAllocPages(uptr size);
-// Takes a pointer platformAllocPages returned.
-void platformFreePages(void* memory);
+void* sysAllocPages(uptr size);
+// Takes a pointer sysAllocPages returned.
+void sysFreePages(void* memory);
 
 // Seconds from an arbitrary start, high resolution.
-f64 platformGetSeconds(void);
+f64 sysGetSeconds(void);
+
+typedef enum LogLevel
+{
+    LogLevel_Debug,
+    LogLevel_Info,
+    LogLevel_Warn,
+    LogLevel_Error,
+    LogLevel_Count
+} LogLevel;
+
+#if defined(__clang__)
+#define PrintfFormat(formatIndex, argsIndex) __attribute__((format(printf, formatIndex, argsIndex)))
+#else
+#define PrintfFormat(formatIndex, argsIndex) // NOTE: MSVC checks printf formats only under /analyze.
+#endif
+
+// printf-style, UTF-8, one line per call, safe from any thread. Goes to the console the app was
+// started from (debug builds open one when there is none) and to the debugger's output.
+// Use the macros: LogDebug compiles to nothing in release builds.
+void sysLog(LogLevel level, const char* format, ...) PrintfFormat(2, 3);
+
+#if BUILD_DEBUG
+#define LogDebug(...) sysLog(LogLevel_Debug, __VA_ARGS__)
+#else
+#define LogDebug(...) do { if (0) { sysLog(LogLevel_Debug, __VA_ARGS__); } } while (0) // NOTE: Args stay type-checked and referenced.
+#endif
+#define LogInfo(...) sysLog(LogLevel_Info, __VA_ARGS__)
+#define LogWarn(...) sysLog(LogLevel_Warn, __VA_ARGS__)
+#define LogError(...) sysLog(LogLevel_Error, __VA_ARGS__)
 
 // Safe to call from any thread. Wakes the main loop when it sleeps, so the app runs one update
 // (a worker finished a job, rclone printed progress). Many calls before the loop wakes count as one.
-void platformWakeMainLoop(void);
+void sysWakeMainLoop(void);
 
 // Reads a whole file into memory pushed on stack. Returns 0 and pushes nothing when the file
 // can't be read or doesn't fit.
-b32 platformReadFile(MemoryStack* stack, Str8 path, Str8* data);
+b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data);
 // Replaces the whole file. Writes a temporary file next to it and renames it over the old one,
 // so a crash leaves either the old file or the new one, never half of it. scratch is rewound.
-b32 platformWriteFile(MemoryStack* scratch, Str8 path, Str8 data);
+b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data);
 
 typedef struct DirEntry
 {
@@ -36,11 +65,11 @@ typedef struct DirEntry
 
 // Lists a directory, without "." and "..", in the order the file system returns. The list and the
 // names are pushed on stack. Returns 0 and pushes nothing on failure; an empty directory gives first = 0.
-b32 platformListDirectory(MemoryStack* stack, Str8 path, DirEntry** first, u32* count);
+b32 sysListDirectory(MemoryStack* stack, Str8 path, DirEntry** first, u32* count);
 
 // Returns 0 when the clipboard is busy or holds no text. Empty text is an empty string.
-b32 platformGetClipboardText(MemoryStack* stack, Str8* text);
-b32 platformSetClipboardText(Str8 text);
+b32 sysGetClipboardText(MemoryStack* stack, Str8* text);
+b32 sysSetClipboardText(Str8 text);
 
 // Input, collected by the platform layer and handed to appUpdate.
 
@@ -89,7 +118,7 @@ typedef struct ButtonState
     u32 releaseCount;
 } ButtonState;
 
-typedef struct PlatformInput
+typedef struct SysInput
 {
     ButtonState keys[Key_Count];
     ButtonState mouseButtons[MouseButton_Count];
@@ -100,14 +129,5 @@ typedef struct PlatformInput
     f32 dpiScale; // NOTE: 1.0 at 96 DPI. Sizes are physical pixels; the app scales its layout by this.
     u8 text[256]; // NOTE: Typed text, UTF-8, control characters removed (they arrive as keys).
     u32 textSize;
-    u16 highSurrogate; // NOTE: inputChar16's state between the two halves of a UTF-16 pair.
-} PlatformInput;
+} SysInput;
 
-// Called by the platform layer; plain logic in Input.c, so it is unit-tested.
-void inputButton(ButtonState* button, b32 down);
-// Releases everything held: the window lost focus, so the key and button ups will go elsewhere.
-void inputReleaseAll(PlatformInput* input);
-// Takes one UTF-16 unit from WM_CHAR; a pair arrives as two calls.
-void inputChar16(PlatformInput* input, u32 c);
-// Clears the per-update edges, wheel and text after an update consumed them.
-void inputEndUpdate(PlatformInput* input);

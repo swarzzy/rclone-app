@@ -131,6 +131,9 @@ namespace RcloneApp
             task.Defines.Add(buildMode == BuildMode.Debug ? "BUILD_DEBUG=1" : "BUILD_DEBUG=0");
             task.Defines.Add("_CRT_SECURE_NO_WARNINGS");
             task.Defines.Add("WIN32_LEAN_AND_MEAN");
+            // NOTE: Windows 10 API set (per-monitor DPI v2). llvm-mingw's default version leaves those APIs out.
+            task.Defines.Add("_WIN32_WINNT=0x0A00");
+            task.Defines.Add("WINVER=0x0A00");
             task.Defines.Add("UNICODE");
             task.Defines.Add("_UNICODE");
         }

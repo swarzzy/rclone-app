@@ -14,14 +14,20 @@ Useful: yes. The first session showed MSVC's `vcstartup` frames in the stack of 
 
 **Stepped through:**
 - Startup DPI sizing: `dpi = 168` on this VM (175%), `dpiScale = 1.75`, window rect 2264x1324 for a 2240x1260 client (1280x720 scaled).
-- Mouse click: `inputButton` before/after, `win32MouseButton` capture decision (`anyDownBefore 0 -> anyDownAfter 1` on press, `1 -> 0` on release), mouse position in client pixels, `mouseInWindow = 1`.
+- Mouse click: `inpButton` before/after, `win32MouseButton` capture decision (`anyDownBefore 0 -> anyDownAfter 1` on press, `1 -> 0` on release), mouse position in client pixels, `mouseInWindow = 1`.
 - Key press and release with no update in between: at the up, the Escape key held `down = 1, pressCount = 1`, so the release landed with the press still counted. This is the case the old factory-game-2 code lost.
-- WM_CHAR: `a`, `é`, and U+1F600 as a surrogate pair. `highSurrogate` held 0xD83D between the halves; the buffer at `inputEndUpdate` was `61 c3 a9 f0 9f 98 80` (7 bytes). Escape's 0x1B was dropped as a control character.
-- Window close: `inputReleaseAll` ran from WM_KILLFOCUS.
-- File IO: temp and final names in `platformWriteFile` (`€.txt.tmp` -> `€.txt`), stack `used` before and after `platformReadFile` (rewound to the mark on failure), directory search patterns with and without a trailing slash, clipboard text read back.
+- WM_CHAR: `a`, `é`, and U+1F600 as a surrogate pair. `highSurrogate` held 0xD83D between the halves; the buffer at `inpEndUpdate` was `61 c3 a9 f0 9f 98 80` (7 bytes). Escape's 0x1B was dropped as a control character.
+- Window close: `inpReleaseAll` ran from WM_KILLFOCUS.
+- File IO: temp and final names in `sysWriteFile` (`€.txt.tmp` -> `€.txt`), stack `used` before and after `sysReadFile` (rewound to the mark on failure), directory search patterns with and without a trailing slash, clipboard text read back.
 
 - After the review fixes, the main loop: a fast click (down and up with no update between) while idle hit the new forced-update path with `lag = 0.0025` and `dirty = 1`, and the update saw `pressCount = 1, releaseCount = 1`. Before the fix that click would have waited in the idle sleep for the next unrelated message.
 
 **Useful?** A little. Everything behaved as intended; no bugs found. One thing seen that tests and reading had not shown: our own `ReleaseCapture` sends WM_CAPTURECHANGED, which runs the "release all mouse buttons" path once more after every click. It is harmless (an up without a down is ignored), so it stays. The unit tests and a screen-capture drag test had already covered the logic; the debugger mainly confirmed the Win32 message order matched the assumptions.
 
 The first pass did not break in the main loop's sleep/wake paths, and that is where the independent review then found three real bugs: input arriving mid-iteration could sit unprocessed in the idle sleep, the frame after an animation stopped was never drawn, and an Alt tap froze the app in the window-menu loop. Reading the code found them, not stepping. Lesson: put breakpoints on the control flow that decides *whether* code runs (sleeps, early-outs), not only on the code that runs.
+
+## 2026-12-11: Logger and PR 22 review changes
+
+**Stepped through:** cdb line breakpoints in `win32InitLog` (which stdout handle it picks) and in `sysLog` (prefix and message sizes, the formatted line, the UTF-16 count, the console flag). The app was driven with posted mouse, wheel, key and WM_CHAR messages. A second run launched the app detached (no console, no std handles) and attached cdb non-invasively to read `g_Win32.logToConsole`. A throwaway harness called `sysLog` with a 3000-character message.
+
+**Useful?** Yes, a little. No bug in the logger: the sizes matched the text, an over-long message is cut to 2046 bytes plus the newline, the detached debug build opened its own console (`logToConsole = 1`), and `é` and the emoji came out as UTF-8. One thing the step-through cleared up: mouse positions in the log were 1.75x what the test script posted. The cause was the DPI-unaware test script, whose posted coordinates Windows scales; with a DPI-aware script the positions matched exactly. Without the breakpoints showing the raw values, that would have looked like a DPI bug in the app.

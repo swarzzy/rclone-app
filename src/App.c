@@ -1,5 +1,7 @@
 #include "App.h"
 
+#include <stdio.h>
+
 typedef struct AppState
 {
     b32 dragging;
@@ -9,9 +11,67 @@ typedef struct AppState
 
 static AppState g_App;
 
-b32 appUpdate(PlatformInput* input, f32 dt)
+static const char* appKeyName(Key key, char* buffer, u32 bufferSize)
+{
+    static const char* names[Key_A] =
+    {
+        [Key_None] = "None", [Key_Tab] = "Tab", [Key_Left] = "Left", [Key_Right] = "Right", [Key_Up] = "Up",
+        [Key_Down] = "Down", [Key_PageUp] = "PageUp", [Key_PageDown] = "PageDown", [Key_Home] = "Home", [Key_End] = "End",
+        [Key_Insert] = "Insert", [Key_Delete] = "Delete", [Key_Backspace] = "Backspace", [Key_Space] = "Space",
+        [Key_Enter] = "Enter", [Key_Escape] = "Escape", [Key_Shift] = "Shift", [Key_Ctrl] = "Ctrl", [Key_Alt] = "Alt",
+    };
+    if (key < Key_A)
+    {
+        return names[key];
+    }
+    if (key <= Key_Z)
+    {
+        snprintf(buffer, bufferSize, "%c", 'A' + (key - Key_A));
+    }
+    else
+    {
+        snprintf(buffer, bufferSize, "F%d", 1 + (key - Key_F1));
+    }
+    return buffer;
+}
+
+// NOTE: Test aid: every input event the app sees goes to the log (debug builds only).
+static void appLogInput(SysInput* input)
+{
+    char nameBuffer[8];
+    for (u32 i = 0; i < Key_Count; i += 1)
+    {
+        ButtonState* key = &input->keys[i];
+        if (key->pressCount || key->releaseCount)
+        {
+            LogDebug("key %s: down %d, pressed %u, released %u", appKeyName((Key)i, nameBuffer, sizeof(nameBuffer)),
+                     key->down, key->pressCount, key->releaseCount);
+        }
+    }
+    static const char* buttonNames[MouseButton_Count] = {"left", "right", "middle"};
+    for (u32 i = 0; i < MouseButton_Count; i += 1)
+    {
+        ButtonState* button = &input->mouseButtons[i];
+        if (button->pressCount || button->releaseCount)
+        {
+            LogDebug("mouse %s: down %d, pressed %u, released %u at %.0f, %.0f", buttonNames[i], button->down,
+                     button->pressCount, button->releaseCount, input->mouse.x, input->mouse.y);
+        }
+    }
+    if (input->wheel != 0.0f || input->wheelX != 0.0f)
+    {
+        LogDebug("wheel %.2f, %.2f", input->wheel, input->wheelX);
+    }
+    if (input->textSize > 0)
+    {
+        LogDebug("text \"%.*s\"", (int)input->textSize, (const char*)input->text);
+    }
+}
+
+b32 appUpdate(SysInput* input, f32 dt)
 {
     (void)dt;
+    appLogInput(input);
     if (input->mouseButtons[MouseButton_Left].pressCount > 0)
     {
         g_App.dragging = 1;
