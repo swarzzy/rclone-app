@@ -29,7 +29,9 @@ build.bat release tests  same, release build
 
 Output goes to `build/rclone-app-<mode>/rclone-app.exe`. `build.bat` finds `cl.exe` through `vswhere` when it is not run from a developer prompt.
 
-The build program (`src/build/`) calls `cl.exe` once per target and always rebuilds everything. To add a source file, add it to the task in `src/build/Build.cs`.
+Add `clang` to any of these to build with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) instead of `cl.exe` (`msvc` is the default). Unzip a `ucrt-x86_64` release and put its `bin` on PATH; the build calls `x86_64-w64-mingw32-clang`. Shaders still compile with `fxc`, so the Windows SDK is still needed for the app. Output goes to `build/rclone-app-<mode>-clang/`, with a PDB, so cdb and Visual Studio debug it the same way. The exe links compiler-rt statically and uses the system UCRT, so it needs only system DLLs.
+
+The build program (`src/build/`) calls the compiler once per target and always rebuilds everything. To add a source file, add it to the task in `src/build/Build.cs`.
 
 ## Tests
 
