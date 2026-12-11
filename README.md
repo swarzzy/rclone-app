@@ -14,7 +14,7 @@ Code style: [STYLE.md](STYLE.md).
 - **Dependencies**: none outside the repo. Third-party code is vendored as source in `ext/`.
 - **Build**: no third-party build system; a small C# program drives `cl.exe`, or llvm-mingw clang (see below).
 
-Planned: a text-based UI test channel. Each frame the app can dump its widget tree (id, type, label, rect, state) to a text file, and read commands (click, type, key, step frames, dump) that become synthetic input on a widget by id.
+UI test channel: `rclone-app.exe --ui-script <file> --ui-dump <file>` runs a script of commands (click, drag, key, expect, wait, shot, ...) against the widgets, writes the widget tree as text, and exits 0 on pass, 1 on a failed check or error, 2 on a bad script or when the run hits `--ui-timeout`. Commands and format are in `src/UiScript.h`; `src/tests/ui/Demo.txt` is the example.
 
 ## Build
 

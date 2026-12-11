@@ -25,11 +25,12 @@ expect Limits flags hidden
 scroll Files -3
 wait Files value 120
 expect Limits flags !hidden
-drag Files/#scrollbar 0 40
-wait Files value 559.359
 scroll Limits -2
 wait Limits value 80
-click Files/Open[12]
+drag Files/#scrollbar 0 40
+wait Files value 559.359
+expect Open[0] flags hidden
+click Open
 
 click Reset
 wait Bandwidth value 50

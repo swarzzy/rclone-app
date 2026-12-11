@@ -39,6 +39,7 @@ typedef struct Win32State
     b32 dirty; // NOTE: The window needs a repaint (resized, uncovered, input arrived).
     b32 trackingMouseLeave;
     b32 sizing; // NOTE: Inside the modal move/size loop, between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE.
+    b32 fixedSize; // NOTE: The app set the size, so the window opens at it, not minimized or maximized.
     f64 lastTime;
     f64 lag; // NOTE: Time not yet consumed by fixed-step updates.
     b32 animating;
@@ -93,6 +94,7 @@ void sysSetWindowSize(u32 width, u32 height)
     };
     AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     SetWindowPos(g_Win32.window, NULL, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    g_Win32.fixedSize = 1;
 }
 
 void sysLog(LogLevel level, const char* format, ...)
@@ -880,6 +882,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         return 1;
     }
     ShowWindow(window, showCmd);
+    if (g_Win32.fixedSize)
+    {
+        // NOTE: The first ShowWindow takes the launcher's show state (start /max) whatever it is passed, so restore after.
+        ShowWindow(window, SW_RESTORE);
+    }
 
     // NOTE: Fixed-step updates, rendering only when something changed. With nothing animating the loop
     // sleeps in MsgWaitForMultipleObjectsEx until a message arrives, so an idle app uses no CPU.

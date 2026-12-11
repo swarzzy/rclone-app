@@ -11,7 +11,7 @@
 // Script, one command per line, # starts a comment. A target is a widget label ("quoted" if it has spaces), a path
 // "Files/Open" (a widget labelled Open inside a scrollview or dropdown labelled Files, at any depth), either with [n]
 // for the n-th match counting from 0, or #id with the hex id from the dump. Without [n] the first visible match wins,
-// else the first hidden one. A label with a / in it can only be targeted by #id.
+// else the first hidden one. A label with a / in it, or ending in [n], can only be targeted by #id.
 //
 //     click <target>                       move there, press, release: 3 updates
 //     drag <target> <dx> <dy>              press at the centre, move by dx, dy (96-DPI units) over 8 updates, release

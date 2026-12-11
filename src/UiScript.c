@@ -338,9 +338,15 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
 
     static const struct { const char* name; UiCommandType type; u32 minArgs; u32 maxArgs; } commands[] =
     {
-        {"click", UiCommandType_Click, 1, 1}, {"drag", UiCommandType_Drag, 3, 3}, {"scroll", UiCommandType_Scroll, 2, 2},
-        {"key", UiCommandType_Key, 1, 1}, {"frames", UiCommandType_Frames, 1, 1}, {"dump", UiCommandType_Dump, 0, 0},
-        {"expect", UiCommandType_Expect, 2, 3}, {"wait", UiCommandType_Wait, 2, 4}, {"shot", UiCommandType_Shot, 1, 1},
+        {.name = "click", .type = UiCommandType_Click, .minArgs = 1, .maxArgs = 1},
+        {.name = "drag", .type = UiCommandType_Drag, .minArgs = 3, .maxArgs = 3},
+        {.name = "scroll", .type = UiCommandType_Scroll, .minArgs = 2, .maxArgs = 2},
+        {.name = "key", .type = UiCommandType_Key, .minArgs = 1, .maxArgs = 1},
+        {.name = "frames", .type = UiCommandType_Frames, .minArgs = 1, .maxArgs = 1},
+        {.name = "dump", .type = UiCommandType_Dump, .minArgs = 0, .maxArgs = 0},
+        {.name = "expect", .type = UiCommandType_Expect, .minArgs = 2, .maxArgs = 3},
+        {.name = "wait", .type = UiCommandType_Wait, .minArgs = 2, .maxArgs = 4},
+        {.name = "shot", .type = UiCommandType_Shot, .minArgs = 1, .maxArgs = 1},
     };
     for (u32 i = 0; i < ArrayCount(commands); i += 1)
     {
@@ -929,6 +935,7 @@ Str8 uiScriptTakeShot(UiScript* script)
 
 void uiScriptShotDone(UiScript* script, b32 ok)
 {
+    Assert(script->shotPending);
     UiCommand* command = &script->commands[script->index];
     script->shotPending = 0;
     if (!ok)
