@@ -1,5 +1,4 @@
 #include "UiInternal.h"
-#include "Utf8.h"
 
 #include <string.h>
 
@@ -28,12 +27,13 @@
 #define UI_COLOR_FIELD DrawColor(30, 31, 35, 255)
 #define UI_COLOR_SELECTION DrawColor(48, 90, 160, 255)
 
-static Str8 uiBytesOf(u32* value)
+// NOTE: A number as a one-character string, to hash it.
+static Str32 uiCharOf(u32* value)
 {
-    Str8 result =
+    Str32 result =
     {
-        .data = (u8*)value,
-        .size = sizeof(*value),
+        .data = value,
+        .size = 1,
     };
     return result;
 }
@@ -62,7 +62,7 @@ UiContext* uiCreate(MemoryStack* stack, TextContext* text, TextFont* font)
     return ui;
 }
 
-u32 uiHash(Str8 data, u32 seed)
+u32 uiHash(Str32 data, u32 seed)
 {
     // NOTE: 32-bit FNV-1a (Fowler-Noll-Vo): offset basis 2166136261, prime 16777619. 0 means "no widget", so it is
     // never returned.
@@ -75,12 +75,6 @@ u32 uiHash(Str8 data, u32 seed)
     return hash ? hash : 1;
 }
 
-const char* uiWidgetTypeName(UiWidgetType type)
-{
-    static const char* names[UiWidgetType_Count] = {"button", "icon", "slider", "dropdown", "item", "scroll", "scrollbar", "text", "field"};
-    return type < UiWidgetType_Count ? names[type] : "?";
-}
-
 static u32 uiParentId(UiContext* ui)
 {
     if (ui->idCount == 0)
@@ -90,7 +84,7 @@ static u32 uiParentId(UiContext* ui)
     return ui->ids[ui->idCount - 1];
 }
 
-static u32 uiMakeId(UiContext* ui, Str8 label)
+static u32 uiMakeId(UiContext* ui, Str32 label)
 {
     return uiHash(label, uiParentId(ui));
 }
@@ -107,7 +101,7 @@ static void uiPushRawId(UiContext* ui, u32 id)
 
 void uiPushIndex(UiContext* ui, u32 index)
 {
-    u32 id = uiHash(uiBytesOf(&index), uiParentId(ui));
+    u32 id = uiHash(uiCharOf(&index), uiParentId(ui));
     uiPushRawId(ui, id);
 }
 
@@ -209,64 +203,9 @@ static void uiSetActive(UiContext* ui, u32 id)
     ui->changed = 1;
 }
 
-// NOTE: Copies s into the frame's string buffer, where the frame's widget list keeps its strings, so they outlive the
-// caller's. Empty when the buffer is full.
-static Str8 uiPushFrameString(UiContext* ui, Str8 s)
-{
-    UiFrameWidgets* frame = ui->current;
-    Str8 copy = {0};
-    if (s.size <= UI_MAX_FRAME_STRING_BYTES - frame->stringBytes)
-    {
-        copy.data = frame->strings + frame->stringBytes;
-        copy.size = s.size;
-        memcpy(copy.data, s.data, s.size);
-        frame->stringBytes += s.size;
-    }
-    return copy;
-}
-
-// NOTE: Encodes text as UTF-8 into the frame's string buffer, for the dump. Empty when the buffer is full.
-static Str8 uiPushFrameUtf8(UiContext* ui, Str32 text)
-{
-    UiFrameWidgets* frame = ui->current;
-    Str8 copy =
-    {
-        .data = frame->strings + frame->stringBytes,
-    };
-    for (uptr i = 0; i < text.size; i += 1)
-    {
-        u8 bytes[UTF8_MAX_BYTES];
-        u32 size = utf8Encode(text.data[i], bytes);
-        if (size > UI_MAX_FRAME_STRING_BYTES - frame->stringBytes - copy.size)
-        {
-            copy.size = 0;
-            return copy;
-        }
-        memcpy(copy.data + copy.size, bytes, size);
-        copy.size += size;
-    }
-    frame->stringBytes += copy.size;
-    return copy;
-}
-
-// NOTE: count stars in the frame's string buffer: what a password field shows. Empty when the buffer is full.
-static Str8 uiPushFrameStars(UiContext* ui, uptr count)
-{
-    UiFrameWidgets* frame = ui->current;
-    Str8 stars = {0};
-    if (count <= UI_MAX_FRAME_STRING_BYTES - frame->stringBytes)
-    {
-        stars.data = frame->strings + frame->stringBytes;
-        stars.size = count;
-        memset(stars.data, '*', count);
-        frame->stringBytes += count;
-    }
-    return stars;
-}
-
 // NOTE: Adds the widget to this frame's widget list (UiFrameWidgets): its id, type, rect and state as drawn, which the
 // test channel hit-tests and dumps. Returns the entry, 0 when the list is full.
-static UiWidget* uiAddFrameWidget(UiContext* ui, u32 id, UiWidgetType type, Str8 label, UiRect rect, u32 flags, f32 value)
+static UiWidget* uiAddFrameWidget(UiContext* ui, u32 id, UiWidgetType type, Str32 label, UiRect rect, u32 flags, f32 value)
 {
     UiFrameWidgets* frame = ui->current;
 #if BUILD_DEBUG
@@ -299,7 +238,7 @@ static UiWidget* uiAddFrameWidget(UiContext* ui, u32 id, UiWidgetType type, Str8
     }
     widget->flags = flags;
     widget->value = value;
-    widget->label = uiPushFrameString(ui, label);
+    widget->label = uidbgPushFrameString(ui, label);
     widget->text.data = 0;
     widget->text.size = 0;
     return widget;
@@ -362,7 +301,7 @@ static TextBox uiTextBox(UiRect r)
 }
 
 // NOTE: The label on one line from x, centred vertically in r and cut at maxX.
-static void uiDrawLabel(UiContext* ui, Str8 label, f32 x, f32 maxX, UiRect r)
+static void uiDrawLabel(UiContext* ui, Str32 label, f32 x, f32 maxX, UiRect r)
 {
     if (!ui->text || maxX <= x)
     {
@@ -486,7 +425,7 @@ void uiBegin(UiContext* ui, SysInput* input, DrawList* list)
     ui->copied = 0;
     ui->wheelTargetNext = 0;
     ui->current->count = 0;
-    ui->current->stringBytes = 0;
+    ui->current->stringCount = 0;
     ui->idCount = 0;
     ui->scrollCount = 0;
     ui->container = 0;
@@ -581,26 +520,10 @@ b32 uiEnd(UiContext* ui)
     return ui->changed;
 }
 
-const UiWidget* uiFindWidget(UiContext* ui, u32 id)
-{
-    if (!ui->last)
-    {
-        return 0;
-    }
-    for (u32 i = 0; i < ui->last->count; i += 1)
-    {
-        if (ui->last->widgets[i].id == id)
-        {
-            return &ui->last->widgets[i];
-        }
-    }
-    return 0;
-}
-
 // Widgets.
 
 // NOTE: icon is 0 for a button without one; an icon that failed to load still gets its placeholder square.
-static b32 uiButtonWithIcon(UiContext* ui, Str8 label, const UiIcon* icon, f32 width)
+static b32 uiButtonWithIcon(UiContext* ui, Str32 label, const UiIcon* icon, f32 width)
 {
     u32 id = uiMakeId(ui, label);
     UiRect r = uiLayoutNext(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
@@ -629,17 +552,17 @@ static b32 uiButtonWithIcon(UiContext* ui, Str8 label, const UiIcon* icon, f32 w
     return clicked;
 }
 
-b32 uiButton(UiContext* ui, Str8 label, f32 width)
+b32 uiButton(UiContext* ui, Str32 label, f32 width)
 {
     return uiButtonWithIcon(ui, label, 0, width);
 }
 
-b32 uiIconButton(UiContext* ui, Str8 label, UiIcon icon, f32 width)
+b32 uiIconButton(UiContext* ui, Str32 label, UiIcon icon, f32 width)
 {
     return uiButtonWithIcon(ui, label, &icon, width);
 }
 
-void uiIcon(UiContext* ui, Str8 label, UiIcon icon)
+void uiIcon(UiContext* ui, Str32 label, UiIcon icon)
 {
     u32 id = uiMakeId(ui, label);
     // NOTE: A missing icon takes the 16x16 placeholder's space.
@@ -656,7 +579,7 @@ void uiIcon(UiContext* ui, Str8 label, UiIcon icon)
     uiAddFrameWidget(ui, id, UiWidgetType_Icon, label, r, flags, (f32)icon.texture);
 }
 
-b32 uiSlider(UiContext* ui, Str8 label, f32* value, f32 min, f32 max, f32 width)
+b32 uiSlider(UiContext* ui, Str32 label, f32* value, f32 min, f32 max, f32 width)
 {
     Assert(max > min);
     u32 id = uiMakeId(ui, label);
@@ -706,7 +629,7 @@ b32 uiSlider(UiContext* ui, Str8 label, f32* value, f32 min, f32 max, f32 width)
     return changed;
 }
 
-b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u32* selected, f32 width)
+b32 uiDropdown(UiContext* ui, Str32 label, const UiItem* items, u32 itemCount, u32* selected, f32 width)
 {
     u32 id = uiMakeId(ui, label);
     UiRect r = uiLayoutNext(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
@@ -742,6 +665,7 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
         popup->rect = uiMakeRect(r.x, y, r.w, listH);
         popup->selected = *selected;
         popup->hovered = -1;
+        popup->labelCharCount = 0;
 
         // NOTE: The popup draws over everything, so its items are hit-tested against the window, not the current clip.
         uiPushRawId(ui, id);
@@ -753,7 +677,7 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
         for (u32 i = 0; i < popup->itemCount; i += 1)
         {
             UiRect itemRect = uiMakeRect(r.x, y + (f32)i * itemHeight, r.w, itemHeight);
-            u32 itemId = uiHash(uiBytesOf(&i), id);
+            u32 itemId = uiHash(uiCharOf(&i), id);
             // NOTE: The dropdown itself is active on the update that opened the list; that doesn't block hovering it.
             b32 heldElsewhere = ui->active != 0 && ui->active != id && ui->active != itemId;
             b32 itemHovered = uiRectContains(itemRect, mouse) && !heldElsewhere;
@@ -773,13 +697,18 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
                 ui->changed = 1;
             }
             u32 itemFlags = itemHovered ? UiWidgetFlag_Hot : 0;
-            UiWidget* item = uiAddFrameWidget(ui, itemId, UiWidgetType_DropdownItem, items[i].label, itemRect, itemFlags, (f32)i);
-            Str8 itemLabel = {0};
-            if (item)
+            uiAddFrameWidget(ui, itemId, UiWidgetType_DropdownItem, items[i].label, itemRect, itemFlags, (f32)i);
+            // NOTE: The popup keeps its own copy of the label for uiEnd; a label that doesn't fit is drawn empty.
+            Str32 itemLabel = items[i].label;
+            Str32 copy = {0};
+            if (itemLabel.size <= UI_MAX_POPUP_LABEL_CHARS - popup->labelCharCount)
             {
-                itemLabel = item->label;
+                copy.data = popup->labelChars + popup->labelCharCount;
+                copy.size = itemLabel.size;
+                memcpy(copy.data, itemLabel.data, itemLabel.size * sizeof(u32));
+                popup->labelCharCount += itemLabel.size;
             }
-            popup->items[i].label = itemLabel;
+            popup->items[i].label = copy;
             popup->items[i].icon = items[i].icon;
         }
         ui->clipCount = savedClipCount;
@@ -845,7 +774,7 @@ b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u3
     return picked;
 }
 
-void uiText(UiContext* ui, Str8 text, const TextStyle* style, f32 width, f32 height)
+void uiText(UiContext* ui, Str32 text, const TextStyle* style, f32 width, f32 height)
 {
     u32 id = uiMakeId(ui, text);
     TextStyle scaled = *style;
@@ -876,7 +805,7 @@ void uiText(UiContext* ui, Str8 text, const TextStyle* style, f32 width, f32 hei
     uiAddFrameWidget(ui, id, UiWidgetType_Text, text, r, 0, size.x);
 }
 
-void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 height)
+void uiBeginScroll(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 height)
 {
     if (ui->scrollCount == UI_MAX_DEPTH)
     {
@@ -897,7 +826,7 @@ void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 h
         ui->changed = 1;
     }
 
-    u32 barId = uiHash(Str8Lit("#scrollbar"), id);
+    u32 barId = uiHash(Str32Lit("#scrollbar"), id);
     scroll->offset = fClamp(0.0f, scroll->offset, maxOffset);
     // NOTE: The thumb is as tall as the visible share of the content, but never too small to grab.
     f32 thumbH = r.h;
@@ -945,7 +874,7 @@ void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 h
     u32 container = ui->container;
     ui->container = id;
     u32 barFlags = barHovered ? UiWidgetFlag_Hot : 0;
-    uiAddFrameWidget(ui, barId, UiWidgetType_Scrollbar, Str8Lit("#scrollbar"), bar, barFlags, scroll->offset);
+    uiAddFrameWidget(ui, barId, UiWidgetType_Scrollbar, Str32Lit("#scrollbar"), bar, barFlags, scroll->offset);
 
     f32 pad = UI_SPACING * ui->scale;
     f32 contentTop = r.y + pad - fFloor(scroll->offset);
@@ -1143,7 +1072,7 @@ static f32 uiFieldLineHeight(UiContext* ui)
     {
         TextStyle style = uiFieldStyle(ui);
         TextBox box = {0};
-        height = txtDraw(ui->text, 0, uiClip(ui), Str8Lit(" "), &style, box).y;
+        height = txtDraw(ui->text, 0, uiClip(ui), Str32Lit(" "), &style, box).y;
     }
     if (height <= 0.0f)
     {
@@ -1392,7 +1321,7 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
     return edited;
 }
 
-b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 width, f32 height)
+b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 width, f32 height)
 {
     b32 multiline = (flags & UiTextFlag_Multiline) != 0;
     b32 password = (flags & UiTextFlag_Password) != 0;
@@ -1571,12 +1500,12 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
         if (password)
         {
             // NOTE: Stars in chunks from a fixed string, so a long secret needs no buffer.
-            Str8 stars = Str8Lit("****************************************************************");
+            Str32 stars = Str32Lit("****************************************************************");
             f32 starW = uiFieldStarWidth(ui);
             uptr left = text->size;
             while (left > 0)
             {
-                Str8 chunk = stars;
+                Str32 chunk = stars;
                 if (chunk.size > left)
                 {
                     chunk.size = left;
@@ -1593,7 +1522,7 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
                 .data = text->data,
                 .size = text->size,
             };
-            txtDraw32(ui->text, ui->list, uiClip(ui), shown, &style, box);
+            txtDraw(ui->text, ui->list, uiClip(ui), shown, &style, box);
         }
     }
     if (focused)
@@ -1618,7 +1547,7 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
         // field.
         if (password)
         {
-            widget->text = uiPushFrameStars(ui, text->size);
+            widget->text = uidbgPushFrameStars(ui, text->size);
         }
         else
         {
@@ -1627,7 +1556,7 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
                 .data = text->data,
                 .size = text->size,
             };
-            widget->text = uiPushFrameUtf8(ui, dumped);
+            widget->text = uidbgPushFrameString(ui, dumped);
         }
     }
     if (edited || field->id != oldFocus || field->caret != oldCaret || field->anchor != oldAnchor)

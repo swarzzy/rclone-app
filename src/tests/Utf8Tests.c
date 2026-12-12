@@ -299,6 +299,9 @@ Test(Utf8Str32Conversions)
     ExpectEq(wide.data[1], 0xE9);
     ExpectEq(wide.data[2], 0x20AC);
     ExpectEq(wide.data[3], 0x1F600);
+    // NOTE: Str32Lit gives the same characters (the source is compiled as UTF-8).
+    Str32 literal = Str32Lit("aé€😀");
+    Expect(literal.size == wide.size && memcmp(literal.data, wide.data, wide.size * sizeof(u32)) == 0);
     Str8 back = utf8FromStr32(&stack, wide);
     Expect(back.size == text.size && memcmp(back.data, text.data, text.size) == 0);
     // NOTE: Broken UTF-8 comes back as U+FFFD.

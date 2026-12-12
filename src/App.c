@@ -340,7 +340,13 @@ static void appLogInput(SysInput* input)
     }
     if (input->textSize > 0)
     {
-        LogDebug("text \"%.*s\"", (int)input->textSize, (const char*)input->text);
+        Str32 typed =
+        {
+            .data = input->text,
+            .size = input->textSize,
+        };
+        Str8 utf8 = utf8FromStr32(&g_App.frame, typed);
+        LogDebug("text \"%.*s\"", (int)utf8.size, (const char*)utf8.data);
     }
 }
 
@@ -353,11 +359,12 @@ static void appLabel(UiContext* ui, const char* format, f32 value, f32 width)
         return;
     }
     int size = stbsp_snprintf(buffer, 64, format, (double)value);
-    Str8 label =
+    Str8 formatted =
     {
         .data = (u8*)buffer,
         .size = (uptr)size,
     };
+    Str32 label = utf8ToStr32(&g_App.frame, formatted);
     TextStyle style =
     {
         .font = g_App.fonts[AppFont_Roboto],
@@ -373,28 +380,28 @@ static void appTextDemo(UiContext* ui)
 {
     UiItem aligns[] =
     {
-        {.label = Str8Lit("Left")},
-        {.label = Str8Lit("Center")},
-        {.label = Str8Lit("Right")},
-        {.label = Str8Lit("Justify")},
+        {.label = Str32Lit("Left")},
+        {.label = Str32Lit("Center")},
+        {.label = Str32Lit("Right")},
+        {.label = Str32Lit("Justify")},
     };
     UiItem valigns[] =
     {
-        {.label = Str8Lit("Top")},
-        {.label = Str8Lit("Middle")},
-        {.label = Str8Lit("Bottom")},
+        {.label = Str32Lit("Top")},
+        {.label = Str32Lit("Middle")},
+        {.label = Str32Lit("Bottom")},
     };
     uiBeginRow(ui);
     UiItem fonts[] =
     {
-        {.label = Str8Lit("Roboto")},
-        {.label = Str8Lit("Neucha")},
+        {.label = Str32Lit("Roboto")},
+        {.label = Str32Lit("Neucha")},
     };
     appLabel(ui, "Text", 0.0f, 40);
-    uiDropdown(ui, Str8Lit("Font"), fonts, ArrayCount(fonts), &g_App.textFont, 120);
-    uiDropdown(ui, Str8Lit("Align"), aligns, ArrayCount(aligns), &g_App.textAlign, 120);
-    uiDropdown(ui, Str8Lit("Vertical"), valigns, ArrayCount(valigns), &g_App.textVAlign, 120);
-    Str8 markupLabel = g_App.textMarkup ? Str8Lit("Markup: on") : Str8Lit("Markup: off");
+    uiDropdown(ui, Str32Lit("Font"), fonts, ArrayCount(fonts), &g_App.textFont, 120);
+    uiDropdown(ui, Str32Lit("Align"), aligns, ArrayCount(aligns), &g_App.textAlign, 120);
+    uiDropdown(ui, Str32Lit("Vertical"), valigns, ArrayCount(valigns), &g_App.textVAlign, 120);
+    Str32 markupLabel = g_App.textMarkup ? Str32Lit("Markup: on") : Str32Lit("Markup: off");
     if (uiButton(ui, markupLabel, 130))
     {
         g_App.textMarkup = !g_App.textMarkup;
@@ -403,16 +410,16 @@ static void appTextDemo(UiContext* ui)
 
     uiBeginRow(ui);
     appLabel(ui, "Size %.0f", g_App.textSize, 70);
-    uiSlider(ui, Str8Lit("Size"), &g_App.textSize, 8.0f, 48.0f, 150);
+    uiSlider(ui, Str32Lit("Size"), &g_App.textSize, 8.0f, 48.0f, 150);
     appLabel(ui, "Line height %.2f", g_App.textLineHeight, 120);
-    uiSlider(ui, Str8Lit("Line height"), &g_App.textLineHeight, 0.8f, 2.5f, 150);
+    uiSlider(ui, Str32Lit("Line height"), &g_App.textLineHeight, 0.8f, 2.5f, 150);
     appLabel(ui, "Spacing %.1f", g_App.textSpacing, 90);
-    uiSlider(ui, Str8Lit("Spacing"), &g_App.textSpacing, -2.0f, 10.0f, 150);
+    uiSlider(ui, Str32Lit("Spacing"), &g_App.textSpacing, -2.0f, 10.0f, 150);
     appLabel(ui, "Width %.0f", g_App.textWidth, 80);
-    uiSlider(ui, Str8Lit("Width"), &g_App.textWidth, 150.0f, 1200.0f, 150);
+    uiSlider(ui, Str32Lit("Width"), &g_App.textWidth, 150.0f, 1200.0f, 150);
     uiEndRow(ui);
 
-    Str8 sample = Str8Lit(
+    Str32 sample = Str32Lit(
         "<size=22><color=#7fb2ff>Text rendering</color></size>\n"
         "The quick brown fox jumps over the lazy dog. <color=#ff9f43>Inline tags</color> change "
         "<size=22>size</size> and <color=#5ee08a>color</color>, and they <size=19><color=#ff6b81>nest</color></size>. "
@@ -432,7 +439,7 @@ static void appTextDemo(UiContext* ui)
     };
     // NOTE: In a scrollview for its background, sized to fit it exactly, so it never scrolls.
     f32 height = 220.0f;
-    uiBeginScroll(ui, Str8Lit("Preview"), &g_App.textPreview, g_App.textWidth, height);
+    uiBeginScroll(ui, Str32Lit("Preview"), &g_App.textPreview, g_App.textWidth, height);
     uiText(ui, sample, &style, 0, height - 12.0f);
     uiEndScroll(ui);
 }
@@ -441,63 +448,63 @@ static void appTextDemo(UiContext* ui)
 static void appDemo(UiContext* ui)
 {
     uiBeginRow(ui);
-    if (uiIconButton(ui, Str8Lit("Sync"), g_App.icons[AppIcon_Sync], 120))
+    if (uiIconButton(ui, Str32Lit("Sync"), g_App.icons[AppIcon_Sync], 120))
     {
         g_App.syncing = !g_App.syncing;
     }
-    uiIconButton(ui, Str8Lit("Add folder"), g_App.icons[AppIcon_Folder], 160);
-    uiIconButton(ui, Str8Lit("Remotes"), g_App.icons[AppIcon_Cloud], 140);
-    if (uiButton(ui, Str8Lit("Reset"), 100))
+    uiIconButton(ui, Str32Lit("Add folder"), g_App.icons[AppIcon_Folder], 160);
+    uiIconButton(ui, Str32Lit("Remotes"), g_App.icons[AppIcon_Cloud], 140);
+    if (uiButton(ui, Str32Lit("Reset"), 100))
     {
         g_App.bandwidth = 50.0f;
         g_App.remote = 0;
     }
-    uiIcon(ui, Str8Lit("Status"), g_App.icons[g_App.syncing ? AppIcon_Sync : AppIcon_File]);
+    uiIcon(ui, Str32Lit("Status"), g_App.icons[g_App.syncing ? AppIcon_Sync : AppIcon_File]);
     uiEndRow(ui);
 
     UiItem remotes[] =
     {
-        {Str8Lit("Local disk"), g_App.icons[AppIcon_Folder]},
-        {Str8Lit("S3 bucket"), g_App.icons[AppIcon_Cloud]},
-        {Str8Lit("Backup archive"), g_App.icons[AppIcon_File]},
-        {Str8Lit("Missing icon"), {.width = 16, .height = 16}},
+        {Str32Lit("Local disk"), g_App.icons[AppIcon_Folder]},
+        {Str32Lit("S3 bucket"), g_App.icons[AppIcon_Cloud]},
+        {Str32Lit("Backup archive"), g_App.icons[AppIcon_File]},
+        {Str32Lit("Missing icon"), {.width = 16, .height = 16}},
     };
     uiBeginRow(ui);
-    uiDropdown(ui, Str8Lit("Remote"), remotes, ArrayCount(remotes), &g_App.remote, 220);
-    uiSlider(ui, Str8Lit("Bandwidth"), &g_App.bandwidth, 0.0f, 100.0f, 260);
+    uiDropdown(ui, Str32Lit("Remote"), remotes, ArrayCount(remotes), &g_App.remote, 220);
+    uiSlider(ui, Str32Lit("Bandwidth"), &g_App.bandwidth, 0.0f, 100.0f, 260);
     uiEndRow(ui);
 
     uiBeginRow(ui);
     appLabel(ui, "Name:", 0.0f, 50);
-    uiTextField(ui, Str8Lit("Name"), &g_App.name, 0, 300, 0);
+    uiTextField(ui, Str32Lit("Name"), &g_App.name, 0, 300, 0);
     appLabel(ui, "Secret:", 0.0f, 50);
-    uiTextField(ui, Str8Lit("Secret"), &g_App.secret, UiTextFlag_Password, 300, 0);
+    uiTextField(ui, Str32Lit("Secret"), &g_App.secret, UiTextFlag_Password, 300, 0);
     uiEndRow(ui);
     uiBeginRow(ui);
     appLabel(ui, "Notes:", 0.0f, 50);
-    uiTextField(ui, Str8Lit("Notes"), &g_App.notes, UiTextFlag_Multiline, 662, 64);
+    uiTextField(ui, Str32Lit("Notes"), &g_App.notes, UiTextFlag_Multiline, 662, 64);
     uiEndRow(ui);
 
     appTextDemo(ui);
 
-    uiBeginScroll(ui, Str8Lit("Files"), &g_App.files, 0, 0);
+    uiBeginScroll(ui, Str32Lit("Files"), &g_App.files, 0, 0);
     for (u32 i = 0; i < 30; i += 1)
     {
         uiPushIndex(ui, i);
         uiBeginRow(ui);
-        uiIcon(ui, Str8Lit("Kind"), g_App.icons[i % 3 == 0 ? AppIcon_Folder : AppIcon_File]);
-        uiButton(ui, Str8Lit("Open"), 0);
+        uiIcon(ui, Str32Lit("Kind"), g_App.icons[i % 3 == 0 ? AppIcon_Folder : AppIcon_File]);
+        uiButton(ui, Str32Lit("Open"), 0);
         uiEndRow(ui);
         uiPopId(ui);
 
         if (i == 9)
         {
             // NOTE: A nested scrollview, to check clipping and that the wheel goes to the innermost one.
-            uiBeginScroll(ui, Str8Lit("Limits"), &g_App.limits, 0, 140);
+            uiBeginScroll(ui, Str32Lit("Limits"), &g_App.limits, 0, 140);
             for (u32 j = 0; j < ArrayCount(g_App.limitValues); j += 1)
             {
                 uiPushIndex(ui, j);
-                uiSlider(ui, Str8Lit("Limit"), &g_App.limitValues[j], 0.0f, 10.0f, 0);
+                uiSlider(ui, Str32Lit("Limit"), &g_App.limitValues[j], 0.0f, 10.0f, 0);
                 uiPopId(ui);
             }
             uiEndScroll(ui);

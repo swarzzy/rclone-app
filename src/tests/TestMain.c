@@ -35,6 +35,7 @@ void sysFreePages(void* memory)
 #include "Utf8.c"
 #include "Text.c"
 #include "Ui.c"
+#include "UiDebug.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
 

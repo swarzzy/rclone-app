@@ -1,7 +1,7 @@
 #pragma once
 
 // Text: TrueType fonts (stb_truetype), a glyph cache baked on demand into one SDF atlas texture, and a layout that
-// wraps, aligns and draws UTF-8 text into a DrawList.
+// wraps, aligns and draws UTF-32 text into a DrawList.
 //
 // FONTS
 // txtAddFont takes a font file's bytes (.ttf, .otf, or the first font of a .ttc), which must outlive the context, and
@@ -98,9 +98,7 @@ b32 txtEndFrame(TextContext* text);
 
 // NOTE: Lays text out in box and pushes its glyphs into list, cut by clip. Returns the width of the longest line and
 // the height of all lines; list 0 only measures (box.h and valign don't matter then).
-Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str8 string, const TextStyle* style, TextBox box);
-// NOTE: txtDraw for UTF-32 text. No markup: style.markup is ignored.
-Vector2 txtDraw32(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box);
+Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box);
 // NOTE: The width of string drawn as one line, trailing spaces included (txtDraw drops them), for carets. No markup;
 // box, alignment and wrap don't matter.
 f32 txtWidth(TextContext* text, Str32 string, const TextStyle* style);

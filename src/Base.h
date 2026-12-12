@@ -30,6 +30,9 @@ typedef struct Str32
     uptr size; // NOTE: Characters.
 } Str32;
 
+// NOTE: U"" literals are UTF-32 arrays of uint_least32_t, which is u32 on every target we build for.
+#define Str32Lit(s) ((Str32){(u32*)(U"" s), sizeof(U"" s) / sizeof(u32) - 1})
+
 #define ArrayCount(a) (sizeof(a) / sizeof((a)[0]))
 #define Kilobytes(n) ((u64)(n) << 10)
 #define Megabytes(n) ((u64)(n) << 20)

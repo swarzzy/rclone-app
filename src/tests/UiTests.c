@@ -22,11 +22,11 @@ static UiContext* testUiReset(void)
 Test(UiHashKnownValues)
 {
     // NOTE: FNV-1a of "a"; a seed changes it, the same input gives the same id.
-    ExpectEq(uiHash(Str8Lit("a"), 0), 0xe40c292c);
-    Expect(uiHash(Str8Lit("a"), 1) != uiHash(Str8Lit("a"), 0));
-    ExpectEq(uiHash(Str8Lit("Sync"), 7), uiHash(Str8Lit("Sync"), 7));
-    Expect(uiHash(Str8Lit("ab"), 0) != uiHash(Str8Lit("ba"), 0));
-    Expect(uiHash(Str8Lit(""), 0) != 0);
+    ExpectEq(uiHash(Str32Lit("a"), 0), 0xe40c292c);
+    Expect(uiHash(Str32Lit("a"), 1) != uiHash(Str32Lit("a"), 0));
+    ExpectEq(uiHash(Str32Lit("Sync"), 7), uiHash(Str32Lit("Sync"), 7));
+    Expect(uiHash(Str32Lit("ab"), 0) != uiHash(Str32Lit("ba"), 0));
+    Expect(uiHash(Str32Lit(""), 0) != 0);
 }
 
 Test(UiIdsDependOnScope)
@@ -34,18 +34,18 @@ Test(UiIdsDependOnScope)
     UiContext* ui = testUiReset();
     SysInput input = testUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("Open"), 0);
+    uiButton(ui, Str32Lit("Open"), 0);
     uiPushIndex(ui, 0);
-    uiButton(ui, Str8Lit("Open"), 0);
+    uiButton(ui, Str32Lit("Open"), 0);
     uiPopId(ui);
     uiPushIndex(ui, 1);
-    uiButton(ui, Str8Lit("Open"), 0);
+    uiButton(ui, Str32Lit("Open"), 0);
     uiPopId(ui);
     uiEnd(ui);
 
     Require(ui->last->count == 3);
     UiWidget* w = ui->last->widgets;
-    ExpectEq(w[0].id, uiHash(Str8Lit("Open"), 0));
+    ExpectEq(w[0].id, uiHash(Str32Lit("Open"), 0));
     Expect(w[1].id != w[0].id);
     Expect(w[2].id != w[1].id && w[2].id != w[0].id);
     // NOTE: An index scopes ids but isn't a widget, so it isn't a parent.
@@ -55,9 +55,9 @@ Test(UiIdsDependOnScope)
     // NOTE: The same calls next frame give the same ids, so hot/active state carries over.
     u32 first = w[1].id;
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("Open"), 0);
+    uiButton(ui, Str32Lit("Open"), 0);
     uiPushIndex(ui, 0);
-    uiButton(ui, Str8Lit("Open"), 0);
+    uiButton(ui, Str32Lit("Open"), 0);
     uiPopId(ui);
     uiEnd(ui);
     ExpectEq(ui->last->widgets[1].id, first);
@@ -68,13 +68,13 @@ Test(UiLayoutColumnAndRow)
     UiContext* ui = testUiReset();
     SysInput input = testUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("A"), 100);
+    uiButton(ui, Str32Lit("A"), 100);
     uiBeginRow(ui);
-    uiButton(ui, Str8Lit("B"), 100);
-    uiButton(ui, Str8Lit("C"), 0);
+    uiButton(ui, Str32Lit("B"), 100);
+    uiButton(ui, Str32Lit("C"), 0);
     uiEndRow(ui);
     f32 value = 0.0f;
-    uiSlider(ui, Str8Lit("D"), &value, 0.0f, 1.0f, 0);
+    uiSlider(ui, Str32Lit("D"), &value, 0.0f, 1.0f, 0);
     uiEnd(ui);
 
     Require(ui->last->count == 4);
@@ -101,7 +101,7 @@ Test(UiLayoutEmptyRowTakesNoSpace)
     uiBegin(ui, &input, &g_TestDrawList);
     uiBeginRow(ui);
     uiEndRow(ui);
-    uiButton(ui, Str8Lit("A"), 100);
+    uiButton(ui, Str32Lit("A"), 100);
     uiEnd(ui);
     ExpectEq(ui->last->widgets[0].rect.y, 12);
 }
@@ -111,8 +111,8 @@ Test(UiLayoutScalesWithDpi)
     UiContext* ui = testUiReset();
     SysInput input = testUiInput(2.0f);
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("A"), 100);
-    uiButton(ui, Str8Lit("B"), 100);
+    uiButton(ui, Str32Lit("A"), 100);
+    uiButton(ui, Str32Lit("B"), 100);
     uiEnd(ui);
 
     UiWidget* w = ui->last->widgets;
@@ -125,11 +125,11 @@ Test(UiLayoutScalesWithDpi)
 static void testUiScrollFrame(UiContext* ui, SysInput* input, UiScroll* scroll)
 {
     uiBegin(ui, input, &g_TestDrawList);
-    uiBeginScroll(ui, Str8Lit("List"), scroll, 200, 100);
+    uiBeginScroll(ui, Str32Lit("List"), scroll, 200, 100);
     for (u32 i = 0; i < 5; i += 1)
     {
         uiPushIndex(ui, i);
-        uiButton(ui, Str8Lit("Row"), 0);
+        uiButton(ui, Str32Lit("Row"), 0);
         uiPopId(ui);
     }
     uiEndScroll(ui);
@@ -142,8 +142,8 @@ Test(UiLayoutHeightZeroFillsWindow)
     SysInput input = testUiInput(1.0f);
     UiScroll scroll = {0};
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("A"), 100);
-    uiBeginScroll(ui, Str8Lit("V"), &scroll, 0, 0);
+    uiButton(ui, Str32Lit("A"), 100);
+    uiBeginScroll(ui, Str32Lit("V"), &scroll, 0, 0);
     uiEndScroll(ui);
     uiEnd(ui);
 
@@ -162,10 +162,10 @@ Test(UiLayoutRowTakesTallestHeight)
     f32 value = 0.0f;
     uiBegin(ui, &input, &g_TestDrawList);
     uiBeginRow(ui);
-    uiSlider(ui, Str8Lit("S"), &value, 0.0f, 1.0f, 200);
-    uiButton(ui, Str8Lit("B"), 100);
+    uiSlider(ui, Str32Lit("S"), &value, 0.0f, 1.0f, 200);
+    uiButton(ui, Str32Lit("B"), 100);
     uiEndRow(ui);
-    uiButton(ui, Str8Lit("C"), 100);
+    uiButton(ui, Str32Lit("C"), 100);
     uiEnd(ui);
 
     UiWidget* w = ui->last->widgets;
@@ -182,8 +182,8 @@ Test(UiLayoutRowOverflowGivesZeroWidth)
     SysInput input = testUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
     uiBeginRow(ui);
-    uiButton(ui, Str8Lit("A"), 900);
-    uiButton(ui, Str8Lit("B"), 0);
+    uiButton(ui, Str32Lit("A"), 900);
+    uiButton(ui, Str32Lit("B"), 0);
     uiEndRow(ui);
     uiEnd(ui);
 
@@ -197,10 +197,10 @@ Test(UiLayoutFractionalDpiFloors)
     UiContext* ui = testUiReset();
     SysInput input = testUiInput(1.75f);
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("A"), 100);
+    uiButton(ui, Str32Lit("A"), 100);
     uiBeginRow(ui);
-    uiButton(ui, Str8Lit("B"), 100);
-    uiButton(ui, Str8Lit("C"), 100);
+    uiButton(ui, Str32Lit("B"), 100);
+    uiButton(ui, Str32Lit("C"), 100);
     uiEndRow(ui);
     uiEnd(ui);
 
@@ -219,12 +219,12 @@ Test(UiLayoutRowInScrollview)
     SysInput input = testUiInput(1.0f);
     UiScroll scroll = {0};
     uiBegin(ui, &input, &g_TestDrawList);
-    uiBeginScroll(ui, Str8Lit("V"), &scroll, 300, 200);
+    uiBeginScroll(ui, Str32Lit("V"), &scroll, 300, 200);
     uiBeginRow(ui);
-    uiButton(ui, Str8Lit("A"), 100);
-    uiButton(ui, Str8Lit("B"), 0);
+    uiButton(ui, Str32Lit("A"), 100);
+    uiButton(ui, Str32Lit("B"), 0);
     uiEndRow(ui);
-    uiButton(ui, Str8Lit("C"), 0);
+    uiButton(ui, Str32Lit("C"), 0);
     uiEndScroll(ui);
     uiEnd(ui);
 
@@ -273,7 +273,7 @@ Test(UiButtonClickInOneUpdate)
     inpButton(&input.mouseButtons[MouseButton_Left], 1);
     inpButton(&input.mouseButtons[MouseButton_Left], 0);
     uiBegin(ui, &input, &g_TestDrawList);
-    b32 clicked = uiButton(ui, Str8Lit("A"), 100);
+    b32 clicked = uiButton(ui, Str32Lit("A"), 100);
     uiEnd(ui);
     Expect(clicked);
     ExpectEq(ui->active, 0);
@@ -282,14 +282,14 @@ Test(UiButtonClickInOneUpdate)
     inpEndUpdate(&input);
     inpButton(&input.mouseButtons[MouseButton_Left], 1);
     uiBegin(ui, &input, &g_TestDrawList);
-    Expect(!uiButton(ui, Str8Lit("A"), 100));
+    Expect(!uiButton(ui, Str32Lit("A"), 100));
     uiEnd(ui);
     ExpectEq(ui->active, ui->last->widgets[0].id);
     inpEndUpdate(&input);
     input.mouse = MakeVector2(500.0f, 500.0f);
     inpButton(&input.mouseButtons[MouseButton_Left], 0);
     uiBegin(ui, &input, &g_TestDrawList);
-    Expect(!uiButton(ui, Str8Lit("A"), 100));
+    Expect(!uiButton(ui, Str32Lit("A"), 100));
     uiEnd(ui);
     ExpectEq(ui->active, 0);
 }
@@ -300,24 +300,24 @@ Test(UiParentIsContainer)
     SysInput input = testUiInput(1.0f);
     UiItem items[] =
     {
-        {.label = Str8Lit("One")},
-        {.label = Str8Lit("Two")},
+        {.label = Str32Lit("One")},
+        {.label = Str32Lit("Two")},
     };
     u32 selected = 0;
     UiScroll outer = {0};
     UiScroll inner = {0};
-    ui->popup.owner = uiHash(Str8Lit("D"), 0);
+    ui->popup.owner = uiHash(Str32Lit("D"), 0);
     uiBegin(ui, &input, &g_TestDrawList);
-    uiDropdown(ui, Str8Lit("D"), items, ArrayCount(items), &selected, 100);
-    uiBeginScroll(ui, Str8Lit("Outer"), &outer, 300, 300);
+    uiDropdown(ui, Str32Lit("D"), items, ArrayCount(items), &selected, 100);
+    uiBeginScroll(ui, Str32Lit("Outer"), &outer, 300, 300);
     uiPushIndex(ui, 0);
-    uiBeginScroll(ui, Str8Lit("Inner"), &inner, 200, 100);
-    uiButton(ui, Str8Lit("Row"), 0);
+    uiBeginScroll(ui, Str32Lit("Inner"), &inner, 200, 100);
+    uiButton(ui, Str32Lit("Row"), 0);
     uiEndScroll(ui);
     uiPopId(ui);
-    uiButton(ui, Str8Lit("After"), 0);
+    uiButton(ui, Str32Lit("After"), 0);
     uiEndScroll(ui);
-    uiButton(ui, Str8Lit("Top"), 0);
+    uiButton(ui, Str32Lit("Top"), 0);
     uiEnd(ui);
 
     // NOTE: Recorded as: items One, Two, then D; Outer, its bar, Inner, its bar, Row, After, Top.
@@ -424,7 +424,7 @@ static b32 testScriptUpdate(UiContext* ui, UiScript* script, SysInput* input, Te
     SysInput frameInput = *input;
     b32 running = uiScriptStep(script, ui, &frameInput, now);
     uiBegin(ui, &frameInput, &g_TestDrawList);
-    if (uiButton(ui, Str8Lit("A"), 100))
+    if (uiButton(ui, Str32Lit("A"), 100))
     {
         screen->clicks += 1;
     }
@@ -434,14 +434,14 @@ static b32 testScriptUpdate(UiContext* ui, UiScript* script, SysInput* input, Te
     }
     if (screen->sinceClick > 10)
     {
-        uiButton(ui, Str8Lit("Late"), 100);
+        uiButton(ui, Str32Lit("Late"), 100);
     }
-    uiSlider(ui, Str8Lit("S"), &screen->value, 0.0f, 100.0f, 200);
-    uiBeginScroll(ui, Str8Lit("V"), &screen->scroll, 200, 100);
+    uiSlider(ui, Str32Lit("S"), &screen->value, 0.0f, 100.0f, 200);
+    uiBeginScroll(ui, Str32Lit("V"), &screen->scroll, 200, 100);
     for (u32 i = 0; i < 5; i += 1)
     {
         uiPushIndex(ui, i);
-        uiButton(ui, Str8Lit("Row"), 0);
+        uiButton(ui, Str32Lit("Row"), 0);
         uiPopId(ui);
     }
     uiEndScroll(ui);
@@ -506,7 +506,7 @@ Test(UiScriptDrivesWidgets)
     Expect(testContains(dump, "> line 1: click A\n"));
     Expect(testContains(dump, "> line 6: dump\nframe "));
     char line[128];
-    stbsp_snprintf(line, sizeof(line), "%08x 00000000 button \"A\" 12 12 100 28 - 0\n", uiHash(Str8Lit("A"), 0));
+    stbsp_snprintf(line, sizeof(line), "%08x 00000000 button \"A\" 12 12 100 28 - 0\n", uiHash(Str32Lit("A"), 0));
     Expect(testContains(dump, line));
     Expect(testEndsWith(dump, "\nend pass\n"));
     ExpectEq(uiScriptTakeDump(script).size, 0);
@@ -555,7 +555,7 @@ Test(UiScriptExpectStopsAtFailure)
     Expect(testContains(dump, "> line 4: expect A flags !hot,!active\n> line 5: expect S value 51\n"));
     char line[160];
     stbsp_snprintf(line, sizeof(line), "fail line 5: expected value 51, got 50\n%08x 00000000 slider \"S\"",
-                   uiHash(Str8Lit("S"), 0));
+                   uiHash(Str32Lit("S"), 0));
     Expect(testContains(dump, line));
     Expect(!testContains(dump, "> line 6"));
     Expect(testEndsWith(dump, "\nend fail\n"));
@@ -627,17 +627,17 @@ static const UiWidget* testFind(UiContext* ui, const char* target)
 static void testLocatorFrame(UiContext* ui, SysInput* input, UiScroll* outer, UiScroll* inner)
 {
     uiBegin(ui, input, &g_TestDrawList);
-    uiBeginScroll(ui, Str8Lit("Outer"), outer, 300, 300);
-    uiBeginScroll(ui, Str8Lit("V"), inner, 200, 60);
+    uiBeginScroll(ui, Str32Lit("Outer"), outer, 300, 300);
+    uiBeginScroll(ui, Str32Lit("V"), inner, 200, 60);
     for (u32 i = 0; i < 5; i += 1)
     {
         uiPushIndex(ui, i);
-        uiButton(ui, Str8Lit("Row"), 0);
+        uiButton(ui, Str32Lit("Row"), 0);
         uiPopId(ui);
     }
     uiEndScroll(ui);
     uiEndScroll(ui);
-    uiButton(ui, Str8Lit("Row"), 100);
+    uiButton(ui, Str32Lit("Row"), 100);
     uiEnd(ui);
 }
 
@@ -707,8 +707,8 @@ Test(UiTextAndLabels)
 
     // NOTE: Height 0 fits the text: two lines when the width wraps it. The record's value is the text's width.
     uiBegin(ui, &input, &g_TestDrawList);
-    uiText(ui, Str8Lit("hello hello"), &style, helloWidth + 10.0f, 0);
-    uiButton(ui, Str8Lit("Open"), 60);
+    uiText(ui, Str32Lit("hello hello"), &style, helloWidth + 10.0f, 0);
+    uiButton(ui, Str32Lit("Open"), 60);
     uiEnd(ui);
     Require(ui->last->count == 2);
     UiWidget* block = &ui->last->widgets[0];
@@ -765,8 +765,8 @@ static b32 testFieldFrame(UiContext* ui, SysInput* input, UiTextBuffer* text, u3
         height = 100.0f;
     }
     uiBegin(ui, input, &g_TestDrawList);
-    b32 changed = uiTextField(ui, Str8Lit("F"), text, flags, 300, height);
-    uiButton(ui, Str8Lit("B"), 100);
+    b32 changed = uiTextField(ui, Str32Lit("F"), text, flags, 300, height);
+    uiButton(ui, Str32Lit("B"), 100);
     uiEnd(ui);
     inpEndUpdate(input);
     return changed;
@@ -973,8 +973,8 @@ Test(UiTextFieldPassword)
     ExpectEq(uiGetCopiedText(ui).size, 0);
     testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_X);
     Expect(testFieldIs(&text, "s\xC3\xA9" "cret"));
-    Str8 recorded = ui->last->widgets[0].text;
-    Expect(recorded.size == 6 && memcmp(recorded.data, "******", 6) == 0);
+    Str32 recorded = ui->last->widgets[0].text;
+    Expect(testStr32Is(recorded.data, recorded.size, "******"));
 
     // NOTE: Paste works.
     uiSetClipboard(ui, testStr32("x"));
@@ -1133,14 +1133,14 @@ Test(UiScriptTextCommands)
     UiWidget field =
     {
         .type = UiWidgetType_TextField,
-        .label = Str8Lit("F"),
-        .text = Str8Lit("x\""),
+        .label = Str32Lit("F"),
+        .text = Str32Lit("x\""),
     };
     Expect(uiScriptTextEq(script.commands[7].expected, field.text));
-    Expect(!uiScriptTextEq(script.commands[7].expected, Str8Lit("x")));
-    Expect(!uiScriptTextEq(script.commands[7].expected, Str8Lit("x\"y")));
+    Expect(!uiScriptTextEq(script.commands[7].expected, Str32Lit("x")));
+    Expect(!uiScriptTextEq(script.commands[7].expected, Str32Lit("x\"y")));
     script.dumpSize = 0;
-    field.text = Str8Lit("a\"b\\c\nd");
+    field.text = Str32Lit("a\"b\\c\nd");
     uiScriptDumpWidget(&script, &field);
     Str8 dump =
     {

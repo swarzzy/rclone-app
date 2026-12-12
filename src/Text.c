@@ -1,5 +1,4 @@
 #include "Text.h"
-#include "Utf8.h"
 
 #include <string.h>
 
@@ -192,35 +191,47 @@ b32 txtEndFrame(TextContext* text)
     return text->full;
 }
 
-static b32 txtStartsWith(Str8 s, const char* prefix)
+// NOTE: Compares the start of s with an ASCII prefix.
+static b32 txtStartsWith(Str32 s, const char* prefix)
 {
     uptr size = strlen(prefix);
-    return s.size >= size && memcmp(s.data, prefix, size) == 0;
+    if (s.size < size)
+    {
+        return 0;
+    }
+    for (uptr i = 0; i < size; i += 1)
+    {
+        if (s.data[i] != (u8)prefix[i])
+        {
+            return 0;
+        }
+    }
+    return 1;
 }
 
-static b32 txtEquals(Str8 s, const char* other)
+static b32 txtEquals(Str32 s, const char* other)
 {
-    return s.size == strlen(other) && memcmp(s.data, other, s.size) == 0;
+    return s.size == strlen(other) && txtStartsWith(s, other);
 }
 
-static i32 txtHexDigit(u8 c)
+static i32 txtHexDigit(u32 c)
 {
     if (c >= '0' && c <= '9')
     {
-        return c - '0';
+        return (i32)(c - '0');
     }
     if (c >= 'a' && c <= 'f')
     {
-        return c - 'a' + 10;
+        return (i32)(c - 'a' + 10);
     }
     if (c >= 'A' && c <= 'F')
     {
-        return c - 'A' + 10;
+        return (i32)(c - 'A' + 10);
     }
     return -1;
 }
 
-static b32 txtParseSize(Str8 digits, f32* size)
+static b32 txtParseSize(Str32 digits, f32* size)
 {
     if (digits.size == 0 || digits.size > 3)
     {
@@ -244,7 +255,7 @@ static b32 txtParseSize(Str8 digits, f32* size)
 }
 
 // NOTE: #rrggbb or #rrggbbaa, without the #.
-static b32 txtParseColor(Str8 hex, u32* color)
+static b32 txtParseColor(Str32 hex, u32* color)
 {
     if (hex.size != 6 && hex.size != 8)
     {
@@ -266,7 +277,7 @@ static b32 txtParseColor(Str8 hex, u32* color)
 }
 
 // NOTE: Returns the length of the tag that starts at s[at] ('<'), or 0 when it isn't one.
-static uptr txtParseTag(Str8 s, uptr at, TextTag* tag)
+static uptr txtParseTag(Str32 s, uptr at, TextTag* tag)
 {
     uptr end = at + 1;
     while (end < s.size && s.data[end] != '>' && s.data[end] != '<')
@@ -277,7 +288,7 @@ static uptr txtParseTag(Str8 s, uptr at, TextTag* tag)
     {
         return 0;
     }
-    Str8 body =
+    Str32 body =
     {
         .data = s.data + at + 1,
         .size = end - at - 1,
@@ -292,7 +303,7 @@ static uptr txtParseTag(Str8 s, uptr at, TextTag* tag)
     }
     else if (txtStartsWith(body, "size="))
     {
-        Str8 value =
+        Str32 value =
         {
             .data = body.data + 5,
             .size = body.size - 5,
@@ -305,7 +316,7 @@ static uptr txtParseTag(Str8 s, uptr at, TextTag* tag)
     }
     else if (txtStartsWith(body, "color=#"))
     {
-        Str8 value =
+        Str32 value =
         {
             .data = body.data + 7,
             .size = body.size - 7,
@@ -463,8 +474,8 @@ static void txtAddChar(TextContext* text, u32* count, u32 codepoint, f32 size, u
     *count += 1;
 }
 
-// NOTE: Decodes the string into text->chars, applying tags. Returns the character count.
-static u32 txtBuildChars(TextContext* text, Str8 string, const TextStyle* style)
+// NOTE: Fills text->chars from the string, applying tags when style->markup. Returns the character count.
+static u32 txtBuildChars(TextContext* text, Str32 string, const TextStyle* style)
 {
     f32 sizes[TEXT_MAX_TAG_DEPTH + 1];
     u32 colors[TEXT_MAX_TAG_DEPTH + 1];
@@ -511,8 +522,8 @@ static u32 txtBuildChars(TextContext* text, Str8 string, const TextStyle* style)
             }
         }
 
-        u32 codepoint = utf8Decode(string, &at);
-        txtAddChar(text, &count, codepoint, sizes[sizeDepth], colors[colorDepth], style);
+        txtAddChar(text, &count, string.data[at], sizes[sizeDepth], colors[colorDepth], style);
+        at += 1;
     }
     return count;
 }
@@ -697,7 +708,7 @@ static Vector2 txtLayout(TextContext* text, DrawList* list, DrawRect clip, u32 c
     return size;
 }
 
-Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str8 string, const TextStyle* style, TextBox box)
+Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box)
 {
     Vector2 size = {0};
     if (!style->font)
@@ -708,35 +719,15 @@ Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str8 string, c
     return txtLayout(text, list, clip, charCount, style, box);
 }
 
-// NOTE: Fills text->chars from UTF-32, without markup. Returns the count.
-static u32 txtBuildChars32(TextContext* text, Str32 string, const TextStyle* style)
-{
-    u32 count = 0;
-    for (uptr i = 0; i < string.size && count < TEXT_MAX_CHARS; i += 1)
-    {
-        txtAddChar(text, &count, string.data[i], style->size * style->scale, style->color, style);
-    }
-    return count;
-}
-
-Vector2 txtDraw32(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box)
-{
-    Vector2 size = {0};
-    if (!style->font)
-    {
-        return size;
-    }
-    u32 charCount = txtBuildChars32(text, string, style);
-    return txtLayout(text, list, clip, charCount, style, box);
-}
-
 f32 txtWidth(TextContext* text, Str32 string, const TextStyle* style)
 {
     if (!style->font)
     {
         return 0.0f;
     }
-    u32 charCount = txtBuildChars32(text, string, style);
+    TextStyle plain = *style;
+    plain.markup = 0;
+    u32 charCount = txtBuildChars(text, string, &plain);
     f32 width = 0.0f;
     for (u32 i = 0; i < charCount; i += 1)
     {

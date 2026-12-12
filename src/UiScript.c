@@ -257,20 +257,23 @@ static u8 uiScriptUnescape(Str8* raw)
     return c;
 }
 
-// NOTE: raw, a quoted string as written in a script, unescaped equals text.
-static b32 uiScriptTextEq(Str8 raw, Str8 text)
+// NOTE: raw, a quoted string as written in a script (UTF-8), unescaped equals text. text is encoded as it goes, so the
+// bytes compare.
+static b32 uiScriptTextEq(Str8 raw, Str32 text)
 {
-    uptr at = 0;
-    while (raw.size > 0)
+    for (uptr i = 0; i < text.size; i += 1)
     {
-        u8 c = uiScriptUnescape(&raw);
-        if (at == text.size || text.data[at] != c)
+        u8 bytes[UTF8_MAX_BYTES];
+        u32 size = utf8Encode(text.data[i], bytes);
+        for (u32 j = 0; j < size; j += 1)
         {
-            return 0;
+            if (raw.size == 0 || uiScriptUnescape(&raw) != bytes[j])
+            {
+                return 0;
+            }
         }
-        at += 1;
     }
-    return at == text.size;
+    return raw.size == 0;
 }
 
 // NOTE: Unescapes type's text and decodes it to UTF-32, as the input's typed text holds it. Returns 0 when it doesn't
@@ -305,9 +308,21 @@ static b32 uiScriptDecodeTyped(Str8 raw, u32 out[SYS_INPUT_TEXT_CHARS], u32* cou
     return 1;
 }
 
-static b32 uiStrSame(Str8 a, Str8 b)
+// NOTE: A label (UTF-32) equals a name from the script (UTF-8).
+static b32 uiScriptLabelIs(Str32 label, Str8 name)
 {
-    return a.size == b.size && memcmp(a.data, b.data, a.size) == 0;
+    uptr at = 0;
+    for (uptr i = 0; i < label.size; i += 1)
+    {
+        u8 bytes[UTF8_MAX_BYTES];
+        u32 size = utf8Encode(label.data[i], bytes);
+        if (size > name.size - at || memcmp(name.data + at, bytes, size) != 0)
+        {
+            return 0;
+        }
+        at += size;
+    }
+    return at == name.size;
 }
 
 // NOTE: A label path, or #id with 8 hex digits.
@@ -660,19 +675,29 @@ static void uiScriptFlagsText(u32 flags, char* text, int textSize)
     }
 }
 
+// NOTE: One UTF-32 character into the dump, as UTF-8.
+static void uiScriptPrintChar(UiScript* script, u32 c)
+{
+    u8 bytes[UTF8_MAX_BYTES];
+    u32 size = utf8Encode(c, bytes);
+    uiScriptPrint(script, "%.*s", (int)size, (const char*)bytes);
+}
+
 static void uiScriptDumpWidget(UiScript* script, const UiWidget* w)
 {
     char flags[64];
     uiScriptFlagsText(w->flags, flags, sizeof(flags));
+    uiScriptPrint(script, "%08x %08x %s \"", w->id, w->parent, uidbgWidgetTypeName(w->type));
     // NOTE: A label is cut at its first newline, so each widget stays one line.
-    int labelSize = 0;
-    while ((uptr)labelSize < w->label.size && w->label.data[labelSize] != '\n')
+    for (uptr i = 0; i < w->label.size; i += 1)
     {
-        labelSize += 1;
+        if (w->label.data[i] == '\n')
+        {
+            break;
+        }
+        uiScriptPrintChar(script, w->label.data[i]);
     }
-    uiScriptPrint(script, "%08x %08x %s \"%.*s\" %d %d %d %d %s ", w->id, w->parent, uiWidgetTypeName(w->type),
-                  labelSize, (const char*)w->label.data, (int)w->rect.x, (int)w->rect.y, (int)w->rect.w, (int)w->rect.h,
-                  flags);
+    uiScriptPrint(script, "\" %d %d %d %d %s ", (int)w->rect.x, (int)w->rect.y, (int)w->rect.w, (int)w->rect.h, flags);
     if (w->type != UiWidgetType_TextField)
     {
         uiScriptPrint(script, "%g\n", (double)w->value);
@@ -682,18 +707,18 @@ static void uiScriptDumpWidget(UiScript* script, const UiWidget* w)
     uiScriptPrint(script, "\"");
     for (uptr i = 0; i < w->text.size; i += 1)
     {
-        u8 c = w->text.data[i];
+        u32 c = w->text.data[i];
         if (c == '\n')
         {
             uiScriptPrint(script, "\\n");
         }
         else if (c == '"' || c == '\\')
         {
-            uiScriptPrint(script, "\\%c", c);
+            uiScriptPrint(script, "\\%c", (char)c);
         }
         else
         {
-            uiScriptPrint(script, "%c", c);
+            uiScriptPrintChar(script, c);
         }
     }
     uiScriptPrint(script, "\"\n");
@@ -734,12 +759,12 @@ static b32 uiScriptInScope(UiContext* ui, const UiWidget* w, Str8 scope)
         b32 found = 0;
         while (parent && !found)
         {
-            const UiWidget* container = uiFindWidget(ui, parent);
+            const UiWidget* container = uidbgFindWidget(ui, parent);
             if (!container)
             {
                 return 0;
             }
-            found = uiStrSame(container->label, name);
+            found = uiScriptLabelIs(container->label, name);
             parent = container->parent;
         }
         if (!found)
@@ -757,7 +782,7 @@ static const UiWidget* uiScriptFind(UiContext* ui, UiCommand* command)
 {
     if (command->targetId)
     {
-        return uiFindWidget(ui, command->targetId);
+        return uidbgFindWidget(ui, command->targetId);
     }
     if (!ui->last)
     {
@@ -808,7 +833,7 @@ static const UiWidget* uiScriptFind(UiContext* ui, UiCommand* command)
     for (u32 i = 0; i < ui->last->count; i += 1)
     {
         const UiWidget* w = &ui->last->widgets[i];
-        if (!uiStrSame(w->label, label) || !uiScriptInScope(ui, w, scope))
+        if (!uiScriptLabelIs(w->label, label) || !uiScriptInScope(ui, w, scope))
         {
             continue;
         }
