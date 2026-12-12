@@ -1,9 +1,7 @@
 #include "Rclone.h"
+#include "Json.h"
 #include "Platform.h"
-#include "Strings.h"
-#include "Utf8.h"
 
-#include <ctype.h>
 #include <string.h>
 
 #include <stb/stb_sprintf.h>
@@ -126,308 +124,46 @@ i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* outp
     return result.status;
 }
 
-// A JSON reader for rclone's replies: just enough to walk objects and arrays, skip what we don't use, and read
-// strings, integers and booleans. Bad JSON sets failed and moves to the end, so every loop over it stops.
-typedef struct RcJson
+static void rcJsonFiles(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
 {
-    const u8* at;
-    const u8* end;
-    b32 failed;
-} RcJson;
-
-static void rcJsonFail(RcJson* json)
-{
-    json->failed = 1;
-    json->at = json->end;
-}
-
-// NOTE: The next character past whitespace, 0 at the end.
-static u8 rcJsonPeek(RcJson* json)
-{
-    while (json->at < json->end && (*json->at == ' ' || *json->at == '\t' || *json->at == '\n' || *json->at == '\r'))
+    if (jsonPeek(json) != '[')
     {
-        json->at += 1;
-    }
-    if (json->at == json->end)
-    {
-        return 0;
-    }
-    return *json->at;
-}
-
-static b32 rcJsonAccept(RcJson* json, u8 c)
-{
-    if (rcJsonPeek(json) != c)
-    {
-        return 0;
-    }
-    json->at += 1;
-    return 1;
-}
-
-static void rcJsonExpect(RcJson* json, u8 c)
-{
-    if (!rcJsonAccept(json, c))
-    {
-        rcJsonFail(json);
-    }
-}
-
-// NOTE: A string's bytes between the quotes, escapes left in. A '\' is always followed by a byte of the string.
-static Str8 rcJsonRawString(RcJson* json)
-{
-    Str8 result = {0};
-    if (!rcJsonAccept(json, '"'))
-    {
-        rcJsonFail(json);
-        return result;
-    }
-    const u8* start = json->at;
-    while (json->at < json->end && *json->at != '"')
-    {
-        if (*json->at == '\\' && json->at + 1 < json->end)
-        {
-            json->at += 1;
-        }
-        json->at += 1;
-    }
-    if (json->at == json->end)
-    {
-        rcJsonFail(json);
-        return result;
-    }
-    result.data = (u8*)start;
-    result.size = (uptr)(json->at - start);
-    json->at += 1;
-    return result;
-}
-
-static b32 rcJsonKeyIs(Str8 key, const char* name)
-{
-    uptr size = strlen(name);
-    return key.size == size && memcmp(key.data, name, size) == 0;
-}
-
-// NOTE: Steps through an object's members. First call with the reader at '{', then after each member's value, which
-// the caller reads or skips. Returns 0 past the closing '}', or on bad JSON.
-static b32 rcJsonNextMember(RcJson* json, Str8* key)
-{
-    if (rcJsonAccept(json, '{'))
-    {
-        if (rcJsonAccept(json, '}'))
-        {
-            return 0;
-        }
-    }
-    else if (!rcJsonAccept(json, ','))
-    {
-        rcJsonExpect(json, '}');
-        return 0;
-    }
-    *key = rcJsonRawString(json);
-    rcJsonExpect(json, ':');
-    return !json->failed;
-}
-
-// NOTE: The same for an array's items, from '['.
-static b32 rcJsonNextItem(RcJson* json)
-{
-    if (rcJsonAccept(json, '['))
-    {
-        if (rcJsonAccept(json, ']'))
-        {
-            return 0;
-        }
-    }
-    else if (!rcJsonAccept(json, ','))
-    {
-        rcJsonExpect(json, ']');
-        return 0;
-    }
-    return !json->failed;
-}
-
-static void rcJsonSkipValue(RcJson* json)
-{
-    u8 c = rcJsonPeek(json);
-    if (c == '"')
-    {
-        rcJsonRawString(json);
-    }
-    else if (c == '{')
-    {
-        Str8 key = {0};
-        while (rcJsonNextMember(json, &key))
-        {
-            rcJsonSkipValue(json);
-        }
-    }
-    else if (c == '[')
-    {
-        while (rcJsonNextItem(json))
-        {
-            rcJsonSkipValue(json);
-        }
-    }
-    else
-    {
-        // NOTE: A number, true, false or null.
-        const u8* start = json->at;
-        while (json->at < json->end && (isalnum(*json->at) || *json->at == '-' || *json->at == '+' || *json->at == '.'))
-        {
-            json->at += 1;
-        }
-        if (json->at == start)
-        {
-            rcJsonFail(json);
-        }
-    }
-}
-
-static b32 rcJsonBool(RcJson* json)
-{
-    rcJsonPeek(json);
-    b32 result = json->end - json->at >= 4 && memcmp(json->at, "true", 4) == 0;
-    rcJsonSkipValue(json);
-    return result;
-}
-
-// NOTE: An integer; anything else fails.
-static i64 rcJsonInteger(RcJson* json)
-{
-    rcJsonPeek(json);
-    b32 negative = rcJsonAccept(json, '-');
-    const u8* start = json->at;
-    i64 result = 0;
-    while (json->at < json->end && *json->at >= '0' && *json->at <= '9')
-    {
-        result = result * 10 + (*json->at - '0');
-        json->at += 1;
-    }
-    if (json->at == start)
-    {
-        rcJsonFail(json);
-    }
-    return negative ? -result : result;
-}
-
-static u32 rcJsonHex4(Str8 raw, uptr at)
-{
-    u32 result = 0;
-    for (uptr i = at; i < at + 4; i += 1)
-    {
-        i32 digit = i < raw.size ? str32HexDigit(raw.data[i]) : -1;
-        if (digit < 0)
-        {
-            return 0xFFFFFFFF;
-        }
-        result = result * 16 + (u32)digit;
-    }
-    return result;
-}
-
-// NOTE: The raw byte count bounds the decoded codepoint count. Go writes <, > and & as \u escapes.
-static Str32 rcJsonString(MemoryStack* stack, RcJson* json)
-{
-    Str8 raw = rcJsonRawString(json);
-    Str32 result = {0};
-    if (!raw.size)
-    {
-        return result;
-    }
-    u32* out = mmStackPushAligned(stack, raw.size * sizeof(u32), _Alignof(u32));
-    if (!out)
-    {
-        rcJsonFail(json);
-        return result;
-    }
-    uptr size = 0;
-    for (uptr at = 0; at < raw.size;)
-    {
-        if (raw.data[at] != '\\')
-        {
-            out[size] = utf8Decode(raw, &at);
-            size += 1;
-            continue;
-        }
-        at += 1;
-        u8 escape = raw.data[at];
-        at += 1;
-        // NOTE: The one-character escapes, and what each stands for.
-        static const char escapes[] = "\"\\/bfnrt";
-        static const char meanings[] = "\"\\/\b\f\n\r\t";
-        const char* found = escape ? strchr(escapes, escape) : 0;
-        if (found)
-        {
-            out[size] = (u8)meanings[found - escapes];
-            size += 1;
-            continue;
-        }
-        u32 codepoint = escape == 'u' ? rcJsonHex4(raw, at) : 0xFFFFFFFF;
-        if (codepoint == 0xFFFFFFFF)
-        {
-            rcJsonFail(json);
-            return result;
-        }
-        at += 4;
-        if (codepoint >= 0xD800 && codepoint < 0xDC00 &&
-            at + 1 < raw.size && raw.data[at] == '\\' && raw.data[at + 1] == 'u')
-        {
-            u32 low = rcJsonHex4(raw, at + 2);
-            if (low >= 0xDC00 && low < 0xE000)
-            {
-                codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
-                at += 6;
-            }
-        }
-        out[size] = codepoint >= 0xD800 && codepoint < 0xE000 ? UTF8_REPLACEMENT : codepoint;
-        size += 1;
-    }
-    result.data = out;
-    result.size = size;
-    return result;
-}
-
-static void rcJsonFiles(MemoryStack* stack, RcJson* json, RcloneListJob* job)
-{
-    if (rcJsonPeek(json) != '[')
-    {
-        rcJsonSkipValue(json);
+        jsonSkipValue(json);
         return;
     }
     // NOTE: Count first, so the files are one array; their paths go on the stack after it.
-    RcJson counter = *json;
+    JsonReader counter = *json;
     u32 count = 0;
-    while (rcJsonNextItem(&counter))
+    while (jsonNextItem(&counter))
     {
-        rcJsonSkipValue(&counter);
+        jsonSkipValue(&counter);
         count += 1;
     }
     job->files = mmStackPushAligned(stack, count * sizeof(RcloneFile), _Alignof(RcloneFile));
     if (counter.failed || (count && !job->files))
     {
-        rcJsonFail(json);
+        jsonFail(json);
         return;
     }
     // NOTE: From 0, in case a reply had two "list"s: the last one wins.
     job->fileCount = 0;
-    while (rcJsonNextItem(json))
+    while (jsonNextItem(json))
     {
         RcloneFile file = {0};
         Str8 key = {0};
-        while (rcJsonNextMember(json, &key))
+        while (jsonNextMember(json, &key))
         {
-            if (rcJsonKeyIs(key, "Path"))
+            if (jsonKeyIs(key, "Path"))
             {
-                file.path = rcJsonString(stack, json);
+                file.path = jsonString(stack, json);
             }
-            else if (rcJsonKeyIs(key, "Size"))
+            else if (jsonKeyIs(key, "Size"))
             {
-                file.size = rcJsonInteger(json);
+                file.size = jsonInteger(json);
             }
             else
             {
-                rcJsonSkipValue(json);
+                jsonSkipValue(json);
             }
         }
         job->files[job->fileCount] = file;
@@ -439,56 +175,56 @@ static void rcJsonFiles(MemoryStack* stack, RcJson* json, RcloneListJob* job)
 // job. Returns 0 on bad JSON.
 static b32 rcParseListReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b32* success)
 {
-    RcJson json =
+    JsonReader json =
     {
         .at = reply.data,
         .end = reply.data + reply.size,
     };
-    if (rcJsonPeek(&json) != '{')
+    if (jsonPeek(&json) != '{')
     {
         return 0;
     }
     *success = 0;
     Str8 key = {0};
-    while (rcJsonNextMember(&json, &key))
+    while (jsonNextMember(&json, &key))
     {
-        if (rcJsonKeyIs(key, "jobid"))
+        if (jsonKeyIs(key, "jobid"))
         {
-            job->id = rcJsonInteger(&json);
+            job->id = jsonInteger(&json);
         }
-        else if (rcJsonKeyIs(key, "finished"))
+        else if (jsonKeyIs(key, "finished"))
         {
-            job->finished = rcJsonBool(&json);
+            job->finished = jsonBool(&json);
         }
-        else if (rcJsonKeyIs(key, "success"))
+        else if (jsonKeyIs(key, "success"))
         {
-            *success = rcJsonBool(&json);
+            *success = jsonBool(&json);
         }
-        else if (rcJsonKeyIs(key, "error"))
+        else if (jsonKeyIs(key, "error"))
         {
-            job->error = rcJsonString(stack, &json);
+            job->error = jsonString(stack, &json);
         }
-        else if (rcJsonKeyIs(key, "output") && rcJsonPeek(&json) == '{')
+        else if (jsonKeyIs(key, "output") && jsonPeek(&json) == '{')
         {
             Str8 outputKey = {0};
-            while (rcJsonNextMember(&json, &outputKey))
+            while (jsonNextMember(&json, &outputKey))
             {
-                if (rcJsonKeyIs(outputKey, "list"))
+                if (jsonKeyIs(outputKey, "list"))
                 {
                     rcJsonFiles(stack, &json, job);
                 }
                 else
                 {
-                    rcJsonSkipValue(&json);
+                    jsonSkipValue(&json);
                 }
             }
         }
         else
         {
-            rcJsonSkipValue(&json);
+            jsonSkipValue(&json);
         }
     }
-    return !json.failed && rcJsonPeek(&json) == 0;
+    return !json.failed && jsonPeek(&json) == 0;
 }
 
 // NOTE: Rewinds scratch; the files or error stay on stack. A reply that isn't 200, or a finished job that didn't

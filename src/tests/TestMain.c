@@ -38,6 +38,7 @@ void sysFreePages(void* memory)
 #include "Text.c"
 #include "Ui.c"
 #include "UiDebug.c"
+#include "Json.c"
 #include "Rclone.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
