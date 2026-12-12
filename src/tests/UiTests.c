@@ -265,6 +265,58 @@ Test(UiScrollClipsAndMeasures)
     ExpectEq(ui->last->widgets[2].rect.y, 12 + 6 - (i32)scroll.offset);
 }
 
+static void testUiListFrame(UiContext* ui, SysInput* input, UiScroll* scroll, u32 rowCount)
+{
+    uiBegin(ui, input, &g_TestDrawList);
+    uiBeginScroll(ui, Str32Lit("List"), scroll, 200, 100);
+    UiList list = uiBeginList(ui, rowCount, 28);
+    for (u32 i = list.first; i < list.end; i += 1)
+    {
+        uiPushIndex(ui, i);
+        uiButton(ui, Str32Lit("Row"), 0);
+        uiPopId(ui);
+    }
+    uiEndList(ui, list);
+    uiEndScroll(ui);
+    uiEnd(ui);
+}
+
+Test(UiListMakesOnlyRowsInView)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiScroll scroll = {0};
+    // NOTE: Far more rows than UI_MAX_WIDGETS. A row is a 28 high button plus 6 spacing; the view is 100 high at y 12, its
+    // content starts at 18.
+    testUiListFrame(ui, &input, &scroll, 10000);
+    Expect(scroll.contentHeight == 6.0f + 10000.0f * 34.0f - 6.0f + 6.0f);
+    ExpectEq(ui->last->count, 2 + 3);
+    ExpectEq(ui->last->widgets[2].rect.y, 18);
+    ExpectEq(ui->last->widgets[4].rect.y, 18 + 2 * 34);
+
+    // NOTE: Scrolled so row 500 starts at the content top: row 499 ends at the view's top edge, row 502 is cut.
+    scroll.offset = 500.0f * 34.0f;
+    testUiListFrame(ui, &input, &scroll, 10000);
+    ExpectEq(ui->last->count, 2 + 4);
+    ExpectEq(ui->last->widgets[2].rect.y, 18 - 34);
+    ExpectEq(ui->last->widgets[3].rect.y, 18);
+
+    // NOTE: A fractional scale: the skipped rows take what made rows would, so rows don't jump as they scroll in.
+    input = testUiInput(1.75f);
+    UiScroll top = {0};
+    scroll = top;
+    testUiListFrame(ui, &input, &scroll, 100);
+    f32 secondRowY = ui->last->widgets[3].rect.y;
+    scroll.offset = 70.0f; // NOTE: Row 0 scrolled out: the first row made is row 1.
+    testUiListFrame(ui, &input, &scroll, 100);
+    UiWidget* w = ui->last->widgets;
+    Require(ui->last->count > 3);
+    ExpectEq(w[2].rect.y, secondRowY - 70);
+
+    testUiListFrame(ui, &input, &scroll, 0);
+    ExpectEq(ui->last->count, 2);
+}
+
 Test(UiButtonClickInOneUpdate)
 {
     UiContext* ui = testUiReset();

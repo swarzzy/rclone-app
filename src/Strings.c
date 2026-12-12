@@ -1,5 +1,21 @@
 #include "Strings.h"
 
+#include <string.h>
+
+Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b)
+{
+    Str8 result = {0};
+    result.data = mmStackPushAligned(stack, a.size + b.size, 1);
+    if (!result.data)
+    {
+        return result;
+    }
+    result.size = a.size + b.size;
+    memcpy(result.data, a.data, a.size);
+    memcpy(result.data + a.size, b.data, b.size);
+    return result;
+}
+
 b32 str32StartsWith(Str32 s, Str32 prefix)
 {
     if (s.size < prefix.size)

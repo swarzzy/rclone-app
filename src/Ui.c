@@ -920,6 +920,35 @@ void uiEndScroll(UiContext* ui)
     }
 }
 
+UiList uiBeginList(UiContext* ui, u32 rowCount, f32 rowHeight)
+{
+    Assert(ui->scrollCount > 0 && !uiLayout(ui)->row);
+    UiLayout* layout = uiLayout(ui);
+    // NOTE: The clip is the scrollview's content cut by every view around it.
+    DrawRect view = uiClip(ui);
+    // NOTE: A row advances the layout by its floored height plus the spacing, as uiLayoutNext does.
+    UiList list =
+    {
+        .rowCount = rowCount,
+        .top = layout->y,
+        .rowStep = fFloor(rowHeight * ui->scale) + UI_SPACING * ui->scale,
+    };
+    f32 above = fMax((f32)view.y0 - list.top, 0.0f);
+    f32 bottom = fMax((f32)view.y1 - list.top, 0.0f);
+    // NOTE: Clamped as u32: past 2^24 rows the f32 of rowCount can round up.
+    list.end = (u32)fMin(fCeil(bottom / list.rowStep), (f32)rowCount);
+    list.end = list.end < rowCount ? list.end : rowCount;
+    list.first = (u32)fMin(fFloor(above / list.rowStep), (f32)list.end);
+    list.first = list.first < list.end ? list.first : list.end;
+    layout->y = list.top + (f32)list.first * list.rowStep;
+    return list;
+}
+
+void uiEndList(UiContext* ui, UiList list)
+{
+    uiLayout(ui)->y = list.top + (f32)list.rowCount * list.rowStep;
+}
+
 // Text fields. The caller's text is UTF-32 (UiTextBuffer), so every position is a character index and the field edits
 // it in place.
 

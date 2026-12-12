@@ -1,0 +1,298 @@
+#include "Rclone.h"
+#include "Json.h"
+#include "Platform.h"
+
+#include <string.h>
+
+#include <stb/stb_sprintf.h>
+
+static RcloneLibrary g_Rclone;
+
+// NOTE: Only '\' needs escaping: Windows paths can't hold '"' or control characters.
+static char* rcJsonEscape(char* at, const u8* s, uptr size)
+{
+    for (uptr i = 0; i < size; i += 1)
+    {
+        if (s[i] == '\\')
+        {
+            *at = '\\';
+            at += 1;
+        }
+        *at = (char)s[i];
+        at += 1;
+    }
+    return at;
+}
+
+// Returns {"<key>": "<exeDirectory + file>"} as JSON, or 0 when the stack is full.
+static char* rcJsonPath(MemoryStack* stack, const char* key, Str8 exeDirectory, const char* file)
+{
+    uptr keySize = strlen(key);
+    uptr fileSize = strlen(file);
+    char* result = mmStackPush(stack, keySize + 2 * (exeDirectory.size + fileSize) + 9);
+    if (!result)
+    {
+        return 0;
+    }
+    char* at = result;
+    memcpy(at, "{\"", 2);
+    at += 2;
+    memcpy(at, key, keySize);
+    at += keySize;
+    memcpy(at, "\": \"", 4);
+    at += 4;
+    at = rcJsonEscape(at, exeDirectory.data, exeDirectory.size);
+    at = rcJsonEscape(at, (const u8*)file, fileSize);
+    memcpy(at, "\"}", 3);
+    return result;
+}
+
+// NOTE: Both calls run before RcloneInitialize, which loads the config and opens the log file.
+static b32 rcSetPaths(MemoryStack* scratch, Str8 exeDirectory)
+{
+    char* config = rcJsonPath(scratch, "path", exeDirectory, "rclone.conf");
+    char* log = rcJsonPath(scratch, "File", exeDirectory, "rclone.log");
+    if (!config || !log)
+    {
+        LogError("rclone: out of memory");
+        return 0;
+    }
+    Str8 output = {0};
+    if (rcCall(scratch, "config/setpath", config, &output) != 200)
+    {
+        LogError("rclone: config/setpath failed: %.*s", (int)output.size, (char*)output.data);
+        return 0;
+    }
+    // NOTE: options/set takes rclone's Go field names ("File", not "log_file") and ignores unknown ones.
+    char input[] = "{\"log\": ";
+    char* options = mmStackPush(scratch, sizeof(input) + strlen(log) + 1);
+    if (!options)
+    {
+        LogError("rclone: out of memory");
+        return 0;
+    }
+    stbsp_sprintf(options, "%s%s}", input, log);
+    if (rcCall(scratch, "options/set", options, &output) != 200)
+    {
+        LogError("rclone: options/set failed: %.*s", (int)output.size, (char*)output.data);
+        return 0;
+    }
+    return 1;
+}
+
+b32 rcInit(MemoryStack* scratch, const RcloneLibrary* library, Str8 exeDirectory)
+{
+    g_Rclone = *library;
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    b32 ok = rcSetPaths(scratch, exeDirectory);
+    if (ok)
+    {
+        g_Rclone.initialize();
+    }
+    else
+    {
+        RcloneLibrary none = {0};
+        g_Rclone = none;
+    }
+    mmStackRewind(scratch, mark);
+    return ok;
+}
+
+static void rcCopyOutput(MemoryStack* stack, const char* text, Str8* output)
+{
+    uptr size = strlen(text);
+    output->data = mmStackPush(stack, size);
+    output->size = 0;
+    if (output->data)
+    {
+        memcpy(output->data, text, size);
+        output->size = size;
+    }
+}
+
+i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* output)
+{
+    if (!g_Rclone.rpc)
+    {
+        // NOTE: Shaped like rclone's own error replies, so callers show it the same way.
+        rcCopyOutput(stack, "{\"error\": \"rclone didn't start, see the log next to the exe\"}", output);
+        return 0;
+    }
+    RcloneRpcResult result = g_Rclone.rpc((char*)method, (char*)input);
+    rcCopyOutput(stack, result.output, output);
+    g_Rclone.freeString(result.output);
+    return result.status;
+}
+
+// NOTE: output.list of a finished job: each file's Path and Size into job->files.
+static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
+{
+    if (jsonPeek(json) != '[')
+    {
+        jsonSkipValue(json);
+        return;
+    }
+    // NOTE: Count first, so the files are one array; their paths go on the stack after it.
+    JsonReader counter = *json;
+    u32 count = 0;
+    while (jsonNextItem(&counter))
+    {
+        jsonSkipValue(&counter);
+        count += 1;
+    }
+    job->files = mmStackPushAligned(stack, count * sizeof(RcloneFile), _Alignof(RcloneFile));
+    if (counter.failed || (count && !job->files))
+    {
+        jsonFail(json);
+        return;
+    }
+    // NOTE: From 0, in case a reply had two "list"s: the last one wins.
+    job->fileCount = 0;
+    while (jsonNextItem(json))
+    {
+        RcloneFile file = {0};
+        Str8 key = {0};
+        while (jsonNextMember(json, &key))
+        {
+            if (jsonKeyIs(key, "Path"))
+            {
+                file.path = jsonString(stack, json);
+            }
+            else if (jsonKeyIs(key, "Size"))
+            {
+                file.size = jsonInteger(json);
+            }
+            else
+            {
+                jsonSkipValue(json);
+            }
+        }
+        job->files[job->fileCount] = file;
+        job->fileCount += 1;
+    }
+}
+
+// NOTE: Reads an operations/list start reply ({"jobid": N}), a job/status reply, or an rc error ({"error": ...}) into
+// job. Returns 0 on bad JSON.
+static b32 rcParseListReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b32* success)
+{
+    JsonReader json =
+    {
+        .at = reply.data,
+        .end = reply.data + reply.size,
+    };
+    if (jsonPeek(&json) != '{')
+    {
+        return 0;
+    }
+    *success = 0;
+    Str8 key = {0};
+    while (jsonNextMember(&json, &key))
+    {
+        if (jsonKeyIs(key, "jobid"))
+        {
+            job->id = jsonInteger(&json);
+        }
+        else if (jsonKeyIs(key, "finished"))
+        {
+            job->finished = jsonBool(&json);
+        }
+        else if (jsonKeyIs(key, "success"))
+        {
+            *success = jsonBool(&json);
+        }
+        else if (jsonKeyIs(key, "error"))
+        {
+            job->error = jsonString(stack, &json);
+        }
+        else if (jsonKeyIs(key, "output") && jsonPeek(&json) == '{')
+        {
+            Str8 outputKey = {0};
+            while (jsonNextMember(&json, &outputKey))
+            {
+                if (jsonKeyIs(outputKey, "list"))
+                {
+                    rcParseFileList(stack, &json, job);
+                }
+                else
+                {
+                    jsonSkipValue(&json);
+                }
+            }
+        }
+        else
+        {
+            jsonSkipValue(&json);
+        }
+    }
+    return !json.failed && jsonPeek(&json) == 0;
+}
+
+// NOTE: Rewinds scratch; the files or error stay on stack. A reply that isn't 200, or a finished job that didn't
+// succeed, finishes the job with an error.
+static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMark mark, i32 status, Str8 reply, RcloneListJob* job)
+{
+    MemoryStackMark stackMark = mmStackGetMark(stack);
+    RcloneListJob parsed = *job;
+    b32 success = 0;
+    b32 ok = rcParseListReply(stack, reply, &parsed, &success);
+    if (status == 200 && ok && !(parsed.finished && !success))
+    {
+        *job = parsed;
+    }
+    else
+    {
+        Str32 error = parsed.error;
+        if (!ok)
+        {
+            mmStackRewind(stack, stackMark);
+            error = Str32Lit("rclone: can't read its reply");
+        }
+        else if (!error.size)
+        {
+            error = Str32Lit("rclone: the listing failed with no error message");
+        }
+        job->finished = 1;
+        job->error = error;
+        job->files = 0;
+        job->fileCount = 0;
+    }
+    mmStackRewind(scratch, mark);
+}
+
+void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, RcloneListJob* job)
+{
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    char head[] = "{\"fs\": \"";
+    // NOTE: _config holds for this job only. With rclone's 10 retries and 1 minute connect timeout, a wrong or
+    // unreachable endpoint shows "Loading..." for minutes (220 s for a refused connection); with these, 7 s.
+    char tail[] = "\", \"remote\": \"\", \"opt\": {\"recurse\": true, \"filesOnly\": true, \"noModTime\": true, "
+                  "\"noMimeType\": true}, \"_async\": true, \"_config\": {\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\"}}";
+    char* input = mmStackPush(scratch, sizeof(head) + 2 * fs.size + sizeof(tail));
+    RcloneListJob none = {0};
+    *job = none;
+    if (!input)
+    {
+        job->finished = 1;
+        job->error = Str32Lit("rclone: out of memory");
+        return;
+    }
+    char* at = input;
+    memcpy(at, head, sizeof(head) - 1);
+    at += sizeof(head) - 1;
+    at = rcJsonEscape(at, fs.data, fs.size);
+    memcpy(at, tail, sizeof(tail));
+    Str8 reply = {0};
+    i32 status = rcCall(scratch, "operations/list", input, &reply);
+    rcListReply(scratch, stack, mark, status, reply, job);
+}
+
+void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
+{
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    char input[64];
+    stbsp_snprintf(input, sizeof(input), "{\"jobid\": %lld}", (long long)job->id);
+    Str8 reply = {0};
+    i32 status = rcCall(scratch, "job/status", input, &reply);
+    rcListReply(scratch, stack, mark, status, reply, job);
+}

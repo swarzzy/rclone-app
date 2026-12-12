@@ -1,8 +1,13 @@
 #pragma once
 
-// Small helpers for UTF-32 strings (Str32), the form text is worked on in (STYLE.md).
+// Small string helpers: UTF-32 text (Str32), the form text is worked on in, and byte strings (Str8): paths and
+// internal ASCII (STYLE.md).
 
 #include "Base.h"
+#include "Memory.h"
+
+// NOTE: a then b, pushed on stack. Size 0 when the stack is full.
+Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b);
 
 b32 str32Equals(Str32 a, Str32 b);
 b32 str32StartsWith(Str32 s, Str32 prefix);

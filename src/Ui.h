@@ -58,7 +58,9 @@
 // SCROLLVIEWS
 // The caller owns UiScroll. Content height is only known after the content ran, so the scrollbar uses last frame's
 // height. The wheel goes to the innermost scrollview the mouse was over last frame, so a nested view takes the wheel
-// from its parent. Content is clipped to the view (a scissor rect in the DrawList command).
+// from its parent. Content is clipped to the view (a scissor rect in the DrawList command). A long list (thousands of
+// files) would overflow UI_MAX_WIDGETS, so uiBeginList says which rows of one height are in view; the app makes only
+// those, and uiBeginList/uiEndList move the layout past the rest. Rows out of view are not widgets, not in the dump.
 //
 // DROPDOWN POPUP
 // Only one dropdown list can be open. uiDropdown copies its items, and uiEnd draws the list last, on top of
@@ -161,6 +163,21 @@ b32 uiDropdown(UiContext* ui, Str32 label, const UiItem* items, u32 itemCount, u
 void uiText(UiContext* ui, Str32 text, const TextStyle* style, f32 width, f32 height);
 void uiBeginScroll(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 height);
 void uiEndScroll(UiContext* ui);
+
+// NOTE: Rows [first, end) of a list are in view; uiBeginList and uiEndList take the space of the others.
+typedef struct UiList
+{
+    u32 first;
+    u32 end;
+    u32 rowCount;
+    f32 top; // NOTE: Window pixels.
+    f32 rowStep; // NOTE: Pixels from one row's top to the next one's.
+} UiList;
+
+// NOTE: A long list in a scrollview, rowHeight (96-DPI units) the height of every row: make only rows [first, end),
+// one widget or uiBeginRow/uiEndRow each, then call uiEndList. Call in the scrollview's column, not in a row.
+UiList uiBeginList(UiContext* ui, u32 rowCount, f32 rowHeight);
+void uiEndList(UiContext* ui, UiList list);
 // NOTE: Returns 1 when the text changed. Height 0 is one widget high. The label is the id, not drawn.
 b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 width, f32 height);
 
