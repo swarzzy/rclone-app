@@ -32,6 +32,15 @@ rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 
 In the PR's review cycle: no new review; step through again only after a major change.
 
-## 4. When the user says you got something wrong
+## 4. Delegating to Codex
+
+Optional, for a bounded subtask with a clear spec (a function plus its test, a mechanical edit across files). Not for design, debugging or rclone questions.
+
+- Give it its own worktree: `git worktree add ../<name> -b <branch>`, run from there.
+- Command: `codex exec -s workspace-write --ephemeral --add-dir <main-checkout>/.git -o <out.txt> "<task>"`. Without `--add-dir` git doesn't work inside its sandbox (a worktree's `.git` points outside it). The prompt names the files to touch, says follow STYLE.md, and says not to commit. Exit 0 = done; `-o` holds its summary.
+- Our side owns the result: read `git diff`, then steps 3-8 above as usual. Codex's summary is not proof.
+- On a usage-limit or any other error (non-zero exit): do the work ourselves, don't wait or retry.
+
+## 5. When the user says you got something wrong
 
 Append one line to [docs/agent-lessons.md](docs/agent-lessons.md): date, what was wrong, what to do instead, as short as possible.
