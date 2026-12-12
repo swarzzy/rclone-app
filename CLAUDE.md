@@ -49,6 +49,10 @@ Skip it for changes with no code (docs, rules). During the PR's review cycle, st
 
 Read [docs/agent-lessons.md](docs/agent-lessons.md) at session start. When the user reports something you did as incorrect, append one line: date, what was wrong, what to do instead. Every token matters: keep it as short as possible.
 
+## Decisions log
+
+Record every important decision, by the user or by you, in [docs/decisions-log.md](docs/decisions-log.md), one line: date, decision, who, status. Keep superseded and dismissed ones; update their status instead of deleting them.
+
 ## Code review
 
 When a session finishes code changes, it runs an independent review once, before opening the PR (a fresh subagent that did not write the code, checking correctness bugs and STYLE.md compliance), fixes the real issues found, rebuilds/retests, and briefly lists what the review found and fixed. Skip it for changes with no code. Later fixes during the PR's review cycle don't need another review.
