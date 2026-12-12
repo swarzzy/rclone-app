@@ -592,9 +592,9 @@ void appRender(void)
     {
         return;
     }
-    Str8 path = uiScriptTakeShot(g_App.script);
+    Str32 path = uiScriptTakeShot(g_App.script);
     if (path.size)
     {
-        uiScriptShotDone(g_App.script, appWriteShot(path));
+        uiScriptShotDone(g_App.script, appWriteShot(utf8FromStr32(&g_App.frame, path)));
     }
 }

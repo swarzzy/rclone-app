@@ -81,3 +81,9 @@ Stepped through: the commit branch of `mmStackPushAligned` in the debug app runn
 **Useful?** A little, as confirmation; nothing found. Inserts at the end and in the middle (tail 12) moved the right byte counts, the drag's hit-test walked x 19, -6, -31, -56 to offset 0, Up from x 45.7 picked the nearest boundary on the line above, and a single-line field never scrolled vertically. Clicks past the text's end return before the binary search, so they never reached its breakpoint.
 
 **Again after the UTF-32 rework (PR review):** breakpoints in `uiFieldInsert`, `uiFieldHitLine`, the store after an edit and the caret scroll, on `TextField.txt`. Nothing found: character counts and UTF-8 byte counts stayed equal for the ASCII script, a mid-text insert moved a 12-character tail, and the drag's hit-test gave the same positions as the byte version.
+
+## 2026-12-12: UTF-32 in the UI test script (#37)
+
+**Stepped through:** cdb breakpoints in `uiScriptCreate` after the decode, `uiScriptUnescapeTyped`, the `#id` parse and the app's shot path, on a script with `type "hé€"`, a `#id` click and a shot to `build/dbg é.png`.
+
+**Useful?** A little, as confirmation; nothing found. The script decoded to 82 characters, typed text arrived as codepoints (0x68 first), the id parsed to 0x0fe07306 as in the dump, and the shot path reached the app as 15 characters with 0xE9 at index 10, then wrote the file. One surprise: `dx file.size` fails because the 16-byte `Str8` argument is passed by reference on x64; `dx file->size` is the form to use.

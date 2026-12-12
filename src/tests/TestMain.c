@@ -121,6 +121,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiScriptParse),
     TestEntry(UiScriptDrivesWidgets),
     TestEntry(UiScriptMissingTargetFails),
+    TestEntry(UiScriptNonAscii),
     TestEntry(UiScriptBadLineQuits),
     TestEntry(UiScriptExpectStopsAtFailure),
     TestEntry(UiScriptWait),
