@@ -19,16 +19,18 @@ rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 - rclone asks: don't trust them blindly. First check the ask is possible and sensible, and look for a better approach.
 - Keep answers short.
 
-## 3. Every code change
+## 3. Every code change, in order
 
-1. **Validate first.** Find how it will be checked (unit test, `--ui-script`, dump, debugger, build). Write the check first when you can; see it fail before and pass after. No way to check yet: say so and add the hook first.
-2. **Implement** until the check passes. Debug and release builds, no warnings.
-3. **UI docs.** A UI change updates the comment at the top of `src/Ui.h` in the same PR. Keep it short.
-4. **Debugger.** For a feature, step through the new code once: debug build, cdb (Windows SDK), variables along the common flows. Append one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md). Repeat only after a major change in review.
-5. **Review.** Run one independent review (a fresh subagent: correctness bugs, STYLE.md). Fix the real issues, rebuild, retest. Not again for later PR fixes.
-6. **PR.** List briefly what the review found and the debugger outcome.
+1. **Check first.** Pick how it will be checked (unit test, `--ui-script`, dump, debugger). Write the check; see it fail. No way to check yet: add the hook first.
+2. **Implement** until the check passes.
+3. **Build** debug and release (`build.bat`, `build.bat release`), no warnings.
+4. **Run all tests**: `build.bat tests` and every script in `src/tests/ui/`.
+5. **UI docs.** A UI change updates the comment at the top of `src/Ui.h`.
+6. **Review.** One fresh subagent reviews the diff (correctness bugs, STYLE.md). Fix the real issues, then redo 3-4.
+7. **Debugger.** Step through the new code once on the debug build with cdb, inspecting variables along the common flows. Append one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md).
+8. **PR.** Say briefly what the review found and fixed, and the debugger outcome.
 
-Skip 4 and 5 for changes with no code.
+No code in the change: skip 6-7. In the PR's review cycle: no new review; step through again only after a major change.
 
 ## 4. When the user says you got something wrong
 
