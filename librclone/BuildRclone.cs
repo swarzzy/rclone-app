@@ -6,8 +6,11 @@
 // SHA-256, and builds there. Nothing is installed. The rclone version is the one go.mod
 // requires; go.sum pins the hashes of every module.
 //
-// To update rclone: change the version in go.mod, run this script (go mod tidy updates
-// go.sum), fix the version in src/tests/RcloneTests.c, and commit go.mod, go.sum and librclone.dll.
+// Writes librclone.dll and its import library librclone.lib next to this file.
+//
+// To update rclone: cut go.mod back to the rclone requirement (drop the indirect ones), delete go.sum,
+// change the version, run this script, fix the version in src/tests/RcloneTests.c, and commit go.mod,
+// go.sum, librclone.dll and librclone.lib.
 #:property TreatWarningsAsErrors=true
 
 using System.Diagnostics;
@@ -67,9 +70,14 @@ if (rcloneVersion == "")
 }
 
 string dll = Path.Combine(workDir, "librclone.dll");
-string ldflags = $"-s -w -X github.com/rclone/rclone/fs.Version={rcloneVersion}";
-Run(go, ["mod", "tidy"]);
-Run(go, ["build", "-buildmode=c-shared", "-trimpath", "-ldflags", ldflags, "-o", dll, "."]);
+string def = Path.Combine(workDir, "librclone.def");
+string ldflags = $"-s -w -X github.com/rclone/rclone/fs.Version={rcloneVersion} -extldflags \"-Wl,--output-def={def}\"";
+// NOTE: -mod=mod adds missing go.mod/go.sum entries, only for the packages this build uses; hashes already in
+// go.sum are still checked.
+Run(go, ["build", "-mod=mod", "-buildmode=c-shared", "-trimpath", "-ldflags", ldflags, "-o", dll, "."]);
+// The import library the app links, so it calls the exports directly. It works for both link.exe and lld.
+string dlltool = Path.Combine(llvmRoot, "bin", "llvm-dlltool" + exe);
+Run(dlltool, ["-m", "i386:x86-64", "-D", "librclone.dll", "-d", def, "-l", Path.Combine(sourceDir, "librclone.lib")]);
 
 File.Copy(dll, Path.Combine(sourceDir, "librclone.dll"), true);
 long size = new FileInfo(dll).Length;

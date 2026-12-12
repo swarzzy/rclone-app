@@ -67,12 +67,6 @@ b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data);
 // so a crash leaves either the old file or the new one, never half of it. scratch is rewound.
 b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data);
 
-// Loads a DLL. Returns 0 when it can't. There is no unload: the one DLL we load, librclone, can't unload.
-void* sysLoadLibrary(MemoryStack* scratch, Str8 path);
-typedef void SysLibraryProc(void);
-// Cast the result to the function's real type.
-SysLibraryProc* sysGetLibraryProc(void* library, const char* name);
-
 // Returns 0 when the clipboard is busy or holds no text. Empty text is an empty string.
 b32 sysGetClipboardText(MemoryStack* stack, Str8* text);
 b32 sysSetClipboardText(Str8 text);

@@ -136,7 +136,15 @@ namespace RcloneApp
             var libs = new StringBuilder();
             foreach (var lib in task.ExternalLibs)
             {
-                libs.Append($"-l{Path.GetFileNameWithoutExtension(lib)} ");
+                // NOTE: A lib with a folder is ours, in the repo: pass the file. A bare name is a system lib.
+                if (lib.Contains('/'))
+                {
+                    libs.Append($"{lib} ");
+                }
+                else
+                {
+                    libs.Append($"-l{Path.GetFileNameWithoutExtension(lib)} ");
+                }
             }
             var linkerFlags = $"-static -fuse-ld=lld -Wl,--fatal-warnings -Wl,--pdb={OutputDirectory}/{task.ResultName}.pdb {outTypeFlag} {guiFlags} {exportFlag} {libs}";
             return ("x86_64-w64-mingw32-clang", $"{compilerFlags} {Join(task.Defines, "-D")} {Join(task.IncludeDirectories, "-I")} {Join(task.Sources, "")} {linkerFlags} -o {output}");

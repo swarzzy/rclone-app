@@ -5,22 +5,16 @@
 
 #include <stb/stb_sprintf.h>
 
-// NOTE: Mirrors librclone.go.
-typedef struct RcloneRpcResult
+// librclone.dll's exports (librclone/librclone.go), linked through librclone/librclone.lib.
+typedef struct RcloneRPCResult
 {
     char* output;
     int status;
-} RcloneRpcResult;
+} RcloneRPCResult;
 
-typedef void RcloneInitializeProc(void);
-typedef RcloneRpcResult RcloneRpcProc(char* method, char* input);
-typedef void RcloneFreeStringProc(char* str);
-
-static struct
-{
-    RcloneRpcProc* rpc;
-    RcloneFreeStringProc* freeString;
-} g_Rclone;
+__declspec(dllimport) void RcloneInitialize(void);
+__declspec(dllimport) RcloneRPCResult RcloneRPC(char* method, char* input);
+__declspec(dllimport) void RcloneFreeString(char* str);
 
 // NOTE: Only '\' needs escaping: Windows paths can't hold '"' or control characters.
 static char* rcJsonEscape(char* at, const u8* s, uptr size)
@@ -97,48 +91,10 @@ static b32 rcSetPaths(MemoryStack* scratch, Str8 exeDirectory)
 b32 rcInit(MemoryStack* scratch, Str8 exeDirectory)
 {
     MemoryStackMark mark = mmStackGetMark(scratch);
-    Str8 name = Str8Lit("librclone.dll");
-    Str8 dll =
+    b32 ok = rcSetPaths(scratch, exeDirectory);
+    if (ok)
     {
-        .data = mmStackPush(scratch, exeDirectory.size + name.size),
-        .size = exeDirectory.size + name.size,
-    };
-    if (!dll.data)
-    {
-        LogError("rclone: out of memory");
-        return 0;
-    }
-    memcpy(dll.data, exeDirectory.data, exeDirectory.size);
-    memcpy(dll.data + exeDirectory.size, name.data, name.size);
-
-    b32 ok = 0;
-    void* library = sysLoadLibrary(scratch, dll);
-    if (library)
-    {
-        RcloneInitializeProc* initialize = (RcloneInitializeProc*)sysGetLibraryProc(library, "RcloneInitialize");
-        g_Rclone.rpc = (RcloneRpcProc*)sysGetLibraryProc(library, "RcloneRPC");
-        g_Rclone.freeString = (RcloneFreeStringProc*)sysGetLibraryProc(library, "RcloneFreeString");
-        if (initialize && g_Rclone.rpc && g_Rclone.freeString)
-        {
-            ok = rcSetPaths(scratch, exeDirectory);
-        }
-        else
-        {
-            LogError("rclone: librclone.dll lacks the Rclone* exports");
-        }
-        if (ok)
-        {
-            initialize();
-        }
-    }
-    else
-    {
-        LogError("rclone: can't load %.*s", (int)dll.size, (char*)dll.data);
-    }
-    if (!ok)
-    {
-        // NOTE: So a stray rcCall after a failed rcInit breaks into the debugger instead of calling a half-set-up rclone.
-        memset(&g_Rclone, 0, sizeof(g_Rclone));
+        RcloneInitialize();
     }
     mmStackRewind(scratch, mark);
     return ok;
@@ -146,8 +102,7 @@ b32 rcInit(MemoryStack* scratch, Str8 exeDirectory)
 
 i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* output)
 {
-    Assert(g_Rclone.rpc);
-    RcloneRpcResult result = g_Rclone.rpc((char*)method, (char*)input);
+    RcloneRPCResult result = RcloneRPC((char*)method, (char*)input);
     uptr size = strlen(result.output);
     output->data = mmStackPush(stack, size);
     output->size = 0;
@@ -156,6 +111,6 @@ i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* outp
         memcpy(output->data, result.output, size);
         output->size = size;
     }
-    g_Rclone.freeString(result.output);
+    RcloneFreeString(result.output);
     return result.status;
 }

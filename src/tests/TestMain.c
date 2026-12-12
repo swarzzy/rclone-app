@@ -42,25 +42,7 @@ void sysFreePages(void* memory)
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
 
-// NOTE: Test versions of the Win32Platform.c calls Rclone.c makes. The test paths are ASCII.
-void* sysLoadLibrary(MemoryStack* scratch, Str8 path)
-{
-    (void)scratch;
-    char buffer[MAX_PATH];
-    if (path.size >= sizeof(buffer))
-    {
-        return 0;
-    }
-    memcpy(buffer, path.data, path.size);
-    buffer[path.size] = 0;
-    return LoadLibraryA(buffer);
-}
-
-SysLibraryProc* sysGetLibraryProc(void* library, const char* name)
-{
-    return (SysLibraryProc*)GetProcAddress(library, name);
-}
-
+// NOTE: Rclone.c logs its errors.
 void sysLog(LogLevel level, const char* format, ...)
 {
     (void)level;
