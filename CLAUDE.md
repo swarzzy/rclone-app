@@ -2,6 +2,8 @@
 
 rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 
+Roles: Claude is the main developer. Codex is the helper, mostly for validation. Claude saves tokens: it hands testing and validation (marked **Codex** below) to Codex, run with `codex exec` on the Windows VM in a git checkout of the branch. If Codex fails or hits its limit, Claude does that step itself. Codex: do the task you were given and report results; don't delegate.
+
 ## 1. Read
 
 1. [docs/agent-lessons.md](docs/agent-lessons.md): past mistakes. Don't repeat them.
@@ -23,11 +25,11 @@ rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 
 1. **Check first.** Pick how it will be checked (unit test, `--ui-script`, dump, debugger). Write the check; see it fail. No way to check yet: add the hook first.
 2. **Implement** until the check passes.
-3. **Build** all four, no warnings: `build.bat`, `build.bat release`, `build.bat clang`, `build.bat release clang`.
-4. **Run all tests**: `build.bat tests` and every script in `src/tests/ui/`.
+3. **Build** debug and release (`build.bat`, `build.bat release`), no warnings. **Codex:** the clang builds (`build.bat clang`, `build.bat release clang`).
+4. **Codex: run all tests:** `build.bat tests` and every script in `src/tests/ui/`.
 5. **Docs.** UI change: the comment at the top of `src/Ui.h`. Build, tests, test channel or architecture change: README.md.
-6. **Review.** One fresh subagent reviews the diff (correctness bugs, STYLE.md). Fix the real issues, then redo 3-4.
-7. **Debugger.** Step through the new code once on the debug build with cdb, inspecting variables along the common flows. Append one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md).
+6. **Codex: review** the diff (correctness bugs, STYLE.md). Claude fixes the real issues, then redo 3-4.
+7. **Codex: debugger.** Step through the new code once on the debug build with cdb, inspecting variables along the common flows. Append one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md).
 8. **PR.** `Closes #N` for its issue. Say briefly what the review found and fixed, and the debugger outcome.
 
 In the PR's review cycle: no new review; step through again only after a major change.
