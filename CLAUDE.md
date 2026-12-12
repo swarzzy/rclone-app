@@ -23,12 +23,12 @@ rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 
 1. **Check first.** Pick how it will be checked (unit test, `--ui-script`, dump, debugger). Write the check; see it fail. No way to check yet: add the hook first.
 2. **Implement** until the check passes.
-3. **Build** debug and release (`build.bat`, `build.bat release`), no warnings.
+3. **Build** all four, no warnings: `build.bat`, `build.bat release`, `build.bat clang`, `build.bat release clang`.
 4. **Run all tests**: `build.bat tests` and every script in `src/tests/ui/`.
-5. **UI docs.** A UI change updates the comment at the top of `src/Ui.h`.
+5. **Docs.** UI change: the comment at the top of `src/Ui.h`. Build, tests, test channel or architecture change: README.md.
 6. **Review.** One fresh subagent reviews the diff (correctness bugs, STYLE.md). Fix the real issues, then redo 3-4.
 7. **Debugger.** Step through the new code once on the debug build with cdb, inspecting variables along the common flows. Append one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md).
-8. **PR.** Say briefly what the review found and fixed, and the debugger outcome.
+8. **PR.** `Closes #N` for its issue. Say briefly what the review found and fixed, and the debugger outcome.
 
 In the PR's review cycle: no new review; step through again only after a major change.
 
