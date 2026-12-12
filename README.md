@@ -6,7 +6,7 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 
 - **UI**: custom immediate mode, in the spirit of Dear ImGui. Documented at the top of `src/Ui.h`.
 - **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later.
-- **rclone**: librclone (Go, built as a C shared library) loaded at runtime with `LoadLibrary`/`GetProcAddress`.
+- **rclone**: librclone (Go, built as a C shared library), loaded by the platform layer at startup; calls go through rclone's rc API.
 - **Main loop**: game-style update/render loop; when idle it renders only on change and otherwise sleeps.
 - **Memory**: no `malloc`; `VirtualAlloc` pages carved by stacks, arenas and pools.
 - **Dependencies**: none outside the repo; third-party source is vendored in `ext/`.
@@ -35,9 +35,19 @@ Output: `build/rclone-app-<mode>-clang/`, with a PDB, so cdb and VS debug it lik
 
 The build program (`src/build/`) calls the compiler once per target and always rebuilds everything. A new source file goes into its task in `src/build/Build.cs`.
 
+### librclone
+
+`librclone/librclone.dll` is rclone built as a C library, with only the S3 and local backends. It is committed through Git LFS (clone with LFS installed); the build copies it next to the exe, and the platform layer loads it at startup. Rebuild it only to update rclone:
+
+```
+dotnet run --file librclone/BuildRclone.cs
+```
+
+The script runs on Windows or Linux. It needs `x86_64-w64-mingw32-clang` on PATH from any clang mingw-w64 toolchain (MSYS2 CLANG64, or llvm-mingw as for the clang build above), downloads pinned Go into `build/temp/librclone` and cross-builds the Windows DLL. The rclone version is the one `librclone/go.mod` requires; Go checks every module download against sum.golang.org, so there is no go.sum. To update rclone, change the version in `go.mod`, run the script, then fix the version in `src/tests/RcloneTests.c`.
+
 ## Tests
 
-Unit tests cover pure logic only (parsing, sync state, strings, memory); platform, rclone and UI code stay out. UI is tested through the UI test channel above.
+Unit tests cover pure logic (parsing, sync state, strings, memory), plus one test that loads librclone.dll and checks its version and paths. Platform and UI code stay out. UI is tested through the UI test channel above.
 
 `build.bat tests` builds `rclone-app-tests.exe` next to the app and runs it; a failing test fails the script. One line per test and per failed check, in the `file(line)` form VS jumps to:
 

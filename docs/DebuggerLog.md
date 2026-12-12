@@ -18,3 +18,4 @@ cdb tips: big `--ui-timeout` (a stopped app still burns wall-clock time); `dx` a
 - 2026-12-12, UTF-32 in UI scripts (#37): decode, unescape, #id parse, shot path. A little, confirmation; nothing found. Found the `dx` by-reference gotcha.
 - 2026-12-11, GPU drop test (#36): rLoseDevice, rBeginFrame, lost-frame redraw. **Yes, bug:** the test lost the device only after both shots, so it passed with re-upload broken. Fixed.
 - 2026-12-12, Playground split (#48): APP_NAME log path, window class and title in both exes, the empty app's idle/resize/close, playground script exit. A little, confirmation; nothing found. D3D11 debug layer reports live objects at shutdown (old, shutdown path unchanged).
+- 2026-12-12, librclone DLL and loader (#10): rcInit procs, config/setpath input, every rcCall return. A little, confirmation; nothing found. The real bug (`options/set` wants Go field `File`, not `log_file`) was caught by the test.
