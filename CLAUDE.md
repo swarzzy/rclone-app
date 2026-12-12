@@ -21,9 +21,6 @@ rclone-based GUI for syncing local files with an S3 remote. Windows first, C17. 
 
 Skip 3 and 4 for changes with no code.
 
-## Logs
+## Agent lessons
 
-- [docs/agent-lessons.md](docs/agent-lessons.md): read at session start. When the user says something you did was wrong, append one line: date, what was wrong, what to do instead.
-- [docs/decisions-log.md](docs/decisions-log.md): one line per important decision (user's or yours): date, decision, who, status. Never delete; update the status.
-
-Every token matters: keep log lines as short as possible.
+[docs/agent-lessons.md](docs/agent-lessons.md): read at session start. When the user says something you did was wrong, append one line: date, what was wrong, what to do instead, as short as possible.
