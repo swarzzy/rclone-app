@@ -1,8 +1,8 @@
 # Debugger log
 
-One line per session that stepped through a feature: date, feature, what was stepped, useful?, what it found. Honest: this is research on whether step-through pays off.
+Research on whether step-through pays off, so honest. One line: date, feature, what was stepped, useful?, what it found.
 
-cdb tips: set a big `--ui-timeout` (a stopped app still burns the wall-clock timeout); `dx` a by-value struct argument through `->` (x64 passes it by reference); locals show as unavailable on a function's first instruction, break a line later; drive the app from a DPI-aware script, or posted coordinates get scaled.
+cdb tips: big `--ui-timeout` (a stopped app still burns wall-clock time); `dx` a by-value struct arg through `->` (x64 passes it by reference); locals are unavailable on a function's first instruction, break a line later; drive the app from a DPI-aware script, or posted coordinates get scaled.
 
 - 2026-12-11, MinGW clang build: wWinMain, appUpdate, call stack to the CRT. **Yes, bug:** MSVC frames in the "clang" exe; both toolchains wrote the same output folder. Fixed with a per-toolchain folder.
 - 2026-12-11, Win32 platform layer (#4): DPI sizing, mouse capture, key press+release in one frame, WM_CHAR surrogates, file IO. A little; no bug. The review then found 3 bugs in the loop's sleep/wake paths, which had no breakpoints.
