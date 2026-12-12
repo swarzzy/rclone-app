@@ -417,7 +417,7 @@ typedef struct TestScriptScreen
     u32 shots;
 } TestScriptScreen;
 
-// NOTE: One update the way App.c runs it: the script edits a copy of the input, then the screen is built, then the
+// NOTE: One update the way Playground.c runs it: the script edits a copy of the input, then the screen is built, then the
 // frame is "rendered", which takes a requested shot.
 static b32 testScriptUpdate(UiContext* ui, UiScript* script, SysInput* input, TestScriptScreen* screen, f64 now)
 {

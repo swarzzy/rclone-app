@@ -30,6 +30,10 @@
 #define WINDOW_WIDTH 1280 // NOTE: At 96 DPI; scaled to the monitor's DPI.
 #define WINDOW_HEIGHT 720
 #define LOG_LINE_MAX 2048 // NOTE: Bytes per log line, newline included; longer messages are cut.
+// NOTE: APP_NAME comes from the build, one per exe: the window title and class, message box captions, the log file.
+#define Win32WideLiteral(text) L##text
+#define Win32Wide(text) Win32WideLiteral(text)
+#define APP_NAME_W Win32Wide(APP_NAME)
 
 typedef struct Win32State
 {
@@ -167,7 +171,7 @@ static void win32InitLog(void)
     g_Win32.logOutput = output;
     g_Win32.logToConsole = output && GetConsoleMode(output, &mode);
 
-    // NOTE: rclone-app.log next to the exe, replaced each run. Opened for appending, so lines written from
+    // NOTE: <APP_NAME>.log next to the exe, replaced each run. Opened for appending, so lines written from
     // several threads land whole, one after another.
     wchar_t path[1024];
     DWORD length = GetModuleFileNameW(NULL, path, ArrayCount(path));
@@ -180,7 +184,7 @@ static void win32InitLog(void)
     {
         folderLength -= 1;
     }
-    const wchar_t* fileName = L"rclone-app.log";
+    const wchar_t* fileName = APP_NAME_W L".log";
     if (folderLength + (DWORD)lstrlenW(fileName) >= ArrayCount(path))
     {
         return;
@@ -595,7 +599,7 @@ static b32 win32RunFrame(b32* rendered)
         {
             g_Win32.sizing = 0; // NOTE: The message box runs a message loop; a WM_SIZE from it must not land here again.
             LogError("Lost the Direct3D device and could not create a new one");
-            MessageBoxW(g_Win32.window, L"Lost the Direct3D device and could not create a new one.", L"rclone-app", MB_ICONERROR);
+            MessageBoxW(g_Win32.window, L"Lost the Direct3D device and could not create a new one.", APP_NAME_W, MB_ICONERROR);
             return 0;
         }
         appRender();
@@ -825,7 +829,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     g_Win32.secondsPerTick = 1.0 / (f64)frequency.QuadPart;
     g_Win32.startSeconds = sysGetSeconds();
     win32InitLog();
-    LogInfo("rclone-app %s", APP_VERSION);
+    LogInfo("%s %s", APP_NAME, APP_VERSION);
 
     // NOTE: Before any window exists. Without it Windows bitmap-stretches the window on high-DPI monitors and text blurs.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -839,14 +843,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     windowClass.lpfnWndProc = win32WindowProc;
     windowClass.hInstance = instance;
     windowClass.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    windowClass.lpszClassName = L"RcloneAppWindow";
+    windowClass.lpszClassName = APP_NAME_W L"Window";
     if (!RegisterClassExW(&windowClass))
     {
         LogError("RegisterClassExW failed: %lu", GetLastError());
         return 1;
     }
 
-    HWND window = CreateWindowExW(0, windowClass.lpszClassName, L"rclone-app", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+    HWND window = CreateWindowExW(0, windowClass.lpszClassName, APP_NAME_W, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                                   CW_USEDEFAULT, CW_USEDEFAULT, NULL, NULL, instance, NULL);
     if (!window)
     {
@@ -874,7 +878,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     if (!rInit(window))
     {
         LogError("No Direct3D 11 device");
-        MessageBoxW(window, L"Could not create a Direct3D 11 device, not even the WARP software renderer.", L"rclone-app", MB_ICONERROR);
+        MessageBoxW(window, L"Could not create a Direct3D 11 device, not even the WARP software renderer.", APP_NAME_W, MB_ICONERROR);
         return 1;
     }
     if (!win32InitApp())

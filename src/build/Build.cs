@@ -9,6 +9,7 @@ namespace RcloneApp
     class Build
     {
         const string AppName = "rclone-app";
+        const string PlaygroundName = "playground";
         const string TestsName = "rclone-app-tests";
         const string RootDirectory = "build";
         const string TempBuildDirectory = "build/temp";
@@ -24,7 +25,8 @@ namespace RcloneApp
         };
 
         // Usage: build.bat [debug|release] [tests] [msvc|clang]. Debug and msvc by default.
-        // "tests" builds the test runner instead of the app and runs it; the exit code is the runner's.
+        // Builds the app and the playground (the UI framework's test screen) into the same folder.
+        // "tests" builds the test runner instead and runs it; the exit code is the runner's.
         // "clang" builds with llvm-mingw (x86_64-w64-mingw32-clang must be on PATH); shaders still go through fxc.
         public static async Task<int> Main(string[] args)
         {
@@ -59,7 +61,6 @@ namespace RcloneApp
             // NOTE: Clang builds get their own folder, so one toolchain's build never silently replaces the other's.
             var toolchainSuffix = toolchain == Toolchain.Clang ? "-clang" : string.Empty;
             var outputBuildDirectory = $"build/{AppName}-{buildMode.ToString().ToLower()}{toolchainSuffix}";
-            var resultName = tests ? TestsName : AppName;
             var timer = new Timer("Build finished in {time}s");
 
             var compiler = new Compiler();
@@ -71,7 +72,8 @@ namespace RcloneApp
 
             var version = await GetVersion(CancellationToken.None);
 
-            Console.WriteLine($"Building {resultName} ({buildMode}, {toolchain}, Version: {version})");
+            var what = tests ? TestsName : $"{AppName} and {PlaygroundName}";
+            Console.WriteLine($"Building {what} ({buildMode}, {toolchain}, Version: {version})");
 
             Directory.CreateDirectory(RootDirectory);
             Directory.CreateDirectory(TempBuildDirectory);
@@ -86,7 +88,9 @@ namespace RcloneApp
                 }
                 else
                 {
-                    await BuildAppAsync(compiler, buildMode, version, CancellationToken.None);
+                    await CompileShadersAsync(CancellationToken.None);
+                    await BuildAppAsync(compiler, buildMode, version, AppName, "src/App.c", CancellationToken.None);
+                    await BuildAppAsync(compiler, buildMode, version, PlaygroundName, "src/Playground.c", CancellationToken.None);
                 }
             }
             catch (Exception e)
@@ -95,15 +99,19 @@ namespace RcloneApp
                 return 1;
             }
 
-            CopyResults(outputBuildDirectory, new[]
+            var resultNames = tests ? new[] { TestsName } : new[] { AppName, PlaygroundName };
+            foreach (var resultName in resultNames)
             {
-                $"{resultName}.exe",
-                $"{resultName}.pdb",
-            });
+                CopyResults(outputBuildDirectory, new[]
+                {
+                    $"{resultName}.exe",
+                    $"{resultName}.pdb",
+                });
+            }
 
             if (!tests)
             {
-                // NOTE: The app loads its icons from assets/ next to the exe.
+                // NOTE: The playground loads its icons and fonts from assets/ next to the exe.
                 CopyDirectory("assets", Path.Combine(outputBuildDirectory, "assets"));
             }
 
@@ -186,16 +194,18 @@ namespace RcloneApp
             return "unknown";
         }
 
-        private static async Task BuildAppAsync(Compiler compiler, BuildMode buildMode, string version, CancellationToken token)
+        // NOTE: The app and the playground are built the same way, on the same layers; only the screen source differs.
+        private static async Task BuildAppAsync(Compiler compiler, BuildMode buildMode, string version, string name, string screenSource, CancellationToken token)
         {
             var task = new BuildTask();
-            task.TaskName = "App Executable";
+            task.TaskName = $"{name} Executable";
             task.Language = Language.C;
             task.OutputType = OutputType.Executable;
-            task.ResultName = AppName;
+            task.ResultName = name;
             task.Gui = true;
 
             task.Defines.Add($"APP_VERSION=\"\\\"{version}\\\"\"");
+            task.Defines.Add($"APP_NAME=\"\\\"{name}\\\"\"");
             AddCommonDefines(task, buildMode);
             // NOTE: Set to 1 to test on the most powerful GPU instead of the lowest-power one.
             task.Defines.Add("RENDER_PREFER_HIGH_PERFORMANCE_GPU=0");
@@ -215,15 +225,13 @@ namespace RcloneApp
             task.Sources.Add("src/Input.c");
             task.Sources.Add("src/Utf8.c");
             task.Sources.Add("src/Strings.c");
-            task.Sources.Add("src/App.c");
+            task.Sources.Add(screenSource);
             task.Sources.Add("src/Image.c");
             task.Sources.Add("src/Text.c");
             task.Sources.Add("src/Ui.c");
             task.Sources.Add("src/UiDebug.c");
             task.Sources.Add("src/UiScript.c");
             task.Sources.Add("src/D3D11Renderer.c");
-
-            await CompileShadersAsync(token);
 
             await compiler.CompileAsync(task, token).Unwrap();
         }

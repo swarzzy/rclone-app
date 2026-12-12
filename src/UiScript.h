@@ -4,7 +4,7 @@
 // widgets, and the dump writes one line per widget, so tests read the UI as text. The run ends by itself and the app
 // exits with its code, so an agent or a CI job can run scripts unattended.
 //
-//     rclone-app.exe --ui-script <file> [--ui-dump <file>] [--ui-timeout <seconds, 60 by default>]
+//     playground.exe --ui-script <file> [--ui-dump <file>] [--ui-timeout <seconds, 60 by default>]
 //
 // Under --ui-script the app lays out at scale 1 in a 1280x720 window, so rects and values match on any monitor.
 //

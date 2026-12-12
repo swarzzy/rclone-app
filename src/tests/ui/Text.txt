@@ -1,4 +1,4 @@
-# Text demo: alignment, line height, letter spacing, box width and markup. The dump shows the preview text's width
+# Text playground: alignment, line height, letter spacing, box width and markup. The dump shows the preview text's width
 # (value) and the labels that follow the sliders.
 frames 2
 dump

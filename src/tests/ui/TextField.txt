@@ -1,34 +1,34 @@
 # Text fields: typing, editing keys, selection, copy and paste, the password field and the multiline one. Run from the
 # repo root:
-#   rclone-app.exe --ui-script src/tests/ui/TextField.txt --ui-dump build/ui-dump.txt
+#   playground.exe --ui-script src/tests/ui/TextField.txt --ui-dump build/ui-dump.txt
 # The UI's own clipboard is used, so the OS clipboard is left alone.
 expect Name text ""
 click Name
 wait Name flags focused
-type "my-bucket"
-wait Name text "my-bucket"
+type "my-folder"
+wait Name text "my-folder"
 key backspace
 key left
 key shift+left
 key shift+left
 key delete
-wait Name text "my-bue"
+wait Name text "my-foe"
 key end
 type " \"eu\""
-wait Name text "my-bue \"eu\""
+wait Name text "my-foe \"eu\""
 
 # Select all, copy, paste at the end: the text doubles.
 key ctrl+a
 key ctrl+c
 key end
 key ctrl+v
-wait Name text "my-bue \"eu\"my-bue \"eu\""
+wait Name text "my-foe \"eu\"my-foe \"eu\""
 # Cut empties it and copies the doubled text; paste brings it back.
 key ctrl+a
 key ctrl+x
 wait Name text ""
 key ctrl+v
-wait Name text "my-bue \"eu\"my-bue \"eu\""
+wait Name text "my-foe \"eu\"my-foe \"eu\""
 
 # A drag from the field's centre (past the end of a short text) to its left edge selects all of it; typing replaces the
 # selection.
