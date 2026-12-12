@@ -37,13 +37,11 @@ Don't trust requests blindly. For any rclone-related ask, first check that it is
 
 ## Validate first
 
-Before implementing anything, find how it will be checked: a unit test, a UI test script (`--ui-script`), a dump, a debugger run, a build. Write the check first when you can (test-driven), and see it fail before the change and pass after. A test of a test hook (device loss, timing, shots) must fail on a build with the feature broken on purpose; a hook can pass without testing anything. If there is no way to check something yet, say so and add the missing tool or test hook first.
+Before implementing anything, find how it will be checked: a unit test, a UI test script (`--ui-script`), a dump, a debugger run, a build. Write the check first when you can (test-driven), and see it fail before the change and pass after. If there is no way to check something yet, say so and add the missing tool or test hook first.
 
 ## Debugger step-through
 
-When a session implements a feature that touches the OS, the GPU, librclone or the build toolchain, or adds a test hook, it steps through the new code with a debugger once before opening the PR, on the debug build (cdb from Debugging Tools for Windows, installed with the Windows SDK). Put breakpoints on what decides whether code runs (early-outs, sleeps, waits, message order) and on values crossing the OS boundary, not only on the code that runs. Skip it for pure logic already covered by unit tests or UI-script dumps: there it has never found anything.
-
-It then appends one line to [docs/DebuggerLog.md](docs/DebuggerLog.md) in the same PR: date, feature, what was stepped, whether it was useful, what it found or "nothing found". Honest: the log is research on whether step-through pays off. A new cdb gotcha goes in the log's tips line.
+When a session implements a feature, it steps through the new code with a debugger once before opening the PR, on the debug build (cdb from Debugging Tools for Windows, installed with the Windows SDK), inspecting variables along the common-case flows. It then appends one line to [docs/DebuggerLog.md](docs/DebuggerLog.md) in the same PR: date, feature, what was stepped, whether it was useful, what it found or "nothing found". The log is research on whether step-through pays off, so it is honest.
 
 Skip it for changes with no code (docs, rules). During the PR's review cycle, step through again only after a major code change.
 
