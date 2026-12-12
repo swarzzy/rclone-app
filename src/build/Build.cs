@@ -214,6 +214,7 @@ namespace RcloneApp
             task.Sources.Add("src/Memory.c");
             task.Sources.Add("src/Input.c");
             task.Sources.Add("src/Utf8.c");
+            task.Sources.Add("src/Strings.c");
             task.Sources.Add("src/App.c");
             task.Sources.Add("src/Image.c");
             task.Sources.Add("src/Text.c");

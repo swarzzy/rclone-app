@@ -1,4 +1,5 @@
 #include "Text.h"
+#include "Strings.h"
 
 #include <string.h>
 
@@ -191,46 +192,6 @@ b32 txtEndFrame(TextContext* text)
     return text->full;
 }
 
-// NOTE: Compares the start of s with an ASCII prefix.
-static b32 txtStartsWith(Str32 s, const char* prefix)
-{
-    uptr size = strlen(prefix);
-    if (s.size < size)
-    {
-        return 0;
-    }
-    for (uptr i = 0; i < size; i += 1)
-    {
-        if (s.data[i] != (u8)prefix[i])
-        {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static b32 txtEquals(Str32 s, const char* other)
-{
-    return s.size == strlen(other) && txtStartsWith(s, other);
-}
-
-static i32 txtHexDigit(u32 c)
-{
-    if (c >= '0' && c <= '9')
-    {
-        return (i32)(c - '0');
-    }
-    if (c >= 'a' && c <= 'f')
-    {
-        return (i32)(c - 'a' + 10);
-    }
-    if (c >= 'A' && c <= 'F')
-    {
-        return (i32)(c - 'A' + 10);
-    }
-    return -1;
-}
-
 static b32 txtParseSize(Str32 digits, f32* size)
 {
     if (digits.size == 0 || digits.size > 3)
@@ -264,8 +225,8 @@ static b32 txtParseColor(Str32 hex, u32* color)
     u8 channels[4] = {0, 0, 0, 255};
     for (uptr i = 0; i < hex.size; i += 2)
     {
-        i32 high = txtHexDigit(hex.data[i]);
-        i32 low = txtHexDigit(hex.data[i + 1]);
+        i32 high = str32HexDigit(hex.data[i]);
+        i32 low = str32HexDigit(hex.data[i + 1]);
         if (high < 0 || low < 0)
         {
             return 0;
@@ -293,15 +254,15 @@ static uptr txtParseTag(Str32 s, uptr at, TextTag* tag)
         .data = s.data + at + 1,
         .size = end - at - 1,
     };
-    if (txtEquals(body, "/size"))
+    if (str32Equals(body, Str32Lit("/size")))
     {
         tag->type = TextTagType_EndSize;
     }
-    else if (txtEquals(body, "/color"))
+    else if (str32Equals(body, Str32Lit("/color")))
     {
         tag->type = TextTagType_EndColor;
     }
-    else if (txtStartsWith(body, "size="))
+    else if (str32StartsWith(body, Str32Lit("size=")))
     {
         Str32 value =
         {
@@ -314,7 +275,7 @@ static uptr txtParseTag(Str32 s, uptr at, TextTag* tag)
         }
         tag->type = TextTagType_Size;
     }
-    else if (txtStartsWith(body, "color=#"))
+    else if (str32StartsWith(body, Str32Lit("color=#")))
     {
         Str32 value =
         {

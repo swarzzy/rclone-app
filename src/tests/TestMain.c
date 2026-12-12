@@ -33,6 +33,7 @@ void sysFreePages(void* memory)
 #include "Memory.c"
 #include "Input.c"
 #include "Utf8.c"
+#include "Strings.c"
 #include "Text.c"
 #include "Ui.c"
 #include "UiDebug.c"
@@ -60,6 +61,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/MemoryTests.c"
 #include "tests/InputTests.c"
 #include "tests/Utf8Tests.c"
+#include "tests/StringsTests.c"
 #include "tests/TextTests.c"
 #include "tests/UiTests.c"
 
@@ -93,6 +95,7 @@ static const TestCase g_Tests[] =
     TestEntry(Utf8RoundTripAll),
     TestEntry(Utf8DecodeAllShortStrings),
     TestEntry(Utf8Str32Conversions),
+    TestEntry(Str32Compare),
     TestEntry(TextParseTag),
     TestEntry(TextMarkup),
     TestEntry(TextMarkupNesting),
