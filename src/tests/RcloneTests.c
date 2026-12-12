@@ -1,5 +1,7 @@
 // librclone.dll from librclone/, copied next to the tests exe by the build. testContains is in UiTests.c.
 
+#include <winhttp.h>
+
 static Str8 testExeDirectory(MemoryStack* stack)
 {
     char path[MAX_PATH];
@@ -95,17 +97,6 @@ Test(RcloneParseListReply)
     sysFreePages(stack.memory);
 }
 
-static void testWriteFile(Str8 directory, const char* name, u32 size)
-{
-    char path[MAX_PATH];
-    stbsp_snprintf(path, sizeof(path), "%.*s%s", (int)directory.size, (char*)directory.data, name);
-    HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-    char bytes[64] = {0};
-    DWORD written = 0;
-    WriteFile(file, bytes, size, &written, 0);
-    CloseHandle(file);
-}
-
 static RcloneFile* testFindFile(RcloneListJob* job, Str32 path)
 {
     for (u32 i = 0; i < job->fileCount; i += 1)
@@ -116,6 +107,139 @@ static RcloneFile* testFindFile(RcloneListJob* job, Str32 path)
         }
     }
     return 0;
+}
+
+static u32 testPutS3(HINTERNET connection, const char* path, void* data, u32 size)
+{
+    // NOTE: Encode UTF-8 bytes as URL escapes before handing the path to WinHTTP.
+    wchar_t url[3 * 512 + 2] = L"/";
+    const wchar_t hex[] = L"0123456789ABCDEF";
+    uptr at = 1;
+    for (const u8* byte = (const u8*)path; *byte; byte += 1)
+    {
+        u8 c = *byte;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '/' || c == '-' || c == '_' || c == '.' || c == '~')
+        {
+            url[at++] = c;
+        }
+        else
+        {
+            url[at++] = L'%';
+            url[at++] = hex[c >> 4];
+            url[at++] = hex[c & 15];
+        }
+    }
+
+    HINTERNET request = WinHttpOpenRequest(connection, L"PUT", url, 0, 0, 0, WINHTTP_FLAG_ESCAPE_DISABLE);
+    DWORD status = 0;
+    if (request)
+    {
+        DWORD statusSize = sizeof(status);
+        if (WinHttpSendRequest(request, 0, 0, data, size, size, 0) && WinHttpReceiveResponse(request, 0))
+        {
+            WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
+        }
+        WinHttpCloseHandle(request);
+    }
+    return status;
+}
+
+static u32 testSeedS3(MemoryStack* stack, FILE* fixture, HINTERNET connection, RcloneFile* files, u32 capacity)
+{
+    char line[512];
+    u32 count = 0;
+    while (fgets(line, sizeof(line), fixture))
+    {
+        char* end = 0;
+        unsigned long size = strtoul(line, &end, 10);
+        if (!Expect(line[0] >= '0' && line[0] <= '9' && *end == ' ') || !Expect(count < capacity))
+        {
+            return 0;
+        }
+        char* path = end + 1;
+        path[strcspn(path, "\r\n")] = 0;
+        char* slash = strchr(path, '/');
+        if (!Expect(slash && slash != path && slash[1]))
+        {
+            return 0;
+        }
+
+        *slash = 0;
+        u32 status = testPutS3(connection, path, 0, 0);
+        *slash = '/';
+        // NOTE: Repeated bucket names are normal in the fixture.
+        if (!Expect(status == 200 || status == 409))
+        {
+            return 0;
+        }
+
+        Str8 name =
+        {
+            .data = (u8*)path,
+            .size = strlen(path),
+        };
+        files[count].path = utf8ToStr32(stack, name);
+        files[count].size = size;
+
+        MemoryStackMark mark = mmStackGetMark(stack);
+        void* bytes = size ? mmStackPush(stack, size) : 0;
+        if (bytes)
+        {
+            memset(bytes, 0, size);
+        }
+        b32 uploaded = Expect(!size || bytes) && ExpectEq(testPutS3(connection, path, bytes, size), 200);
+        mmStackRewind(stack, mark);
+        if (!uploaded)
+        {
+            return 0;
+        }
+        count += 1;
+    }
+    return Expect(!ferror(fixture)) ? count : 0;
+}
+
+static void testListS3(MemoryStack* stack, MemoryStack* scratch, FILE* fixture, u32 port)
+{
+    HINTERNET session = WinHttpOpen(L"rclone-app tests", WINHTTP_ACCESS_TYPE_NO_PROXY, 0, 0, 0);
+    Require(session);
+    WinHttpSetTimeouts(session, 1000, 1000, 1000, 1000);
+    HINTERNET connection = WinHttpConnect(session, L"127.0.0.1", (INTERNET_PORT)port, 0);
+    RcloneFile expected[16] = {0};
+    u32 count = 0;
+    if (Expect(connection))
+    {
+        count = testSeedS3(stack, fixture, connection, expected, ArrayCount(expected));
+        WinHttpCloseHandle(connection);
+    }
+    WinHttpCloseHandle(session);
+    Require(count);
+
+    char remote[160];
+    i32 length = stbsp_snprintf(remote, sizeof(remote),
+        ":s3,provider=Other,env_auth=false,access_key_id=,secret_access_key=,endpoint='http://127.0.0.1:%u':", port);
+    Str8 fs =
+    {
+        .data = (u8*)remote,
+        .size = (uptr)length,
+    };
+    RcloneListJob job = {0};
+    rcListStart(scratch, stack, fs, &job);
+    Expect(job.id > 0);
+    for (u32 i = 0; i < 500 && !job.finished; i += 1)
+    {
+        Sleep(10);
+        rcListPoll(scratch, stack, &job);
+    }
+    Expect(job.finished);
+    ExpectEq(job.error.size, 0);
+    ExpectEq(job.fileCount, count);
+    for (u32 i = 0; i < count; i += 1)
+    {
+        RcloneFile* file = testFindFile(&job, expected[i].path);
+        Expect(file && file->size == expected[i].size);
+    }
 }
 
 // NOTE: rclone starts once per process and can't stop, so all librclone checks are one test.
@@ -151,37 +275,57 @@ Test(RcloneInit)
 
     ExpectEq(rcCall(&stack, "no/such/call", "", &output), 404);
 
-    // NOTE: A listing as the app runs it, on a local folder: started as a job, polled until done.
-    char folder[MAX_PATH];
-    stbsp_snprintf(folder, sizeof(folder), "%.*slist-test\\", (int)exeDirectory.size, (char*)exeDirectory.data);
-    CreateDirectoryA(folder, 0);
-    char subfolder[MAX_PATH];
-    stbsp_snprintf(subfolder, sizeof(subfolder), "%ssub", folder);
-    CreateDirectoryA(subfolder, 0);
-    Str8 fs =
-    {
-        .data = (u8*)folder,
-        .size = strlen(folder),
-    };
-    testWriteFile(fs, "a&b.txt", 5);
-    testWriteFile(fs, "sub\\c.bin", 40);
-    RcloneListJob job = {0};
-    MemoryStack scratch = mmStackReserve(Megabytes(16));
-    rcListStart(&scratch, &stack, fs, &job);
-    Expect(job.id > 0);
-    for (u32 i = 0; i < 500 && !job.finished; i += 1)
-    {
-        Sleep(10);
-        rcListPoll(&scratch, &stack, &job);
-    }
-    Require(job.finished);
-    ExpectEq(job.error.size, 0);
-    ExpectEq(job.fileCount, 2);
-    RcloneFile* a = testFindFile(&job, Str32Lit("a&b.txt"));
-    RcloneFile* c = testFindFile(&job, Str32Lit("sub/c.bin"));
-    Expect(a && a->size == 5);
-    Expect(c && c->size == 40);
+    char fixturePath[MAX_PATH];
+    stbsp_snprintf(fixturePath, sizeof(fixturePath), "%.*sS3Fixture.txt", (int)exeDirectory.size, (char*)exeDirectory.data);
+    FILE* fixture = fopen(fixturePath, "rb");
+    Require(fixture);
 
+    MemoryStack scratch = mmStackReserve(Megabytes(16));
+    const char* start = "{\"type\":\"s3\",\"fs\":\":memory:\",\"addr\":\"127.0.0.1:0\",\"auth_key\":\"\",\"vfs_cache_mode\":\"off\"}";
+    if (ExpectEq(rcCall(&stack, "serve/start", start, &output), 200))
+    {
+        JsonReader json =
+        {
+            .at = output.data,
+            .end = output.data + output.size,
+        };
+        Str8 id = {0};
+        Str8 addr = {0};
+        Str8 key = {0};
+        while (jsonNextMember(&json, &key))
+        {
+            if (jsonKeyIs(key, "id"))
+            {
+                id = utf8FromStr32(&stack, jsonString(&stack, &json));
+            }
+            else if (jsonKeyIs(key, "addr"))
+            {
+                addr = utf8FromStr32(&stack, jsonString(&stack, &json));
+            }
+            else
+            {
+                jsonSkipValue(&json);
+            }
+        }
+
+        u32 port = 0;
+        char address[32];
+        stbsp_snprintf(address, sizeof(address), "%.*s", (int)addr.size, (char*)addr.data);
+        if (Expect(!json.failed && sscanf_s(address, "127.0.0.1:%u", &port) == 1 && port > 0 && port <= 65535))
+        {
+            testListS3(&stack, &scratch, fixture, port);
+        }
+
+        if (Expect(id.size && id.size < 32))
+        {
+            char stop[48];
+            stbsp_snprintf(stop, sizeof(stop), "{\"id\":\"%.*s\"}", (int)id.size, (char*)id.data);
+            ExpectEq(rcCall(&stack, "serve/stop", stop, &output), 200);
+        }
+    }
+    fclose(fixture);
+
+    RcloneListJob job = {0};
     rcListStart(&scratch, &stack, Str8Lit("nosuchremote:"), &job);
     for (u32 i = 0; i < 500 && !job.finished; i += 1)
     {
@@ -190,4 +334,6 @@ Test(RcloneInit)
     }
     Expect(job.finished && str32Equals(job.error, Str32Lit("didn't find section in config file (\"nosuchremote\")")));
     ExpectEq(scratch.used, 0);
+    sysFreePages(scratch.memory);
+    sysFreePages(stack.memory);
 }

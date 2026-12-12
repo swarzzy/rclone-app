@@ -1,0 +1,3 @@
+5 fixture-bucket/a&b.txt
+40 fixture-bucket/sub/café.bin
+0 fixture-bucket/empty.txt

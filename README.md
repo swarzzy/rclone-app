@@ -53,7 +53,7 @@ The build program (`src/build/`) calls the compiler once per target and always r
 
 ### librclone
 
-`librclone/librclone.dll` is rclone built as a C library, with only the S3 and local backends. It is committed through Git LFS (clone with LFS installed); the build copies it next to the exe, and the platform layer loads it at startup. Rebuild it only to update rclone:
+`librclone/librclone.dll` is rclone built as a C library with S3, local, memory, and `serve s3`. It is committed through Git LFS (clone with LFS installed); the build copies it next to the exe, and the platform layer loads it at startup. To rebuild:
 
 ```
 dotnet run --file librclone/BuildRclone.cs
@@ -63,7 +63,10 @@ The script runs on Windows or Linux. It needs `x86_64-w64-mingw32-clang` on PATH
 
 ## Tests
 
-Unit tests cover pure logic (parsing, sync state, strings, memory), plus one test that loads librclone.dll, checks its version and paths, and lists a local folder as the app lists S3. Platform and UI code stay out. UI is tested through the UI test channel above.
+Unit tests cover pure logic (parsing, sync state, strings, memory), plus one test that loads librclone.dll and checks its version and paths. Platform and UI code stay out. UI is tested through the UI test channel above.
+
+The librclone test lists an in-process S3 server over loopback with anonymous access and in-memory objects.
+Its UTF-8 [fixture](src/tests/S3Fixture.txt) has one `<size in bytes> <bucket/path>` entry per line.
 
 `build.bat tests` builds `rclone-app-tests.exe` next to the app and runs it; a failing test fails the script. One line per test and per failed check, in the `file(line)` form VS jumps to:
 

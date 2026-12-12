@@ -122,6 +122,7 @@ namespace RcloneApp
 
             if (tests)
             {
+                File.Copy("src/tests/S3Fixture.txt", Path.Combine(outputBuildDirectory, "S3Fixture.txt"), true);
                 return await RunTestsAsync(Path.Combine(outputBuildDirectory, $"{TestsName}.exe"), CancellationToken.None);
             }
 
@@ -259,6 +260,7 @@ namespace RcloneApp
             task.Language = Language.C;
             task.OutputType = OutputType.Executable;
             task.ResultName = TestsName;
+            task.ExternalLibs.Add("winhttp.lib");
 
             AddCommonDefines(task, buildMode);
             task.IncludeDirectories.Add("src");
