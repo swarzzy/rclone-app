@@ -1,0 +1,10 @@
+# GPU drop, as when a laptop turns off its discrete GPU to save power: lose-device releases the Direct3D device and
+# everything made on it, and the app must build a new device and draw the same frame. Run from the repo root:
+#   rclone-app.exe --ui-script src/tests/ui/DeviceLoss.txt --ui-dump build/ui-dump.txt
+#   cmp build/device-before.png build/device-after.png
+# Both must succeed: exit code 0, and the two shots the same bytes (textures were uploaded again).
+shot build/device-before.png
+lose-device
+shot build/device-after.png
+click Sync
+wait Status value 5

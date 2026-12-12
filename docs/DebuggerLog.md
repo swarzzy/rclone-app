@@ -87,3 +87,9 @@ Stepped through: the commit branch of `mmStackPushAligned` in the debug app runn
 **Stepped through:** cdb breakpoints in `uiScriptCreate` after the decode, `uiScriptUnescapeTyped`, the `#id` parse and the app's shot path, on a script with `type "hé€"`, a `#id` click and a shot to `build/dbg é.png`.
 
 **Useful?** A little, as confirmation; nothing found. The script decoded to 82 characters, typed text arrived as codepoints (0x68 first), the id parsed to 0x0fe07306 as in the dump, and the shot path reached the app as 15 characters with 0xE9 at index 10, then wrote the file. One surprise: `dx file.size` fails because the 16-byte `Str8` argument is passed by reference on x64; `dx file->size` is the form to use.
+
+## 2026-12-11: GPU drop test (#36)
+
+**Stepped through:** cdb breakpoints in `rLoseDevice` (before and after the release), at the end of `rBeginFrame` (device, lost, width, a texture) and at the platform's lost-frame redraw, while the debug app ran `DeviceLoss.txt`.
+
+**Useful?** Yes, before the step-through proper: tracing the call order showed the first version lost the device only after both shots, since several fixed-step updates run per drawn frame and `lose-device` finished at once. Both shots came from the old device, so the test passed even with texture re-upload broken. Fixed by making `lose-device` wait for the frame, like `shot`; the broken re-upload now fails the shot compare. After the fix: the release left a NULL device and textures with the window kept, all refcounts hit 0, `rEndFrame` reported the loss, and the next frame built a new device at a new address with all 6 textures uploaded again.

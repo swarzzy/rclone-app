@@ -38,6 +38,7 @@ typedef enum UiCommandType
     UiCommandType_Expect,
     UiCommandType_Wait,
     UiCommandType_Shot,
+    UiCommandType_LoseDevice,
     UiCommandType_Count
 } UiCommandType;
 
@@ -88,6 +89,7 @@ struct UiScript
     f32 wheel;
     Str32 shotPath; // NOTE: Set by shot until the caller takes it.
     b32 shotPending; // NOTE: Set by shot until the caller says it's written.
+    b32 loseDevice; // NOTE: Set by lose-device until the caller takes it; the command waits until then.
     b32 dumpChanged; // NOTE: Set by every print, cleared by uiScriptTakeDump.
     u8 dump[UI_SCRIPT_DUMP_BYTES];
     uptr dumpSize;
@@ -489,6 +491,7 @@ static b32 uiScriptParseLine(Str32 line, UiCommand* command)
         {.name = "expect", .type = UiCommandType_Expect, .minArgs = 2, .maxArgs = 3},
         {.name = "wait", .type = UiCommandType_Wait, .minArgs = 2, .maxArgs = 4},
         {.name = "shot", .type = UiCommandType_Shot, .minArgs = 1, .maxArgs = 1},
+        {.name = "lose-device", .type = UiCommandType_LoseDevice, .minArgs = 0, .maxArgs = 0},
     };
     for (u32 i = 0; i < ArrayCount(commands); i += 1)
     {
@@ -1057,6 +1060,17 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
             }
             return script->shotPending ? UiStepResult_Busy : UiStepResult_Done;
         }
+        case UiCommandType_LoseDevice:
+        {
+            // NOTE: Several updates can run before a frame is drawn, so wait until the caller has drawn one and lost the
+            // device, else the commands after this one would run before the loss.
+            if (step == 0)
+            {
+                script->loseDevice = 1;
+                return UiStepResult_Busy;
+            }
+            return script->loseDevice ? UiStepResult_Busy : UiStepResult_Done;
+        }
         default:
         {
             InvalidPath;
@@ -1177,6 +1191,13 @@ void uiScriptShotDone(UiScript* script, b32 ok)
         uiScriptPrint(script, "\"\n");
         uiScriptEnd(script, 1);
     }
+}
+
+b32 uiScriptTakeDeviceLoss(UiScript* script)
+{
+    b32 lose = script->loseDevice;
+    script->loseDevice = 0;
+    return lose;
 }
 
 i32 uiScriptExitCode(UiScript* script)

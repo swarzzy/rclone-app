@@ -517,6 +517,12 @@ u32 rCreateTexture(const void* pixels, u32 width, u32 height, RenderFormat forma
     return slot;
 }
 
+void rLoseDevice(void)
+{
+    d3d11Release();
+    g_D3D11.lost = 1;
+}
+
 void rWaitForFrame(void)
 {
     // NOTE: The timeout is a guard against a hang if a wait ever goes unpaired with a Present; it never fires normally.
