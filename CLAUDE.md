@@ -21,7 +21,7 @@ Running Codex (VM): in its own worktree of the branch (`git worktree add --detac
 - A solution that needs lots of edge-case logic is the wrong one; find another. Do fewer things, reliably.
 - Only code the user asked for and that is used. No helpers, options or API "for later".
 - rclone asks: don't trust them blindly. First check the ask is possible and sensible, and look for a better approach.
-- Keep answers short.
+- Every token matters: keep answers, docs and log lines short.
 
 ## 3. Every feature (PR with code), in order
 
@@ -38,4 +38,4 @@ In the PR's review cycle: no new review; step through again only after a major c
 
 ## 4. When the user says you got something wrong
 
-Append one line to [docs/agent-lessons.md](docs/agent-lessons.md): date, what was wrong, what to do instead, as short as possible.
+Append one line to [docs/agent-lessons.md](docs/agent-lessons.md): date, what was wrong, what to do instead.
