@@ -2,8 +2,8 @@
 //
 //   dotnet run --file librclone/BuildRclone.cs   (from the repo root; --file because of build.csproj)
 //
-// Needs llvm-mingw's x86_64-w64-mingw32-clang on PATH: cgo's C compiler and linker for the DLL (the same
-// llvm-mingw the app's clang build uses). Downloads pinned portable Go into build/librclone (once) and
+// Needs x86_64-w64-mingw32-clang on PATH, cgo's C compiler and linker for the DLL: any clang mingw-w64 toolchain
+// targeting the UCRT, e.g. MSYS2 CLANG64 (pacman -S mingw-w64-clang-x86_64-clang) or llvm-mingw. Downloads pinned portable Go into build/librclone (once) and
 // checks its SHA-256.
 //
 // The rclone version is the one go.mod requires. Every other module version follows from rclone's own
@@ -40,7 +40,7 @@ foreach (string dir in Environment.GetEnvironmentVariable("PATH")!.Split(Path.Pa
 }
 if (!ccFound)
 {
-    Console.Error.WriteLine($"{cc} isn't on PATH. Install llvm-mingw (https://github.com/mstorsjo/llvm-mingw/releases) and add its bin folder.");
+    Console.Error.WriteLine($"{cc} isn't on PATH. Install a clang mingw-w64 toolchain and add its bin folder: MSYS2 CLANG64 or llvm-mingw.");
     return 1;
 }
 
@@ -81,8 +81,9 @@ if (rcloneVersion == "")
 
 string dll = Path.Combine(workDir, "librclone.dll");
 string ldflags = $"-s -w -X github.com/rclone/rclone/fs.Version={rcloneVersion}";
-// NOTE: -mod=mod fills in the copy's go.mod and go.sum.
-Run(go, ["build", "-mod=mod", "-buildmode=c-shared", "-trimpath", "-ldflags", ldflags, "-o", dll, "."]);
+// NOTE: -mod=mod fills in the copy's go.mod and go.sum. -buildvcs=false: the build dir sits in this repo, and the
+// commit Go would stamp in changes the DLL's bytes on every commit.
+Run(go, ["build", "-mod=mod", "-buildvcs=false", "-buildmode=c-shared", "-trimpath", "-ldflags", ldflags, "-o", dll, "."]);
 
 File.Copy(dll, Path.Combine(sourceDir, "librclone.dll"), true);
 long size = new FileInfo(dll).Length;
