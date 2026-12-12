@@ -19,7 +19,7 @@ rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 - rclone asks: don't trust them blindly. First check the ask is possible and sensible, and look for a better approach.
 - Keep answers short.
 
-## 3. Every code change, in order
+## 3. Every feature (PR with code), in order
 
 1. **Check first.** Pick how it will be checked (unit test, `--ui-script`, dump, debugger). Write the check; see it fail. No way to check yet: add the hook first.
 2. **Implement** until the check passes.
@@ -30,7 +30,7 @@ rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 7. **Debugger.** Step through the new code once on the debug build with cdb, inspecting variables along the common flows. Append one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md).
 8. **PR.** Say briefly what the review found and fixed, and the debugger outcome.
 
-No code in the change: skip 6-7. In the PR's review cycle: no new review; step through again only after a major change.
+In the PR's review cycle: no new review; step through again only after a major change.
 
 ## 4. When the user says you got something wrong
 
