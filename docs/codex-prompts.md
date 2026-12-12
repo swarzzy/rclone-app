@@ -1,11 +1,11 @@
 # Codex prompts
 
-Fill `<...>` and pass as the `codex exec` prompt from a checkout of the branch. Reports are short so Claude reads little.
+Fill `<...>` and pass as `<prompt>` to the `codex exec` command in CLAUDE.md. Reports are short so Claude reads little.
 
 ## Build and test
 
 ```
-Branch <branch>, checked out at HEAD. Read AGENTS.md.
+Branch <branch>. Read AGENTS.md.
 Run: build.bat clang, build.bat release clang, build.bat tests, then every script in src/tests/ui/ with
 rclone-app.exe --ui-script <script> --ui-dump <dump>. Change no files.
 Report one line per command: PASS or FAIL. For each FAIL add the first error lines (at most 10). Nothing else.
