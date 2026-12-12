@@ -53,6 +53,7 @@ typedef struct AppState
 } AppState;
 
 static AppState g_App;
+static const MemoryStackMark g_FrameStart = {0}; // NOTE: The empty stack, to rewind the frame stack to.
 
 static Str8 appConcat(MemoryStack* stack, Str8 a, Str8 b)
 {
@@ -75,15 +76,16 @@ static void appScriptError(const char* format, Str8 value)
     char* message = mmStackPush(&g_App.frame, 1024);
     if (message)
     {
-        int messageSize = stbsp_snprintf(message, 1024, format, (int)value.size, (const char*)value.data);
+        // NOTE: snprintf returns the length it wanted, which a long path can push past the buffer.
+        i32 messageSize = stbsp_snprintf(message, 1024, format, (int)value.size, (const char*)value.data);
         Str8 dump =
         {
             .data = (u8*)message,
-            .size = (uptr)messageSize,
+            .size = messageSize < 1024 ? (uptr)messageSize : 1023,
         };
         sysWriteFile(&g_App.frame, g_App.dumpPath, dump);
     }
-    mmStackRewind(&g_App.frame, (MemoryStackMark){0});
+    mmStackRewind(&g_App.frame, g_FrameStart);
     sysQuit(2);
 }
 
@@ -105,7 +107,8 @@ static void appLoadScript(Str8* args, u32 argCount)
         else if (arg.size == 9 && memcmp(arg.data, "--ui-dump", 9) == 0)
         {
             // NOTE: args die after appInit, so keep a copy.
-            Str8 copy = appConcat(&g_App.permanent, value, (Str8){0});
+            Str8 none = {0};
+            Str8 copy = appConcat(&g_App.permanent, value, none);
             g_App.dumpPath = copy.data ? copy : g_App.dumpPath;
         }
         else if (arg.size == 12 && memcmp(arg.data, "--ui-timeout", 12) == 0)
@@ -173,7 +176,7 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     {
         LogError("can't load the font Roboto-Medium.ttf");
     }
-    mmStackRewind(&g_App.frame, (MemoryStackMark){0});
+    mmStackRewind(&g_App.frame, g_FrameStart);
     g_App.ui = uiCreate(&g_App.permanent, g_App.text, g_App.font);
     if (!g_App.ui)
     {
@@ -222,7 +225,7 @@ static Str8 appFormatSize(i64 size)
     {
         return result;
     }
-    int length = 0;
+    i32 length = 0;
     if (size < 1024)
     {
         length = stbsp_snprintf(buffer, 32, "%lld B", (long long)size);
@@ -318,7 +321,7 @@ b32 appUpdate(SysInput* input, f32 dt)
             sysQuit(exitCode);
         }
     }
-    mmStackRewind(&g_App.frame, (MemoryStackMark){0});
+    mmStackRewind(&g_App.frame, g_FrameStart);
     // NOTE: While the listing runs the app keeps ticking, to poll; the update that sees it finish still redraws.
     return changed || scriptRunning || listing;
 }

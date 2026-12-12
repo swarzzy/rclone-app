@@ -303,7 +303,8 @@ Test(UiListMakesOnlyRowsInView)
 
     // NOTE: A fractional scale: the skipped rows take what made rows would, so rows don't jump as they scroll in.
     input = testUiInput(1.75f);
-    scroll = (UiScroll){0};
+    UiScroll top = {0};
+    scroll = top;
     testUiListFrame(ui, &input, &scroll, 100);
     f32 secondRowY = ui->last->widgets[3].rect.y;
     scroll.offset = 70.0f; // NOTE: Row 0 scrolled out: the first row made is row 1.

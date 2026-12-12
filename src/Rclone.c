@@ -408,9 +408,10 @@ static void rcJsonFiles(MemoryStack* stack, RcJson* json, RcloneListJob* job)
         rcJsonFail(json);
         return;
     }
+    // NOTE: From 0, in case a reply had two "list"s: the last one wins.
+    job->fileCount = 0;
     while (rcJsonNextItem(json))
     {
-        Assert(job->fileCount < count); // NOTE: The same text was counted.
         RcloneFile file = {0};
         Str8 key = {0};
         while (rcJsonNextMember(json, &key))

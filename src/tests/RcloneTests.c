@@ -45,7 +45,12 @@ static RcloneListJob testParseList(MemoryStack* stack, const char* reply, b32* o
 {
     RcloneListJob job = {0};
     b32 success = 0;
-    *ok = rcParseListReply(stack, (Str8){(u8*)reply, strlen(reply)}, &job, &success);
+    Str8 text =
+    {
+        .data = (u8*)reply,
+        .size = strlen(reply),
+    };
+    *ok = rcParseListReply(stack, text, &job, &success);
     return job;
 }
 
@@ -158,7 +163,11 @@ Test(RcloneInit)
     char subfolder[MAX_PATH];
     stbsp_snprintf(subfolder, sizeof(subfolder), "%ssub", folder);
     CreateDirectoryA(subfolder, 0);
-    Str8 fs = {(u8*)folder, strlen(folder)};
+    Str8 fs =
+    {
+        .data = (u8*)folder,
+        .size = strlen(folder),
+    };
     testWriteFile(fs, "a&b.txt", 5);
     testWriteFile(fs, "sub\\c.bin", 40);
     RcloneListJob job = {0};
