@@ -83,6 +83,9 @@ void rSubmit(const DrawList* list);
 b32 rReadPixels(u32* pixels, u32 width, u32 height);
 // NOTE: Returns 0 when the device was lost during the frame; the next rBeginFrame rebuilds it.
 b32 rEndFrame(void);
+// NOTE: Test hook (UI script lose-device): from now on Present fails with DEVICE_REMOVED, as when the GPU drops, so the
+// renderer finds the loss itself in rEndFrame and the next rBeginFrame builds a new device.
+void rLoseDevice(void);
 // NOTE: pixels are width * height pixels of the format. The renderer keeps the pointer and uploads again after a device
 // loss, so pixels must live as long as the renderer. Returns 0 (the white texture) when all RENDER_MAX_TEXTURES slots
 // are taken.

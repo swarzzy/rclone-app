@@ -26,6 +26,8 @@
 //     wait <target> <check> [seconds]      re-check every update until it holds; fail after the timeout (5 s default,
 //                                          wall clock, so it also covers real jobs)
 //     shot <file.png>                      write the next frame as drawn to a PNG
+//     lose-device                          make the next frame's Present fail with DEVICE_REMOVED, as a GPU drop does;
+//                                          the app must build a new device (DeviceLoss.txt)
 //
 // A check is one of: present, absent, value <number> (compared as the dump prints it), flags <list> (a comma list of
 // flag names that must be set, !name for must be clear: "open,!hot"), text "<text>" (a text field's text). An action
@@ -69,5 +71,7 @@ Str8 uiScriptTakeDump(UiScript* script);
 // draws that frame, then calls uiScriptShotDone; the script waits until then.
 Str32 uiScriptTakeShot(UiScript* script);
 void uiScriptShotDone(UiScript* script, b32 ok);
+// NOTE: 1 once after a lose-device command: the caller calls rLoseDevice after it submits the frame it draws.
+b32 uiScriptTakeDeviceLoss(UiScript* script);
 // NOTE: -1 while running, then the code the caller exits with.
 i32 uiScriptExitCode(UiScript* script);

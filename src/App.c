@@ -597,4 +597,8 @@ void appRender(void)
     {
         uiScriptShotDone(g_App.script, appWriteShot(utf8FromStr32(&g_App.frame, path)));
     }
+    if (uiScriptTakeDeviceLoss(g_App.script))
+    {
+        rLoseDevice();
+    }
 }
