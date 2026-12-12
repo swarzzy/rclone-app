@@ -12,7 +12,23 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 - **Dependencies**: none outside the repo; third-party source is vendored in `ext/`.
 - **Build**: no third-party build system; a small C# program drives `cl.exe` or llvm-mingw clang.
 
-UI test channel: `playground.exe --ui-script <file> --ui-dump <file>` runs a script of commands (click, drag, key, expect, wait, shot, ...) against the widgets, writes the widget tree as text, and exits 0 on pass, 1 on a failed check or error, 2 on a bad script or when the run hits `--ui-timeout`. Commands and format are in `src/UiScript.h`; `src/tests/ui/Playground.txt` is the example. `playground.exe` is the UI framework's test screen (every widget, no rclone); `rclone-app.exe` is the real app.
+UI test channel: `playground.exe --ui-script <file> --ui-dump <file>` runs a script of commands (click, drag, key, expect, wait, shot, ...) against the widgets, writes the widget tree as text, and exits 0 on pass, 1 on a failed check or error, 2 on a bad script or when the run hits `--ui-timeout`. Commands and format are in `src/UiScript.h`; `src/tests/ui/Playground.txt` is the example. `playground.exe` is the UI framework's test screen (every widget, no rclone); `rclone-app.exe` is the real app. Both take the same flags; `src/tests/ui/App.txt` runs the real app.
+
+## Remote
+
+`rclone-app.exe` lists every file of the remote named `s3` in `rclone.conf` next to the exe (never the user's own rclone config). The file is gitignored; write it by hand:
+
+```
+[s3]
+type = s3
+provider = IDrive
+access_key_id = ...
+secret_access_key = ...
+endpoint = s3.eu-west-4.idrivee2.com
+region = eu-west-4
+```
+
+Without it, or with bad keys, the window shows rclone's error. For a test without S3, `type = local` makes `s3:` list the folder the app was started in.
 
 ## Build
 
@@ -47,7 +63,7 @@ The script runs on Windows or Linux. It needs `x86_64-w64-mingw32-clang` on PATH
 
 ## Tests
 
-Unit tests cover pure logic (parsing, sync state, strings, memory), plus one test that loads librclone.dll and checks its version and paths. Platform and UI code stay out. UI is tested through the UI test channel above.
+Unit tests cover pure logic (parsing, sync state, strings, memory), plus one test that loads librclone.dll, checks its version and paths, and lists a local folder as the app lists S3. Platform and UI code stay out. UI is tested through the UI test channel above.
 
 `build.bat tests` builds `rclone-app-tests.exe` next to the app and runs it; a failing test fails the script. One line per test and per failed check, in the `file(line)` form VS jumps to:
 

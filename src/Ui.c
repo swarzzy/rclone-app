@@ -920,6 +920,31 @@ void uiEndScroll(UiContext* ui)
     }
 }
 
+UiList uiBeginList(UiContext* ui, u32 rowCount, f32 rowHeight)
+{
+    Assert(ui->scrollCount > 0 && !uiLayout(ui)->row);
+    UiLayout* layout = uiLayout(ui);
+    UiRect view = ui->scrolls[ui->scrollCount - 1].rect;
+    // NOTE: A row advances the layout by its floored height plus the spacing, as uiLayoutNext does.
+    UiList list =
+    {
+        .rowCount = rowCount,
+        .top = layout->y,
+        .rowStep = fFloor(rowHeight * ui->scale) + UI_SPACING * ui->scale,
+    };
+    f32 above = fMax(view.y - list.top, 0.0f);
+    f32 bottom = fMax(view.y + view.h - list.top, 0.0f);
+    list.first = (u32)fMin(fFloor(above / list.rowStep), (f32)rowCount);
+    list.end = (u32)fMin(fCeil(bottom / list.rowStep), (f32)rowCount);
+    layout->y = list.top + (f32)list.first * list.rowStep;
+    return list;
+}
+
+void uiEndList(UiContext* ui, UiList list)
+{
+    uiLayout(ui)->y = list.top + (f32)list.rowCount * list.rowStep;
+}
+
 // Text fields. The caller's text is UTF-32 (UiTextBuffer), so every position is a character index and the field edits
 // it in place.
 

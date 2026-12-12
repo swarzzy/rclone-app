@@ -130,6 +130,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiLayoutFractionalDpiFloors),
     TestEntry(UiLayoutRowInScrollview),
     TestEntry(UiScrollClipsAndMeasures),
+    TestEntry(UiListMakesOnlyRowsInView),
     TestEntry(UiButtonClickInOneUpdate),
     TestEntry(UiParentIsContainer),
     TestEntry(UiScriptParse),
@@ -151,6 +152,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiTextFieldHitTest),
     TestEntry(UiTextFieldScrollsToCaret),
     TestEntry(UiScriptTextCommands),
+    TestEntry(RcloneParseListReply),
     TestEntry(RcloneInit),
 };
 
