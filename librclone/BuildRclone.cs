@@ -3,12 +3,12 @@
 //   dotnet run --file librclone/BuildRclone.cs   (from the repo root; --file because of build.csproj)
 //
 // Needs x86_64-w64-mingw32-clang on PATH, cgo's C compiler and linker for the DLL: any clang mingw-w64 toolchain
-// targeting the UCRT, e.g. MSYS2 CLANG64 (pacman -S mingw-w64-clang-x86_64-clang) or llvm-mingw. Downloads pinned portable Go into build/librclone (once) and
+// targeting the UCRT, e.g. MSYS2 CLANG64 (pacman -S mingw-w64-clang-x86_64-clang) or llvm-mingw. Downloads pinned portable Go into build/temp/librclone (once) and
 // checks its SHA-256.
 //
 // The rclone version is the one go.mod requires. Every other module version follows from rclone's own
 // go.mod, and Go checks each download against the public checksum database (sum.golang.org), so the
-// repo keeps no go.sum. The build runs on a copy in build/librclone/src, where Go writes its go.sum.
+// repo keeps no go.sum. The build runs on a copy in build/temp/librclone/src, where Go writes its go.sum.
 //
 // Writes librclone.dll next to this file. To update rclone: change the version in go.mod, run this
 // script, fix the version in src/tests/RcloneTests.c, and commit go.mod and librclone.dll.
@@ -58,7 +58,7 @@ else
 }
 
 string sourceDir = SourceDir();
-string workDir = Path.GetFullPath(Path.Combine(sourceDir, "..", "build", "librclone"));
+string workDir = Path.GetFullPath(Path.Combine(sourceDir, "..", "build", "temp", "librclone"));
 Directory.CreateDirectory(workDir);
 
 string goRoot = Fetch($"https://go.dev/dl/{goFile}", goFile, goHash, "go");
