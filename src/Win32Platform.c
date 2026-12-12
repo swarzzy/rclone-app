@@ -247,6 +247,24 @@ static b32 win32FromWide(MemoryStack* stack, const wchar_t* wide, int count, Str
 }
 
 // TODO: Paths over MAX_PATH need a \\?\ prefix or a longPathAware manifest.
+void* sysLoadLibrary(MemoryStack* scratch, Str8 path)
+{
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    void* library = 0;
+    wchar_t* widePath = win32ToWide(scratch, path, 0);
+    if (widePath)
+    {
+        library = LoadLibraryW(widePath);
+    }
+    mmStackRewind(scratch, mark);
+    return library;
+}
+
+SysLibraryProc* sysGetLibraryProc(void* library, const char* name)
+{
+    return (SysLibraryProc*)GetProcAddress(library, name);
+}
+
 b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data)
 {
     MemoryStackMark mark = mmStackGetMark(stack);

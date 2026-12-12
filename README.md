@@ -40,9 +40,19 @@ Visual Studio is still needed: `build.bat` still sets up the VS environment, bec
 
 The build program (`src/build/`) calls the compiler once per target and always rebuilds everything. To add a source file, add it to the task in `src/build/Build.cs`.
 
+### librclone
+
+`librclone/librclone.dll` is rclone built as a C library, with only the S3 and local backends. It is committed through Git LFS (clone with LFS installed), and the build copies it next to the exe. Rebuild it only to update rclone:
+
+```
+dotnet run --file librclone/BuildRclone.cs
+```
+
+The script runs on Windows or Linux with only .NET 10 installed: it downloads pinned Go and llvm-mingw into `build/librclone` and cross-builds the Windows DLL. The rclone version is the one `librclone/go.mod` requires; `go.sum` pins every module's hash. To update rclone, change the version in `go.mod`, run the script, then fix the version in `src/tests/RcloneTests.c`.
+
 ## Tests
 
-Unit tests cover pure logic only (parsing, sync state, strings, memory). Platform, rclone and UI code stay out of them; UI is tested through the planned text dump channel.
+Unit tests cover pure logic (parsing, sync state, strings, memory), plus one test that loads librclone.dll and checks its version and paths. Platform and UI code stay out of them; UI is tested through the UI test channel.
 
 `build.bat tests` builds `rclone-app-tests.exe` next to the app and runs it. The build's exit code is the runner's, so a failing test fails the script. The runner prints one line per test and one per failed check, in the `file(line)` form Visual Studio can jump to:
 

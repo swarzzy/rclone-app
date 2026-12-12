@@ -8,6 +8,7 @@
 #include "Base.h"
 #include "tests/Test.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -37,8 +38,38 @@ void sysFreePages(void* memory)
 #include "Text.c"
 #include "Ui.c"
 #include "UiDebug.c"
+#include "Rclone.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
+
+// NOTE: Test versions of the Win32Platform.c calls Rclone.c makes. The test paths are ASCII.
+void* sysLoadLibrary(MemoryStack* scratch, Str8 path)
+{
+    (void)scratch;
+    char buffer[MAX_PATH];
+    if (path.size >= sizeof(buffer))
+    {
+        return 0;
+    }
+    memcpy(buffer, path.data, path.size);
+    buffer[path.size] = 0;
+    return LoadLibraryA(buffer);
+}
+
+SysLibraryProc* sysGetLibraryProc(void* library, const char* name)
+{
+    return (SysLibraryProc*)GetProcAddress(library, name);
+}
+
+void sysLog(LogLevel level, const char* format, ...)
+{
+    (void)level;
+    va_list args;
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
+    printf("\n");
+}
 
 // NOTE: Text.c creates and updates its atlas texture; the tests have no renderer.
 u32 rCreateTexture(const void* pixels, u32 width, u32 height, RenderFormat format)
@@ -64,6 +95,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/StringsTests.c"
 #include "tests/TextTests.c"
 #include "tests/UiTests.c"
+#include "tests/RcloneTests.c"
 
 static const TestCase g_Tests[] =
 {
@@ -137,6 +169,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiTextFieldHitTest),
     TestEntry(UiTextFieldScrollsToCaret),
     TestEntry(UiScriptTextCommands),
+    TestEntry(RcloneInit),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.
