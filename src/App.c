@@ -523,12 +523,16 @@ b32 appUpdate(SysInput* input, f32 dt)
     // NOTE: The UI keeps its own clipboard. A script run leaves the OS one alone, so tests use only the UI's.
     if (!g_App.script && uiWantsPaste(g_App.ui, &frameInput))
     {
+        // NOTE: Busy, or too big for the frame stack: the UI's clipboard stays as it was.
         Str8 clipboard = {0};
-        if (!sysGetClipboardText(&g_App.frame, &clipboard))
+        if (sysGetClipboardText(&g_App.frame, &clipboard))
         {
-            clipboard.size = 0; // NOTE: Busy or no text: paste nothing.
+            Str32 converted = utf8ToStr32(&g_App.frame, clipboard);
+            if (clipboard.size == 0 || converted.size > 0)
+            {
+                uiSetClipboard(g_App.ui, converted);
+            }
         }
-        uiSetClipboard(g_App.ui, utf8ToStr32(&g_App.frame, clipboard));
     }
 
     uiBegin(g_App.ui, &frameInput, &g_App.list);

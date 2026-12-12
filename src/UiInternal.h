@@ -6,7 +6,7 @@
 #include "Ui.h"
 
 #define UI_MAX_WIDGETS 1024
-#define UI_MAX_LABEL_BYTES Kilobytes(32)
+#define UI_MAX_FRAME_STRING_BYTES Kilobytes(32)
 #define UI_MAX_DEPTH 32
 #define UI_MAX_POPUP_ITEMS 64
 #define UI_MAX_CLIPBOARD 16384 // NOTE: Characters.
@@ -82,7 +82,7 @@ typedef struct UiPopup
     u32 owner; // NOTE: The dropdown whose list is open, 0 when none is.
     b32 ownerSeen; // NOTE: The owner ran this frame; if not, the popup closes.
     UiRect rect;
-    UiItem items[UI_MAX_POPUP_ITEMS]; // NOTE: Copies, labels in the frame's label buffer: the caller's array may be gone by uiEnd.
+    UiItem items[UI_MAX_POPUP_ITEMS]; // NOTE: Copies, labels in the frame's string buffer: the caller's array may be gone by uiEnd.
     u32 itemCount;
     u32 selected;
     i32 hovered;
@@ -92,8 +92,8 @@ typedef struct UiFrameWidgets
 {
     UiWidget widgets[UI_MAX_WIDGETS];
     u32 count;
-    u8 labels[UI_MAX_LABEL_BYTES]; // NOTE: The frame's string buffer: the widgets' labels and texts.
-    uptr labelBytes;
+    u8 strings[UI_MAX_FRAME_STRING_BYTES]; // NOTE: The frame's string buffer: the widgets' labels and texts.
+    uptr stringBytes;
 } UiFrameWidgets;
 
 // NOTE: The text field that has the keyboard.

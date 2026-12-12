@@ -215,12 +215,12 @@ static Str8 uiPushFrameString(UiContext* ui, Str8 s)
 {
     UiFrameWidgets* frame = ui->current;
     Str8 copy = {0};
-    if (s.size <= UI_MAX_LABEL_BYTES - frame->labelBytes)
+    if (s.size <= UI_MAX_FRAME_STRING_BYTES - frame->stringBytes)
     {
-        copy.data = frame->labels + frame->labelBytes;
+        copy.data = frame->strings + frame->stringBytes;
         copy.size = s.size;
         memcpy(copy.data, s.data, s.size);
-        frame->labelBytes += s.size;
+        frame->stringBytes += s.size;
     }
     return copy;
 }
@@ -231,13 +231,13 @@ static Str8 uiPushFrameUtf8(UiContext* ui, Str32 text)
     UiFrameWidgets* frame = ui->current;
     Str8 copy =
     {
-        .data = frame->labels + frame->labelBytes,
+        .data = frame->strings + frame->stringBytes,
     };
     for (uptr i = 0; i < text.size; i += 1)
     {
         u8 bytes[UTF8_MAX_BYTES];
         u32 size = utf8Encode(text.data[i], bytes);
-        if (size > UI_MAX_LABEL_BYTES - frame->labelBytes - copy.size)
+        if (size > UI_MAX_FRAME_STRING_BYTES - frame->stringBytes - copy.size)
         {
             copy.size = 0;
             return copy;
@@ -245,7 +245,7 @@ static Str8 uiPushFrameUtf8(UiContext* ui, Str32 text)
         memcpy(copy.data + copy.size, bytes, size);
         copy.size += size;
     }
-    frame->labelBytes += copy.size;
+    frame->stringBytes += copy.size;
     return copy;
 }
 
@@ -254,12 +254,12 @@ static Str8 uiPushFrameStars(UiContext* ui, uptr count)
 {
     UiFrameWidgets* frame = ui->current;
     Str8 stars = {0};
-    if (count <= UI_MAX_LABEL_BYTES - frame->labelBytes)
+    if (count <= UI_MAX_FRAME_STRING_BYTES - frame->stringBytes)
     {
-        stars.data = frame->labels + frame->labelBytes;
+        stars.data = frame->strings + frame->stringBytes;
         stars.size = count;
         memset(stars.data, '*', count);
-        frame->labelBytes += count;
+        frame->stringBytes += count;
     }
     return stars;
 }
@@ -486,7 +486,7 @@ void uiBegin(UiContext* ui, SysInput* input, DrawList* list)
     ui->copied = 0;
     ui->wheelTargetNext = 0;
     ui->current->count = 0;
-    ui->current->labelBytes = 0;
+    ui->current->stringBytes = 0;
     ui->idCount = 0;
     ui->scrollCount = 0;
     ui->container = 0;
@@ -1095,7 +1095,10 @@ void uiSetClipboard(UiContext* ui, Str32 text)
     {
         size = UI_MAX_CLIPBOARD;
     }
-    memcpy(ui->clipboard, text.data, size * sizeof(u32));
+    if (size > 0)
+    {
+        memcpy(ui->clipboard, text.data, size * sizeof(u32));
+    }
     ui->clipboardSize = size;
 }
 
@@ -1226,26 +1229,29 @@ static uptr uiFieldHit(UiContext* ui, UiTextBuffer* text, f32 x, f32 y, f32 line
     return uiFieldHitLine(ui, text, lineStart, x, password);
 }
 
-// NOTE: The caret position on the line above (up) or below the caret, nearest the caret's x; the text's start or end
-// when there is no such line.
-static uptr uiFieldLineAboveOrBelow(UiContext* ui, UiTextBuffer* text, b32 up)
+// NOTE: The caret position on the line above the caret, nearest the caret's x; the text's start on the first line.
+static uptr uiFieldLineAbove(UiContext* ui, UiTextBuffer* text)
 {
-    UiFocusedField* field = &ui->field;
-    uptr lineStart = uiFieldLineStart(text, field->caret);
-    f32 x = uiFieldCaretX(ui, text, lineStart, field->caret, 0);
-    if (up)
+    uptr caret = ui->field.caret;
+    uptr lineStart = uiFieldLineStart(text, caret);
+    if (lineStart == 0)
     {
-        if (lineStart == 0)
-        {
-            return 0;
-        }
-        return uiFieldHitLine(ui, text, uiFieldLineStart(text, lineStart - 1), x, 0);
+        return 0;
     }
-    uptr lineEnd = uiFieldLineEnd(text, field->caret);
+    f32 x = uiFieldCaretX(ui, text, lineStart, caret, 0);
+    return uiFieldHitLine(ui, text, uiFieldLineStart(text, lineStart - 1), x, 0);
+}
+
+// NOTE: The caret position on the line below the caret, nearest the caret's x; the text's end on the last line.
+static uptr uiFieldLineBelow(UiContext* ui, UiTextBuffer* text)
+{
+    uptr caret = ui->field.caret;
+    uptr lineEnd = uiFieldLineEnd(text, caret);
     if (lineEnd == text->size)
     {
         return text->size;
     }
+    f32 x = uiFieldCaretX(ui, text, uiFieldLineStart(text, caret), caret, 0);
     return uiFieldHitLine(ui, text, lineEnd + 1, x, 0);
 }
 
@@ -1281,10 +1287,12 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
         field->anchor = 0;
         field->caret = text->size;
     }
-    b32 hasSelection = field->caret != field->anchor;
+    uptr selectionSize = uiFieldSelectionEnd(field) - uiFieldSelectionStart(field);
+    // NOTE: Nothing is copied or cut that the clipboard can't hold whole, so a cut never loses text.
+    b32 canCopy = selectionSize > 0 && selectionSize <= UI_MAX_CLIPBOARD && !password;
     b32 cut = ctrl && uiKeyPresses(ui, Key_X);
     b32 copy = ctrl && uiKeyPresses(ui, Key_C);
-    if ((copy || cut) && hasSelection && !password)
+    if ((copy || cut) && canCopy)
     {
         uptr start = uiFieldSelectionStart(field);
         Str32 selection =
@@ -1374,11 +1382,11 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
     {
         for (u32 i = 0; i < uiKeyPresses(ui, Key_Up); i += 1)
         {
-            uiFieldMoveCaret(field, uiFieldLineAboveOrBelow(ui, text, 1), shift);
+            uiFieldMoveCaret(field, uiFieldLineAbove(ui, text), shift);
         }
         for (u32 i = 0; i < uiKeyPresses(ui, Key_Down); i += 1)
         {
-            uiFieldMoveCaret(field, uiFieldLineAboveOrBelow(ui, text, 0), shift);
+            uiFieldMoveCaret(field, uiFieldLineBelow(ui, text), shift);
         }
     }
     return edited;
@@ -1389,6 +1397,7 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
     b32 multiline = (flags & UiTextFlag_Multiline) != 0;
     b32 password = (flags & UiTextFlag_Password) != 0;
     Assert(!(multiline && password));
+    Assert(text->size <= text->capacity);
     UiFocusedField* field = &ui->field;
     u32 id = uiMakeId(ui, label);
     f32 h = UI_WIDGET_HEIGHT * ui->scale;

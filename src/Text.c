@@ -423,7 +423,6 @@ void txtPrewarm(TextContext* text, TextFont* font, u32 first, u32 last)
     }
 }
 
-// NOTE: Decodes the string into text->chars, applying tags. Returns the character count.
 // NOTE: Appends a character to text->chars with its glyph and advance, and kerns the one before it. A control
 // character other than '\n', or one with no glyph, adds nothing.
 static void txtAddChar(TextContext* text, u32* count, u32 codepoint, f32 size, u32 color, const TextStyle* style)
@@ -464,6 +463,7 @@ static void txtAddChar(TextContext* text, u32* count, u32 codepoint, f32 size, u
     *count += 1;
 }
 
+// NOTE: Decodes the string into text->chars, applying tags. Returns the character count.
 static u32 txtBuildChars(TextContext* text, Str8 string, const TextStyle* style)
 {
     f32 sizes[TEXT_MAX_TAG_DEPTH + 1];

@@ -18,7 +18,7 @@
 //     scroll <target> <notches>            wheel over the target; positive scrolls up
 //     key <name>                           press for one update: escape, enter, tab, space, up, down, left, right, home,
 //                                          end, backspace, delete, a..z; with modifiers held: ctrl+a, ctrl+shift+left
-//     type "<text>"                        type the text in one update (at most 256 bytes; \n types a newline,
+//     type "<text>"                        type the text in one update (at most 64 characters; \n types a newline,
 //                                          which real input sends as the Enter key)
 //     frames <n>                           let n updates pass
 //     dump                                 append the last finished frame's widgets to the dump
