@@ -101,8 +101,7 @@ namespace RcloneApp
                 $"{resultName}.pdb",
             });
 
-            // NOTE: Built by librclone/BuildRclone.cs and committed (Git LFS). The app and the tests link it, so it must sit
-            // next to the exe.
+            // NOTE: Built by librclone/BuildRclone.cs and committed (Git LFS). The app and the tests load it from next to the exe.
             File.Copy("librclone/librclone.dll", Path.Combine(outputBuildDirectory, "librclone.dll"), true);
 
             if (!tests)
@@ -213,7 +212,6 @@ namespace RcloneApp
             task.ExternalLibs.Add("d3d11.lib");
             task.ExternalLibs.Add("dxgi.lib");
             task.ExternalLibs.Add("dxguid.lib");
-            task.ExternalLibs.Add("librclone/librclone.lib");
 
             task.Sources.Add("src/Win32Platform.c");
             task.Sources.Add("src/Memory.c");
@@ -258,7 +256,6 @@ namespace RcloneApp
 
             // NOTE: Unity build. Code under test and test files are included by TestMain.c.
             task.Sources.Add("src/tests/TestMain.c");
-            task.ExternalLibs.Add("librclone/librclone.lib");
 
             await compiler.CompileAsync(task, token).Unwrap();
         }

@@ -1,6 +1,5 @@
 #include "App.h"
 #include "Image.h"
-#include "Rclone.h"
 #include "Ui.h"
 #include "UiScript.h"
 #include "Utf8.h"
@@ -259,8 +258,6 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     }
     appLoadIcons(exeDirectory);
     appLoadScript(args, argCount);
-    // NOTE: Nothing calls rclone yet, so the app runs on without it; rcInit logs why it failed.
-    rcInit(&g_App.frame, exeDirectory);
     g_App.bandwidth = 50.0f;
     g_App.textSize = 15.0f;
     g_App.textLineHeight = 1.0f;

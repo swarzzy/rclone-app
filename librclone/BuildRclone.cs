@@ -2,15 +2,16 @@
 //
 //   dotnet run --file librclone/BuildRclone.cs   (from the repo root; --file because of build.csproj)
 //
-// Downloads pinned portable Go and llvm-mingw into build/librclone (once), checks their
-// SHA-256, and builds there. Nothing is installed. The rclone version is the one go.mod
-// requires; go.sum pins the hashes of every module.
+// Needs llvm-mingw's x86_64-w64-mingw32-clang on PATH: cgo's C compiler and linker for the DLL (the same
+// llvm-mingw the app's clang build uses). Downloads pinned portable Go into build/librclone (once) and
+// checks its SHA-256.
 //
-// Writes librclone.dll and its import library librclone.lib next to this file.
+// The rclone version is the one go.mod requires. Every other module version follows from rclone's own
+// go.mod, and Go checks each download against the public checksum database (sum.golang.org), so the
+// repo keeps no go.sum. The build runs on a copy in build/librclone/src, where Go writes its go.sum.
 //
-// To update rclone: cut go.mod back to the rclone requirement (drop the indirect ones), delete go.sum,
-// change the version, run this script, fix the version in src/tests/RcloneTests.c, and commit go.mod,
-// go.sum, librclone.dll and librclone.lib.
+// Writes librclone.dll next to this file. To update rclone: change the version in go.mod, run this
+// script, fix the version in src/tests/RcloneTests.c, and commit go.mod and librclone.dll.
 #:property TreatWarningsAsErrors=true
 // NOTE: No Native AOT (the file-based default): it pulls in the ILCompiler package, which this script doesn't need.
 #:property PublishAot=false
@@ -22,7 +23,6 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 const string GoVersion = "1.27.5";
-const string LlvmMingwVersion = "20261202";
 
 bool windows = OperatingSystem.IsWindows();
 if (!windows && !OperatingSystem.IsLinux())
@@ -31,23 +31,30 @@ if (!windows && !OperatingSystem.IsLinux())
     return 1;
 }
 
+string exe = windows ? ".exe" : "";
+const string cc = "x86_64-w64-mingw32-clang";
+bool ccFound = false;
+foreach (string dir in Environment.GetEnvironmentVariable("PATH")!.Split(Path.PathSeparator))
+{
+    ccFound = ccFound || File.Exists(Path.Combine(dir, cc + exe));
+}
+if (!ccFound)
+{
+    Console.Error.WriteLine($"{cc} isn't on PATH. Install llvm-mingw (https://github.com/mstorsjo/llvm-mingw/releases) and add its bin folder.");
+    return 1;
+}
+
 string goFile;
 string goHash;
-string llvmFile;
-string llvmHash;
 if (windows)
 {
     goFile = $"go{GoVersion}.windows-amd64.zip";
     goHash = "d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847";
-    llvmFile = $"llvm-mingw-{LlvmMingwVersion}-ucrt-x86_64.zip";
-    llvmHash = "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158";
 }
 else
 {
     goFile = $"go{GoVersion}.linux-amd64.tar.gz";
     goHash = "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91";
-    llvmFile = $"llvm-mingw-{LlvmMingwVersion}-ucrt-ubuntu-22.04-x86_64.tar.xz";
-    llvmHash = "a6e2251b0e80035795726afe6b8f5be7c095826ff28434188ce18c4b82f0802b";
 }
 
 string sourceDir = SourceDir();
@@ -55,12 +62,13 @@ string workDir = Path.GetFullPath(Path.Combine(sourceDir, "..", "build", "librcl
 Directory.CreateDirectory(workDir);
 
 string goRoot = Fetch($"https://go.dev/dl/{goFile}", goFile, goHash, "go");
-string llvmName = llvmFile.Replace(".tar.xz", "").Replace(".zip", "");
-string llvmRoot = Fetch($"https://github.com/mstorsjo/llvm-mingw/releases/download/{LlvmMingwVersion}/{llvmFile}", llvmFile, llvmHash, llvmName);
-
-string exe = windows ? ".exe" : "";
 string go = Path.Combine(goRoot, "bin", "go" + exe);
-string cc = Path.Combine(llvmRoot, "bin", "x86_64-w64-mingw32-clang" + exe);
+
+string buildDir = Path.Combine(workDir, "src");
+Directory.CreateDirectory(buildDir);
+File.Copy(Path.Combine(sourceDir, "go.mod"), Path.Combine(buildDir, "go.mod"), true);
+File.Copy(Path.Combine(sourceDir, "librclone.go"), Path.Combine(buildDir, "librclone.go"), true);
+File.Delete(Path.Combine(buildDir, "go.sum"));
 
 // Without -X the DLL reports itself as "<version>-DEV".
 string goMod = File.ReadAllText(Path.Combine(sourceDir, "go.mod"));
@@ -72,14 +80,9 @@ if (rcloneVersion == "")
 }
 
 string dll = Path.Combine(workDir, "librclone.dll");
-string def = Path.Combine(workDir, "librclone.def");
-string ldflags = $"-s -w -X github.com/rclone/rclone/fs.Version={rcloneVersion} -extldflags \"-Wl,--output-def={def}\"";
-// NOTE: -mod=mod adds missing go.mod/go.sum entries, only for the packages this build uses; hashes already in
-// go.sum are still checked.
+string ldflags = $"-s -w -X github.com/rclone/rclone/fs.Version={rcloneVersion}";
+// NOTE: -mod=mod fills in the copy's go.mod and go.sum.
 Run(go, ["build", "-mod=mod", "-buildmode=c-shared", "-trimpath", "-ldflags", ldflags, "-o", dll, "."]);
-// The import library the app links, so it calls the exports directly. It works for both link.exe and lld.
-string dlltool = Path.Combine(llvmRoot, "bin", "llvm-dlltool" + exe);
-Run(dlltool, ["-m", "i386:x86-64", "-D", "librclone.dll", "-d", def, "-l", Path.Combine(sourceDir, "librclone.lib")]);
 
 File.Copy(dll, Path.Combine(sourceDir, "librclone.dll"), true);
 long size = new FileInfo(dll).Length;
@@ -144,12 +147,12 @@ string Fetch(string url, string file, string sha256, string dirName)
     return dir;
 }
 
-// Runs a Go command in sourceDir, cross-compiling for Windows x64.
+// Runs a Go command in buildDir, cross-compiling for Windows x64.
 void Run(string program, string[] args)
 {
     ProcessStartInfo info = new(program, args)
     {
-        WorkingDirectory = sourceDir,
+        WorkingDirectory = buildDir,
     };
     // Keep Go's caches inside workDir and ignore any Go setup of the user's.
     info.Environment["GOROOT"] = goRoot;
@@ -157,6 +160,7 @@ void Run(string program, string[] args)
     info.Environment["GOCACHE"] = Path.Combine(workDir, "gocache");
     info.Environment["GOTOOLCHAIN"] = "local";
     info.Environment["GOFLAGS"] = "";
+    info.Environment["GOSUMDB"] = "sum.golang.org";
     info.Environment["GOOS"] = "windows";
     info.Environment["GOARCH"] = "amd64";
     info.Environment["CGO_ENABLED"] = "1";

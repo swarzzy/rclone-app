@@ -3,6 +3,7 @@
 #include "Input.h"
 #include "Renderer.h"
 #include "App.h"
+#include "Rclone.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -781,6 +782,43 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
     return DefWindowProcW(window, message, wParam, lParam);
 }
 
+// NOTE: librclone.dll next to the exe, never freed: the Go runtime can't unload. Without it the app runs on; nothing calls
+// rclone yet.
+static void win32StartRclone(MemoryStack* stack, Str8 exeDirectory)
+{
+    MemoryStackMark mark = mmStackGetMark(stack);
+    const wchar_t* name = L"librclone.dll";
+    wchar_t* path = win32ToWide(stack, exeDirectory, (u32)lstrlenW(name));
+    HMODULE dll = 0;
+    if (path)
+    {
+        lstrcatW(path, name);
+        dll = LoadLibraryW(path);
+    }
+    if (dll)
+    {
+        RcloneLibrary library =
+        {
+            .initialize = (RcloneInitializeProc*)GetProcAddress(dll, "RcloneInitialize"),
+            .rpc = (RcloneRpcProc*)GetProcAddress(dll, "RcloneRPC"),
+            .freeString = (RcloneFreeStringProc*)GetProcAddress(dll, "RcloneFreeString"),
+        };
+        if (library.initialize && library.rpc && library.freeString)
+        {
+            rcInit(stack, &library, exeDirectory);
+        }
+        else
+        {
+            LogError("rclone: librclone.dll lacks the Rclone* exports");
+        }
+    }
+    else
+    {
+        LogError("rclone: can't load librclone.dll (error %lu)", GetLastError());
+    }
+    mmStackRewind(stack, mark);
+}
+
 // NOTE: Hands the exe directory and the command line to appInit, converted to UTF-8 on a stack freed right after.
 static b32 win32InitApp(void)
 {
@@ -804,6 +842,10 @@ static b32 win32InitApp(void)
         for (u32 i = 0; ok && i < count; i += 1)
         {
             ok = win32FromWide(&stack, wideArgs[i + 1], lstrlenW(wideArgs[i + 1]), &args[i]);
+        }
+        if (ok)
+        {
+            win32StartRclone(&stack, exeDirectory);
         }
         ok = ok && appInit(exeDirectory, args, count);
     }

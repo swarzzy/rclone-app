@@ -41,7 +41,16 @@ Test(RcloneInit)
 {
     MemoryStack stack = mmStackReserve(Megabytes(16));
     Str8 exeDirectory = testExeDirectory(&stack);
-    Require(rcInit(&stack, exeDirectory));
+    HMODULE dll = LoadLibraryA("librclone.dll");
+    Require(dll);
+    RcloneLibrary library =
+    {
+        .initialize = (RcloneInitializeProc*)GetProcAddress(dll, "RcloneInitialize"),
+        .rpc = (RcloneRpcProc*)GetProcAddress(dll, "RcloneRPC"),
+        .freeString = (RcloneFreeStringProc*)GetProcAddress(dll, "RcloneFreeString"),
+    };
+    Require(library.initialize && library.rpc && library.freeString);
+    Require(rcInit(&stack, &library, exeDirectory));
 
     Str8 output = {0};
     ExpectEq(rcCall(&stack, "core/version", "", &output), 200);

@@ -5,16 +5,7 @@
 
 #include <stb/stb_sprintf.h>
 
-// librclone.dll's exports (librclone/librclone.go), linked through librclone/librclone.lib.
-typedef struct RcloneRPCResult
-{
-    char* output;
-    int status;
-} RcloneRPCResult;
-
-__declspec(dllimport) void RcloneInitialize(void);
-__declspec(dllimport) RcloneRPCResult RcloneRPC(char* method, char* input);
-__declspec(dllimport) void RcloneFreeString(char* str);
+static RcloneLibrary g_Rclone;
 
 // NOTE: Only '\' needs escaping: Windows paths can't hold '"' or control characters.
 static char* rcJsonEscape(char* at, const u8* s, uptr size)
@@ -88,13 +79,14 @@ static b32 rcSetPaths(MemoryStack* scratch, Str8 exeDirectory)
     return 1;
 }
 
-b32 rcInit(MemoryStack* scratch, Str8 exeDirectory)
+b32 rcInit(MemoryStack* scratch, const RcloneLibrary* library, Str8 exeDirectory)
 {
+    g_Rclone = *library;
     MemoryStackMark mark = mmStackGetMark(scratch);
     b32 ok = rcSetPaths(scratch, exeDirectory);
     if (ok)
     {
-        RcloneInitialize();
+        g_Rclone.initialize();
     }
     mmStackRewind(scratch, mark);
     return ok;
@@ -102,7 +94,7 @@ b32 rcInit(MemoryStack* scratch, Str8 exeDirectory)
 
 i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* output)
 {
-    RcloneRPCResult result = RcloneRPC((char*)method, (char*)input);
+    RcloneRpcResult result = g_Rclone.rpc((char*)method, (char*)input);
     uptr size = strlen(result.output);
     output->data = mmStackPush(stack, size);
     output->size = 0;
@@ -111,6 +103,6 @@ i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* outp
         memcpy(output->data, result.output, size);
         output->size = size;
     }
-    RcloneFreeString(result.output);
+    g_Rclone.freeString(result.output);
     return result.status;
 }
