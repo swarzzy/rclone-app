@@ -36,11 +36,6 @@ static const char* testJsonPath(MemoryStack* stack, Str8 directory, const char* 
     return result;
 }
 
-static b32 testStr8Is(Str8 s, const char* text)
-{
-    return s.size == strlen(text) && memcmp(s.data, text, s.size) == 0;
-}
-
 static RcloneListJob testParseList(MemoryStack* stack, const char* reply, b32* ok)
 {
     RcloneListJob job = {0};
@@ -67,21 +62,21 @@ Test(RcloneParseListReply)
     const char* status =
         "{\"duration\": 0.02, \"error\": \"\", \"finished\": true, \"id\": 7, \"output\": {\"list\": ["
         "{\"IsDir\": false, \"ModTime\": \"\", \"Path\": \"bucket/a \\\"q\\\" \\\\ \\u0026 \\u00fc \\ud83d\\ude00\", \"Size\": 5368709120, \"x\": [1, {\"y\": null}]},"
-        "{\"Size\": 0, \"Path\": \"b\\/c.txt\"}"
+        "{\"Size\": 0, \"Path\": \"b\\/c.txt \xC3\xBC \\ud800!\\udfff\"}"
         "]}, \"success\": true, \"startTime\": \"t\"}";
     job = testParseList(&stack, status, &ok);
     Expect(ok);
     Expect(job.finished);
     ExpectEq(job.error.size, 0);
     Require(job.fileCount == 2);
-    Expect(testStr8Is(job.files[0].path, "bucket/a \"q\" \\ & \xC3\xBC \xF0\x9F\x98\x80"));
+    Expect(str32Equals(job.files[0].path, Str32Lit("bucket/a \"q\" \\ & \u00fc \U0001F600")));
     ExpectEq(job.files[0].size, 5368709120ll);
-    Expect(testStr8Is(job.files[1].path, "b/c.txt"));
+    Expect(str32Equals(job.files[1].path, Str32Lit("b/c.txt \u00fc \ufffd!\ufffd")));
     ExpectEq(job.files[1].size, 0);
 
     job = testParseList(&stack, "{\"error\": \"didn't find section in config file (\\\"s3\\\")\", \"finished\": true, \"output\": {}, \"success\": false}", &ok);
     Expect(ok);
-    Expect(testStr8Is(job.error, "didn't find section in config file (\"s3\")"));
+    Expect(str32Equals(job.error, Str32Lit("didn't find section in config file (\"s3\")")));
     ExpectEq(job.fileCount, 0);
 
     job = testParseList(&stack, "{\"finished\": true, \"output\": {\"list\": []}, \"success\": true}", &ok);
@@ -111,11 +106,11 @@ static void testWriteFile(Str8 directory, const char* name, u32 size)
     CloseHandle(file);
 }
 
-static RcloneFile* testFindFile(RcloneListJob* job, const char* path)
+static RcloneFile* testFindFile(RcloneListJob* job, Str32 path)
 {
     for (u32 i = 0; i < job->fileCount; i += 1)
     {
-        if (testStr8Is(job->files[i].path, path))
+        if (str32Equals(job->files[i].path, path))
         {
             return &job->files[i];
         }
@@ -182,8 +177,8 @@ Test(RcloneInit)
     Require(job.finished);
     ExpectEq(job.error.size, 0);
     ExpectEq(job.fileCount, 2);
-    RcloneFile* a = testFindFile(&job, "a&b.txt");
-    RcloneFile* c = testFindFile(&job, "sub/c.bin");
+    RcloneFile* a = testFindFile(&job, Str32Lit("a&b.txt"));
+    RcloneFile* c = testFindFile(&job, Str32Lit("sub/c.bin"));
     Expect(a && a->size == 5);
     Expect(c && c->size == 40);
 
@@ -193,6 +188,6 @@ Test(RcloneInit)
         Sleep(10);
         rcListPoll(&scratch, &stack, &job);
     }
-    Expect(job.finished && testContains(job.error, "didn't find section in config file"));
+    Expect(job.finished && str32Equals(job.error, Str32Lit("didn't find section in config file (\"nosuchremote\")")));
     ExpectEq(scratch.used, 0);
 }

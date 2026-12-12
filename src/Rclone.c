@@ -326,61 +326,62 @@ static u32 rcJsonHex4(Str8 raw, uptr at)
     return result;
 }
 
-// NOTE: Decoded to UTF-8 and pushed on stack. Go writes <, > and & as \u escapes, so paths have them. A lone
-// surrogate becomes U+FFFD. Never longer than the raw string: an escape is at least as long as what it stands for.
-static Str8 rcJsonString(MemoryStack* stack, RcJson* json)
+// NOTE: The raw byte count bounds the decoded codepoint count. Go writes <, > and & as \u escapes.
+static Str32 rcJsonString(MemoryStack* stack, RcJson* json)
 {
     Str8 raw = rcJsonRawString(json);
-    Str8 result = {0};
+    Str32 result = {0};
     if (!raw.size)
     {
         return result;
     }
-    u8* out = mmStackPushAligned(stack, raw.size, 1);
+    u32* out = mmStackPushAligned(stack, raw.size * sizeof(u32), _Alignof(u32));
     if (!out)
     {
         rcJsonFail(json);
         return result;
     }
     uptr size = 0;
-    for (uptr i = 0; i < raw.size; i += 1)
+    for (uptr at = 0; at < raw.size;)
     {
-        u8 c = raw.data[i];
-        if (c != '\\')
+        if (raw.data[at] != '\\')
         {
-            out[size] = c;
+            out[size] = utf8Decode(raw, &at);
             size += 1;
             continue;
         }
-        i += 1;
-        u8 e = raw.data[i];
+        at += 1;
+        u8 escape = raw.data[at];
+        at += 1;
         // NOTE: The one-character escapes, and what each stands for.
         static const char escapes[] = "\"\\/bfnrt";
         static const char meanings[] = "\"\\/\b\f\n\r\t";
-        const char* found = e ? strchr(escapes, e) : 0;
+        const char* found = escape ? strchr(escapes, escape) : 0;
         if (found)
         {
             out[size] = (u8)meanings[found - escapes];
             size += 1;
             continue;
         }
-        u32 codepoint = e == 'u' ? rcJsonHex4(raw, i + 1) : 0xFFFFFFFF;
+        u32 codepoint = escape == 'u' ? rcJsonHex4(raw, at) : 0xFFFFFFFF;
         if (codepoint == 0xFFFFFFFF)
         {
             rcJsonFail(json);
             return result;
         }
-        i += 4;
-        if (codepoint >= 0xD800 && codepoint < 0xDC00 && i + 2 < raw.size && raw.data[i + 1] == '\\' && raw.data[i + 2] == 'u')
+        at += 4;
+        if (codepoint >= 0xD800 && codepoint < 0xDC00 &&
+            at + 1 < raw.size && raw.data[at] == '\\' && raw.data[at + 1] == 'u')
         {
-            u32 low = rcJsonHex4(raw, i + 3);
+            u32 low = rcJsonHex4(raw, at + 2);
             if (low >= 0xDC00 && low < 0xE000)
             {
                 codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
-                i += 6;
+                at += 6;
             }
         }
-        size += utf8Encode(codepoint, out + size);
+        out[size] = codepoint >= 0xD800 && codepoint < 0xE000 ? UTF8_REPLACEMENT : codepoint;
+        size += 1;
     }
     result.data = out;
     result.size = size;
@@ -504,15 +505,15 @@ static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMar
     }
     else
     {
-        Str8 error = parsed.error;
+        Str32 error = parsed.error;
         if (!ok)
         {
             mmStackRewind(stack, stackMark);
-            error = Str8Lit("rclone: can't read its reply");
+            error = Str32Lit("rclone: can't read its reply");
         }
         else if (!error.size)
         {
-            error = Str8Lit("rclone: the listing failed with no error message");
+            error = Str32Lit("rclone: the listing failed with no error message");
         }
         job->finished = 1;
         job->error = error;
@@ -536,7 +537,7 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, RcloneListJo
     if (!input)
     {
         job->finished = 1;
-        job->error = Str8Lit("rclone: out of memory");
+        job->error = Str32Lit("rclone: out of memory");
         return;
     }
     char* at = input;

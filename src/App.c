@@ -189,7 +189,7 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     return 1;
 }
 
-static void appText(UiContext* ui, Str8 text, TextAlign align, f32 width)
+static void appText(UiContext* ui, Str32 text, TextAlign align, f32 width)
 {
     TextStyle style =
     {
@@ -199,11 +199,11 @@ static void appText(UiContext* ui, Str8 text, TextAlign align, f32 width)
         .align = align,
         .valign = TextVAlign_Center,
     };
-    uiText(ui, utf8ToStr32(&g_App.frame, text), &style, width, APP_ROW_HEIGHT);
+    uiText(ui, text, &style, width, APP_ROW_HEIGHT);
 }
 
 // NOTE: A status or an error, wrapped to the window's width.
-static void appMessage(UiContext* ui, Str8 text)
+static void appMessage(UiContext* ui, Str32 text)
 {
     TextStyle style =
     {
@@ -212,23 +212,18 @@ static void appMessage(UiContext* ui, Str8 text)
         .color = DrawColor(225, 227, 232, 255),
         .wrap = 1,
     };
-    uiText(ui, utf8ToStr32(&g_App.frame, text), &style, 0, 0);
+    uiText(ui, text, &style, 0, 0);
 }
 
 // NOTE: Binary units, as Windows Explorer shows them: 1 KB is 1024 bytes.
-static Str8 appFormatSize(i64 size)
+static Str32 appFormatSize(i64 size)
 {
     static const char* units[] = {"KB", "MB", "GB", "TB"};
-    char* buffer = mmStackPush(&g_App.frame, 32);
-    Str8 result = {0};
-    if (!buffer)
-    {
-        return result;
-    }
+    char text[32];
     i32 length = 0;
     if (size < 1024)
     {
-        length = stbsp_snprintf(buffer, 32, "%lld B", (long long)size);
+        length = stbsp_snprintf(text, sizeof(text), "%lld B", (long long)size);
     }
     else
     {
@@ -239,9 +234,19 @@ static Str8 appFormatSize(i64 size)
             value /= 1024.0;
             unit += 1;
         }
-        length = stbsp_snprintf(buffer, 32, "%.1f %s", value, units[unit]);
+        length = stbsp_snprintf(text, sizeof(text), "%.1f %s", value, units[unit]);
     }
-    result.data = (u8*)buffer;
+    // NOTE: The text is ASCII, so each byte is one character.
+    Str32 result = {0};
+    result.data = mmStackPushAligned(&g_App.frame, (uptr)length * sizeof(u32), _Alignof(u32));
+    if (!result.data)
+    {
+        return result;
+    }
+    for (i32 i = 0; i < length; i += 1)
+    {
+        result.data[i] = (u8)text[i];
+    }
     result.size = (uptr)length;
     return result;
 }
@@ -251,7 +256,7 @@ static void appFileList(UiContext* ui)
     RcloneListJob* job = &g_App.job;
     if (!job->finished)
     {
-        appMessage(ui, Str8Lit("Loading..."));
+        appMessage(ui, Str32Lit("Loading..."));
         return;
     }
     if (job->error.size)
@@ -261,7 +266,7 @@ static void appFileList(UiContext* ui)
     }
     if (!job->fileCount)
     {
-        appMessage(ui, Str8Lit("No files"));
+        appMessage(ui, Str32Lit("No files"));
         return;
     }
     uiBeginScroll(ui, Str32Lit("Files"), &g_App.files, 0, 0);

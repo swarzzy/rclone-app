@@ -36,7 +36,7 @@ i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* outp
 
 typedef struct RcloneFile
 {
-    Str8 path; // NOTE: UTF-8, from the listed root: under "s3:" it starts with the bucket.
+    Str32 path; // NOTE: From the listed root: under "s3:" it starts with the bucket.
     i64 size; // NOTE: Bytes, as rclone reports them.
 } RcloneFile;
 
@@ -45,7 +45,7 @@ typedef struct RcloneListJob
 {
     i64 id;
     b32 finished;
-    Str8 error; // NOTE: When it failed: rclone's error text.
+    Str32 error; // NOTE: When it failed: rclone's error text.
     RcloneFile* files;
     u32 fileCount;
 } RcloneListJob;
