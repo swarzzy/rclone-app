@@ -12,6 +12,8 @@
 // change the version, run this script, fix the version in src/tests/RcloneTests.c, and commit go.mod,
 // go.sum, librclone.dll and librclone.lib.
 #:property TreatWarningsAsErrors=true
+// NOTE: No Native AOT (the file-based default): it pulls in the ILCompiler package, which this script doesn't need.
+#:property PublishAot=false
 
 using System.Diagnostics;
 using System.IO.Compression;
