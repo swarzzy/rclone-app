@@ -139,15 +139,32 @@ void jsonSkipValue(JsonReader* json)
             jsonSkipValue(json);
         }
     }
+    else if (c == '-' || isdigit(c))
+    {
+        // NOTE: Skipped numbers can have a fraction and a signed exponent.
+        while (json->at < json->end)
+        {
+            c = *json->at;
+            if (!isdigit(c) && c != '-' && c != '+' && c != '.' && c != 'e' && c != 'E')
+            {
+                break;
+            }
+            json->at += 1;
+        }
+    }
     else
     {
-        // NOTE: A number, true, false or null.
         const u8* start = json->at;
-        while (json->at < json->end && (isalnum(*json->at) || *json->at == '-' || *json->at == '+' || *json->at == '.'))
+        while (json->at < json->end && isalnum(*json->at))
         {
             json->at += 1;
         }
-        if (json->at == start)
+        Str8 word =
+        {
+            .data = (u8*)start,
+            .size = (uptr)(json->at - start),
+        };
+        if (!jsonKeyIs(word, "true") && !jsonKeyIs(word, "false") && !jsonKeyIs(word, "null"))
         {
             jsonFail(json);
         }
@@ -159,7 +176,7 @@ b32 jsonBool(JsonReader* json)
     jsonPeek(json);
     b32 result = json->end - json->at >= 4 && memcmp(json->at, "true", 4) == 0;
     jsonSkipValue(json);
-    return result;
+    return result && !json->failed;
 }
 
 // NOTE: An integer; anything else fails.
@@ -168,17 +185,25 @@ i64 jsonInteger(JsonReader* json)
     jsonPeek(json);
     b32 negative = jsonAccept(json, '-');
     const u8* start = json->at;
+    // NOTE: Accumulate below zero so INT64_MIN fits. Check before multiplying.
+    i64 limit = negative ? INT64_MIN : -INT64_MAX;
     i64 result = 0;
     while (json->at < json->end && *json->at >= '0' && *json->at <= '9')
     {
-        result = result * 10 + (*json->at - '0');
+        i64 digit = *json->at - '0';
+        if (result < (limit + digit) / 10)
+        {
+            jsonFail(json);
+            return 0;
+        }
+        result = result * 10 - digit;
         json->at += 1;
     }
     if (json->at == start)
     {
         jsonFail(json);
     }
-    return negative ? -result : result;
+    return negative ? result : -result;
 }
 
 static u32 jsonHex4(Str8 raw, uptr at)

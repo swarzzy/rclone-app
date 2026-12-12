@@ -78,6 +78,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/StringsTests.c"
 #include "tests/TextTests.c"
 #include "tests/UiTests.c"
+#include "tests/JsonTests.c"
 #include "tests/RcloneTests.c"
 
 static const TestCase g_Tests[] =
@@ -153,6 +154,26 @@ static const TestCase g_Tests[] =
     TestEntry(UiTextFieldHitTest),
     TestEntry(UiTextFieldScrollsToCaret),
     TestEntry(UiScriptTextCommands),
+    TestEntry(JsonPeekAcceptExpect),
+    TestEntry(JsonFailureStopsIteration),
+    TestEntry(JsonEmptyContainers),
+    TestEntry(JsonMemberOrder),
+    TestEntry(JsonRawKeys),
+    TestEntry(JsonSkipValues),
+    TestEntry(JsonSkipNested),
+    TestEntry(JsonBool),
+    TestEntry(JsonBadBool),
+    TestEntry(JsonInteger),
+    TestEntry(JsonBadInteger),
+    TestEntry(JsonStringUtf8),
+    TestEntry(JsonStringEscapes),
+    TestEntry(JsonStringSurrogates),
+    TestEntry(JsonStringBrokenUtf8),
+    TestEntry(JsonStringStackFull),
+    TestEntry(JsonBadEscapes),
+    TestEntry(JsonBadContainers),
+    TestEntry(JsonJunk),
+    TestEntry(JsonTruncatedReply),
     TestEntry(RcloneParseListReply),
     TestEntry(RcloneInit),
 };
