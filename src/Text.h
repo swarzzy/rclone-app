@@ -99,6 +99,6 @@ b32 txtEndFrame(TextContext* text);
 // NOTE: Lays text out in box and pushes its glyphs into list, cut by clip. Returns the width of the longest line and
 // the height of all lines; list 0 only measures (box.h and valign don't matter then).
 Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str8 string, const TextStyle* style, TextBox box);
-// NOTE: The width of string drawn as one line from its start, trailing spaces included (txtDraw drops them), for
-// carets. Box, alignment and wrap don't matter.
-f32 txtWidth(TextContext* text, Str8 string, const TextStyle* style);
+// NOTE: The width of the characters drawn as one line, trailing spaces included (txtDraw drops them), for carets. No
+// markup; box, alignment and wrap don't matter.
+f32 txtWidth(TextContext* text, const u32* codepoints, u32 count, const TextStyle* style);

@@ -533,7 +533,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     uiBegin(g_App.ui, &frameInput, &g_App.list);
     appDemo(g_App.ui);
     b32 changed = uiEnd(g_App.ui);
-    Str8 copied = uiGetCopied(g_App.ui);
+    Str8 copied = uiGetCopiedText(g_App.ui);
     if (!g_App.script && copied.size)
     {
         sysSetClipboardText(copied);

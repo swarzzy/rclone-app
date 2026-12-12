@@ -79,3 +79,5 @@ Stepped through: the commit branch of `mmStackPushAligned` in the debug app runn
 **Stepped through:** cdb breakpoints printing locals in `uiEditInsert` (at, written, room, tail), `uiSetClipboard`, `uiEditHitLine`'s pick, `uiEditUpDown`, the caret scroll in `uiTextField` and the script's `type`, while the debug app ran `TextField.txt`.
 
 **Useful?** A little, as confirmation; nothing found. Inserts at the end and in the middle (tail 12) moved the right byte counts, the drag's hit-test walked x 19, -6, -31, -56 to offset 0, Up from x 45.7 picked the nearest boundary on the line above, and a single-line field never scrolled vertically. Clicks past the text's end return before the binary search, so they never reached its breakpoint.
+
+**Again after the UTF-32 rework (PR review):** breakpoints in `uiFieldInsert`, `uiFieldHitLine`, the store after an edit and the caret scroll, on `TextField.txt`. Nothing found: character counts and UTF-8 byte counts stayed equal for the ASCII script, a mid-text insert moved a 12-character tail, and the drag's hit-test gave the same positions as the byte version.

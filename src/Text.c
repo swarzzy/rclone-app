@@ -424,6 +424,46 @@ void txtPrewarm(TextContext* text, TextFont* font, u32 first, u32 last)
 }
 
 // NOTE: Decodes the string into text->chars, applying tags. Returns the character count.
+// NOTE: Appends a character to text->chars with its glyph and advance, and kerns the one before it. A control
+// character other than '\n', or one with no glyph, adds nothing.
+static void txtAddChar(TextContext* text, u32* count, u32 codepoint, f32 size, u32 color, const TextStyle* style)
+{
+    if (codepoint == '\t')
+    {
+        codepoint = ' ';
+    }
+    if (codepoint < ' ' && codepoint != '\n')
+    {
+        // NOTE: '\r' and the other control characters draw nothing.
+        return;
+    }
+    TextChar ch =
+    {
+        .codepoint = codepoint,
+        .size = size,
+        .color = color,
+    };
+    if (codepoint != '\n')
+    {
+        ch.glyph = txtGetGlyph(text, style->font, codepoint);
+        if (!ch.glyph)
+        {
+            return;
+        }
+        f32 k = ch.size / TEXT_BAKE_SIZE;
+        ch.advance = ch.glyph->advance * k + style->letterSpacing * style->scale;
+        TextChar* previous = *count > 0 ? &text->chars[*count - 1] : 0;
+        if (previous && previous->glyph && previous->size == ch.size)
+        {
+            TextFont* font = style->font;
+            int units = stbtt_GetGlyphKernAdvance(&font->info, previous->glyph->index, ch.glyph->index);
+            previous->advance += (f32)units * font->bakeScale * k;
+        }
+    }
+    text->chars[*count] = ch;
+    *count += 1;
+}
+
 static u32 txtBuildChars(TextContext* text, Str8 string, const TextStyle* style)
 {
     f32 sizes[TEXT_MAX_TAG_DEPTH + 1];
@@ -432,7 +472,6 @@ static u32 txtBuildChars(TextContext* text, Str8 string, const TextStyle* style)
     u32 colorDepth = 0;
     sizes[0] = style->size * style->scale;
     colors[0] = style->color;
-    f32 spacing = style->letterSpacing * style->scale;
 
     u32 count = 0;
     uptr at = 0;
@@ -473,40 +512,7 @@ static u32 txtBuildChars(TextContext* text, Str8 string, const TextStyle* style)
         }
 
         u32 codepoint = utf8Decode(string, &at);
-        if (codepoint == '\t')
-        {
-            codepoint = ' ';
-        }
-        if (codepoint < ' ' && codepoint != '\n')
-        {
-            // NOTE: '\r' and the other control characters draw nothing.
-            continue;
-        }
-        TextChar ch =
-        {
-            .codepoint = codepoint,
-            .size = sizes[sizeDepth],
-            .color = colors[colorDepth],
-        };
-        if (codepoint != '\n')
-        {
-            ch.glyph = txtGetGlyph(text, style->font, codepoint);
-            if (!ch.glyph)
-            {
-                continue;
-            }
-            f32 k = ch.size / TEXT_BAKE_SIZE;
-            ch.advance = ch.glyph->advance * k + spacing;
-            TextChar* previous = count > 0 ? &text->chars[count - 1] : 0;
-            if (previous && previous->glyph && previous->size == ch.size)
-            {
-                TextFont* font = style->font;
-                int units = stbtt_GetGlyphKernAdvance(&font->info, previous->glyph->index, ch.glyph->index);
-                previous->advance += (f32)units * font->bakeScale * k;
-            }
-        }
-        text->chars[count] = ch;
-        count += 1;
+        txtAddChar(text, &count, codepoint, sizes[sizeDepth], colors[colorDepth], style);
     }
     return count;
 }
@@ -695,13 +701,17 @@ Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str8 string, c
     return size;
 }
 
-f32 txtWidth(TextContext* text, Str8 string, const TextStyle* style)
+f32 txtWidth(TextContext* text, const u32* codepoints, u32 count, const TextStyle* style)
 {
     if (!style->font)
     {
         return 0.0f;
     }
-    u32 charCount = txtBuildChars(text, string, style);
+    u32 charCount = 0;
+    for (u32 i = 0; i < count && charCount < TEXT_MAX_CHARS; i += 1)
+    {
+        txtAddChar(text, &charCount, codepoints[i], style->size * style->scale, style->color, style);
+    }
     f32 width = 0.0f;
     for (u32 i = 0; i < charCount; i += 1)
     {

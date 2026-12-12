@@ -811,67 +811,62 @@ static b32 testClipboardIs(UiContext* ui, const char* expected)
     return ui->clipboardSize == size && memcmp(ui->clipboard, expected, size) == 0;
 }
 
-Test(UiEditUtf8Steps)
-{
-    // NOTE: 1, 2, 3 and 4 byte characters at 0, 1, 3 and 6; the text is 10 bytes.
-    Str8 s = Str8Lit("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
-    ExpectEq(uiEditNext(s, 0), 1);
-    ExpectEq(uiEditNext(s, 1), 3);
-    ExpectEq(uiEditNext(s, 3), 6);
-    ExpectEq(uiEditNext(s, 6), 10);
-    ExpectEq(uiEditNext(s, 10), 10);
-    ExpectEq(uiEditPrev(s, 10), 6);
-    ExpectEq(uiEditPrev(s, 6), 3);
-    ExpectEq(uiEditPrev(s, 3), 1);
-    ExpectEq(uiEditPrev(s, 1), 0);
-    ExpectEq(uiEditPrev(s, 0), 0);
-    ExpectEq(uiEditSnap(s, 2), 1);
-    ExpectEq(uiEditSnap(s, 8), 6);
-    ExpectEq(uiEditSnap(s, 99), 10);
-    // NOTE: Broken UTF-8: a lone continuation byte is skipped with the character before it, never split.
-    Str8 broken = Str8Lit("a\x80" "b");
-    ExpectEq(uiEditNext(broken, 0), 2);
-    ExpectEq(uiEditPrev(broken, 2), 0);
-}
-
-Test(UiEditInsertFiltersAndCuts)
+Test(UiFieldInsertFiltersAndCuts)
 {
     UiContext* ui = testUiReset();
+    UiFocusedField* field = &ui->field;
     UiTextBuffer text = testField("ab", 8);
-    ui->caret = 1;
-    ui->anchor = 1;
+    uiFieldLoad(field, &text);
+    field->caret = 1;
+    field->anchor = 1;
     // NOTE: A single line drops '\r', '\n' and other control characters.
-    Expect(uiEditInsert(ui, &text, Str8Lit("x\r\n\ty"), 0));
+    Expect(uiFieldInsert(field, Str8Lit("x\r\n\ty"), text.capacity, 0));
+    uiFieldStore(field, &text);
     Expect(testFieldIs(&text, "axyb"));
-    ExpectEq(ui->caret, 3);
-    ExpectEq(ui->anchor, 3);
+    ExpectEq(field->caret, 3);
+    ExpectEq(field->anchor, 3);
 
     // NOTE: Multiline keeps '\n' and still drops '\r'.
-    Expect(uiEditInsert(ui, &text, Str8Lit("\r\n"), 1));
+    Expect(uiFieldInsert(field, Str8Lit("\r\n"), text.capacity, 1));
+    uiFieldStore(field, &text);
     Expect(testFieldIs(&text, "axy\nb"));
 
     // NOTE: The selection is replaced, whichever way it was made.
-    ui->caret = 0;
-    ui->anchor = 4;
-    Expect(uiEditInsert(ui, &text, Str8Lit("Z"), 0));
+    field->caret = 0;
+    field->anchor = 4;
+    Expect(uiFieldInsert(field, Str8Lit("Z"), text.capacity, 0));
+    uiFieldStore(field, &text);
     Expect(testFieldIs(&text, "Zb"));
-    ExpectEq(ui->caret, 1);
+    ExpectEq(field->caret, 1);
 
-    // NOTE: What doesn't fit is cut at a character boundary: 2 bytes left, so "x" goes in and the 2-byte e-acute doesn't.
+    // NOTE: Insertion stops at the first character whose UTF-8 doesn't fit: 2 bytes left, so "x" goes in and the 2-byte
+    // e-acute doesn't.
     text = testField("abcdef", 8);
-    ui->caret = 6;
-    ui->anchor = 6;
-    Expect(uiEditInsert(ui, &text, Str8Lit("x\xC3\xA9"), 0));
-    Expect(testFieldIs(&text, "abcdefx"));
-    Expect(!uiEditInsert(ui, &text, Str8Lit("\xC3\xA9"), 0));
-    Expect(testFieldIs(&text, "abcdefx"));
-    ui->caret = 0;
-    ui->anchor = 0;
-    Expect(!uiEditInsert(ui, &text, Str8Lit("\xE2\x82\xAC"), 0));
-    Expect(testFieldIs(&text, "abcdefx"));
-    Expect(uiEditInsert(ui, &text, Str8Lit("1"), 0));
+    uiFieldLoad(field, &text);
+    field->caret = 6;
+    field->anchor = 6;
+    Expect(uiFieldInsert(field, Str8Lit("x\xC3\xA9"), text.capacity, 0));
+    Expect(!uiFieldInsert(field, Str8Lit("\xC3\xA9"), text.capacity, 0));
+    field->caret = 0;
+    field->anchor = 0;
+    Expect(!uiFieldInsert(field, Str8Lit("\xE2\x82\xAC"), text.capacity, 0));
+    Expect(uiFieldInsert(field, Str8Lit("1"), text.capacity, 0));
+    uiFieldStore(field, &text);
     Expect(testFieldIs(&text, "1abcdefx"));
-    ExpectEq(ui->caret, 1);
+    ExpectEq(field->caret, 1);
+
+    // NOTE: A character is one index whatever its UTF-8 size; broken UTF-8 loads as U+FFFD, which is cut on the way back
+    // when it no longer fits.
+    text = testField("h\xC3\xA9\xE2\x82\xAC", 8);
+    uiFieldLoad(field, &text);
+    ExpectEq(field->charCount, 3);
+    ExpectEq(field->byteCount, 6);
+    ExpectEq(field->chars[1], 0xE9);
+    text = testField("a\x80", 2);
+    uiFieldLoad(field, &text);
+    ExpectEq(field->chars[1], UTF8_REPLACEMENT);
+    uiFieldStore(field, &text);
+    Expect(testFieldIs(&text, "a"));
 }
 
 Test(UiTextFieldFocus)
@@ -882,31 +877,31 @@ Test(UiTextFieldFocus)
     testFieldFrame(ui, &input, &text, 0);
     u32 id = ui->last->widgets[0].id;
     ExpectEq(ui->last->widgets[0].type, UiWidgetType_TextField);
-    ExpectEq(ui->focus, 0);
+    ExpectEq(ui->field.id, 0);
 
     // NOTE: Typing goes nowhere until a click focuses the field.
     Expect(!testFieldType(ui, &input, &text, 0, "x"));
     Expect(testFieldIs(&text, ""));
     testFieldClick(ui, &input, &text, 0, 50, 20);
-    ExpectEq(ui->focus, id);
+    ExpectEq(ui->field.id, id);
     Expect(ui->last->widgets[0].flags & UiWidgetFlag_Focused);
     Expect(testFieldType(ui, &input, &text, 0, "x"));
     Expect(testFieldIs(&text, "x"));
 
     // NOTE: A click elsewhere unfocuses, and so does Escape.
     testFieldClick(ui, &input, &text, 0, 50, 60);
-    ExpectEq(ui->focus, 0);
+    ExpectEq(ui->field.id, 0);
     Expect(!(ui->last->widgets[0].flags & UiWidgetFlag_Focused));
     testFieldClick(ui, &input, &text, 0, 50, 20);
-    ExpectEq(ui->focus, id);
+    ExpectEq(ui->field.id, id);
     testFieldKey(ui, &input, &text, 0, Key_None, Key_Escape);
-    ExpectEq(ui->focus, 0);
+    ExpectEq(ui->field.id, 0);
 
     // NOTE: A field that isn't drawn loses the focus.
     testFieldClick(ui, &input, &text, 0, 50, 20);
     uiBegin(ui, &input, &g_TestDrawList);
     uiEnd(ui);
-    ExpectEq(ui->focus, 0);
+    ExpectEq(ui->field.id, 0);
 }
 
 Test(UiTextFieldEditing)
@@ -919,47 +914,47 @@ Test(UiTextFieldEditing)
 
     testFieldType(ui, &input, &text, 0, "h\xC3\xA9llo");
     Expect(testFieldIs(&text, "h\xC3\xA9llo"));
-    ExpectEq(ui->caret, 6);
+    ExpectEq(ui->field.caret, 5);
     Expect(testFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace));
     Expect(testFieldIs(&text, "h\xC3\xA9ll"));
-    // NOTE: Left steps over whole characters: two lefts from the end land after the e-acute.
+    // NOTE: Indices are characters: two lefts from the end land after the e-acute.
     testFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
     testFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
-    ExpectEq(ui->caret, 3);
+    ExpectEq(ui->field.caret, 2);
     testFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace);
     Expect(testFieldIs(&text, "hll"));
     testFieldKey(ui, &input, &text, 0, Key_None, Key_Home);
-    ExpectEq(ui->caret, 0);
+    ExpectEq(ui->field.caret, 0);
     testFieldKey(ui, &input, &text, 0, Key_None, Key_Delete);
     Expect(testFieldIs(&text, "ll"));
     // NOTE: Nothing to delete is no change.
     Expect(!testFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace));
     testFieldKey(ui, &input, &text, 0, Key_None, Key_End);
-    ExpectEq(ui->caret, 2);
+    ExpectEq(ui->field.caret, 2);
 
     // NOTE: Shift extends the selection; Left without shift collapses it to its left end.
     testFieldKey(ui, &input, &text, 0, Key_Shift, Key_Left);
-    ExpectEq(ui->caret, 1);
-    ExpectEq(ui->anchor, 2);
+    ExpectEq(ui->field.caret, 1);
+    ExpectEq(ui->field.anchor, 2);
     testFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
-    ExpectEq(ui->caret, 1);
-    ExpectEq(ui->anchor, 1);
+    ExpectEq(ui->field.caret, 1);
+    ExpectEq(ui->field.anchor, 1);
 
     // NOTE: Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V.
     testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_A);
-    ExpectEq(ui->anchor, 0);
-    ExpectEq(ui->caret, 2);
+    ExpectEq(ui->field.anchor, 0);
+    ExpectEq(ui->field.caret, 2);
     testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_C);
     Expect(testClipboardIs(ui, "ll"));
-    ExpectEq(uiGetCopied(ui).size, 2);
+    ExpectEq(uiGetCopiedText(ui).size, 2);
     Expect(testFieldIs(&text, "ll"));
     testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_X);
     Expect(testFieldIs(&text, ""));
-    ExpectEq(uiGetCopied(ui).size, 2);
+    ExpectEq(uiGetCopiedText(ui).size, 2);
     testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_V);
     testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_V);
     Expect(testFieldIs(&text, "llll"));
-    ExpectEq(uiGetCopied(ui).size, 0);
+    ExpectEq(uiGetCopiedText(ui).size, 0);
 
     // NOTE: AltGr is Ctrl+Alt: no shortcut, but its letters type.
     inpButton(&input.keys[Key_Alt], 1);
@@ -998,7 +993,7 @@ Test(UiTextFieldPassword)
     testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_A);
     testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_C);
     Expect(testClipboardIs(ui, ""));
-    ExpectEq(uiGetCopied(ui).size, 0);
+    ExpectEq(uiGetCopiedText(ui).size, 0);
     testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_X);
     Expect(testFieldIs(&text, "s\xC3\xA9" "cret"));
     Str8 recorded = ui->last->widgets[0].text;
@@ -1026,19 +1021,19 @@ Test(UiTextFieldMultiline)
     // NOTE: Home and End are the line's; Up and Down move between lines. Without a font every x is 0, which every
     // character boundary matches, so they land at the line's end (UiTextFieldHitTest checks the x with a font).
     testFieldKey(ui, &input, &text, flags, Key_None, Key_Home);
-    ExpectEq(ui->caret, 3);
+    ExpectEq(ui->field.caret, 3);
     testFieldKey(ui, &input, &text, flags, Key_None, Key_Up);
-    ExpectEq(ui->caret, 2);
+    ExpectEq(ui->field.caret, 2);
     testFieldKey(ui, &input, &text, flags, Key_None, Key_Home);
-    ExpectEq(ui->caret, 0);
+    ExpectEq(ui->field.caret, 0);
     testFieldKey(ui, &input, &text, flags, Key_None, Key_Down);
-    ExpectEq(ui->caret, 5);
+    ExpectEq(ui->field.caret, 5);
     testFieldKey(ui, &input, &text, flags, Key_Shift, Key_Up);
-    ExpectEq(ui->caret, 2);
-    ExpectEq(ui->anchor, 5);
+    ExpectEq(ui->field.caret, 2);
+    ExpectEq(ui->field.anchor, 5);
     testFieldKey(ui, &input, &text, flags, Key_None, Key_End);
     testFieldKey(ui, &input, &text, flags, Key_None, Key_Down);
-    ExpectEq(ui->caret, 5);
+    ExpectEq(ui->field.caret, 5);
 
     uiSetClipboard(ui, Str8Lit("1\r\n2"));
     testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_V);
@@ -1072,19 +1067,19 @@ Test(UiTextFieldHitTest)
     TextStyle style = uiFieldStyle(ui);
     // NOTE: The text starts at the field's x (12) plus a padding of 6.
     f32 left = 18.0f;
-    f32 hel = txtWidth(ui->text, Str8Lit("hel"), &style);
-    f32 hell = txtWidth(ui->text, Str8Lit("hell"), &style);
+    f32 hel = testWidth(ui->text, "hel", &style);
+    f32 hell = testWidth(ui->text, "hell", &style);
     Require(hell > hel && hel > 0.0f);
 
     // NOTE: A click lands on the nearest character boundary.
     testFieldClick(ui, &input, &text, 0, left + hel + 0.3f * (hell - hel), 20);
-    ExpectEq(ui->caret, 3);
+    ExpectEq(ui->field.caret, 3);
     testFieldClick(ui, &input, &text, 0, left + hel + 0.7f * (hell - hel), 20);
-    ExpectEq(ui->caret, 4);
+    ExpectEq(ui->field.caret, 4);
     testFieldClick(ui, &input, &text, 0, left - 4.0f + 1.0f, 20);
-    ExpectEq(ui->caret, 0);
+    ExpectEq(ui->field.caret, 0);
     testFieldClick(ui, &input, &text, 0, 300, 20);
-    ExpectEq(ui->caret, 11);
+    ExpectEq(ui->field.caret, 11);
 
     // NOTE: A drag selects from the press to the mouse.
     input.mouse = MakeVector2(left + 1.0f, 20);
@@ -1094,19 +1089,19 @@ Test(UiTextFieldHitTest)
     testFieldFrame(ui, &input, &text, 0);
     inpButton(&input.mouseButtons[MouseButton_Left], 0);
     testFieldFrame(ui, &input, &text, 0);
-    ExpectEq(ui->anchor, 0);
-    ExpectEq(ui->caret, 3);
+    ExpectEq(ui->field.anchor, 0);
+    ExpectEq(ui->field.caret, 3);
 
     // NOTE: Multiline: the second line is one line height lower; Up keeps the x.
     text = testField("hello\nhello", 32);
     u32 flags = UiTextFlag_Multiline;
     testFieldFrame(ui, &input, &text, flags);
-    f32 lineH = uiEditLineHeight(ui);
+    f32 lineH = uiFieldLineHeight(ui);
     f32 top = 12.0f + 6.0f;
     testFieldClick(ui, &input, &text, flags, left + hel + 1.0f, top + 1.5f * lineH);
-    ExpectEq(ui->caret, 9);
+    ExpectEq(ui->field.caret, 9);
     testFieldKey(ui, &input, &text, flags, Key_None, Key_Up);
-    ExpectEq(ui->caret, 3);
+    ExpectEq(ui->field.caret, 3);
 }
 
 Test(UiTextFieldScrollsToCaret)
@@ -1119,14 +1114,14 @@ Test(UiTextFieldScrollsToCaret)
     testFieldClick(ui, &input, &text, 0, 50, 20);
     testFieldType(ui, &input, &text, 0, "a long line that is much wider than the field it is in");
     TextStyle style = uiFieldStyle(ui);
-    f32 width = txtWidth(ui->text, Str8Lit("a long line that is much wider than the field it is in"), &style);
+    f32 width = testWidth(ui->text, "a long line that is much wider than the field it is in", &style);
     Require(width > 300.0f);
     // NOTE: The caret at the end stays inside the 288 pixels between the paddings.
-    Expect(ui->editScroll.x > 0.0f);
-    Expect(width - ui->editScroll.x <= 288.0f);
-    Expect(width - ui->editScroll.x > 250.0f);
+    Expect(ui->field.scroll.x > 0.0f);
+    Expect(width - ui->field.scroll.x <= 288.0f);
+    Expect(width - ui->field.scroll.x > 250.0f);
     testFieldKey(ui, &input, &text, 0, Key_None, Key_Home);
-    Expect(ui->editScroll.x == 0.0f);
+    Expect(ui->field.scroll.x == 0.0f);
 }
 
 Test(UiScriptTextCommands)

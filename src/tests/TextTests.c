@@ -396,15 +396,28 @@ Test(TextAlign)
     Expect(testNear(testQuad(6)->position.x, leftDd));
 }
 
+// NOTE: txtWidth of ASCII text.
+static f32 testWidth(TextContext* text, const char* ascii, const TextStyle* style)
+{
+    u32 codepoints[64];
+    u32 count = (u32)strlen(ascii);
+    Assert(count <= ArrayCount(codepoints));
+    for (u32 i = 0; i < count; i += 1)
+    {
+        codepoints[i] = (u8)ascii[i];
+    }
+    return txtWidth(text, codepoints, count, style);
+}
+
 Test(TextWidth)
 {
     TextContext* text = testText();
     Require(text);
     TextStyle style = testTextStyle();
     // NOTE: The same width as a layout of the line, but trailing spaces count: a caret after them must move.
-    f32 hello = txtWidth(text, Str8Lit("hello"), &style);
+    f32 hello = testWidth(text, "hello", &style);
     Expect(testNear(hello, testMeasure(text, "hello", &style, 1000.0f).x));
-    Expect(txtWidth(text, Str8Lit("hello "), &style) > hello + 1.0f);
-    Expect(txtWidth(text, Str8Lit("hello  "), &style) > txtWidth(text, Str8Lit("hello "), &style) + 1.0f);
-    ExpectEq(txtWidth(text, Str8Lit(""), &style), 0);
+    Expect(testWidth(text, "hello ", &style) > hello + 1.0f);
+    Expect(testWidth(text, "hello  ", &style) > testWidth(text, "hello ", &style) + 1.0f);
+    ExpectEq(testWidth(text, "", &style), 0);
 }

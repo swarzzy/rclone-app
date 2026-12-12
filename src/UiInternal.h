@@ -10,6 +10,7 @@
 #define UI_MAX_DEPTH 32
 #define UI_MAX_POPUP_ITEMS 64
 #define UI_MAX_CLIPBOARD Kilobytes(64)
+#define UI_MAX_FIELD_CHARS 16384 // NOTE: Also the largest text field capacity in bytes, so its text always fits.
 
 typedef struct UiRect
 {
@@ -49,11 +50,11 @@ typedef struct UiWidget
     u32 parent; // NOTE: Id of the innermost scrollview or dropdown around it, 0 at the top level.
     UiWidgetType type;
     u32 flags;
-    Str8 label; // NOTE: Points into the frame's label buffer, so it outlives the caller's string.
+    Str8 label; // NOTE: Points into the frame's string buffer, so it outlives the caller's string.
     UiRect rect;
     UiRect visible; // NOTE: rect cut by the clip rects around it.
     f32 value; // NOTE: Slider value, scroll offset in pixels, selected dropdown index, icon texture, or text width.
-    Str8 text; // NOTE: A text field's text (stars for a password), in the frame's label buffer.
+    Str8 text; // NOTE: A text field's text (stars for a password), in the frame's string buffer.
 } UiWidget;
 
 typedef struct UiLayout
@@ -92,9 +93,23 @@ typedef struct UiFrameWidgets
 {
     UiWidget widgets[UI_MAX_WIDGETS];
     u32 count;
-    u8 labels[UI_MAX_LABEL_BYTES];
+    u8 labels[UI_MAX_LABEL_BYTES]; // NOTE: The frame's string buffer: the widgets' labels and texts.
     uptr labelBytes;
 } UiFrameWidgets;
+
+// NOTE: The text field that has the keyboard. Its text is edited as UTF-32 here, by character index, and encoded back
+// into the caller's UTF-8 buffer when it changed.
+typedef struct UiFocusedField
+{
+    u32 id; // NOTE: 0 when no field has the focus.
+    b32 seen; // NOTE: It ran this frame; if not, it loses the focus.
+    u32 chars[UI_MAX_FIELD_CHARS]; // NOTE: Decoded from the caller's buffer every frame.
+    u32 charCount;
+    uptr byteCount; // NOTE: The text's size as UTF-8, checked against the caller's capacity.
+    u32 caret; // NOTE: Character indices. The selection is between the anchor (where it started) and the caret.
+    u32 anchor;
+    Vector2 scroll; // NOTE: Pixels the text is scrolled by, to keep the caret in view.
+} UiFocusedField;
 
 // NOTE: A zeroed UiContext is ready to use.
 struct UiContext
@@ -114,14 +129,10 @@ struct UiContext
     u32 wheelTargetNext;
     UiPopup popup;
 
-    u32 focus; // NOTE: The text field taking the keyboard, 0 when none.
-    b32 focusSeen; // NOTE: The focused field ran this frame; if not, it loses the focus.
-    uptr caret; // NOTE: Byte offsets into the focused field's text, always at character boundaries. The selection is
-    uptr anchor; // between them.
-    Vector2 editScroll; // NOTE: Pixels the focused field's text is scrolled by, to keep the caret in view.
+    UiFocusedField field;
     u8 clipboard[UI_MAX_CLIPBOARD];
     uptr clipboardSize;
-    b32 copied; // NOTE: A field copied into the clipboard this frame.
+    b32 copied; // NOTE: A field copied into the clipboard this frame, so the app puts it on the OS clipboard.
 
     u32 ids[UI_MAX_DEPTH];
     u32 idCount;

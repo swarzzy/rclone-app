@@ -70,20 +70,20 @@
 // when the glyph atlas overflowed, uiEnd returns 1 so the next frame draws the glyphs it skipped.
 //
 // TEXT FIELDS
-// The caller owns the bytes (UiTextBuffer); the field edits them in place and never allocates. One field at a time has
-// the keyboard focus: a click gives it, a click elsewhere or Escape takes it, and so does a frame the field isn't
-// drawn in. UiContext keeps the focused field's caret and selection anchor (byte offsets, always at character starts,
-// so UTF-8 is never split) and its scroll, which follows the caret. Typed and pasted text loses control characters
-// ('\n' stays in a multiline field); what doesn't fit the capacity is cut at a character boundary. Keys: arrows (Up and
-// Down in multiline), Home/End of the line, Backspace/Delete, Shift to select, a mouse drag to select, Ctrl+A/C/X/V. A
-// shortcut is Ctrl without Alt, since AltGr arrives as Ctrl+Alt and its letters must type. No wrap, no undo, no word
-// jumps. The caret is solid: blinking would need updates while idle.
-// Carets and clicks use txtWidth of the text before the caret; a click binary-searches the line for the nearest
-// boundary. A password field draws, and records for the dump, one star per character.
+// The caller owns the text as UTF-8 (UiTextBuffer), at most UI_MAX_FIELD_CHARS bytes of capacity. One field at a time
+// has the keyboard focus: a click gives it, a click elsewhere or Escape takes it, and so does a frame the field isn't
+// drawn in. The focused field decodes the text to UTF-32 in UiContext every frame, edits it by character index (caret,
+// selection anchor), and encodes it back into the caller's buffer when it changed. So the edit code never sees UTF-8
+// and never allocates. Typed and pasted text loses control characters ('\n' stays in a multiline field) and stops at
+// the first character that doesn't fit the capacity. Keys: arrows (Up and Down in multiline), Home/End of the line,
+// Backspace/Delete, Shift to select, a mouse drag to select, Ctrl+A/C/X/V. A shortcut is Ctrl without Alt, since AltGr
+// arrives as Ctrl+Alt and its letters must type. No wrap, no undo, no word jumps. The caret is solid: blinking would
+// need updates while idle. The caret's x is the txtWidth of the line's characters before it; a click binary-searches
+// the line for the nearest caret position. A password field draws, and dumps, one star per character.
 //
 // CLIPBOARD
 // The UI has its own clipboard, so a test never touches the OS one. The app syncs it: before uiBegin, when uiWantsPaste,
-// it copies the OS clipboard in with uiSetClipboard; after uiEnd, uiGetCopied gives what a field copied, for the OS.
+// it copies the OS clipboard in with uiSetClipboard; after uiEnd, uiGetCopiedText gives what a field copied, for the OS.
 // A script run skips both.
 
 #include "Base.h"
@@ -165,4 +165,4 @@ b32 uiWantsPaste(UiContext* ui, SysInput* input);
 // NOTE: Copies text into the UI's clipboard, cut at a character boundary when it doesn't fit.
 void uiSetClipboard(UiContext* ui, Str8 text);
 // NOTE: The UI's clipboard when a field copied into it this update, else size 0: put it on the OS clipboard.
-Str8 uiGetCopied(UiContext* ui);
+Str8 uiGetCopiedText(UiContext* ui);
