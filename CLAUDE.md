@@ -11,6 +11,15 @@ Code style: [STYLE.md](STYLE.md). Follow it.
 - Rendering on DirectX 11, behind a separate rendering API layer so it can be replaced with OpenGL/Metal later.
 - Handmade, bloat-free style: compiles into one executable, no external deps (everything needed is vendored in the repo), minimal repo, no third-party build system; we use a simple custom build script.
 
+## How we build the app
+
+1. No big features planned on paper in advance. Explore by development in small steps; find each edge case in practice and handle it when it is actually reproducible.
+2. Shape the app iteratively, like clay. Early versions may be far from the final thing. Make the simplest possible thing, make sure it works reliably with its edge cases solved, and only then move to something more complex.
+3. Compression-oriented: write concrete code that solves today's problem; pull out an abstraction only once real repetition shows what it should be. Do not design for flexibility upfront (layers of interfaces, OOP hierarchies, design patterns, dependency injection).
+4. Simplicity, control and deep understanding.
+
+So: no big plans, no paper specs, no Figma designs with features we don't yet understand in practice.
+
 ## rclone asks
 
 Don't trust requests blindly. For any rclone-related ask, first check that it is possible and makes sense, and look for better approaches before implementing.
