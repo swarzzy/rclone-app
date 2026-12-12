@@ -38,6 +38,8 @@ typedef struct D3D11State
     u32 height;
     // NOTE: Set when a call fails because the device was removed (driver update, GPU reset, TDR, adapter unplugged).
     b32 lost;
+    // NOTE: Set by rLoseDevice: Present fails as if the GPU dropped, until the rebuild clears the whole state.
+    b32 presentFails;
 } D3D11State;
 
 static D3D11State g_D3D11;
@@ -519,8 +521,7 @@ u32 rCreateTexture(const void* pixels, u32 width, u32 height, RenderFormat forma
 
 void rLoseDevice(void)
 {
-    d3d11Release();
-    g_D3D11.lost = 1;
+    g_D3D11.presentFails = 1;
 }
 
 void rWaitForFrame(void)
@@ -600,9 +601,17 @@ b32 rEndFrame(void)
 {
     // NOTE: Sync interval 1 waits for vblank, which paces the main loop while it redraws every tick.
     // DXGI_STATUS_OCCLUDED (minimized, covered) is a success code; failures here are DEVICE_REMOVED/RESET.
-    if (!g_D3D11.lost && FAILED(IDXGISwapChain1_Present(g_D3D11.swapChain, 1, 0)))
+    if (!g_D3D11.lost)
     {
-        g_D3D11.lost = 1;
+        HRESULT result = DXGI_ERROR_DEVICE_REMOVED;
+        if (!g_D3D11.presentFails)
+        {
+            result = IDXGISwapChain1_Present(g_D3D11.swapChain, 1, 0);
+        }
+        if (FAILED(result))
+        {
+            g_D3D11.lost = 1;
+        }
     }
     return !g_D3D11.lost;
 }

@@ -26,8 +26,8 @@
 //     wait <target> <check> [seconds]      re-check every update until it holds; fail after the timeout (5 s default,
 //                                          wall clock, so it also covers real jobs)
 //     shot <file.png>                      write the next frame as drawn to a PNG
-//     lose-device                          release the renderer's device after the next frame, as a GPU drop does; the app
-//                                          must build a new one (DeviceLoss.txt)
+//     lose-device                          make the next frame's Present fail with DEVICE_REMOVED, as a GPU drop does;
+//                                          the app must build a new device (DeviceLoss.txt)
 //
 // A check is one of: present, absent, value <number> (compared as the dump prints it), flags <list> (a comma list of
 // flag names that must be set, !name for must be clear: "open,!hot"), text "<text>" (a text field's text). An action
