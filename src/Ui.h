@@ -14,8 +14,9 @@
 //     UiDebug.c     the test channel's side of the UI: string copies for the widget records, lookups (uidbg prefix)
 //     UiScript.h    the test channel: scripted input, checks, and the widget dump (commands and format there)
 //
-// All UI text is UTF-32 (Str32, Str32Lit): labels, text fields, the clipboard. UTF-8 appears only where text leaves
-// for the OS or a file (the clipboard sync in the app, the script and its dump).
+// All UI text is UTF-32 (Str32, Str32Lit): labels, text fields, the clipboard, the test script's commands. UTF-8
+// appears only where text leaves for the OS or a file: the app's clipboard sync and shot paths, the script file as read
+// (decoded once in uiScriptCreate) and its dump.
 //
 // USAGE
 // One frame per update, between uiBegin and uiEnd. uiEnd returns 1 when a widget changed state: run one more update,

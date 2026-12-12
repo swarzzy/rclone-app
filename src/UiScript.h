@@ -55,9 +55,10 @@
 
 typedef struct UiScript UiScript;
 
-// NOTE: text must outlive the script. A bad line writes "error line <n>: bad command" to the dump and ends the run with
-// exit code 2. timeout is the whole run's limit in seconds. Returns 0 when the stack is full.
-UiScript* uiScriptCreate(MemoryStack* stack, Str8 text, f64 timeout);
+// NOTE: file is the script as read (UTF-8); it is decoded to UTF-32 on stack, and the dump is written back as UTF-8. A
+// bad line writes "error line <n>: bad command" to the dump and ends the run with exit code 2. timeout is the whole
+// run's limit in seconds. Returns 0 when the stack is full.
+UiScript* uiScriptCreate(MemoryStack* stack, Str8 file, f64 timeout);
 // NOTE: Call once per update before uiBegin, on a copy of the platform input, with the clock (sysGetSeconds): while the
 // script runs it replaces the mouse with its own and adds its key presses. Returns 1 while it runs, so the caller keeps
 // updating.
@@ -66,7 +67,7 @@ b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input, f64 now);
 Str8 uiScriptTakeDump(UiScript* script);
 // NOTE: The file a shot command wants the frame just built written to, once, else size 0. The caller writes it when it
 // draws that frame, then calls uiScriptShotDone; the script waits until then.
-Str8 uiScriptTakeShot(UiScript* script);
+Str32 uiScriptTakeShot(UiScript* script);
 void uiScriptShotDone(UiScript* script, b32 ok);
 // NOTE: -1 while running, then the code the caller exits with.
 i32 uiScriptExitCode(UiScript* script);
