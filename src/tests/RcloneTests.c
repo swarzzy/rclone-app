@@ -159,7 +159,13 @@ static u32 testSeedS3(MemoryStack* stack, FILE* fixture, HINTERNET connection, R
             return 0;
         }
         char* path = end + 1;
-        path[strcspn(path, "\r\n")] = 0;
+        uptr length = strcspn(path, "\r\n");
+        // NOTE: A line longer than the buffer would be read as two records.
+        if (!Expect(path[length] || feof(fixture)))
+        {
+            return 0;
+        }
+        path[length] = 0;
         char* slash = strchr(path, '/');
         if (!Expect(slash && slash != path && slash[1]))
         {
