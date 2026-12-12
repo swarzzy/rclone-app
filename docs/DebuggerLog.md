@@ -95,3 +95,9 @@ Stepped through: the commit branch of `mmStackPushAligned` in the debug app runn
 **Useful?** Yes, before the step-through proper: tracing the call order showed the first version lost the device only after both shots, since several fixed-step updates run per drawn frame and `lose-device` finished at once. Both shots came from the old device, so the test passed even with texture re-upload broken. Fixed by making `lose-device` wait for the frame, like `shot`; the broken re-upload now fails the shot compare. After the fix: the release left a NULL device and textures with the window kept, all refcounts hit 0, `rEndFrame` reported the loss, and the next frame built a new device at a new address with all 6 textures uploaded again.
 
 **After review:** the hook no longer releases the device; it makes Present fail with DEVICE_REMOVED so `rEndFrame` finds the loss itself. Not stepped through again (small change); two broken builds (no rebuild, no texture re-upload) both fail the test.
+
+## 2026-12-12: librclone DLL and loader (#10)
+
+**Stepped through:** cdb breakpoints in `rcInit` (the three procs, the `config/setpath` input) and every `rcCall` return (status, output size), on the unit test `RcloneInit`.
+
+**Useful?** A little, as confirmation; nothing found. Procs resolve inside librclone.dll, the config path JSON has its backslashes doubled, `config/setpath` and `options/set` return 200 with 3-byte `{}` replies before `RcloneInitialize`, and an unknown method returns 404. The real bug of this change (rclone ignoring `log_file` in `options/set`, which takes the Go field name `File`) was caught by the test, not the debugger.

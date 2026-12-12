@@ -101,6 +101,9 @@ namespace RcloneApp
                 $"{resultName}.pdb",
             });
 
+            // NOTE: Built by librclone/BuildRclone.cs and committed (Git LFS). The app and the tests load it from next to the exe.
+            File.Copy("librclone/librclone.dll", Path.Combine(outputBuildDirectory, "librclone.dll"), true);
+
             if (!tests)
             {
                 // NOTE: The app loads its icons from assets/ next to the exe.
@@ -221,6 +224,7 @@ namespace RcloneApp
             task.Sources.Add("src/Ui.c");
             task.Sources.Add("src/UiDebug.c");
             task.Sources.Add("src/UiScript.c");
+            task.Sources.Add("src/Rclone.c");
             task.Sources.Add("src/D3D11Renderer.c");
 
             await CompileShadersAsync(token);
