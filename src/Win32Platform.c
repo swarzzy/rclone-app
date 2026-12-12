@@ -31,9 +31,9 @@
 #define WINDOW_HEIGHT 720
 #define LOG_LINE_MAX 2048 // NOTE: Bytes per log line, newline included; longer messages are cut.
 // NOTE: APP_NAME comes from the build, one per exe: the window title and class, message box captions, the log file.
-#define WIN32_WIDE_(text) L##text
-#define WIN32_WIDE(text) WIN32_WIDE_(text)
-#define APP_NAME_W WIN32_WIDE(APP_NAME)
+#define Win32WideLiteral(text) L##text
+#define Win32Wide(text) Win32WideLiteral(text)
+#define APP_NAME_W Win32Wide(APP_NAME)
 
 typedef struct Win32State
 {
