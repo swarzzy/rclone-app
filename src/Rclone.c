@@ -124,7 +124,8 @@ i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* outp
     return result.status;
 }
 
-static void rcJsonFiles(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
+// NOTE: output.list of a finished job: each file's Path and Size into job->files.
+static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
 {
     if (jsonPeek(json) != '[')
     {
@@ -211,7 +212,7 @@ static b32 rcParseListReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, 
             {
                 if (jsonKeyIs(outputKey, "list"))
                 {
-                    rcJsonFiles(stack, &json, job);
+                    rcParseFileList(stack, &json, job);
                 }
                 else
                 {

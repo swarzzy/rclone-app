@@ -104,6 +104,7 @@ No `malloc` or `free`. Memory is `VirtualAlloc` pages carved by stacks, arenas a
 - Prefer fixed-capacity arrays where a hard limit makes sense (jobs, remotes). No container library.
 - Strings have a length, no NUL terminator.
 - Text being worked on is UTF-32 (`Str32`, `Str32Lit`): UI, text drawing, buffers, edit fields, clipboard, typed input. Only files, paths, the OS and long stored text are UTF-8 (`Str8`), converted at that boundary (`utf8ToStr32`, `utf8FromStr32`). No code steps through UTF-8 bytes.
+- Internal text that is never shown to the user or translated, and is always ASCII (command-line flags, JSON keys, rc method names, log format strings), stays one-byte `Str8` or `char*`: one byte is one character, no conversion.
 - The platform layer converts to UTF-16 at the call site and uses only `W` Win32 functions, so non-ASCII paths work.
 
 ## Layers
