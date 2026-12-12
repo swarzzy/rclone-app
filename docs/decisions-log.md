@@ -15,3 +15,4 @@ One line per decision: date, decision, who, status (active / superseded / dismis
 - 2026-12-12: rclone bisync rejected for the sync model. Dmitrii. Active.
 - 2026-12-12: E2E encryption via rclone crypt (requirement). Dmitrii. Active.
 - 2026-12-12: upfront app spec (PR 41). Claude. Dismissed by Dmitrii in favour of step-by-step.
+- 2026-12-12: debugger step-through only for OS/GPU/librclone/toolchain code and test hooks; skipped for logic covered by tests. One-line log entries. Claude. Proposed, pending Dmitrii (PR review).
