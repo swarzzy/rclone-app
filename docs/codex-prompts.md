@@ -24,7 +24,7 @@ Report one line per finding: file:line, severity (bug/style), what is wrong, the
 ```
 Branch <branch>. New code: <functions/files>. Flows: <how to drive it, e.g. src/tests/ui/X.txt>.
 Read AGENTS.md and the tips in docs/DebuggerLog.md. Build debug (build.bat). Step through the new code once with cdb,
-inspecting variables along the common flows. Fix nothing.
-Append one honest line to docs/DebuggerLog.md (its format) and commit it on the branch.
-Report: that line, plus file:line and the variable values for any bug or surprise.
+inspecting variables along the common flows.
+Change no files.
+Report: one honest docs/DebuggerLog.md line (its format), plus file:line and variable values for any bug or surprise.
 ```

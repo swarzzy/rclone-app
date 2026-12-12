@@ -4,7 +4,7 @@ rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 
 Roles: Claude is the main developer. Codex is the helper, mostly for validation. Claude saves tokens: it hands testing and validation (marked **Codex** below) to Codex with a prompt from [docs/codex-prompts.md](docs/codex-prompts.md). Codex: do the task you were given and report results; don't delegate.
 
-Running Codex (VM): in its own worktree of the branch (`git worktree add ../<name> <branch>`), run `codex exec -s workspace-write --ephemeral --add-dir <main-checkout>/.git -o out.txt "<prompt>"`. Without `--add-dir`, git fails inside its sandbox. Exit 0 = done, `out.txt` holds its report. Non-zero exit (limit or any error): Claude does that step itself, no retry.
+Running Codex (VM): in its own worktree of the branch (`git worktree add --detach ../<name> <branch>`), run `codex exec -s workspace-write --ephemeral --add-dir <main-checkout>/.git -o out.txt "<prompt>"`. Without `--add-dir`, git fails inside its sandbox. Exit 0 = done, `out.txt` holds its report. Non-zero exit (limit or any error): Claude does that step itself, no retry.
 
 ## 1. Read
 
@@ -31,7 +31,7 @@ Running Codex (VM): in its own worktree of the branch (`git worktree add ../<nam
 4. **Codex: run all tests:** `build.bat tests` and every script in `src/tests/ui/`.
 5. **Docs.** UI change: the comment at the top of `src/Ui.h`. Build, tests, test channel or architecture change: README.md.
 6. **Codex: review** the diff (correctness bugs, STYLE.md). Claude fixes the real issues, then redo 3-4.
-7. **Codex: debugger.** Step through the new code once on the debug build with cdb, inspecting variables along the common flows. Append one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md).
+7. **Codex: debugger.** Step through the new code once on the debug build with cdb, inspecting variables along the common flows. Claude appends its one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md).
 8. **PR.** `Closes #N` for its issue. Say briefly what the review found and fixed, and the debugger outcome.
 
 In the PR's review cycle: no new review; step through again only after a major change.
