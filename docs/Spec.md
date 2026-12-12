@@ -17,7 +17,15 @@ rclone (librclone) is only the transport: `operations/list`, `operations/stat`, 
 
 We don't use `rclone bisync`. It syncs the whole tree both ways in one run, so it can't do selective commit, partial pull or a separate fetch.
 
-**Remote version** = size + server LastModified, as listed. LastModified changes on every upload, and reading it needs no extra request per object (rclone's own mtime metadata costs a HEAD per file). We list with `UseServerModTime`. Still to verify on the test bucket: that IDrive e2 behaves like this, and that the flag works through the rc API.
+**Encryption**: end to end, via rclone `crypt` over the S3 remote. S3 only ever sees encrypted content and names. Settings: `filename_encryption = standard`, `directory_name_encryption = true`, `filename_encoding = base64` (S3 keys are case-sensitive, and base64 keeps names short). Crypt keeps one object per file (no chunking) and reports the exact plain size. It has no hashes, and we don't need any.
+- **Keys**: a password plus a salt (`password2`). Every user of the bucket needs both. If they are lost, the data can't be recovered. Changing them means re-uploading everything.
+- **Storage**: rclone.conf only "obscures" passwords (reversible). The app keeps the S3 secret and the crypt passwords in Windows Credential Manager (DPAPI) and builds the remotes in memory at startup, writing no rclone.conf. Still to verify through librclone.
+- **Still visible to S3**: sizes (roughly), mtimes, folder structure and file count. Names are deterministic, so the same name encrypts the same everywhere.
+- **Bucket**: holds only files written through crypt. Anything else fails to decrypt and is skipped.
+- **Names**: the S3 key limit is 1024 bytes and encrypted names are longer, roughly 1.4x per segment plus padding. Local paths longer than about 700 bytes fail with a per-file error.
+- The DLL needs `backend/crypt` added (#10 is S3 + local only).
+
+**Remote version** = size + server LastModified, as listed. LastModified changes on every upload, and reading it needs no extra request per object (rclone's own mtime metadata costs a HEAD per file). We list with `UseServerModTime`. Still to verify on the test bucket: that IDrive e2 behaves like this, that the flag works through the rc API, and that it passes through crypt.
 
 **Local change** = size or mtime differs from the base. Rename counts as delete + add.
 
@@ -44,7 +52,7 @@ B = base, L = local file, R = remote object (as of the last fetch).
 
 ## Flows
 
-1. **First run**: the S3 setup form (endpoint/provider, region, access key, secret, bucket[/prefix]) and a **Test** button that lists the bucket, then the working tree folder picker. Both can be changed later in Settings.
+1. **First run**: the S3 setup form (endpoint/provider, region, access key, secret, bucket[/prefix]), the encryption password and salt (shown with a "lost password = lost data" warning, for an empty bucket or one already set up), and a **Test** button that lists and decrypts the bucket, then the working tree folder picker. Both can be changed later in Settings.
 2. **Browse and pull**: the remote panel lists the bucket lazily, one folder at a time. The user selects files or folders and clicks **Pull**. They download into the same relative paths, and the base is recorded.
 3. **Work**: the user edits files in the folder with any app. The working tree panel rescans on window focus and on **Refresh** (no file watcher in v1).
 4. **Commit**: the user selects changed files (or all) and clicks **Commit**. The confirm dialog lists the uploads and deletions, and deletions are marked as permanent. Before each file, the app stats the remote. If the remote no longer matches the base, it's a conflict, so warn. After each upload, it records the new base.
@@ -54,7 +62,7 @@ B = base, L = local file, R = remote object (as of the last fetch).
 
 ## Screens
 
-1. **Setup / Settings**: the S3 form, Test, the working tree folder.
+1. **Setup / Settings**: the S3 form, the encryption password and salt, Test, the working tree folder.
 2. **Main window**:
    - toolbar: Fetch, Refresh, Pull, Commit
    - left: **Remote** panel, a tree of the bucket, with tracked items marked
@@ -72,5 +80,4 @@ B = base, L = local file, R = remote object (as of the last fetch).
 ## Open questions
 
 - **Ignore list**: editor temp files (`~$x.docx`, `*.tmp`) would show as Added. Should there be a built-in default list, or a user-editable one?
-- **Secrets**: where the S3 secret is stored (rclone config obscuring vs Windows Credential Manager). This is part of #12.
 - **Big files**: is a progress bar per file needed, or is the total enough?
