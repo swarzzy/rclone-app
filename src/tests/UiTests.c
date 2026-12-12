@@ -22,11 +22,11 @@ static UiContext* testUiReset(void)
 Test(UiHashKnownValues)
 {
     // NOTE: FNV-1a of "a"; a seed changes it, the same input gives the same id.
-    ExpectEq(uiHash(Str8Lit("a"), 0), 0xe40c292c);
-    Expect(uiHash(Str8Lit("a"), 1) != uiHash(Str8Lit("a"), 0));
-    ExpectEq(uiHash(Str8Lit("Sync"), 7), uiHash(Str8Lit("Sync"), 7));
-    Expect(uiHash(Str8Lit("ab"), 0) != uiHash(Str8Lit("ba"), 0));
-    Expect(uiHash(Str8Lit(""), 0) != 0);
+    ExpectEq(uiHash(Str32Lit("a"), 0), 0xe40c292c);
+    Expect(uiHash(Str32Lit("a"), 1) != uiHash(Str32Lit("a"), 0));
+    ExpectEq(uiHash(Str32Lit("Sync"), 7), uiHash(Str32Lit("Sync"), 7));
+    Expect(uiHash(Str32Lit("ab"), 0) != uiHash(Str32Lit("ba"), 0));
+    Expect(uiHash(Str32Lit(""), 0) != 0);
 }
 
 Test(UiIdsDependOnScope)
@@ -34,18 +34,18 @@ Test(UiIdsDependOnScope)
     UiContext* ui = testUiReset();
     SysInput input = testUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("Open"), 0);
+    uiButton(ui, Str32Lit("Open"), 0);
     uiPushIndex(ui, 0);
-    uiButton(ui, Str8Lit("Open"), 0);
+    uiButton(ui, Str32Lit("Open"), 0);
     uiPopId(ui);
     uiPushIndex(ui, 1);
-    uiButton(ui, Str8Lit("Open"), 0);
+    uiButton(ui, Str32Lit("Open"), 0);
     uiPopId(ui);
     uiEnd(ui);
 
     Require(ui->last->count == 3);
     UiWidget* w = ui->last->widgets;
-    ExpectEq(w[0].id, uiHash(Str8Lit("Open"), 0));
+    ExpectEq(w[0].id, uiHash(Str32Lit("Open"), 0));
     Expect(w[1].id != w[0].id);
     Expect(w[2].id != w[1].id && w[2].id != w[0].id);
     // NOTE: An index scopes ids but isn't a widget, so it isn't a parent.
@@ -55,9 +55,9 @@ Test(UiIdsDependOnScope)
     // NOTE: The same calls next frame give the same ids, so hot/active state carries over.
     u32 first = w[1].id;
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("Open"), 0);
+    uiButton(ui, Str32Lit("Open"), 0);
     uiPushIndex(ui, 0);
-    uiButton(ui, Str8Lit("Open"), 0);
+    uiButton(ui, Str32Lit("Open"), 0);
     uiPopId(ui);
     uiEnd(ui);
     ExpectEq(ui->last->widgets[1].id, first);
@@ -68,13 +68,13 @@ Test(UiLayoutColumnAndRow)
     UiContext* ui = testUiReset();
     SysInput input = testUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("A"), 100);
+    uiButton(ui, Str32Lit("A"), 100);
     uiBeginRow(ui);
-    uiButton(ui, Str8Lit("B"), 100);
-    uiButton(ui, Str8Lit("C"), 0);
+    uiButton(ui, Str32Lit("B"), 100);
+    uiButton(ui, Str32Lit("C"), 0);
     uiEndRow(ui);
     f32 value = 0.0f;
-    uiSlider(ui, Str8Lit("D"), &value, 0.0f, 1.0f, 0);
+    uiSlider(ui, Str32Lit("D"), &value, 0.0f, 1.0f, 0);
     uiEnd(ui);
 
     Require(ui->last->count == 4);
@@ -101,7 +101,7 @@ Test(UiLayoutEmptyRowTakesNoSpace)
     uiBegin(ui, &input, &g_TestDrawList);
     uiBeginRow(ui);
     uiEndRow(ui);
-    uiButton(ui, Str8Lit("A"), 100);
+    uiButton(ui, Str32Lit("A"), 100);
     uiEnd(ui);
     ExpectEq(ui->last->widgets[0].rect.y, 12);
 }
@@ -111,8 +111,8 @@ Test(UiLayoutScalesWithDpi)
     UiContext* ui = testUiReset();
     SysInput input = testUiInput(2.0f);
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("A"), 100);
-    uiButton(ui, Str8Lit("B"), 100);
+    uiButton(ui, Str32Lit("A"), 100);
+    uiButton(ui, Str32Lit("B"), 100);
     uiEnd(ui);
 
     UiWidget* w = ui->last->widgets;
@@ -125,11 +125,11 @@ Test(UiLayoutScalesWithDpi)
 static void testUiScrollFrame(UiContext* ui, SysInput* input, UiScroll* scroll)
 {
     uiBegin(ui, input, &g_TestDrawList);
-    uiBeginScroll(ui, Str8Lit("List"), scroll, 200, 100);
+    uiBeginScroll(ui, Str32Lit("List"), scroll, 200, 100);
     for (u32 i = 0; i < 5; i += 1)
     {
         uiPushIndex(ui, i);
-        uiButton(ui, Str8Lit("Row"), 0);
+        uiButton(ui, Str32Lit("Row"), 0);
         uiPopId(ui);
     }
     uiEndScroll(ui);
@@ -142,8 +142,8 @@ Test(UiLayoutHeightZeroFillsWindow)
     SysInput input = testUiInput(1.0f);
     UiScroll scroll = {0};
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("A"), 100);
-    uiBeginScroll(ui, Str8Lit("V"), &scroll, 0, 0);
+    uiButton(ui, Str32Lit("A"), 100);
+    uiBeginScroll(ui, Str32Lit("V"), &scroll, 0, 0);
     uiEndScroll(ui);
     uiEnd(ui);
 
@@ -162,10 +162,10 @@ Test(UiLayoutRowTakesTallestHeight)
     f32 value = 0.0f;
     uiBegin(ui, &input, &g_TestDrawList);
     uiBeginRow(ui);
-    uiSlider(ui, Str8Lit("S"), &value, 0.0f, 1.0f, 200);
-    uiButton(ui, Str8Lit("B"), 100);
+    uiSlider(ui, Str32Lit("S"), &value, 0.0f, 1.0f, 200);
+    uiButton(ui, Str32Lit("B"), 100);
     uiEndRow(ui);
-    uiButton(ui, Str8Lit("C"), 100);
+    uiButton(ui, Str32Lit("C"), 100);
     uiEnd(ui);
 
     UiWidget* w = ui->last->widgets;
@@ -182,8 +182,8 @@ Test(UiLayoutRowOverflowGivesZeroWidth)
     SysInput input = testUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
     uiBeginRow(ui);
-    uiButton(ui, Str8Lit("A"), 900);
-    uiButton(ui, Str8Lit("B"), 0);
+    uiButton(ui, Str32Lit("A"), 900);
+    uiButton(ui, Str32Lit("B"), 0);
     uiEndRow(ui);
     uiEnd(ui);
 
@@ -197,10 +197,10 @@ Test(UiLayoutFractionalDpiFloors)
     UiContext* ui = testUiReset();
     SysInput input = testUiInput(1.75f);
     uiBegin(ui, &input, &g_TestDrawList);
-    uiButton(ui, Str8Lit("A"), 100);
+    uiButton(ui, Str32Lit("A"), 100);
     uiBeginRow(ui);
-    uiButton(ui, Str8Lit("B"), 100);
-    uiButton(ui, Str8Lit("C"), 100);
+    uiButton(ui, Str32Lit("B"), 100);
+    uiButton(ui, Str32Lit("C"), 100);
     uiEndRow(ui);
     uiEnd(ui);
 
@@ -219,12 +219,12 @@ Test(UiLayoutRowInScrollview)
     SysInput input = testUiInput(1.0f);
     UiScroll scroll = {0};
     uiBegin(ui, &input, &g_TestDrawList);
-    uiBeginScroll(ui, Str8Lit("V"), &scroll, 300, 200);
+    uiBeginScroll(ui, Str32Lit("V"), &scroll, 300, 200);
     uiBeginRow(ui);
-    uiButton(ui, Str8Lit("A"), 100);
-    uiButton(ui, Str8Lit("B"), 0);
+    uiButton(ui, Str32Lit("A"), 100);
+    uiButton(ui, Str32Lit("B"), 0);
     uiEndRow(ui);
-    uiButton(ui, Str8Lit("C"), 0);
+    uiButton(ui, Str32Lit("C"), 0);
     uiEndScroll(ui);
     uiEnd(ui);
 
@@ -273,7 +273,7 @@ Test(UiButtonClickInOneUpdate)
     inpButton(&input.mouseButtons[MouseButton_Left], 1);
     inpButton(&input.mouseButtons[MouseButton_Left], 0);
     uiBegin(ui, &input, &g_TestDrawList);
-    b32 clicked = uiButton(ui, Str8Lit("A"), 100);
+    b32 clicked = uiButton(ui, Str32Lit("A"), 100);
     uiEnd(ui);
     Expect(clicked);
     ExpectEq(ui->active, 0);
@@ -282,14 +282,14 @@ Test(UiButtonClickInOneUpdate)
     inpEndUpdate(&input);
     inpButton(&input.mouseButtons[MouseButton_Left], 1);
     uiBegin(ui, &input, &g_TestDrawList);
-    Expect(!uiButton(ui, Str8Lit("A"), 100));
+    Expect(!uiButton(ui, Str32Lit("A"), 100));
     uiEnd(ui);
     ExpectEq(ui->active, ui->last->widgets[0].id);
     inpEndUpdate(&input);
     input.mouse = MakeVector2(500.0f, 500.0f);
     inpButton(&input.mouseButtons[MouseButton_Left], 0);
     uiBegin(ui, &input, &g_TestDrawList);
-    Expect(!uiButton(ui, Str8Lit("A"), 100));
+    Expect(!uiButton(ui, Str32Lit("A"), 100));
     uiEnd(ui);
     ExpectEq(ui->active, 0);
 }
@@ -300,24 +300,24 @@ Test(UiParentIsContainer)
     SysInput input = testUiInput(1.0f);
     UiItem items[] =
     {
-        {.label = Str8Lit("One")},
-        {.label = Str8Lit("Two")},
+        {.label = Str32Lit("One")},
+        {.label = Str32Lit("Two")},
     };
     u32 selected = 0;
     UiScroll outer = {0};
     UiScroll inner = {0};
-    ui->popup.owner = uiHash(Str8Lit("D"), 0);
+    ui->popup.owner = uiHash(Str32Lit("D"), 0);
     uiBegin(ui, &input, &g_TestDrawList);
-    uiDropdown(ui, Str8Lit("D"), items, ArrayCount(items), &selected, 100);
-    uiBeginScroll(ui, Str8Lit("Outer"), &outer, 300, 300);
+    uiDropdown(ui, Str32Lit("D"), items, ArrayCount(items), &selected, 100);
+    uiBeginScroll(ui, Str32Lit("Outer"), &outer, 300, 300);
     uiPushIndex(ui, 0);
-    uiBeginScroll(ui, Str8Lit("Inner"), &inner, 200, 100);
-    uiButton(ui, Str8Lit("Row"), 0);
+    uiBeginScroll(ui, Str32Lit("Inner"), &inner, 200, 100);
+    uiButton(ui, Str32Lit("Row"), 0);
     uiEndScroll(ui);
     uiPopId(ui);
-    uiButton(ui, Str8Lit("After"), 0);
+    uiButton(ui, Str32Lit("After"), 0);
     uiEndScroll(ui);
-    uiButton(ui, Str8Lit("Top"), 0);
+    uiButton(ui, Str32Lit("Top"), 0);
     uiEnd(ui);
 
     // NOTE: Recorded as: items One, Two, then D; Outer, its bar, Inner, its bar, Row, After, Top.
@@ -424,7 +424,7 @@ static b32 testScriptUpdate(UiContext* ui, UiScript* script, SysInput* input, Te
     SysInput frameInput = *input;
     b32 running = uiScriptStep(script, ui, &frameInput, now);
     uiBegin(ui, &frameInput, &g_TestDrawList);
-    if (uiButton(ui, Str8Lit("A"), 100))
+    if (uiButton(ui, Str32Lit("A"), 100))
     {
         screen->clicks += 1;
     }
@@ -434,14 +434,14 @@ static b32 testScriptUpdate(UiContext* ui, UiScript* script, SysInput* input, Te
     }
     if (screen->sinceClick > 10)
     {
-        uiButton(ui, Str8Lit("Late"), 100);
+        uiButton(ui, Str32Lit("Late"), 100);
     }
-    uiSlider(ui, Str8Lit("S"), &screen->value, 0.0f, 100.0f, 200);
-    uiBeginScroll(ui, Str8Lit("V"), &screen->scroll, 200, 100);
+    uiSlider(ui, Str32Lit("S"), &screen->value, 0.0f, 100.0f, 200);
+    uiBeginScroll(ui, Str32Lit("V"), &screen->scroll, 200, 100);
     for (u32 i = 0; i < 5; i += 1)
     {
         uiPushIndex(ui, i);
-        uiButton(ui, Str8Lit("Row"), 0);
+        uiButton(ui, Str32Lit("Row"), 0);
         uiPopId(ui);
     }
     uiEndScroll(ui);
@@ -506,7 +506,7 @@ Test(UiScriptDrivesWidgets)
     Expect(testContains(dump, "> line 1: click A\n"));
     Expect(testContains(dump, "> line 6: dump\nframe "));
     char line[128];
-    stbsp_snprintf(line, sizeof(line), "%08x 00000000 button \"A\" 12 12 100 28 - 0\n", uiHash(Str8Lit("A"), 0));
+    stbsp_snprintf(line, sizeof(line), "%08x 00000000 button \"A\" 12 12 100 28 - 0\n", uiHash(Str32Lit("A"), 0));
     Expect(testContains(dump, line));
     Expect(testEndsWith(dump, "\nend pass\n"));
     ExpectEq(uiScriptTakeDump(script).size, 0);
@@ -555,7 +555,7 @@ Test(UiScriptExpectStopsAtFailure)
     Expect(testContains(dump, "> line 4: expect A flags !hot,!active\n> line 5: expect S value 51\n"));
     char line[160];
     stbsp_snprintf(line, sizeof(line), "fail line 5: expected value 51, got 50\n%08x 00000000 slider \"S\"",
-                   uiHash(Str8Lit("S"), 0));
+                   uiHash(Str32Lit("S"), 0));
     Expect(testContains(dump, line));
     Expect(!testContains(dump, "> line 6"));
     Expect(testEndsWith(dump, "\nend fail\n"));
@@ -627,17 +627,17 @@ static const UiWidget* testFind(UiContext* ui, const char* target)
 static void testLocatorFrame(UiContext* ui, SysInput* input, UiScroll* outer, UiScroll* inner)
 {
     uiBegin(ui, input, &g_TestDrawList);
-    uiBeginScroll(ui, Str8Lit("Outer"), outer, 300, 300);
-    uiBeginScroll(ui, Str8Lit("V"), inner, 200, 60);
+    uiBeginScroll(ui, Str32Lit("Outer"), outer, 300, 300);
+    uiBeginScroll(ui, Str32Lit("V"), inner, 200, 60);
     for (u32 i = 0; i < 5; i += 1)
     {
         uiPushIndex(ui, i);
-        uiButton(ui, Str8Lit("Row"), 0);
+        uiButton(ui, Str32Lit("Row"), 0);
         uiPopId(ui);
     }
     uiEndScroll(ui);
     uiEndScroll(ui);
-    uiButton(ui, Str8Lit("Row"), 100);
+    uiButton(ui, Str32Lit("Row"), 100);
     uiEnd(ui);
 }
 
@@ -707,8 +707,8 @@ Test(UiTextAndLabels)
 
     // NOTE: Height 0 fits the text: two lines when the width wraps it. The record's value is the text's width.
     uiBegin(ui, &input, &g_TestDrawList);
-    uiText(ui, Str8Lit("hello hello"), &style, helloWidth + 10.0f, 0);
-    uiButton(ui, Str8Lit("Open"), 60);
+    uiText(ui, Str32Lit("hello hello"), &style, helloWidth + 10.0f, 0);
+    uiButton(ui, Str32Lit("Open"), 60);
     uiEnd(ui);
     Require(ui->last->count == 2);
     UiWidget* block = &ui->last->widgets[0];
@@ -730,4 +730,429 @@ Test(UiTextAndLabels)
         }
     }
     ExpectEq(labelCommands, 1);
+}
+
+// Text fields and the clipboard.
+
+static u32 g_TestFieldChars[64];
+
+static UiTextBuffer testField(const char* initial, uptr capacity)
+{
+    Assert(capacity <= ArrayCount(g_TestFieldChars));
+    Str32 chars = testStr32(initial);
+    UiTextBuffer text =
+    {
+        .data = g_TestFieldChars,
+        .size = chars.size,
+        .capacity = capacity,
+    };
+    memcpy(text.data, chars.data, chars.size * sizeof(u32));
+    return text;
+}
+
+static b32 testFieldIs(UiTextBuffer* text, const char* expected)
+{
+    return testStr32Is(text->data, text->size, expected);
+}
+
+// NOTE: One update: the field "F" (300 wide at 12, 12; 100 high when multiline), then a button "B" below it. The
+// input's edges are cleared afterwards, the way the platform layer does. Returns what uiTextField returned.
+static b32 testFieldFrame(UiContext* ui, SysInput* input, UiTextBuffer* text, u32 flags)
+{
+    f32 height = 0.0f;
+    if (flags & UiTextFlag_Multiline)
+    {
+        height = 100.0f;
+    }
+    uiBegin(ui, input, &g_TestDrawList);
+    b32 changed = uiTextField(ui, Str32Lit("F"), text, flags, 300, height);
+    uiButton(ui, Str32Lit("B"), 100);
+    uiEnd(ui);
+    inpEndUpdate(input);
+    return changed;
+}
+
+static void testFieldClick(UiContext* ui, SysInput* input, UiTextBuffer* text, u32 flags, f32 x, f32 y)
+{
+    input->mouse = MakeVector2(x, y);
+    inpButton(&input->mouseButtons[MouseButton_Left], 1);
+    testFieldFrame(ui, input, text, flags);
+    inpButton(&input->mouseButtons[MouseButton_Left], 0);
+    testFieldFrame(ui, input, text, flags);
+}
+
+// NOTE: Presses key for one update with the modifier held (Key_None for none).
+static b32 testFieldKey(UiContext* ui, SysInput* input, UiTextBuffer* text, u32 flags, Key modifier, Key key)
+{
+    if (modifier != Key_None)
+    {
+        inpButton(&input->keys[modifier], 1);
+    }
+    inpButton(&input->keys[key], 1);
+    inpButton(&input->keys[key], 0);
+    b32 changed = testFieldFrame(ui, input, text, flags);
+    if (modifier != Key_None)
+    {
+        inpButton(&input->keys[modifier], 0);
+    }
+    return changed;
+}
+
+static b32 testFieldType(UiContext* ui, SysInput* input, UiTextBuffer* text, u32 flags, const char* typed)
+{
+    Str32 chars = testStr32(typed);
+    Assert(chars.size <= ArrayCount(input->text));
+    input->textSize = (u32)chars.size;
+    memcpy(input->text, chars.data, chars.size * sizeof(u32));
+    return testFieldFrame(ui, input, text, flags);
+}
+
+static b32 testClipboardIs(UiContext* ui, const char* expected)
+{
+    return testStr32Is(ui->clipboard, ui->clipboardSize, expected);
+}
+
+Test(UiFieldInsertFiltersAndCuts)
+{
+    UiContext* ui = testUiReset();
+    UiFocusedField* field = &ui->field;
+    UiTextBuffer text = testField("ab", 8);
+    field->caret = 1;
+    field->anchor = 1;
+    // NOTE: A single line drops '\r', '\n' and other control characters.
+    Expect(uiFieldInsert(field, &text, testStr32("x\r\n\ty"), 0));
+    Expect(testFieldIs(&text, "axyb"));
+    ExpectEq(field->caret, 3);
+    ExpectEq(field->anchor, 3);
+
+    // NOTE: Multiline keeps '\n' and still drops '\r'.
+    Expect(uiFieldInsert(field, &text, testStr32("\r\n"), 1));
+    Expect(testFieldIs(&text, "axy\nb"));
+
+    // NOTE: The selection is replaced, whichever way it was made.
+    field->caret = 0;
+    field->anchor = 4;
+    Expect(uiFieldInsert(field, &text, testStr32("Z"), 0));
+    Expect(testFieldIs(&text, "Zb"));
+    ExpectEq(field->caret, 1);
+
+    // NOTE: What doesn't fit the capacity (characters) is dropped; a character is one slot whatever its UTF-8 size.
+    text = testField("abcdef", 8);
+    field->caret = 6;
+    field->anchor = 6;
+    Expect(uiFieldInsert(field, &text, testStr32("\xC3\xA9\xE2\x82\xACz"), 0));
+    Expect(!uiFieldInsert(field, &text, testStr32("y"), 0));
+    Expect(testFieldIs(&text, "abcdef\xC3\xA9\xE2\x82\xAC"));
+    ExpectEq(field->caret, 8);
+}
+
+Test(UiTextFieldFocus)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("", 32);
+    testFieldFrame(ui, &input, &text, 0);
+    u32 id = ui->last->widgets[0].id;
+    ExpectEq(ui->last->widgets[0].type, UiWidgetType_TextField);
+    ExpectEq(ui->field.id, 0);
+
+    // NOTE: Typing goes nowhere until a click focuses the field.
+    Expect(!testFieldType(ui, &input, &text, 0, "x"));
+    Expect(testFieldIs(&text, ""));
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+    ExpectEq(ui->field.id, id);
+    Expect(ui->last->widgets[0].flags & UiWidgetFlag_Focused);
+    Expect(testFieldType(ui, &input, &text, 0, "x"));
+    Expect(testFieldIs(&text, "x"));
+
+    // NOTE: A click elsewhere unfocuses, and so does Escape.
+    testFieldClick(ui, &input, &text, 0, 50, 60);
+    ExpectEq(ui->field.id, 0);
+    Expect(!(ui->last->widgets[0].flags & UiWidgetFlag_Focused));
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+    ExpectEq(ui->field.id, id);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Escape);
+    ExpectEq(ui->field.id, 0);
+
+    // NOTE: A field that isn't drawn loses the focus.
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiEnd(ui);
+    ExpectEq(ui->field.id, 0);
+}
+
+Test(UiTextFieldEditing)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("", 32);
+    testFieldFrame(ui, &input, &text, 0);
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+
+    testFieldType(ui, &input, &text, 0, "h\xC3\xA9llo");
+    Expect(testFieldIs(&text, "h\xC3\xA9llo"));
+    ExpectEq(ui->field.caret, 5);
+    Expect(testFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace));
+    Expect(testFieldIs(&text, "h\xC3\xA9ll"));
+    // NOTE: Indices are characters: two lefts from the end land after the e-acute.
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
+    ExpectEq(ui->field.caret, 2);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace);
+    Expect(testFieldIs(&text, "hll"));
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Home);
+    ExpectEq(ui->field.caret, 0);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Delete);
+    Expect(testFieldIs(&text, "ll"));
+    // NOTE: Nothing to delete is no change.
+    Expect(!testFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace));
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_End);
+    ExpectEq(ui->field.caret, 2);
+
+    // NOTE: Shift extends the selection; Left without shift collapses it to its left end.
+    testFieldKey(ui, &input, &text, 0, Key_Shift, Key_Left);
+    ExpectEq(ui->field.caret, 1);
+    ExpectEq(ui->field.anchor, 2);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
+    ExpectEq(ui->field.caret, 1);
+    ExpectEq(ui->field.anchor, 1);
+
+    // NOTE: Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V.
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_A);
+    ExpectEq(ui->field.anchor, 0);
+    ExpectEq(ui->field.caret, 2);
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_C);
+    Expect(testClipboardIs(ui, "ll"));
+    ExpectEq(uiGetCopiedText(ui).size, 2);
+    Expect(testFieldIs(&text, "ll"));
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_X);
+    Expect(testFieldIs(&text, ""));
+    ExpectEq(uiGetCopiedText(ui).size, 2);
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_V);
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_V);
+    Expect(testFieldIs(&text, "llll"));
+    ExpectEq(uiGetCopiedText(ui).size, 0);
+
+    // NOTE: AltGr is Ctrl+Alt: no shortcut, but its letters type.
+    inpButton(&input.keys[Key_Alt], 1);
+    Expect(!uiWantsPaste(ui, &input));
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_V);
+    Expect(testFieldIs(&text, "llll"));
+    inpButton(&input.keys[Key_Ctrl], 1);
+    testFieldType(ui, &input, &text, 0, "\xE2\x82\xAC");
+    Expect(testFieldIs(&text, "llll\xE2\x82\xAC"));
+    inpButton(&input.keys[Key_Ctrl], 0);
+    inpButton(&input.keys[Key_Alt], 0);
+
+    // NOTE: The app asks for the OS clipboard only for a Ctrl+V into a focused field.
+    inpButton(&input.keys[Key_Ctrl], 1);
+    inpButton(&input.keys[Key_V], 1);
+    Expect(uiWantsPaste(ui, &input));
+    inpEndUpdate(&input);
+    inpButton(&input.keys[Key_V], 0);
+    inpButton(&input.keys[Key_Ctrl], 0);
+    uiSetClipboard(ui, testStr32("pasted"));
+    Expect(testClipboardIs(ui, "pasted"));
+}
+
+Test(UiTextFieldPassword)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("", 32);
+    u32 flags = UiTextFlag_Password;
+    testFieldFrame(ui, &input, &text, flags);
+    testFieldClick(ui, &input, &text, flags, 50, 20);
+    testFieldType(ui, &input, &text, flags, "s\xC3\xA9" "cret");
+    Expect(testFieldIs(&text, "s\xC3\xA9" "cret"));
+
+    // NOTE: Never copied or cut, and recorded as one star per character.
+    testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_A);
+    testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_C);
+    Expect(testClipboardIs(ui, ""));
+    ExpectEq(uiGetCopiedText(ui).size, 0);
+    testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_X);
+    Expect(testFieldIs(&text, "s\xC3\xA9" "cret"));
+    Str32 recorded = ui->last->widgets[0].text;
+    Expect(testStr32Is(recorded.data, recorded.size, "******"));
+
+    // NOTE: Paste works.
+    uiSetClipboard(ui, testStr32("x"));
+    testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_V);
+    Expect(testFieldIs(&text, "x"));
+}
+
+Test(UiTextFieldMultiline)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("", 32);
+    u32 flags = UiTextFlag_Multiline;
+    testFieldFrame(ui, &input, &text, flags);
+    testFieldClick(ui, &input, &text, flags, 50, 20);
+    testFieldType(ui, &input, &text, flags, "ab");
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Enter);
+    testFieldType(ui, &input, &text, flags, "cd");
+    Expect(testFieldIs(&text, "ab\ncd"));
+
+    // NOTE: Home and End are the line's; Up and Down move between lines. Without a font every x is 0, which every
+    // character boundary matches, so they land at the line's end (UiTextFieldHitTest checks the x with a font).
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Home);
+    ExpectEq(ui->field.caret, 3);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Up);
+    ExpectEq(ui->field.caret, 2);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Home);
+    ExpectEq(ui->field.caret, 0);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Down);
+    ExpectEq(ui->field.caret, 5);
+    testFieldKey(ui, &input, &text, flags, Key_Shift, Key_Up);
+    ExpectEq(ui->field.caret, 2);
+    ExpectEq(ui->field.anchor, 5);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_End);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Down);
+    ExpectEq(ui->field.caret, 5);
+
+    uiSetClipboard(ui, testStr32("1\r\n2"));
+    testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_V);
+    Expect(testFieldIs(&text, "ab\ncd1\n2"));
+
+    // NOTE: A single-line field ignores Enter and strips pasted newlines.
+    text = testField("", 32);
+    testFieldFrame(ui, &input, &text, 0);
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Enter);
+    testFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_V);
+    Expect(testFieldIs(&text, "12"));
+}
+
+// NOTE: A context with Roboto for its labels, so text has widths.
+static UiContext* testUiWithFont(void)
+{
+    UiContext* ui = testUiReset();
+    ui->text = testText();
+    ui->font = g_TestRoboto;
+    return ui;
+}
+
+Test(UiTextFieldHitTest)
+{
+    UiContext* ui = testUiWithFont();
+    Require(ui->text);
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("hello world", 32);
+    testFieldFrame(ui, &input, &text, 0);
+    TextStyle style = uiFieldStyle(ui);
+    // NOTE: The text starts at the field's x (12) plus a padding of 6.
+    f32 left = 18.0f;
+    f32 hel = testWidth(ui->text, "hel", &style);
+    f32 hell = testWidth(ui->text, "hell", &style);
+    Require(hell > hel && hel > 0.0f);
+
+    // NOTE: A click lands on the nearest character boundary.
+    testFieldClick(ui, &input, &text, 0, left + hel + 0.3f * (hell - hel), 20);
+    ExpectEq(ui->field.caret, 3);
+    testFieldClick(ui, &input, &text, 0, left + hel + 0.7f * (hell - hel), 20);
+    ExpectEq(ui->field.caret, 4);
+    testFieldClick(ui, &input, &text, 0, left - 4.0f + 1.0f, 20);
+    ExpectEq(ui->field.caret, 0);
+    testFieldClick(ui, &input, &text, 0, 300, 20);
+    ExpectEq(ui->field.caret, 11);
+
+    // NOTE: A drag selects from the press to the mouse.
+    input.mouse = MakeVector2(left + 1.0f, 20);
+    inpButton(&input.mouseButtons[MouseButton_Left], 1);
+    testFieldFrame(ui, &input, &text, 0);
+    input.mouse = MakeVector2(left + hel, 20);
+    testFieldFrame(ui, &input, &text, 0);
+    inpButton(&input.mouseButtons[MouseButton_Left], 0);
+    testFieldFrame(ui, &input, &text, 0);
+    ExpectEq(ui->field.anchor, 0);
+    ExpectEq(ui->field.caret, 3);
+
+    // NOTE: Multiline: the second line is one line height lower; Up keeps the x.
+    text = testField("hello\nhello", 32);
+    u32 flags = UiTextFlag_Multiline;
+    testFieldFrame(ui, &input, &text, flags);
+    f32 lineH = uiFieldLineHeight(ui);
+    f32 top = 12.0f + 6.0f;
+    testFieldClick(ui, &input, &text, flags, left + hel + 1.0f, top + 1.5f * lineH);
+    ExpectEq(ui->field.caret, 9);
+    testFieldKey(ui, &input, &text, flags, Key_None, Key_Up);
+    ExpectEq(ui->field.caret, 3);
+}
+
+Test(UiTextFieldScrollsToCaret)
+{
+    UiContext* ui = testUiWithFont();
+    Require(ui->text);
+    SysInput input = testUiInput(1.0f);
+    UiTextBuffer text = testField("", 64);
+    testFieldFrame(ui, &input, &text, 0);
+    testFieldClick(ui, &input, &text, 0, 50, 20);
+    testFieldType(ui, &input, &text, 0, "a long line that is much wider than the field it is in");
+    TextStyle style = uiFieldStyle(ui);
+    f32 width = testWidth(ui->text, "a long line that is much wider than the field it is in", &style);
+    Require(width > 300.0f);
+    // NOTE: The caret at the end stays inside the 288 pixels between the paddings.
+    Expect(ui->field.scroll.x > 0.0f);
+    Expect(width - ui->field.scroll.x <= 288.0f);
+    Expect(width - ui->field.scroll.x > 250.0f);
+    testFieldKey(ui, &input, &text, 0, Key_None, Key_Home);
+    Expect(ui->field.scroll.x == 0.0f);
+}
+
+Test(UiScriptTextCommands)
+{
+    static UiScript script;
+    u32 errorLine = 0;
+    Str8 good = Str8Lit("type \"a \\\"b\\\" \\\\ \\n\"\nkey ctrl+a\nkey ctrl+shift+left\nkey backspace\nkey delete\nkey home\n"
+                        "key end\nexpect F text \"x\\\"\"\n");
+    Require(uiScriptParse(&script, good, &errorLine));
+    ExpectEq(script.commandCount, 8);
+    ExpectEq(script.commands[0].type, UiCommandType_Type);
+    ExpectEq(script.commands[1].key, Key_A);
+    ExpectEq(script.commands[1].modifiers, 1u << Key_Ctrl);
+    ExpectEq(script.commands[2].key, Key_Left);
+    ExpectEq(script.commands[2].modifiers, (1u << Key_Ctrl) | (1u << Key_Shift));
+    ExpectEq(script.commands[3].key, Key_Backspace);
+    ExpectEq(script.commands[7].check, UiCheck_Text);
+
+    // NOTE: type unescapes into the typed text.
+    SysInput input = {0};
+    Expect(uiScriptDecodeTyped(script.commands[0].target, input.text, &input.textSize));
+    Expect(testStr32Is(input.text, input.textSize, "a \"b\" \\ \n"));
+
+    // NOTE: A key with modifiers presses exactly those keys (F5 shares Ctrl's bit modulo 32).
+    SysInput keyInput = {0};
+    uiScriptRun(&script, &g_TestUi, &script.commands[1], &keyInput, 0.0);
+    ExpectEq(keyInput.keys[Key_A].pressCount, 1);
+    Expect(keyInput.keys[Key_Ctrl].down);
+    ExpectEq(keyInput.keys[Key_F1 + 4].pressCount, 0);
+
+    // NOTE: The text check and the dump use the same escapes.
+    UiWidget field =
+    {
+        .type = UiWidgetType_TextField,
+        .label = Str32Lit("F"),
+        .text = Str32Lit("x\""),
+    };
+    Expect(uiScriptTextEq(script.commands[7].expected, field.text));
+    Expect(!uiScriptTextEq(script.commands[7].expected, Str32Lit("x")));
+    Expect(!uiScriptTextEq(script.commands[7].expected, Str32Lit("x\"y")));
+    script.dumpSize = 0;
+    field.text = Str32Lit("a\"b\\c\nd");
+    uiScriptDumpWidget(&script, &field);
+    Str8 dump =
+    {
+        .data = script.dump,
+        .size = script.dumpSize,
+    };
+    Expect(testEndsWith(dump, " - \"a\\\"b\\\\c\\nd\"\n"));
+
+    // NOTE: Last: a failed parse leaves the commands half written.
+    Expect(!uiScriptParse(&script, Str8Lit("type\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("key ctrl+\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("key ctrl+bogus\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("expect F text\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str8Lit("expect F text \"a\\\"\n"), &errorLine));
 }

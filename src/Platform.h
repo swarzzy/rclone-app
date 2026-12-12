@@ -95,6 +95,9 @@ typedef enum Key
     Key_Ctrl,
     Key_Alt,
     Key_A, // NOTE: Key_A..Key_Z and Key_F1..Key_F12 are contiguous.
+    Key_C = Key_A + 2, // NOTE: The letters the text field shortcuts use.
+    Key_V = Key_A + 21,
+    Key_X = Key_A + 23,
     Key_Z = Key_A + 25,
     Key_F1,
     Key_F12 = Key_F1 + 11,
@@ -118,6 +121,8 @@ typedef struct ButtonState
     u32 releaseCount;
 } ButtonState;
 
+#define SYS_INPUT_TEXT_CHARS 64
+
 typedef struct SysInput
 {
     ButtonState keys[Key_Count];
@@ -129,7 +134,7 @@ typedef struct SysInput
     f32 wheel; // NOTE: In notches. Positive is away from the user.
     f32 wheelX; // NOTE: Positive is to the right.
     f32 dpiScale; // NOTE: 1.0 at 96 DPI. Sizes are physical pixels; the app scales its layout by this.
-    u8 text[256]; // NOTE: Typed text, UTF-8, control characters removed (they arrive as keys).
+    u32 text[SYS_INPUT_TEXT_CHARS]; // NOTE: Typed text, UTF-32, control characters removed (they arrive as keys).
     u32 textSize;
 } SysInput;
 

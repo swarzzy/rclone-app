@@ -33,8 +33,10 @@ void sysFreePages(void* memory)
 #include "Memory.c"
 #include "Input.c"
 #include "Utf8.c"
+#include "Strings.c"
 #include "Text.c"
 #include "Ui.c"
+#include "UiDebug.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
 
@@ -59,6 +61,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/MemoryTests.c"
 #include "tests/InputTests.c"
 #include "tests/Utf8Tests.c"
+#include "tests/StringsTests.c"
 #include "tests/TextTests.c"
 #include "tests/UiTests.c"
 
@@ -82,15 +85,17 @@ static const TestCase g_Tests[] =
     TestEntry(InputRepeatAndStrayRelease),
     TestEntry(InputEndUpdateKeepsHeldState),
     TestEntry(InputReleaseAll),
-    TestEntry(InputCharUtf8),
+    TestEntry(InputCharCodepoints),
     TestEntry(InputCharDropsControlAndBrokenPairs),
-    TestEntry(InputCharFullBufferDropsWholeChar),
+    TestEntry(InputCharFullBuffer),
     TestEntry(Utf8DecodeValid),
     TestEntry(Utf8DecodeBroken),
     TestEntry(Utf8DecodeStaysInside),
     TestEntry(Utf8Encode),
     TestEntry(Utf8RoundTripAll),
     TestEntry(Utf8DecodeAllShortStrings),
+    TestEntry(Utf8Str32Conversions),
+    TestEntry(Str32Compare),
     TestEntry(TextParseTag),
     TestEntry(TextMarkup),
     TestEntry(TextMarkupNesting),
@@ -99,6 +104,7 @@ static const TestCase g_Tests[] =
     TestEntry(TextFonts),
     TestEntry(TextLines),
     TestEntry(TextAlign),
+    TestEntry(TextWidth),
     TestEntry(UiHashKnownValues),
     TestEntry(UiIdsDependOnScope),
     TestEntry(UiLayoutColumnAndRow),
@@ -122,6 +128,14 @@ static const TestCase g_Tests[] =
     TestEntry(UiScriptShot),
     TestEntry(UiScriptLocators),
     TestEntry(UiTextAndLabels),
+    TestEntry(UiFieldInsertFiltersAndCuts),
+    TestEntry(UiTextFieldFocus),
+    TestEntry(UiTextFieldEditing),
+    TestEntry(UiTextFieldPassword),
+    TestEntry(UiTextFieldMultiline),
+    TestEntry(UiTextFieldHitTest),
+    TestEntry(UiTextFieldScrollsToCaret),
+    TestEntry(UiScriptTextCommands),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

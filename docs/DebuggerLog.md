@@ -73,3 +73,11 @@ Stepped through: the commit branch of `mmStackPushAligned` in the debug app runn
 **Stepped through:** cdb one-shot breakpoints printing locals in `uiScriptCheck` (value and flags compare), `uiScriptInScope`, `uiScriptFind`'s hidden fallback, `uiEndScroll`'s container restore, `rReadPixels` after the map, `uiScriptShotDone` and the script's end, while the debug app ran `Demo.txt`.
 
 **Useful?** A little; no bug found. Confirmed the value compare sees "50" vs "50", the dropdown items' parent is the dropdown (0x0da0f373), the readback is 1280x720 with RowPitch 0x1400 and opaque pixels, and the shot finishes on line 38 before the script ends at command 32 of 32. One surprise: a breakpoint that stops the app (a bad command in its action) let the 60 s run timeout fire, since it is wall clock. Pass a big `--ui-timeout` when debugging a script.
+
+## 2026-12-11: Text fields and clipboard (#32)
+
+**Stepped through:** cdb breakpoints printing locals in `uiEditInsert` (at, written, room, tail), `uiSetClipboard`, `uiEditHitLine`'s pick, `uiEditUpDown`, the caret scroll in `uiTextField` and the script's `type`, while the debug app ran `TextField.txt`.
+
+**Useful?** A little, as confirmation; nothing found. Inserts at the end and in the middle (tail 12) moved the right byte counts, the drag's hit-test walked x 19, -6, -31, -56 to offset 0, Up from x 45.7 picked the nearest boundary on the line above, and a single-line field never scrolled vertically. Clicks past the text's end return before the binary search, so they never reached its breakpoint.
+
+**Again after the UTF-32 rework (PR review):** breakpoints in `uiFieldInsert`, `uiFieldHitLine`, the store after an edit and the caret scroll, on `TextField.txt`. Nothing found: character counts and UTF-8 byte counts stayed equal for the ASCII script, a mid-text insert moved a 12-character tail, and the drag's hit-test gave the same positions as the byte version.

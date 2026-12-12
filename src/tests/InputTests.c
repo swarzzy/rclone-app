@@ -53,21 +53,18 @@ Test(InputReleaseAll)
     ExpectEq(in.keys[Key_Shift].releaseCount, 0);
 }
 
-Test(InputCharUtf8)
+Test(InputCharCodepoints)
 {
     SysInput in = {0};
     u16 high = 0;
     inpChar16(&in, &high, 'a');
-    inpChar16(&in, &high, 0x00E9); // e acute: 2 bytes
-    inpChar16(&in, &high, 0x20AC); // euro sign: 3 bytes
-    inpChar16(&in, &high, 0xD83D); // U+1F600 as a UTF-16 pair: 4 bytes
+    inpChar16(&in, &high, 0x00E9); // e acute
+    inpChar16(&in, &high, 0xD83D); // U+1F600 as a UTF-16 pair
     inpChar16(&in, &high, 0xDE00);
-    u8 expected[] = {'a', 0xC3, 0xA9, 0xE2, 0x82, 0xAC, 0xF0, 0x9F, 0x98, 0x80};
-    Require(in.textSize == sizeof(expected));
-    for (u32 i = 0; i < sizeof(expected); i += 1)
-    {
-        ExpectEq(in.text[i], expected[i]);
-    }
+    Require(in.textSize == 3);
+    ExpectEq(in.text[0], 'a');
+    ExpectEq(in.text[1], 0xE9);
+    ExpectEq(in.text[2], 0x1F600);
 }
 
 Test(InputCharDropsControlAndBrokenPairs)
@@ -84,16 +81,13 @@ Test(InputCharDropsControlAndBrokenPairs)
     ExpectEq(in.text[0], 'b');
 }
 
-Test(InputCharFullBufferDropsWholeChar)
+Test(InputCharFullBuffer)
 {
     SysInput in = {0};
     u16 high = 0;
-    for (u32 i = 0; i < sizeof(in.text) - 1; i += 1)
+    for (u32 i = 0; i < ArrayCount(in.text) + 1; i += 1)
     {
         inpChar16(&in, &high, 'z');
     }
-    inpChar16(&in, &high, 0x00E9); // NOTE: 2 bytes into 1 free byte: dropped.
-    ExpectEq(in.textSize, sizeof(in.text) - 1);
-    inpChar16(&in, &high, 'z');
-    ExpectEq(in.textSize, sizeof(in.text));
+    ExpectEq(in.textSize, ArrayCount(in.text));
 }

@@ -1,6 +1,7 @@
 #include "UiScript.h"
 #include "UiInternal.h"
 #include "Input.h" // NOTE: The script fills input the way the platform layer does.
+#include "Utf8.h"
 
 #include <stdarg.h>
 #include <stdlib.h>
@@ -30,6 +31,7 @@ typedef enum UiCommandType
     UiCommandType_Drag,
     UiCommandType_Scroll,
     UiCommandType_Key,
+    UiCommandType_Type,
     UiCommandType_Frames,
     UiCommandType_Dump,
     UiCommandType_Expect,
@@ -45,6 +47,7 @@ typedef enum UiCheck
     UiCheck_Absent,
     UiCheck_Value,
     UiCheck_Flags,
+    UiCheck_Text,
     UiCheck_Count
 } UiCheck;
 
@@ -53,11 +56,12 @@ typedef struct UiCommand
     UiCommandType type;
     u32 line;
     Str8 text; // NOTE: The whole line, for the trace. Strings point into the script text.
-    Str8 target; // NOTE: A label path, #id, or shot's file.
+    Str8 target; // NOTE: A label path, #id, shot's file, or type's text as written (escapes not undone).
     u32 targetId; // NOTE: Set for a #id target, 0 for a label.
     f32 x; // NOTE: drag dx, scroll notches, expected value.
     f32 y;
     Key key;
+    u32 modifiers; // NOTE: Bit 1 << key for each modifier key held with key.
     u32 count;
     UiCheck check;
     Str8 field; // NOTE: The check's field and value as written, for the failure message.
@@ -88,7 +92,9 @@ struct UiScript
     uptr dumpSize;
 };
 
-static const char* g_UiFlagNames[] = {"hot", "active", "open", "hidden"};
+static const char* g_UiFlagNames[] = {"hot", "active", "open", "hidden", "focused"};
+
+_Static_assert(Key_Alt < 32, "modifiers are bits of a u32");
 
 static b32 uiScriptIsSpace(u8 c)
 {
@@ -102,7 +108,8 @@ static b32 uiStrEq(Str8 a, const char* b)
 }
 
 // NOTE: Splits off the next token of line: a "quoted" string or a run of non-spaces. Returns 0 at the end of the line.
-static b32 uiScriptToken(Str8* line, Str8* token)
+// Sets *unclosed for a quoted string the line ends inside.
+static b32 uiScriptToken(Str8* line, Str8* token, b32* unclosed)
 {
     while (line->size > 0 && uiScriptIsSpace(line->data[0]))
     {
@@ -119,6 +126,10 @@ static b32 uiScriptToken(Str8* line, Str8* token)
         end = 1;
         while (end < line->size && line->data[end] != '"')
         {
+            if (line->data[end] == '\\' && end + 1 < line->size)
+            {
+                end += 1; // NOTE: An escape: \" doesn't end the string.
+            }
             end += 1;
         }
         token->data = line->data + 1;
@@ -126,6 +137,10 @@ static b32 uiScriptToken(Str8* line, Str8* token)
         if (end < line->size)
         {
             end += 1; // NOTE: Past the closing quote.
+        }
+        else
+        {
+            *unclosed = 1;
         }
     }
     else
@@ -161,7 +176,8 @@ static Key uiScriptKey(Str8 name)
     static const struct { const char* name; Key key; } keys[] =
     {
         {"escape", Key_Escape}, {"enter", Key_Enter}, {"tab", Key_Tab}, {"space", Key_Space},
-        {"up", Key_Up}, {"down", Key_Down}, {"left", Key_Left}, {"right", Key_Right},
+        {"up", Key_Up}, {"down", Key_Down}, {"left", Key_Left}, {"right", Key_Right}, {"home", Key_Home},
+        {"end", Key_End}, {"backspace", Key_Backspace}, {"delete", Key_Delete},
     };
     for (u32 i = 0; i < ArrayCount(keys); i += 1)
     {
@@ -177,9 +193,136 @@ static Key uiScriptKey(Str8 name)
     return Key_None;
 }
 
-static b32 uiStrSame(Str8 a, Str8 b)
+// NOTE: A key name, after modifiers joined to it with +: "ctrl+shift+left".
+static b32 uiScriptParseKey(Str8 token, UiCommand* command)
 {
-    return a.size == b.size && memcmp(a.data, b.data, a.size) == 0;
+    for (;;)
+    {
+        uptr plus = 0;
+        while (plus < token.size && token.data[plus] != '+')
+        {
+            plus += 1;
+        }
+        if (plus == token.size)
+        {
+            break;
+        }
+        Str8 name =
+        {
+            .data = token.data,
+            .size = plus,
+        };
+        Key modifier = Key_None;
+        if (uiStrEq(name, "ctrl"))
+        {
+            modifier = Key_Ctrl;
+        }
+        else if (uiStrEq(name, "shift"))
+        {
+            modifier = Key_Shift;
+        }
+        else if (uiStrEq(name, "alt"))
+        {
+            modifier = Key_Alt;
+        }
+        if (modifier == Key_None)
+        {
+            return 0;
+        }
+        command->modifiers |= 1u << modifier;
+        token.data += plus + 1;
+        token.size -= plus + 1;
+    }
+    command->key = uiScriptKey(token);
+    return command->key != Key_None;
+}
+
+// NOTE: Takes the next byte of a quoted string as written in a script: \n is a newline, a \ before anything else is
+// that character (\" and \\).
+static u8 uiScriptUnescape(Str8* raw)
+{
+    u8 c = raw->data[0];
+    uptr used = 1;
+    if (c == '\\' && raw->size > 1)
+    {
+        c = raw->data[1];
+        if (c == 'n')
+        {
+            c = '\n';
+        }
+        used = 2;
+    }
+    raw->data += used;
+    raw->size -= used;
+    return c;
+}
+
+// NOTE: raw, a quoted string as written in a script (UTF-8), unescaped equals text. text is encoded as it goes, so the
+// bytes compare.
+static b32 uiScriptTextEq(Str8 raw, Str32 text)
+{
+    for (uptr i = 0; i < text.size; i += 1)
+    {
+        u8 bytes[UTF8_MAX_BYTES];
+        u32 size = utf8Encode(text.data[i], bytes);
+        for (u32 j = 0; j < size; j += 1)
+        {
+            if (raw.size == 0 || uiScriptUnescape(&raw) != bytes[j])
+            {
+                return 0;
+            }
+        }
+    }
+    return raw.size == 0;
+}
+
+// NOTE: Unescapes type's text and decodes it to UTF-32, as the input's typed text holds it. Returns 0 when it doesn't
+// fit SYS_INPUT_TEXT_CHARS.
+static b32 uiScriptDecodeTyped(Str8 raw, u32 out[SYS_INPUT_TEXT_CHARS], u32* count)
+{
+    u8 bytes[4 * SYS_INPUT_TEXT_CHARS];
+    Str8 text =
+    {
+        .data = bytes,
+    };
+    while (raw.size > 0)
+    {
+        if (text.size == sizeof(bytes))
+        {
+            return 0;
+        }
+        bytes[text.size] = uiScriptUnescape(&raw);
+        text.size += 1;
+    }
+    *count = 0;
+    uptr at = 0;
+    while (at < text.size)
+    {
+        if (*count == SYS_INPUT_TEXT_CHARS)
+        {
+            return 0;
+        }
+        out[*count] = utf8Decode(text, &at);
+        *count += 1;
+    }
+    return 1;
+}
+
+// NOTE: A label (UTF-32) equals a name from the script (UTF-8).
+static b32 uiScriptLabelIs(Str32 label, Str8 name)
+{
+    uptr at = 0;
+    for (uptr i = 0; i < label.size; i += 1)
+    {
+        u8 bytes[UTF8_MAX_BYTES];
+        u32 size = utf8Encode(label.data[i], bytes);
+        if (size > name.size - at || memcmp(name.data + at, bytes, size) != 0)
+        {
+            return 0;
+        }
+        at += size;
+    }
+    return at == name.size;
 }
 
 // NOTE: A label path, or #id with 8 hex digits.
@@ -277,6 +420,11 @@ static b32 uiScriptParseCheck(Str8* args, u32 argCount, UiCommand* command)
         command->check = UiCheck_Flags;
         used = 3;
     }
+    else if (uiStrEq(args[1], "text"))
+    {
+        command->check = UiCheck_Text;
+        used = 3;
+    }
     else
     {
         return 0;
@@ -292,6 +440,10 @@ static b32 uiScriptParseCheck(Str8* args, u32 argCount, UiCommand* command)
         if (command->check == UiCheck_Value)
         {
             ok = uiScriptNumber(args[2], &command->x);
+        }
+        else if (command->check == UiCheck_Text)
+        {
+            ok = 1;
         }
         else
         {
@@ -325,13 +477,14 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
     Str8 name = {0};
     Str8 args[4] = {0};
     u32 argCount = 0;
-    uiScriptToken(&line, &name);
-    while (argCount < ArrayCount(args) && uiScriptToken(&line, &args[argCount]))
+    b32 unclosed = 0;
+    uiScriptToken(&line, &name, &unclosed);
+    while (argCount < ArrayCount(args) && uiScriptToken(&line, &args[argCount], &unclosed))
     {
         argCount += 1;
     }
     Str8 rest = {0};
-    if (uiScriptToken(&line, &rest))
+    if (uiScriptToken(&line, &rest, &unclosed) || unclosed)
     {
         return 0;
     }
@@ -342,6 +495,7 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
         {.name = "drag", .type = UiCommandType_Drag, .minArgs = 3, .maxArgs = 3},
         {.name = "scroll", .type = UiCommandType_Scroll, .minArgs = 2, .maxArgs = 2},
         {.name = "key", .type = UiCommandType_Key, .minArgs = 1, .maxArgs = 1},
+        {.name = "type", .type = UiCommandType_Type, .minArgs = 1, .maxArgs = 1},
         {.name = "frames", .type = UiCommandType_Frames, .minArgs = 1, .maxArgs = 1},
         {.name = "dump", .type = UiCommandType_Dump, .minArgs = 0, .maxArgs = 0},
         {.name = "expect", .type = UiCommandType_Expect, .minArgs = 2, .maxArgs = 3},
@@ -376,8 +530,15 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
             }
             case UiCommandType_Key:
             {
-                command->key = uiScriptKey(args[0]);
-                return command->key != Key_None;
+                return uiScriptParseKey(args[0], command);
+            }
+            case UiCommandType_Type:
+            {
+                // NOTE: The whole text arrives in one update, so it must fit the input's typed text.
+                command->target = args[0];
+                u32 typed[SYS_INPUT_TEXT_CHARS];
+                u32 count = 0;
+                return uiScriptDecodeTyped(args[0], typed, &count);
             }
             case UiCommandType_Frames:
             {
@@ -514,19 +675,53 @@ static void uiScriptFlagsText(u32 flags, char* text, int textSize)
     }
 }
 
+// NOTE: One UTF-32 character into the dump, as UTF-8.
+static void uiScriptPrintChar(UiScript* script, u32 c)
+{
+    u8 bytes[UTF8_MAX_BYTES];
+    u32 size = utf8Encode(c, bytes);
+    uiScriptPrint(script, "%.*s", (int)size, (const char*)bytes);
+}
+
 static void uiScriptDumpWidget(UiScript* script, const UiWidget* w)
 {
     char flags[64];
     uiScriptFlagsText(w->flags, flags, sizeof(flags));
+    uiScriptPrint(script, "%08x %08x %s \"", w->id, w->parent, uidbgWidgetTypeName(w->type));
     // NOTE: A label is cut at its first newline, so each widget stays one line.
-    int labelSize = 0;
-    while ((uptr)labelSize < w->label.size && w->label.data[labelSize] != '\n')
+    for (uptr i = 0; i < w->label.size; i += 1)
     {
-        labelSize += 1;
+        if (w->label.data[i] == '\n')
+        {
+            break;
+        }
+        uiScriptPrintChar(script, w->label.data[i]);
     }
-    uiScriptPrint(script, "%08x %08x %s \"%.*s\" %d %d %d %d %s %g\n", w->id, w->parent, uiWidgetTypeName(w->type),
-                  labelSize, (const char*)w->label.data, (int)w->rect.x, (int)w->rect.y, (int)w->rect.w, (int)w->rect.h,
-                  flags, (double)w->value);
+    uiScriptPrint(script, "\" %d %d %d %d %s ", (int)w->rect.x, (int)w->rect.y, (int)w->rect.w, (int)w->rect.h, flags);
+    if (w->type != UiWidgetType_TextField)
+    {
+        uiScriptPrint(script, "%g\n", (double)w->value);
+        return;
+    }
+    // NOTE: A field's text instead of the value, quoted with the escapes a script uses: \", \\ and \n.
+    uiScriptPrint(script, "\"");
+    for (uptr i = 0; i < w->text.size; i += 1)
+    {
+        u32 c = w->text.data[i];
+        if (c == '\n')
+        {
+            uiScriptPrint(script, "\\n");
+        }
+        else if (c == '"' || c == '\\')
+        {
+            uiScriptPrint(script, "\\%c", (char)c);
+        }
+        else
+        {
+            uiScriptPrintChar(script, c);
+        }
+    }
+    uiScriptPrint(script, "\"\n");
 }
 
 static void uiScriptDump(UiScript* script, UiContext* ui)
@@ -564,12 +759,12 @@ static b32 uiScriptInScope(UiContext* ui, const UiWidget* w, Str8 scope)
         b32 found = 0;
         while (parent && !found)
         {
-            const UiWidget* container = uiFindWidget(ui, parent);
+            const UiWidget* container = uidbgFindWidget(ui, parent);
             if (!container)
             {
                 return 0;
             }
-            found = uiStrSame(container->label, name);
+            found = uiScriptLabelIs(container->label, name);
             parent = container->parent;
         }
         if (!found)
@@ -587,7 +782,7 @@ static const UiWidget* uiScriptFind(UiContext* ui, UiCommand* command)
 {
     if (command->targetId)
     {
-        return uiFindWidget(ui, command->targetId);
+        return uidbgFindWidget(ui, command->targetId);
     }
     if (!ui->last)
     {
@@ -638,7 +833,7 @@ static const UiWidget* uiScriptFind(UiContext* ui, UiCommand* command)
     for (u32 i = 0; i < ui->last->count; i += 1)
     {
         const UiWidget* w = &ui->last->widgets[i];
-        if (!uiStrSame(w->label, label) || !uiScriptInScope(ui, w, scope))
+        if (!uiScriptLabelIs(w->label, label) || !uiScriptInScope(ui, w, scope))
         {
             continue;
         }
@@ -713,6 +908,17 @@ static b32 uiScriptCheck(UiContext* ui, UiCommand* command, const UiWidget** wid
             b32 clear = (w->flags & command->flagsClear) == 0;
             return set && clear;
         }
+        case UiCheck_Text:
+        {
+            // NOTE: The widget's line after the failure shows the text.
+            if (w->type != UiWidgetType_TextField)
+            {
+                stbsp_snprintf(got, gotSize, "no text field");
+                return 0;
+            }
+            stbsp_snprintf(got, gotSize, "other text");
+            return uiScriptTextEq(command->expected, w->text);
+        }
         default:
         {
             InvalidPath;
@@ -774,7 +980,20 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
         case UiCommandType_Key:
         {
             // NOTE: input is the caller's per-update copy, so the key is up again in the next update's copy.
+            static const Key modifiers[] = {Key_Shift, Key_Ctrl, Key_Alt};
+            for (u32 i = 0; i < ArrayCount(modifiers); i += 1)
+            {
+                if (command->modifiers & (1u << modifiers[i]))
+                {
+                    inpButton(&input->keys[modifiers[i]], 1);
+                }
+            }
             inpButton(&input->keys[command->key], 1);
+            return UiStepResult_Done;
+        }
+        case UiCommandType_Type:
+        {
+            uiScriptDecodeTyped(command->target, input->text, &input->textSize);
             return UiStepResult_Done;
         }
         case UiCommandType_Frames:
@@ -809,7 +1028,11 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
                 return UiStepResult_Busy;
             }
             uiScriptPrint(script, "fail line %u: expected %.*s", command->line, (int)command->field.size, (const char*)command->field.data);
-            if (command->expected.size)
+            if (command->check == UiCheck_Text)
+            {
+                uiScriptPrint(script, " \"%.*s\"", (int)command->expected.size, (const char*)command->expected.data);
+            }
+            else if (command->expected.size)
             {
                 uiScriptPrint(script, " %.*s", (int)command->expected.size, (const char*)command->expected.data);
             }

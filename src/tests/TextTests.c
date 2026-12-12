@@ -80,26 +80,45 @@ static DrawRect testTextClip(void)
     return clip;
 }
 
-static Vector2 testMeasure(TextContext* text, const char* string, const TextStyle* style, f32 width)
+// NOTE: UTF-8 test text as UTF-32, in a static buffer that the next call reuses.
+static Str32 testStr32(const char* utf8)
 {
+    static u32 chars[4096];
     Str8 s =
     {
-        .data = (u8*)string,
-        .size = strlen(string),
+        .data = (u8*)utf8,
+        .size = strlen(utf8),
     };
-    return txtDraw(text, 0, testTextClip(), s, style, testTextBox(width, 0.0f));
+    Str32 result =
+    {
+        .data = chars,
+    };
+    uptr at = 0;
+    while (at < s.size)
+    {
+        Assert(result.size < ArrayCount(chars));
+        result.data[result.size] = utf8Decode(s, &at);
+        result.size += 1;
+    }
+    return result;
+}
+
+static b32 testStr32Is(const u32* chars, uptr size, const char* expected)
+{
+    Str32 e = testStr32(expected);
+    return size == e.size && memcmp(chars, e.data, size * sizeof(u32)) == 0;
+}
+
+static Vector2 testMeasure(TextContext* text, const char* string, const TextStyle* style, f32 width)
+{
+    return txtDraw(text, 0, testTextClip(), testStr32(string), style, testTextBox(width, 0.0f));
 }
 
 // NOTE: Draws into g_TestTextList and returns how many glyph quads it pushed.
 static u32 testDraw(TextContext* text, const char* string, const TextStyle* style, TextBox box)
 {
     rListReset(&g_TestTextList, testTextClip());
-    Str8 s =
-    {
-        .data = (u8*)string,
-        .size = strlen(string),
-    };
-    txtDraw(text, &g_TestTextList, testTextClip(), s, style, box);
+    txtDraw(text, &g_TestTextList, testTextClip(), testStr32(string), style, box);
     return g_TestTextList.vertexCount / 4;
 }
 
@@ -116,13 +135,8 @@ static b32 testNear(f32 a, f32 b)
 
 static uptr testParseTag(const char* string, TextTag* tag)
 {
-    Str8 s =
-    {
-        .data = (u8*)string,
-        .size = strlen(string),
-    };
     *tag = (TextTag){0};
-    return txtParseTag(s, 0, tag);
+    return txtParseTag(testStr32(string), 0, tag);
 }
 
 Test(TextParseTag)
@@ -394,4 +408,22 @@ Test(TextAlign)
     Expect(testNear(testQuad(5)->position.x - leftCc, slack));
     Expect(testNear(testQuad(2)->position.x - leftBb, 0.5f * slack));
     Expect(testNear(testQuad(6)->position.x, leftDd));
+}
+
+static f32 testWidth(TextContext* text, const char* utf8, const TextStyle* style)
+{
+    return txtWidth(text, testStr32(utf8), style);
+}
+
+Test(TextWidth)
+{
+    TextContext* text = testText();
+    Require(text);
+    TextStyle style = testTextStyle();
+    // NOTE: The same width as a layout of the line, but trailing spaces count: a caret after them must move.
+    f32 hello = testWidth(text, "hello", &style);
+    Expect(testNear(hello, testMeasure(text, "hello", &style, 1000.0f).x));
+    Expect(testWidth(text, "hello ", &style) > hello + 1.0f);
+    Expect(testWidth(text, "hello  ", &style) > testWidth(text, "hello ", &style) + 1.0f);
+    ExpectEq(testWidth(text, "", &style), 0);
 }

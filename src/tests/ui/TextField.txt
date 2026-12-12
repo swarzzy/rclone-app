@@ -1,0 +1,72 @@
+# Text fields: typing, editing keys, selection, copy and paste, the password field and the multiline one. Run from the
+# repo root:
+#   rclone-app.exe --ui-script src/tests/ui/TextField.txt --ui-dump build/ui-dump.txt
+# The UI's own clipboard is used, so the OS clipboard is left alone.
+expect Name text ""
+click Name
+wait Name flags focused
+type "my-bucket"
+wait Name text "my-bucket"
+key backspace
+key left
+key shift+left
+key shift+left
+key delete
+wait Name text "my-bue"
+key end
+type " \"eu\""
+wait Name text "my-bue \"eu\""
+
+# Select all, copy, paste at the end: the text doubles.
+key ctrl+a
+key ctrl+c
+key end
+key ctrl+v
+wait Name text "my-bue \"eu\"my-bue \"eu\""
+# Cut empties it and copies the doubled text; paste brings it back.
+key ctrl+a
+key ctrl+x
+wait Name text ""
+key ctrl+v
+wait Name text "my-bue \"eu\"my-bue \"eu\""
+
+# A drag from the field's centre (past the end of a short text) to its left edge selects all of it; typing replaces the
+# selection.
+key ctrl+a
+type "abc"
+drag Name -200 0
+type "x"
+wait Name text "x"
+
+# The password field shows stars and never copies: the clipboard still holds the 22 characters cut from the name, which pastes over
+# the selected secret.
+click Secret
+wait Name flags !focused
+wait Secret flags focused
+type "hunter2"
+wait Secret text "*******"
+key ctrl+a
+key ctrl+c
+key ctrl+v
+wait Secret text "**********************"
+key shift+home
+shot build/ui-text-field-selection.png
+key escape
+wait Secret flags !focused
+
+# Multiline: Enter starts a line, Up and Home move between and along lines, pasted newlines stay.
+click Notes
+type "first"
+key enter
+type "second"
+wait Notes text "first\nsecond"
+key up
+key home
+type ">"
+wait Notes text ">first\nsecond"
+click Secret
+key ctrl+a
+key backspace
+wait Secret text ""
+shot build/ui-text-field.png
+dump

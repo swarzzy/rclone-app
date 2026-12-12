@@ -214,10 +214,12 @@ namespace RcloneApp
             task.Sources.Add("src/Memory.c");
             task.Sources.Add("src/Input.c");
             task.Sources.Add("src/Utf8.c");
+            task.Sources.Add("src/Strings.c");
             task.Sources.Add("src/App.c");
             task.Sources.Add("src/Image.c");
             task.Sources.Add("src/Text.c");
             task.Sources.Add("src/Ui.c");
+            task.Sources.Add("src/UiDebug.c");
             task.Sources.Add("src/UiScript.c");
             task.Sources.Add("src/D3D11Renderer.c");
 

@@ -14,6 +14,7 @@
 // change a check, break it on purpose once to see a test catch it.
 
 #include "Base.h"
+#include "Memory.h"
 
 #define UTF8_REPLACEMENT 0xFFFD
 #define UTF8_MAX_BYTES 4
@@ -22,3 +23,7 @@
 u32 utf8Decode(Str8 s, uptr* at);
 // NOTE: Writes 1..4 bytes and returns how many. A surrogate or a value past U+10FFFF writes U+FFFD.
 u32 utf8Encode(u32 codepoint, u8 out[UTF8_MAX_BYTES]);
+
+// NOTE: Stored UTF-8 to UTF-32 to work on, and back (STYLE.md), pushed on stack. Size 0 when the stack is full.
+Str32 utf8ToStr32(MemoryStack* stack, Str8 s);
+Str8 utf8FromStr32(MemoryStack* stack, Str32 s);

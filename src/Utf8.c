@@ -104,3 +104,48 @@ u32 utf8Encode(u32 codepoint, u8 out[UTF8_MAX_BYTES])
     out[3] = (u8)(0x80 | (codepoint & 0x3F));
     return 4;
 }
+
+Str32 utf8ToStr32(MemoryStack* stack, Str8 s)
+{
+    Str32 result = {0};
+    uptr count = 0;
+    uptr at = 0;
+    while (at < s.size)
+    {
+        utf8Decode(s, &at);
+        count += 1;
+    }
+    result.data = mmStackPushAligned(stack, count * sizeof(u32), _Alignof(u32));
+    if (!result.data)
+    {
+        return result;
+    }
+    at = 0;
+    while (at < s.size)
+    {
+        result.data[result.size] = utf8Decode(s, &at);
+        result.size += 1;
+    }
+    return result;
+}
+
+Str8 utf8FromStr32(MemoryStack* stack, Str32 s)
+{
+    Str8 result = {0};
+    uptr size = 0;
+    for (uptr i = 0; i < s.size; i += 1)
+    {
+        u8 bytes[UTF8_MAX_BYTES];
+        size += utf8Encode(s.data[i], bytes);
+    }
+    result.data = mmStackPushAligned(stack, size, 1);
+    if (!result.data)
+    {
+        return result;
+    }
+    for (uptr i = 0; i < s.size; i += 1)
+    {
+        result.size += utf8Encode(s.data[i], result.data + result.size);
+    }
+    return result;
+}
