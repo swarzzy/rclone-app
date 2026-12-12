@@ -1,0 +1,39 @@
+# Drives every widget on the playground screen and checks what each did. Run from the repo root:
+#   playground.exe --ui-script src/tests/ui/Playground.txt --ui-dump build/ui-dump.txt
+# Exit code 0 when every check passes. Values hold at any DPI: scripts run at scale 1.
+expect Slider value 50
+expect Status value 3
+click Toggle
+wait Status value 5
+
+drag Slider -60 0
+wait Slider value 25.8064
+
+click Choice
+wait Choice flags open
+expect "Choice/Cloud" present
+click Cloud
+wait Choice value 1
+wait Choice flags !open
+wait Cloud absent
+click Choice
+wait Choice flags open
+key escape
+wait Choice flags !open
+
+expect Limits flags hidden
+scroll Files -3
+wait Files value 120
+expect Limits flags !hidden
+scroll Limits -2
+wait Limits value 80
+drag Files/#scrollbar 0 40
+wait Files value 674.826
+expect Open[0] flags hidden
+click Open
+
+click Reset
+wait Slider value 50
+expect Choice value 0
+shot build/ui-playground.png
+dump

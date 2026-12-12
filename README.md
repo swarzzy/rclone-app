@@ -12,7 +12,7 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 - **Dependencies**: none outside the repo; third-party source is vendored in `ext/`.
 - **Build**: no third-party build system; a small C# program drives `cl.exe` or llvm-mingw clang.
 
-UI test channel: `rclone-app.exe --ui-script <file> --ui-dump <file>` runs a script of commands (click, drag, key, expect, wait, shot, ...) against the widgets, writes the widget tree as text, and exits 0 on pass, 1 on a failed check or error, 2 on a bad script or when the run hits `--ui-timeout`. Commands and format are in `src/UiScript.h`; `src/tests/ui/Demo.txt` is the example.
+UI test channel: `playground.exe --ui-script <file> --ui-dump <file>` runs a script of commands (click, drag, key, expect, wait, shot, ...) against the widgets, writes the widget tree as text, and exits 0 on pass, 1 on a failed check or error, 2 on a bad script or when the run hits `--ui-timeout`. Commands and format are in `src/UiScript.h`; `src/tests/ui/Playground.txt` is the example. `playground.exe` is the UI framework's test screen (every widget, no rclone); `rclone-app.exe` is the real app.
 
 ## Build
 
@@ -25,7 +25,7 @@ build.bat tests          build the unit tests and run them
 build.bat release tests  same, release build
 ```
 
-Output: `build/rclone-app-<mode>/rclone-app.exe`. Outside a developer prompt, `build.bat` finds `cl.exe` through `vswhere`.
+Output: `build/rclone-app-<mode>/rclone-app.exe` and `playground.exe`. Outside a developer prompt, `build.bat` finds `cl.exe` through `vswhere`.
 
 ### Clang (llvm-mingw)
 
