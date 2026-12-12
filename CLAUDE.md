@@ -2,7 +2,7 @@
 
 rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 
-Roles: Claude is the main developer. Codex is the helper, mostly for validation. Claude saves tokens: it hands testing and validation (marked **Codex** below) to Codex, run with `codex exec` on the Windows VM in a git checkout of the branch. If Codex fails or hits its limit, Claude does that step itself. Codex: do the task you were given and report results; don't delegate.
+Roles: Claude is the main developer. Codex is the helper, mostly for validation. Claude saves tokens: it hands testing and validation (marked **Codex** below) to Codex, run with `codex exec` on the Windows VM in a git checkout of the branch. Prompts: [docs/codex-prompts.md](docs/codex-prompts.md). If Codex fails or hits its limit, Claude does that step itself. Codex: do the task you were given and report results; don't delegate.
 
 ## 1. Read
 
