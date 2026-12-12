@@ -108,7 +108,7 @@ No `malloc` or `free`. Memory comes from `VirtualAlloc` pages carved up by simpl
 - Prefer fixed-capacity arrays where a hard limit makes sense (jobs, remotes). No container library.
 - Vendored libs allocate from stacks through their hooks (`STBI_MALLOC`, `STBTT_malloc`); their free is a no-op.
 - Strings are UTF-8 with a length, not NUL-terminated.
-- Text is stored as UTF-8, to keep it small, and worked on as UTF-32: code that edits, measures or indexes text decodes it into codepoints first and encodes back when done, so it never deals with byte sequences.
+- Text being worked on is UTF-32 (`Str32`): buffers, edit fields, the clipboard, typed input. Only long stored text and files are UTF-8, to keep them small; they are converted at that boundary (`utf8ToStr32`, `utf8FromStr32`). So no code steps through UTF-8 byte sequences.
 - The platform layer converts to UTF-16 at the call site and uses only `W` Win32 functions, never `A`. That keeps non-ASCII paths working.
 
 ## Layers

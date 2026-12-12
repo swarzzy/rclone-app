@@ -225,8 +225,32 @@ static Str8 uiPushFrameString(UiContext* ui, Str8 s)
     return copy;
 }
 
+// NOTE: Encodes text as UTF-8 into the frame's string buffer, for the dump. Empty when the buffer is full.
+static Str8 uiPushFrameUtf8(UiContext* ui, Str32 text)
+{
+    UiFrameWidgets* frame = ui->current;
+    Str8 copy =
+    {
+        .data = frame->labels + frame->labelBytes,
+    };
+    for (uptr i = 0; i < text.size; i += 1)
+    {
+        u8 bytes[UTF8_MAX_BYTES];
+        u32 size = utf8Encode(text.data[i], bytes);
+        if (size > UI_MAX_LABEL_BYTES - frame->labelBytes - copy.size)
+        {
+            copy.size = 0;
+            return copy;
+        }
+        memcpy(copy.data + copy.size, bytes, size);
+        copy.size += size;
+    }
+    frame->labelBytes += copy.size;
+    return copy;
+}
+
 // NOTE: count stars in the frame's string buffer: what a password field shows. Empty when the buffer is full.
-static Str8 uiPushFrameStars(UiContext* ui, u32 count)
+static Str8 uiPushFrameStars(UiContext* ui, uptr count)
 {
     UiFrameWidgets* frame = ui->current;
     Str8 stars = {0};
@@ -967,95 +991,31 @@ void uiEndScroll(UiContext* ui)
     }
 }
 
-// Text fields. The caller keeps the text as UTF-8. The focused field works on it as UTF-32 (ui->field.chars): decoded
-// from the caller's buffer every frame, edited by character index, encoded back when it changed.
+// Text fields. The caller's text is UTF-32 (UiTextBuffer), so every position is a character index and the field edits
+// it in place.
 
-static u32 uiUtf8Size(u32 codepoint)
-{
-    u8 bytes[UTF8_MAX_BYTES];
-    return utf8Encode(codepoint, bytes);
-}
-
-static u32 uiCountChars(Str8 s)
-{
-    u32 count = 0;
-    uptr at = 0;
-    while (at < s.size)
-    {
-        utf8Decode(s, &at);
-        count += 1;
-    }
-    return count;
-}
-
-// NOTE: Decodes the caller's text into the focused field. Broken UTF-8 becomes U+FFFD.
-static void uiFieldLoad(UiFocusedField* field, UiTextBuffer* text)
-{
-    Str8 s =
-    {
-        .data = text->data,
-        .size = text->size,
-    };
-    field->charCount = 0;
-    field->byteCount = 0;
-    uptr at = 0;
-    while (at < s.size && field->charCount < UI_MAX_FIELD_CHARS)
-    {
-        u32 c = utf8Decode(s, &at);
-        field->chars[field->charCount] = c;
-        field->charCount += 1;
-        field->byteCount += uiUtf8Size(c);
-    }
-    if (field->caret > field->charCount)
-    {
-        field->caret = field->charCount;
-    }
-    if (field->anchor > field->charCount)
-    {
-        field->anchor = field->charCount;
-    }
-}
-
-// NOTE: Encodes the focused field's text back into the caller's buffer. Only text that loaded broken (each bad byte
-// grew into a 3-byte U+FFFD) can outgrow the capacity; it is cut at the last character that fits.
-static void uiFieldStore(UiFocusedField* field, UiTextBuffer* text)
-{
-    text->size = 0;
-    for (u32 i = 0; i < field->charCount; i += 1)
-    {
-        u8 bytes[UTF8_MAX_BYTES];
-        u32 size = utf8Encode(field->chars[i], bytes);
-        if (text->size + size > text->capacity)
-        {
-            break;
-        }
-        memcpy(text->data + text->size, bytes, size);
-        text->size += size;
-    }
-}
-
-static u32 uiFieldSelectionStart(UiFocusedField* field)
+static uptr uiFieldSelectionStart(UiFocusedField* field)
 {
     return field->caret < field->anchor ? field->caret : field->anchor;
 }
 
-static u32 uiFieldSelectionEnd(UiFocusedField* field)
+static uptr uiFieldSelectionEnd(UiFocusedField* field)
 {
     return field->caret > field->anchor ? field->caret : field->anchor;
 }
 
-static u32 uiFieldLineStart(UiFocusedField* field, u32 at)
+static uptr uiFieldLineStart(UiTextBuffer* text, uptr at)
 {
-    while (at > 0 && field->chars[at - 1] != '\n')
+    while (at > 0 && text->data[at - 1] != '\n')
     {
         at -= 1;
     }
     return at;
 }
 
-static u32 uiFieldLineEnd(UiFocusedField* field, u32 at)
+static uptr uiFieldLineEnd(UiTextBuffer* text, uptr at)
 {
-    while (at < field->charCount && field->chars[at] != '\n')
+    while (at < text->size && text->data[at] != '\n')
     {
         at += 1;
     }
@@ -1063,7 +1023,7 @@ static u32 uiFieldLineEnd(UiFocusedField* field, u32 at)
 }
 
 // NOTE: Moves the caret; without shift the selection collapses onto it.
-static void uiFieldMoveCaret(UiFocusedField* field, u32 at, b32 shift)
+static void uiFieldMoveCaret(UiFocusedField* field, uptr at, b32 shift)
 {
     field->caret = at;
     if (!shift)
@@ -1073,106 +1033,75 @@ static void uiFieldMoveCaret(UiFocusedField* field, u32 at, b32 shift)
 }
 
 // NOTE: Returns 1 when there was a selection to delete.
-static b32 uiFieldDeleteSelection(UiFocusedField* field)
+static b32 uiFieldDeleteSelection(UiFocusedField* field, UiTextBuffer* text)
 {
-    u32 start = uiFieldSelectionStart(field);
-    u32 end = uiFieldSelectionEnd(field);
+    uptr start = uiFieldSelectionStart(field);
+    uptr end = uiFieldSelectionEnd(field);
     if (start == end)
     {
         return 0;
     }
-    for (u32 i = start; i < end; i += 1)
-    {
-        field->byteCount -= uiUtf8Size(field->chars[i]);
-    }
-    memmove(field->chars + start, field->chars + end, (field->charCount - end) * sizeof(u32));
-    field->charCount -= end - start;
+    memmove(text->data + start, text->data + end, (text->size - end) * sizeof(u32));
+    text->size -= end - start;
     field->caret = start;
     field->anchor = start;
     return 1;
 }
 
-// NOTE: Replaces the selection with src (UTF-8), minus control characters; '\n' stays in a multiline field. Stops at the
-// first character whose UTF-8 doesn't fit the capacity. The caret ends after the inserted text. Returns 1 when the text
-// changed.
-static b32 uiFieldInsert(UiFocusedField* field, Str8 src, uptr capacity, b32 multiline)
+static b32 uiFieldKeeps(u32 c, b32 multiline)
 {
-    b32 deleted = uiFieldDeleteSelection(field);
-    u32 at = field->caret;
-    u32 tail = field->charCount - at;
-    // NOTE: The tail moves to the end of the array, the insert fills the gap, then the tail moves back after it. The
-    // capacity is at most UI_MAX_FIELD_CHARS bytes, so the characters always fit the array.
-    memmove(field->chars + UI_MAX_FIELD_CHARS - tail, field->chars + at, tail * sizeof(u32));
-    u32 inserted = 0;
-    uptr next = 0;
-    while (next < src.size)
+    if (c == '\n')
     {
-        u32 c = utf8Decode(src, &next);
-        b32 keep = c >= 0x20 && c != 0x7F;
-        if (c == '\n' && multiline)
-        {
-            keep = 1;
-        }
-        if (!keep)
-        {
-            continue;
-        }
-        u32 size = uiUtf8Size(c);
-        if (field->byteCount + size > capacity)
-        {
-            break;
-        }
-        field->chars[at + inserted] = c;
-        inserted += 1;
-        field->byteCount += size;
+        return multiline;
     }
-    memmove(field->chars + at + inserted, field->chars + UI_MAX_FIELD_CHARS - tail, tail * sizeof(u32));
-    field->charCount = at + inserted + tail;
-    field->caret = at + inserted;
+    return c >= 0x20 && c != 0x7F;
+}
+
+// NOTE: Replaces the selection with src, minus control characters ('\n' stays in a multiline field) and what doesn't
+// fit the capacity. The caret ends after the inserted text. Returns 1 when the text changed.
+static b32 uiFieldInsert(UiFocusedField* field, UiTextBuffer* text, Str32 src, b32 multiline)
+{
+    b32 deleted = uiFieldDeleteSelection(field, text);
+    uptr room = text->capacity - text->size;
+    uptr count = 0;
+    for (uptr i = 0; i < src.size && count < room; i += 1)
+    {
+        if (uiFieldKeeps(src.data[i], multiline))
+        {
+            count += 1;
+        }
+    }
+    uptr at = field->caret;
+    memmove(text->data + at + count, text->data + at, (text->size - at) * sizeof(u32));
+    uptr written = 0;
+    for (uptr i = 0; written < count; i += 1)
+    {
+        if (uiFieldKeeps(src.data[i], multiline))
+        {
+            text->data[at + written] = src.data[i];
+            written += 1;
+        }
+    }
+    text->size += count;
+    field->caret = at + count;
     field->anchor = field->caret;
-    return deleted || inserted > 0;
+    return deleted || count > 0;
 }
 
-// NOTE: Copies the selection into the clipboard as UTF-8, as many whole characters as fit.
-static void uiFieldCopy(UiContext* ui)
+void uiSetClipboard(UiContext* ui, Str32 text)
 {
-    UiFocusedField* field = &ui->field;
-    ui->clipboardSize = 0;
-    for (u32 i = uiFieldSelectionStart(field); i < uiFieldSelectionEnd(field); i += 1)
+    uptr size = text.size;
+    if (size > UI_MAX_CLIPBOARD)
     {
-        u8 bytes[UTF8_MAX_BYTES];
-        u32 size = utf8Encode(field->chars[i], bytes);
-        if (ui->clipboardSize + size > UI_MAX_CLIPBOARD)
-        {
-            break;
-        }
-        memcpy(ui->clipboard + ui->clipboardSize, bytes, size);
-        ui->clipboardSize += size;
+        size = UI_MAX_CLIPBOARD;
     }
-    ui->copied = 1;
-}
-
-void uiSetClipboard(UiContext* ui, Str8 text)
-{
-    // NOTE: Whole characters only: cut before the first that doesn't fit.
-    uptr size = 0;
-    while (size < text.size)
-    {
-        uptr next = size;
-        utf8Decode(text, &next);
-        if (next > UI_MAX_CLIPBOARD)
-        {
-            break;
-        }
-        size = next;
-    }
-    memcpy(ui->clipboard, text.data, size);
+    memcpy(ui->clipboard, text.data, size * sizeof(u32));
     ui->clipboardSize = size;
 }
 
-Str8 uiGetCopiedText(UiContext* ui)
+Str32 uiGetCopiedText(UiContext* ui)
 {
-    Str8 copied = {0};
+    Str32 copied = {0};
     if (ui->copied)
     {
         copied.data = ui->clipboard;
@@ -1220,37 +1149,53 @@ static f32 uiFieldLineHeight(UiContext* ui)
     return height;
 }
 
+static f32 uiFieldStarWidth(UiContext* ui)
+{
+    TextStyle style = uiFieldStyle(ui);
+    u32 star = '*';
+    Str32 stars =
+    {
+        .data = &star,
+        .size = 1,
+    };
+    return txtWidth(ui->text, stars, &style);
+}
+
 // NOTE: Pixels from the start of the line at lineStart to the caret before character at. A password is one star per
 // character.
-static f32 uiFieldCaretX(UiContext* ui, u32 lineStart, u32 at, b32 password)
+static f32 uiFieldCaretX(UiContext* ui, UiTextBuffer* text, uptr lineStart, uptr at, b32 password)
 {
     if (!ui->text)
     {
         return 0.0f;
     }
-    TextStyle style = uiFieldStyle(ui);
     if (password)
     {
-        u32 star = '*';
-        return (f32)(at - lineStart) * txtWidth(ui->text, &star, 1, &style);
+        return (f32)(at - lineStart) * uiFieldStarWidth(ui);
     }
-    return txtWidth(ui->text, ui->field.chars + lineStart, at - lineStart, &style);
+    TextStyle style = uiFieldStyle(ui);
+    Str32 before =
+    {
+        .data = text->data + lineStart,
+        .size = at - lineStart,
+    };
+    return txtWidth(ui->text, before, &style);
 }
 
 // NOTE: The caret position on the line at lineStart nearest x. Caret x grows with the index, so a binary search keeps
 // x(lo) <= x < x(hi) until they are neighbours, then takes the nearer one.
-static u32 uiFieldHitLine(UiContext* ui, u32 lineStart, f32 x, b32 password)
+static uptr uiFieldHitLine(UiContext* ui, UiTextBuffer* text, uptr lineStart, f32 x, b32 password)
 {
-    u32 lo = lineStart;
-    u32 hi = uiFieldLineEnd(&ui->field, lineStart);
-    if (uiFieldCaretX(ui, lineStart, hi, password) <= x)
+    uptr lo = lineStart;
+    uptr hi = uiFieldLineEnd(text, lineStart);
+    if (uiFieldCaretX(ui, text, lineStart, hi, password) <= x)
     {
         return hi;
     }
     while (hi - lo > 1)
     {
-        u32 mid = lo + (hi - lo) / 2;
-        if (uiFieldCaretX(ui, lineStart, mid, password) <= x)
+        uptr mid = lo + (hi - lo) / 2;
+        if (uiFieldCaretX(ui, text, lineStart, mid, password) <= x)
         {
             lo = mid;
         }
@@ -1259,50 +1204,49 @@ static u32 uiFieldHitLine(UiContext* ui, u32 lineStart, f32 x, b32 password)
             hi = mid;
         }
     }
-    f32 left = x - uiFieldCaretX(ui, lineStart, lo, password);
-    f32 right = uiFieldCaretX(ui, lineStart, hi, password) - x;
+    f32 left = x - uiFieldCaretX(ui, text, lineStart, lo, password);
+    f32 right = uiFieldCaretX(ui, text, lineStart, hi, password) - x;
     return left <= right ? lo : hi;
 }
 
 // NOTE: The caret position under a point given from the text's top-left.
-static u32 uiFieldHit(UiContext* ui, f32 x, f32 y, f32 lineHeight, b32 password)
+static uptr uiFieldHit(UiContext* ui, UiTextBuffer* text, f32 x, f32 y, f32 lineHeight, b32 password)
 {
-    UiFocusedField* field = &ui->field;
-    u32 lineStart = 0;
+    uptr lineStart = 0;
     while (y >= lineHeight)
     {
-        u32 lineEnd = uiFieldLineEnd(field, lineStart);
-        if (lineEnd == field->charCount)
+        uptr lineEnd = uiFieldLineEnd(text, lineStart);
+        if (lineEnd == text->size)
         {
             break;
         }
         lineStart = lineEnd + 1;
         y -= lineHeight;
     }
-    return uiFieldHitLine(ui, lineStart, x, password);
+    return uiFieldHitLine(ui, text, lineStart, x, password);
 }
 
 // NOTE: The caret position on the line above (up) or below the caret, nearest the caret's x; the text's start or end
 // when there is no such line.
-static u32 uiFieldLineAboveOrBelow(UiContext* ui, b32 up)
+static uptr uiFieldLineAboveOrBelow(UiContext* ui, UiTextBuffer* text, b32 up)
 {
     UiFocusedField* field = &ui->field;
-    u32 lineStart = uiFieldLineStart(field, field->caret);
-    f32 x = uiFieldCaretX(ui, lineStart, field->caret, 0);
+    uptr lineStart = uiFieldLineStart(text, field->caret);
+    f32 x = uiFieldCaretX(ui, text, lineStart, field->caret, 0);
     if (up)
     {
         if (lineStart == 0)
         {
             return 0;
         }
-        return uiFieldHitLine(ui, uiFieldLineStart(field, lineStart - 1), x, 0);
+        return uiFieldHitLine(ui, text, uiFieldLineStart(text, lineStart - 1), x, 0);
     }
-    u32 lineEnd = uiFieldLineEnd(field, field->caret);
-    if (lineEnd == field->charCount)
+    uptr lineEnd = uiFieldLineEnd(text, field->caret);
+    if (lineEnd == text->size)
     {
-        return field->charCount;
+        return text->size;
     }
-    return uiFieldHitLine(ui, lineEnd + 1, x, 0);
+    return uiFieldHitLine(ui, text, lineEnd + 1, x, 0);
 }
 
 static u32 uiKeyPresses(UiContext* ui, Key key)
@@ -1311,7 +1255,7 @@ static u32 uiKeyPresses(UiContext* ui, Key key)
 }
 
 // NOTE: The focused field's keyboard: typing, shortcuts, editing and caret keys. Returns 1 when the text changed.
-static b32 uiFieldHandleKeys(UiContext* ui, uptr capacity, b32 multiline, b32 password)
+static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b32 password)
 {
     UiFocusedField* field = &ui->field;
     SysInput* input = ui->input;
@@ -1323,45 +1267,58 @@ static b32 uiFieldHandleKeys(UiContext* ui, uptr capacity, b32 multiline, b32 pa
         field->id = 0;
         return 0;
     }
-    if (input->textSize > 0)
+    Str32 typed =
     {
-        Str8 typed =
-        {
-            .data = input->text,
-            .size = input->textSize,
-        };
-        edited |= uiFieldInsert(field, typed, capacity, multiline);
+        .data = input->text,
+        .size = input->textSize,
+    };
+    if (typed.size > 0)
+    {
+        edited |= uiFieldInsert(field, text, typed, multiline);
     }
     if (ctrl && uiKeyPresses(ui, Key_A))
     {
         field->anchor = 0;
-        field->caret = field->charCount;
+        field->caret = text->size;
     }
     b32 hasSelection = field->caret != field->anchor;
     b32 cut = ctrl && uiKeyPresses(ui, Key_X);
     b32 copy = ctrl && uiKeyPresses(ui, Key_C);
     if ((copy || cut) && hasSelection && !password)
     {
-        uiFieldCopy(ui);
+        uptr start = uiFieldSelectionStart(field);
+        Str32 selection =
+        {
+            .data = text->data + start,
+            .size = uiFieldSelectionEnd(field) - start,
+        };
+        uiSetClipboard(ui, selection);
+        ui->copied = 1;
         if (cut)
         {
-            edited |= uiFieldDeleteSelection(field);
+            edited |= uiFieldDeleteSelection(field, text);
         }
     }
     if (ctrl && uiKeyPresses(ui, Key_V))
     {
-        Str8 clipboard =
+        Str32 clipboard =
         {
             .data = ui->clipboard,
             .size = ui->clipboardSize,
         };
-        edited |= uiFieldInsert(field, clipboard, capacity, multiline);
+        edited |= uiFieldInsert(field, text, clipboard, multiline);
     }
     if (multiline)
     {
+        u32 newline = '\n';
+        Str32 enter =
+        {
+            .data = &newline,
+            .size = 1,
+        };
         for (u32 i = 0; i < uiKeyPresses(ui, Key_Enter); i += 1)
         {
-            edited |= uiFieldInsert(field, Str8Lit("\n"), capacity, multiline);
+            edited |= uiFieldInsert(field, text, enter, multiline);
         }
     }
     for (u32 i = 0; i < uiKeyPresses(ui, Key_Backspace); i += 1)
@@ -1371,15 +1328,15 @@ static b32 uiFieldHandleKeys(UiContext* ui, uptr capacity, b32 multiline, b32 pa
         {
             field->anchor = field->caret - 1;
         }
-        edited |= uiFieldDeleteSelection(field);
+        edited |= uiFieldDeleteSelection(field, text);
     }
     for (u32 i = 0; i < uiKeyPresses(ui, Key_Delete); i += 1)
     {
-        if (field->caret == field->anchor && field->caret < field->charCount)
+        if (field->caret == field->anchor && field->caret < text->size)
         {
             field->anchor = field->caret + 1;
         }
-        edited |= uiFieldDeleteSelection(field);
+        edited |= uiFieldDeleteSelection(field, text);
     }
 
     for (u32 i = 0; i < uiKeyPresses(ui, Key_Left); i += 1)
@@ -1400,28 +1357,28 @@ static b32 uiFieldHandleKeys(UiContext* ui, uptr capacity, b32 multiline, b32 pa
         {
             uiFieldMoveCaret(field, uiFieldSelectionEnd(field), 0);
         }
-        else if (field->caret < field->charCount)
+        else if (field->caret < text->size)
         {
             uiFieldMoveCaret(field, field->caret + 1, shift);
         }
     }
     if (uiKeyPresses(ui, Key_Home))
     {
-        uiFieldMoveCaret(field, uiFieldLineStart(field, field->caret), shift);
+        uiFieldMoveCaret(field, uiFieldLineStart(text, field->caret), shift);
     }
     if (uiKeyPresses(ui, Key_End))
     {
-        uiFieldMoveCaret(field, uiFieldLineEnd(field, field->caret), shift);
+        uiFieldMoveCaret(field, uiFieldLineEnd(text, field->caret), shift);
     }
     if (multiline)
     {
         for (u32 i = 0; i < uiKeyPresses(ui, Key_Up); i += 1)
         {
-            uiFieldMoveCaret(field, uiFieldLineAboveOrBelow(ui, 1), shift);
+            uiFieldMoveCaret(field, uiFieldLineAboveOrBelow(ui, text, 1), shift);
         }
         for (u32 i = 0; i < uiKeyPresses(ui, Key_Down); i += 1)
         {
-            uiFieldMoveCaret(field, uiFieldLineAboveOrBelow(ui, 0), shift);
+            uiFieldMoveCaret(field, uiFieldLineAboveOrBelow(ui, text, 0), shift);
         }
     }
     return edited;
@@ -1432,8 +1389,6 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
     b32 multiline = (flags & UiTextFlag_Multiline) != 0;
     b32 password = (flags & UiTextFlag_Password) != 0;
     Assert(!(multiline && password));
-    // NOTE: So the focused field's characters always fit ui->field.chars.
-    Assert(text->capacity <= UI_MAX_FIELD_CHARS);
     UiFocusedField* field = &ui->field;
     u32 id = uiMakeId(ui, label);
     f32 h = UI_WIDGET_HEIGHT * ui->scale;
@@ -1456,8 +1411,8 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
     SysInput* input = ui->input;
     b32 hovered = uiHovered(ui, id, r);
     u32 oldFocus = field->id;
-    u32 oldCaret = field->caret;
-    u32 oldAnchor = field->anchor;
+    uptr oldCaret = field->caret;
+    uptr oldAnchor = field->anchor;
 
     // NOTE: A press on the field focuses it; a press anywhere else unfocuses it.
     b32 shift = input->keys[Key_Shift].down;
@@ -1482,32 +1437,30 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
     if (field->id == id)
     {
         field->seen = 1;
-        // NOTE: Every frame, since the caller may have changed the text.
-        uiFieldLoad(field, text);
+        // NOTE: The caller may have shortened the text since last frame.
+        if (field->caret > text->size)
+        {
+            field->caret = text->size;
+        }
+        if (field->anchor > text->size)
+        {
+            field->anchor = text->size;
+        }
         if (ui->active == id)
         {
             // NOTE: The press puts the caret under the mouse and, without shift, the anchor too; dragging moves only the
             // caret, which selects.
             f32 x = input->mouse.x - view.x + field->scroll.x;
             f32 y = input->mouse.y - top + field->scroll.y;
-            field->caret = uiFieldHit(ui, x, y, lineHeight, password);
+            field->caret = uiFieldHit(ui, text, x, y, lineHeight, password);
             if (uiPressed(ui) && !shift)
             {
                 field->anchor = field->caret;
             }
         }
-        edited = uiFieldHandleKeys(ui, text->capacity, multiline, password);
-        if (edited)
-        {
-            uiFieldStore(field, text);
-        }
+        edited = uiFieldHandleKeys(ui, text, multiline, password);
     }
 
-    Str8 s =
-    {
-        .data = text->data,
-        .size = text->size,
-    };
     b32 focused = field->id == id;
     f32 caretW = fMax(fFloor(ui->scale), 1.0f);
     f32 caretX = 0.0f;
@@ -1516,11 +1469,11 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
     if (focused)
     {
         // NOTE: Scroll just enough to keep the caret in view.
-        u32 lineStart = uiFieldLineStart(field, field->caret);
-        caretX = uiFieldCaretX(ui, lineStart, field->caret, password);
-        for (u32 i = 0; i < lineStart; i += 1)
+        uptr lineStart = uiFieldLineStart(text, field->caret);
+        caretX = uiFieldCaretX(ui, text, lineStart, field->caret, password);
+        for (uptr i = 0; i < lineStart; i += 1)
         {
-            if (field->chars[i] == '\n')
+            if (text->data[i] == '\n')
             {
                 caretY += lineHeight;
             }
@@ -1573,33 +1526,28 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
     if (focused && field->caret != field->anchor)
     {
         // NOTE: One rect per line the selection touches.
-        u32 start = uiFieldSelectionStart(field);
-        u32 end = uiFieldSelectionEnd(field);
-        u32 lineStart = 0;
+        uptr start = uiFieldSelectionStart(field);
+        uptr end = uiFieldSelectionEnd(field);
+        uptr lineStart = 0;
         f32 y = originY;
         for (;;)
         {
-            u32 lineEnd = uiFieldLineEnd(field, lineStart);
+            uptr lineEnd = uiFieldLineEnd(text, lineStart);
             if (start <= lineEnd && end >= lineStart)
             {
-                u32 from = start > lineStart ? start : lineStart;
-                u32 to = end < lineEnd ? end : lineEnd;
-                f32 x0 = uiFieldCaretX(ui, lineStart, from, password);
-                f32 x1 = uiFieldCaretX(ui, lineStart, to, password);
+                uptr from = start > lineStart ? start : lineStart;
+                uptr to = end < lineEnd ? end : lineEnd;
+                f32 x0 = uiFieldCaretX(ui, text, lineStart, from, password);
+                f32 x1 = uiFieldCaretX(ui, text, lineStart, to, password);
                 uiDrawRect(ui, uiMakeRect(originX + x0, y, x1 - x0, lineHeight), UI_COLOR_SELECTION);
             }
-            if (lineEnd >= end || lineEnd >= field->charCount)
+            if (lineEnd >= end || lineEnd >= text->size)
             {
                 break;
             }
             lineStart = lineEnd + 1;
             y += lineHeight;
         }
-    }
-    u32 starCount = 0;
-    if (password)
-    {
-        starCount = uiCountChars(s);
     }
     if (ui->text)
     {
@@ -1615,9 +1563,8 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
         {
             // NOTE: Stars in chunks from a fixed string, so a long secret needs no buffer.
             Str8 stars = Str8Lit("****************************************************************");
-            u32 star = '*';
-            f32 starW = txtWidth(ui->text, &star, 1, &style);
-            u32 left = starCount;
+            f32 starW = uiFieldStarWidth(ui);
+            uptr left = text->size;
             while (left > 0)
             {
                 Str8 chunk = stars;
@@ -1627,12 +1574,17 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
                 }
                 txtDraw(ui->text, ui->list, uiClip(ui), chunk, &style, box);
                 box.x += (f32)chunk.size * starW;
-                left -= (u32)chunk.size;
+                left -= chunk.size;
             }
         }
         else
         {
-            txtDraw(ui->text, ui->list, uiClip(ui), s, &style, box);
+            Str32 shown =
+            {
+                .data = text->data,
+                .size = text->size,
+            };
+            txtDraw32(ui->text, ui->list, uiClip(ui), shown, &style, box);
         }
     }
     if (focused)
@@ -1657,11 +1609,16 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
         // field.
         if (password)
         {
-            widget->text = uiPushFrameStars(ui, starCount);
+            widget->text = uiPushFrameStars(ui, text->size);
         }
         else
         {
-            widget->text = uiPushFrameString(ui, s);
+            Str32 dumped =
+            {
+                .data = text->data,
+                .size = text->size,
+            };
+            widget->text = uiPushFrameUtf8(ui, dumped);
         }
     }
     if (edited || field->id != oldFocus || field->caret != oldCaret || field->anchor != oldAnchor)

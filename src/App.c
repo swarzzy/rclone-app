@@ -2,6 +2,7 @@
 #include "Image.h"
 #include "Ui.h"
 #include "UiScript.h"
+#include "Utf8.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -72,9 +73,9 @@ typedef struct AppState
     f32 textWidth;
     b32 textMarkup;
     UiScroll textPreview;
-    u8 nameBytes[256];
-    u8 secretBytes[256];
-    u8 notesBytes[4096];
+    u32 nameChars[256];
+    u32 secretChars[256];
+    u32 notesChars[4096];
     UiTextBuffer name;
     UiTextBuffer secret;
     UiTextBuffer notes;
@@ -262,12 +263,12 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     g_App.textLineHeight = 1.0f;
     g_App.textWidth = 640.0f;
     g_App.textMarkup = 1;
-    g_App.name.data = g_App.nameBytes;
-    g_App.name.capacity = sizeof(g_App.nameBytes);
-    g_App.secret.data = g_App.secretBytes;
-    g_App.secret.capacity = sizeof(g_App.secretBytes);
-    g_App.notes.data = g_App.notesBytes;
-    g_App.notes.capacity = sizeof(g_App.notesBytes);
+    g_App.name.data = g_App.nameChars;
+    g_App.name.capacity = ArrayCount(g_App.nameChars);
+    g_App.secret.data = g_App.secretChars;
+    g_App.secret.capacity = ArrayCount(g_App.secretChars);
+    g_App.notes.data = g_App.notesChars;
+    g_App.notes.capacity = ArrayCount(g_App.notesChars);
     return 1;
 }
 
@@ -527,16 +528,16 @@ b32 appUpdate(SysInput* input, f32 dt)
         {
             clipboard.size = 0; // NOTE: Busy or no text: paste nothing.
         }
-        uiSetClipboard(g_App.ui, clipboard);
+        uiSetClipboard(g_App.ui, utf8ToStr32(&g_App.frame, clipboard));
     }
 
     uiBegin(g_App.ui, &frameInput, &g_App.list);
     appDemo(g_App.ui);
     b32 changed = uiEnd(g_App.ui);
-    Str8 copied = uiGetCopiedText(g_App.ui);
+    Str32 copied = uiGetCopiedText(g_App.ui);
     if (!g_App.script && copied.size)
     {
-        sysSetClipboardText(copied);
+        sysSetClipboardText(utf8FromStr32(&g_App.frame, copied));
     }
 
     if (g_App.script)

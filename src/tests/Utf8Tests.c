@@ -287,3 +287,25 @@ Test(Utf8DecodeAllShortStrings)
 }
 
 #undef R
+
+Test(Utf8Str32Conversions)
+{
+    static u8 memory[1024];
+    MemoryStack stack = mmStackCreate(memory, sizeof(memory));
+    Str8 text = Str8Lit("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
+    Str32 wide = utf8ToStr32(&stack, text);
+    Require(wide.size == 4);
+    ExpectEq(wide.data[0], 'a');
+    ExpectEq(wide.data[1], 0xE9);
+    ExpectEq(wide.data[2], 0x20AC);
+    ExpectEq(wide.data[3], 0x1F600);
+    Str8 back = utf8FromStr32(&stack, wide);
+    Expect(back.size == text.size && memcmp(back.data, text.data, text.size) == 0);
+    // NOTE: Broken UTF-8 comes back as U+FFFD.
+    Str32 broken = utf8ToStr32(&stack, Str8Lit("a\x80"));
+    Require(broken.size == 2);
+    ExpectEq(broken.data[1], UTF8_REPLACEMENT);
+    // NOTE: A full stack gives size 0.
+    MemoryStack tiny = mmStackCreate(memory, 2);
+    ExpectEq(utf8ToStr32(&tiny, text).size, 0);
+}

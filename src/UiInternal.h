@@ -9,8 +9,7 @@
 #define UI_MAX_LABEL_BYTES Kilobytes(32)
 #define UI_MAX_DEPTH 32
 #define UI_MAX_POPUP_ITEMS 64
-#define UI_MAX_CLIPBOARD Kilobytes(64)
-#define UI_MAX_FIELD_CHARS 16384 // NOTE: Also the largest text field capacity in bytes, so its text always fits.
+#define UI_MAX_CLIPBOARD 16384 // NOTE: Characters.
 
 typedef struct UiRect
 {
@@ -97,17 +96,13 @@ typedef struct UiFrameWidgets
     uptr labelBytes;
 } UiFrameWidgets;
 
-// NOTE: The text field that has the keyboard. Its text is edited as UTF-32 here, by character index, and encoded back
-// into the caller's UTF-8 buffer when it changed.
+// NOTE: The text field that has the keyboard.
 typedef struct UiFocusedField
 {
     u32 id; // NOTE: 0 when no field has the focus.
     b32 seen; // NOTE: It ran this frame; if not, it loses the focus.
-    u32 chars[UI_MAX_FIELD_CHARS]; // NOTE: Decoded from the caller's buffer every frame.
-    u32 charCount;
-    uptr byteCount; // NOTE: The text's size as UTF-8, checked against the caller's capacity.
-    u32 caret; // NOTE: Character indices. The selection is between the anchor (where it started) and the caret.
-    u32 anchor;
+    uptr caret; // NOTE: Character indices. The selection is between the anchor (where it started) and the caret.
+    uptr anchor;
     Vector2 scroll; // NOTE: Pixels the text is scrolled by, to keep the caret in view.
 } UiFocusedField;
 
@@ -130,7 +125,7 @@ struct UiContext
     UiPopup popup;
 
     UiFocusedField field;
-    u8 clipboard[UI_MAX_CLIPBOARD];
+    u32 clipboard[UI_MAX_CLIPBOARD]; // NOTE: UTF-32.
     uptr clipboardSize;
     b32 copied; // NOTE: A field copied into the clipboard this frame, so the app puts it on the OS clipboard.
 

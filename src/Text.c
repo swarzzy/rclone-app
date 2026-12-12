@@ -629,15 +629,11 @@ static void txtPushGlyph(DrawList* list, const TextChar* ch, f32 x, f32 baseline
     rListPush(list, vertices, 4, indices, 6);
 }
 
-Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str8 string, const TextStyle* style, TextBox box)
+// NOTE: Lays out and draws the charCount characters in text->chars; see txtDraw.
+static Vector2 txtLayout(TextContext* text, DrawList* list, DrawRect clip, u32 charCount, const TextStyle* style, TextBox box)
 {
     Vector2 size = {0};
     TextFont* font = style->font;
-    if (!font)
-    {
-        return size;
-    }
-    u32 charCount = txtBuildChars(text, string, style);
     u32 lineCount = txtBreakLines(text, charCount, style, box.w);
     f32 lineHeight = style->lineHeight > 0.0f ? style->lineHeight : 1.0f;
     for (u32 i = 0; i < lineCount; i += 1)
@@ -701,17 +697,46 @@ Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str8 string, c
     return size;
 }
 
-f32 txtWidth(TextContext* text, const u32* codepoints, u32 count, const TextStyle* style)
+Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str8 string, const TextStyle* style, TextBox box)
+{
+    Vector2 size = {0};
+    if (!style->font)
+    {
+        return size;
+    }
+    u32 charCount = txtBuildChars(text, string, style);
+    return txtLayout(text, list, clip, charCount, style, box);
+}
+
+// NOTE: Fills text->chars from UTF-32, without markup. Returns the count.
+static u32 txtBuildChars32(TextContext* text, Str32 string, const TextStyle* style)
+{
+    u32 count = 0;
+    for (uptr i = 0; i < string.size && count < TEXT_MAX_CHARS; i += 1)
+    {
+        txtAddChar(text, &count, string.data[i], style->size * style->scale, style->color, style);
+    }
+    return count;
+}
+
+Vector2 txtDraw32(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box)
+{
+    Vector2 size = {0};
+    if (!style->font)
+    {
+        return size;
+    }
+    u32 charCount = txtBuildChars32(text, string, style);
+    return txtLayout(text, list, clip, charCount, style, box);
+}
+
+f32 txtWidth(TextContext* text, Str32 string, const TextStyle* style)
 {
     if (!style->font)
     {
         return 0.0f;
     }
-    u32 charCount = 0;
-    for (u32 i = 0; i < count && charCount < TEXT_MAX_CHARS; i += 1)
-    {
-        txtAddChar(text, &charCount, codepoints[i], style->size * style->scale, style->color, style);
-    }
+    u32 charCount = txtBuildChars32(text, string, style);
     f32 width = 0.0f;
     for (u32 i = 0; i < charCount; i += 1)
     {

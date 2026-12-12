@@ -1,5 +1,4 @@
 #include "Input.h"
-#include "Utf8.h"
 
 void inpButton(ButtonState* button, b32 down)
 {
@@ -52,18 +51,12 @@ void inpChar16(SysInput* input, u16* pendingHigh, u32 c)
         return;
     }
 
-    u8 bytes[UTF8_MAX_BYTES];
-    u32 size = utf8Encode(codepoint, bytes);
-
-    // NOTE: A full buffer drops the whole character, never half of it.
-    if (input->textSize + size > sizeof(input->text))
+    if (input->textSize == ArrayCount(input->text))
     {
         return;
     }
-    for (u32 i = 0; i < size; i += 1)
-    {
-        input->text[input->textSize++] = bytes[i];
-    }
+    input->text[input->textSize] = codepoint;
+    input->textSize += 1;
 }
 
 void inpEndUpdate(SysInput* input)

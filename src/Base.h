@@ -23,6 +23,13 @@ typedef struct Str8
 
 #define Str8Lit(s) ((Str8){(u8*)(s), sizeof(s) - 1})
 
+// UTF-32 with a length: text that is being worked on. Stored and file text stays UTF-8 (STYLE.md).
+typedef struct Str32
+{
+    u32* data;
+    uptr size; // NOTE: Characters.
+} Str32;
+
 #define ArrayCount(a) (sizeof(a) / sizeof((a)[0]))
 #define Kilobytes(n) ((u64)(n) << 10)
 #define Megabytes(n) ((u64)(n) << 20)

@@ -734,25 +734,25 @@ Test(UiTextAndLabels)
 
 // Text fields and the clipboard.
 
-static u8 g_TestFieldBytes[64];
+static u32 g_TestFieldChars[64];
 
 static UiTextBuffer testField(const char* initial, uptr capacity)
 {
-    Assert(capacity <= sizeof(g_TestFieldBytes));
+    Assert(capacity <= ArrayCount(g_TestFieldChars));
+    Str32 chars = testStr32(initial);
     UiTextBuffer text =
     {
-        .data = g_TestFieldBytes,
-        .size = strlen(initial),
+        .data = g_TestFieldChars,
+        .size = chars.size,
         .capacity = capacity,
     };
-    memcpy(text.data, initial, text.size);
+    memcpy(text.data, chars.data, chars.size * sizeof(u32));
     return text;
 }
 
 static b32 testFieldIs(UiTextBuffer* text, const char* expected)
 {
-    uptr size = strlen(expected);
-    return text->size == size && memcmp(text->data, expected, size) == 0;
+    return testStr32Is(text->data, text->size, expected);
 }
 
 // NOTE: One update: the field "F" (300 wide at 12, 12; 100 high when multiline), then a button "B" below it. The
@@ -800,15 +800,16 @@ static b32 testFieldKey(UiContext* ui, SysInput* input, UiTextBuffer* text, u32 
 
 static b32 testFieldType(UiContext* ui, SysInput* input, UiTextBuffer* text, u32 flags, const char* typed)
 {
-    input->textSize = (u32)strlen(typed);
-    memcpy(input->text, typed, input->textSize);
+    Str32 chars = testStr32(typed);
+    Assert(chars.size <= ArrayCount(input->text));
+    input->textSize = (u32)chars.size;
+    memcpy(input->text, chars.data, chars.size * sizeof(u32));
     return testFieldFrame(ui, input, text, flags);
 }
 
 static b32 testClipboardIs(UiContext* ui, const char* expected)
 {
-    uptr size = strlen(expected);
-    return ui->clipboardSize == size && memcmp(ui->clipboard, expected, size) == 0;
+    return testStr32Is(ui->clipboard, ui->clipboardSize, expected);
 }
 
 Test(UiFieldInsertFiltersAndCuts)
@@ -816,57 +817,33 @@ Test(UiFieldInsertFiltersAndCuts)
     UiContext* ui = testUiReset();
     UiFocusedField* field = &ui->field;
     UiTextBuffer text = testField("ab", 8);
-    uiFieldLoad(field, &text);
     field->caret = 1;
     field->anchor = 1;
     // NOTE: A single line drops '\r', '\n' and other control characters.
-    Expect(uiFieldInsert(field, Str8Lit("x\r\n\ty"), text.capacity, 0));
-    uiFieldStore(field, &text);
+    Expect(uiFieldInsert(field, &text, testStr32("x\r\n\ty"), 0));
     Expect(testFieldIs(&text, "axyb"));
     ExpectEq(field->caret, 3);
     ExpectEq(field->anchor, 3);
 
     // NOTE: Multiline keeps '\n' and still drops '\r'.
-    Expect(uiFieldInsert(field, Str8Lit("\r\n"), text.capacity, 1));
-    uiFieldStore(field, &text);
+    Expect(uiFieldInsert(field, &text, testStr32("\r\n"), 1));
     Expect(testFieldIs(&text, "axy\nb"));
 
     // NOTE: The selection is replaced, whichever way it was made.
     field->caret = 0;
     field->anchor = 4;
-    Expect(uiFieldInsert(field, Str8Lit("Z"), text.capacity, 0));
-    uiFieldStore(field, &text);
+    Expect(uiFieldInsert(field, &text, testStr32("Z"), 0));
     Expect(testFieldIs(&text, "Zb"));
     ExpectEq(field->caret, 1);
 
-    // NOTE: Insertion stops at the first character whose UTF-8 doesn't fit: 2 bytes left, so "x" goes in and the 2-byte
-    // e-acute doesn't.
+    // NOTE: What doesn't fit the capacity (characters) is dropped; a character is one slot whatever its UTF-8 size.
     text = testField("abcdef", 8);
-    uiFieldLoad(field, &text);
     field->caret = 6;
     field->anchor = 6;
-    Expect(uiFieldInsert(field, Str8Lit("x\xC3\xA9"), text.capacity, 0));
-    Expect(!uiFieldInsert(field, Str8Lit("\xC3\xA9"), text.capacity, 0));
-    field->caret = 0;
-    field->anchor = 0;
-    Expect(!uiFieldInsert(field, Str8Lit("\xE2\x82\xAC"), text.capacity, 0));
-    Expect(uiFieldInsert(field, Str8Lit("1"), text.capacity, 0));
-    uiFieldStore(field, &text);
-    Expect(testFieldIs(&text, "1abcdefx"));
-    ExpectEq(field->caret, 1);
-
-    // NOTE: A character is one index whatever its UTF-8 size; broken UTF-8 loads as U+FFFD, which is cut on the way back
-    // when it no longer fits.
-    text = testField("h\xC3\xA9\xE2\x82\xAC", 8);
-    uiFieldLoad(field, &text);
-    ExpectEq(field->charCount, 3);
-    ExpectEq(field->byteCount, 6);
-    ExpectEq(field->chars[1], 0xE9);
-    text = testField("a\x80", 2);
-    uiFieldLoad(field, &text);
-    ExpectEq(field->chars[1], UTF8_REPLACEMENT);
-    uiFieldStore(field, &text);
-    Expect(testFieldIs(&text, "a"));
+    Expect(uiFieldInsert(field, &text, testStr32("\xC3\xA9\xE2\x82\xACz"), 0));
+    Expect(!uiFieldInsert(field, &text, testStr32("y"), 0));
+    Expect(testFieldIs(&text, "abcdef\xC3\xA9\xE2\x82\xAC"));
+    ExpectEq(field->caret, 8);
 }
 
 Test(UiTextFieldFocus)
@@ -974,7 +951,7 @@ Test(UiTextFieldEditing)
     inpEndUpdate(&input);
     inpButton(&input.keys[Key_V], 0);
     inpButton(&input.keys[Key_Ctrl], 0);
-    uiSetClipboard(ui, Str8Lit("pasted"));
+    uiSetClipboard(ui, testStr32("pasted"));
     Expect(testClipboardIs(ui, "pasted"));
 }
 
@@ -1000,7 +977,7 @@ Test(UiTextFieldPassword)
     Expect(recorded.size == 6 && memcmp(recorded.data, "******", 6) == 0);
 
     // NOTE: Paste works.
-    uiSetClipboard(ui, Str8Lit("x"));
+    uiSetClipboard(ui, testStr32("x"));
     testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_V);
     Expect(testFieldIs(&text, "x"));
 }
@@ -1035,7 +1012,7 @@ Test(UiTextFieldMultiline)
     testFieldKey(ui, &input, &text, flags, Key_None, Key_Down);
     ExpectEq(ui->field.caret, 5);
 
-    uiSetClipboard(ui, Str8Lit("1\r\n2"));
+    uiSetClipboard(ui, testStr32("1\r\n2"));
     testFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_V);
     Expect(testFieldIs(&text, "ab\ncd1\n2"));
 
@@ -1142,8 +1119,8 @@ Test(UiScriptTextCommands)
 
     // NOTE: type unescapes into the typed text.
     SysInput input = {0};
-    uiScriptType(&script.commands[0], &input);
-    Expect(input.textSize == 9 && memcmp(input.text, "a \"b\" \\ \n", 9) == 0);
+    Expect(uiScriptDecodeTyped(script.commands[0].target, input.text, &input.textSize));
+    Expect(testStr32Is(input.text, input.textSize, "a \"b\" \\ \n"));
 
     // NOTE: A key with modifiers presses exactly those keys (F5 shares Ctrl's bit modulo 32).
     SysInput keyInput = {0};

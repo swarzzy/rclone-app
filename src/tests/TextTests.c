@@ -396,17 +396,38 @@ Test(TextAlign)
     Expect(testNear(testQuad(6)->position.x, leftDd));
 }
 
-// NOTE: txtWidth of ASCII text.
-static f32 testWidth(TextContext* text, const char* ascii, const TextStyle* style)
+// NOTE: UTF-8 test text as UTF-32, in a static buffer that the next call reuses.
+static Str32 testStr32(const char* utf8)
 {
-    u32 codepoints[64];
-    u32 count = (u32)strlen(ascii);
-    Assert(count <= ArrayCount(codepoints));
-    for (u32 i = 0; i < count; i += 1)
+    static u32 chars[256];
+    Str8 s =
     {
-        codepoints[i] = (u8)ascii[i];
+        .data = (u8*)utf8,
+        .size = strlen(utf8),
+    };
+    Str32 result =
+    {
+        .data = chars,
+    };
+    uptr at = 0;
+    while (at < s.size)
+    {
+        Assert(result.size < ArrayCount(chars));
+        result.data[result.size] = utf8Decode(s, &at);
+        result.size += 1;
     }
-    return txtWidth(text, codepoints, count, style);
+    return result;
+}
+
+static b32 testStr32Is(const u32* chars, uptr size, const char* expected)
+{
+    Str32 e = testStr32(expected);
+    return size == e.size && memcmp(chars, e.data, size * sizeof(u32)) == 0;
+}
+
+static f32 testWidth(TextContext* text, const char* utf8, const TextStyle* style)
+{
+    return txtWidth(text, testStr32(utf8), style);
 }
 
 Test(TextWidth)

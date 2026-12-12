@@ -121,7 +121,7 @@ typedef struct ButtonState
     u32 releaseCount;
 } ButtonState;
 
-#define SYS_INPUT_TEXT_BYTES 256
+#define SYS_INPUT_TEXT_CHARS 64
 
 typedef struct SysInput
 {
@@ -134,7 +134,7 @@ typedef struct SysInput
     f32 wheel; // NOTE: In notches. Positive is away from the user.
     f32 wheelX; // NOTE: Positive is to the right.
     f32 dpiScale; // NOTE: 1.0 at 96 DPI. Sizes are physical pixels; the app scales its layout by this.
-    u8 text[SYS_INPUT_TEXT_BYTES]; // NOTE: Typed text, UTF-8, control characters removed (they arrive as keys).
+    u32 text[SYS_INPUT_TEXT_CHARS]; // NOTE: Typed text, UTF-32, control characters removed (they arrive as keys).
     u32 textSize;
 } SysInput;
 

@@ -1,6 +1,7 @@
 #include "UiScript.h"
 #include "UiInternal.h"
 #include "Input.h" // NOTE: The script fills input the way the platform layer does.
+#include "Utf8.h"
 
 #include <stdarg.h>
 #include <stdlib.h>
@@ -272,16 +273,36 @@ static b32 uiScriptTextEq(Str8 raw, Str8 text)
     return at == text.size;
 }
 
-// NOTE: Puts type's text, unescaped, into the input's typed text.
-static void uiScriptType(UiCommand* command, SysInput* input)
+// NOTE: Unescapes type's text and decodes it to UTF-32, as the input's typed text holds it. Returns 0 when it doesn't
+// fit SYS_INPUT_TEXT_CHARS.
+static b32 uiScriptDecodeTyped(Str8 raw, u32 out[SYS_INPUT_TEXT_CHARS], u32* count)
 {
-    Str8 raw = command->target;
-    input->textSize = 0;
-    while (raw.size > 0 && input->textSize < sizeof(input->text))
+    u8 bytes[4 * SYS_INPUT_TEXT_CHARS];
+    Str8 text =
     {
-        input->text[input->textSize] = uiScriptUnescape(&raw);
-        input->textSize += 1;
+        .data = bytes,
+    };
+    while (raw.size > 0)
+    {
+        if (text.size == sizeof(bytes))
+        {
+            return 0;
+        }
+        bytes[text.size] = uiScriptUnescape(&raw);
+        text.size += 1;
     }
+    *count = 0;
+    uptr at = 0;
+    while (at < text.size)
+    {
+        if (*count == SYS_INPUT_TEXT_CHARS)
+        {
+            return 0;
+        }
+        out[*count] = utf8Decode(text, &at);
+        *count += 1;
+    }
+    return 1;
 }
 
 static b32 uiStrSame(Str8 a, Str8 b)
@@ -500,14 +521,9 @@ static b32 uiScriptParseLine(Str8 line, UiCommand* command)
             {
                 // NOTE: The whole text arrives in one update, so it must fit the input's typed text.
                 command->target = args[0];
-                Str8 raw = args[0];
-                uptr size = 0;
-                while (raw.size > 0)
-                {
-                    uiScriptUnescape(&raw);
-                    size += 1;
-                }
-                return size <= SYS_INPUT_TEXT_BYTES;
+                u32 typed[SYS_INPUT_TEXT_CHARS];
+                u32 count = 0;
+                return uiScriptDecodeTyped(args[0], typed, &count);
             }
             case UiCommandType_Frames:
             {
@@ -952,7 +968,7 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
         }
         case UiCommandType_Type:
         {
-            uiScriptType(command, input);
+            uiScriptDecodeTyped(command->target, input->text, &input->textSize);
             return UiStepResult_Done;
         }
         case UiCommandType_Frames:

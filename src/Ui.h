@@ -23,7 +23,7 @@
 //     uiBeginRow(ui);
 //     if (uiButton(ui, Str8Lit("Sync"), 0)) { startSync(); }
 //     uiSlider(ui, Str8Lit("Bandwidth"), &limit, 0.0f, 100.0f, 200);
-//     uiTextField(ui, Str8Lit("Bucket"), &bucket, 0, 300, 0);      // bucket: UiTextBuffer over the caller's bytes
+//     uiTextField(ui, Str8Lit("Bucket"), &bucket, 0, 300, 0);      // bucket: UiTextBuffer over the caller's u32s
 //     uiEndRow(ui);
 //     uiBeginScroll(ui, Str8Lit("Files"), &filesScroll, 0, 0);
 //     for (u32 i = 0; i < fileCount; i += 1)
@@ -70,12 +70,11 @@
 // when the glyph atlas overflowed, uiEnd returns 1 so the next frame draws the glyphs it skipped.
 //
 // TEXT FIELDS
-// The caller owns the text as UTF-8 (UiTextBuffer), at most UI_MAX_FIELD_CHARS bytes of capacity. One field at a time
-// has the keyboard focus: a click gives it, a click elsewhere or Escape takes it, and so does a frame the field isn't
-// drawn in. The focused field decodes the text to UTF-32 in UiContext every frame, edits it by character index (caret,
-// selection anchor), and encodes it back into the caller's buffer when it changed. So the edit code never sees UTF-8
-// and never allocates. Typed and pasted text loses control characters ('\n' stays in a multiline field) and stops at
-// the first character that doesn't fit the capacity. Keys: arrows (Up and Down in multiline), Home/End of the line,
+// Text being worked on is UTF-32 (Str32); only long stored text and files are UTF-8 (STYLE.md). So the caller's buffer
+// (UiTextBuffer) is UTF-32, every position is a character index, and the field edits the buffer in place with no
+// copies or allocation. One field at a time has the keyboard focus: a click gives it, a click elsewhere or Escape takes
+// it, and so does a frame the field isn't drawn in. Typed and pasted text loses control characters ('\n' stays in a
+// multiline field) and what doesn't fit the capacity. Keys: arrows (Up and Down in multiline), Home/End of the line,
 // Backspace/Delete, Shift to select, a mouse drag to select, Ctrl+A/C/X/V. A shortcut is Ctrl without Alt, since AltGr
 // arrives as Ctrl+Alt and its letters must type. No wrap, no undo, no word jumps. The caret is solid: blinking would
 // need updates while idle. The caret's x is the txtWidth of the line's characters before it; a click binary-searches
@@ -84,7 +83,7 @@
 // CLIPBOARD
 // The UI has its own clipboard, so a test never touches the OS one. The app syncs it: before uiBegin, when uiWantsPaste,
 // it copies the OS clipboard in with uiSetClipboard; after uiEnd, uiGetCopiedText gives what a field copied, for the OS.
-// A script run skips both.
+// The app converts between the OS clipboard's UTF-8 and the UI's UTF-32. A script run skips both.
 
 #include "Base.h"
 #include "Maths.h"
@@ -115,10 +114,11 @@ typedef struct UiScroll
     f32 contentHeight; // NOTE: Pixels, measured last frame.
 } UiScroll;
 
-// NOTE: A text field's text, owned by the caller: data holds capacity bytes, the first size of them are the UTF-8 text.
+// NOTE: A text field's text, owned by the caller: data holds capacity characters, the first size of them are the UTF-32
+// text.
 typedef struct UiTextBuffer
 {
-    u8* data;
+    u32* data;
     uptr size;
     uptr capacity;
 } UiTextBuffer;
@@ -162,7 +162,7 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
 // NOTE: 1 when this update's input pastes into the focused field: put the OS clipboard in with uiSetClipboard before
 // uiBegin.
 b32 uiWantsPaste(UiContext* ui, SysInput* input);
-// NOTE: Copies text into the UI's clipboard, cut at a character boundary when it doesn't fit.
-void uiSetClipboard(UiContext* ui, Str8 text);
+// NOTE: Copies text into the UI's clipboard, cut to UI_MAX_CLIPBOARD characters.
+void uiSetClipboard(UiContext* ui, Str32 text);
 // NOTE: The UI's clipboard when a field copied into it this update, else size 0: put it on the OS clipboard.
-Str8 uiGetCopiedText(UiContext* ui);
+Str32 uiGetCopiedText(UiContext* ui);
