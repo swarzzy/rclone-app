@@ -1,6 +1,6 @@
 # Decisions log
 
-One line per decision: date, decision, who, status (active / superseded / dismissed).
+Date, decision, who, status (active / superseded / dismissed).
 
 - 2026-12-10: librclone loaded as a DLL via LoadLibrary; static c-archive rejected (MSVC can't use it). Dmitrii. Active.
 - 2026-12-10: no core/app split. Dmitrii. Active.
