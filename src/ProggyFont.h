@@ -1,5 +1,4 @@
-// Generated from build/ProggyForever-Regular.ttf by python src/build/EmbedProggy.py.
-// Printable ASCII (U+0020 through U+007E) and .notdef.
+// ProggyForever-Regular.ttf subset to U+0020..U+007E and .notdef.
 //
 // MIT License
 // Copyright (c) 2026 Disco Hello
