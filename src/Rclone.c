@@ -9,6 +9,9 @@
 
 static RcloneLibrary g_Rclone;
 
+// NOTE: The most bytes rcJsonEscape writes for one input byte: a control character becomes \u00XX.
+#define RC_JSON_ESCAPED_MAX 6
+
 static char* rcJsonEscape(char* at, const u8* s, uptr size)
 {
     static const char HEX_DIGITS[] = "0123456789abcdef";
@@ -38,7 +41,8 @@ static char* rcJsonPath(MemoryStack* stack, const char* key, Str8 exeDirectory, 
 {
     uptr keySize = strlen(key);
     uptr fileSize = strlen(file);
-    char* result = mmStackPush(stack, keySize + 6 * (exeDirectory.size + fileSize) + 9);
+    // NOTE: 9: {" and ": " and "} around the key and path, and the terminator.
+    char* result = mmStackPush(stack, keySize + RC_JSON_ESCAPED_MAX * (exeDirectory.size + fileSize) + 9);
     if (!result)
     {
         return 0;
@@ -300,7 +304,7 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, Str32 remote
     char tail[] = "\", \"opt\": {\"noModTime\": true, "
                   "\"noMimeType\": true}, \"_async\": true, \"_config\": {\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\"}}";
     Str8 remoteUtf8 = utf8FromStr32(scratch, remote);
-    char* input = mmStackPush(scratch, sizeof(head) + sizeof(middle) + sizeof(tail) + 6 * (fs.size + remoteUtf8.size));
+    char* input = mmStackPush(scratch, sizeof(head) + sizeof(middle) + sizeof(tail) + RC_JSON_ESCAPED_MAX * (fs.size + remoteUtf8.size));
     RcloneListJob none = {0};
     *job = none;
     if (!input || (remote.size && !remoteUtf8.size))
