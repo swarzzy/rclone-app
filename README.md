@@ -28,7 +28,7 @@ endpoint = s3.eu-west-4.idrivee2.com
 region = eu-west-4
 ```
 
-Without it, or with bad keys, the window shows rclone's error. For a test without S3, `type = local` makes `s3:` list the folder the app was started in.
+Without it, or with bad keys, the window shows rclone's error. For a test without S3, `type = local` makes `s3:` list the folder the app was started in. `src/tests/ui/FileList.txt` needs that, started in the build folder: it hovers and clicks `rclone-app.exe`; with stdout redirected the log shows `clicked rclone-app.exe`.
 
 For a fake S3, `s3-fake-server.exe <fixture> <port>` (built next to the app) serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Point the app at it with:
 

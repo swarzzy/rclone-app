@@ -31,6 +31,7 @@ typedef enum UiWidgetType
     UiWidgetType_Scrollbar,
     UiWidgetType_Text,
     UiWidgetType_TextField,
+    UiWidgetType_Item,
     UiWidgetType_Count
 } UiWidgetType;
 
