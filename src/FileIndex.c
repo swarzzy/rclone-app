@@ -16,7 +16,7 @@ struct FileIndexBlock
 
 typedef struct FileIndexEntry
 {
-    i64 size;
+    uptr size;
     i64 modified;
     u32 keySize; // NOTE: Characters.
 } FileIndexEntry;

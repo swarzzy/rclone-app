@@ -132,14 +132,14 @@ static Str32 appAsciiText(MemoryStack* stack, const char* text, i32 length)
 }
 
 // NOTE: Binary units, as Windows Explorer shows them: 1 KB is 1024 bytes.
-static Str32 appFormatSize(i64 size)
+static Str32 appFormatSize(uptr size)
 {
     static const char* units[] = {"KB", "MB", "GB", "TB"};
     char text[32];
     i32 length = 0;
     if (size < 1024)
     {
-        length = stbsp_snprintf(text, sizeof(text), "%lld B", (long long)size);
+        length = stbsp_snprintf(text, sizeof(text), "%llu B", (unsigned long long)size);
     }
     else
     {

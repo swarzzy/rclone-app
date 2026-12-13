@@ -17,7 +17,7 @@
 typedef struct FileIndexFile
 {
     Str32 key; // NOTE: Full path, starting with the directory's path.
-    i64 size; // NOTE: Bytes.
+    uptr size; // NOTE: Bytes.
     i64 modified; // NOTE: Unix time, seconds.
 } FileIndexFile;
 
