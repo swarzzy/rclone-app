@@ -3,6 +3,7 @@
 #include "Ui.h"
 #include "ScriptRunner.h"
 #include "Strings.h"
+#include "Utf8.h"
 
 
 #if defined(__clang__)
@@ -174,10 +175,14 @@ static void appFileList(UiContext* ui)
     {
         RcloneFile* file = &job->files[i];
         uiPushIndex(ui, i);
-        uiBeginRow(ui);
+        if (uiBeginItem(ui, file->path, APP_ROW_HEIGHT))
+        {
+            Str8 path = utf8FromStr32(&g_App.frame, file->path);
+            LogInfo("clicked %.*s", (int)path.size, (const char*)path.data);
+        }
         appText(ui, appFormatSize(file->size), TextAlign_Right, APP_SIZE_WIDTH);
         appText(ui, file->path, TextAlign_Left, 0);
-        uiEndRow(ui);
+        uiEndItem(ui);
         uiPopId(ui);
     }
     uiEndList(ui, list);

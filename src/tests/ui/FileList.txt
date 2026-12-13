@@ -1,0 +1,9 @@
+# The real app's file list: each file is an item that highlights under the mouse and logs its path when clicked.
+# Needs rclone.conf with "[s3]" and "type = local", the app started in its build folder, so rclone-app.exe is listed.
+# Check the click with stdout redirected: the log has "clicked rclone-app.exe".
+wait Loading... absent 60
+expect Files/rclone-app.exe flags !hot
+click Files/rclone-app.exe
+frames 1
+expect Files/rclone-app.exe flags hot
+dump

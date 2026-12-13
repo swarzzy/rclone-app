@@ -949,6 +949,42 @@ void uiEndList(UiContext* ui, UiList list)
     uiLayout(ui)->y = list.top + (f32)list.rowCount * list.rowStep;
 }
 
+// NOTE: Its own id goes on the ID stack, so the widgets inside may reuse its label.
+b32 uiBeginItem(UiContext* ui, Str32 label, f32 height)
+{
+    u32 id = uiMakeId(ui, label);
+    UiRect r = uiLayoutNext(ui, 0.0f, height * ui->scale);
+    b32 hovered = uiHovered(ui, id, r);
+    if (hovered && uiPressed(ui) && !ui->active)
+    {
+        uiSetActive(ui, id);
+    }
+    b32 clicked = ui->active == id && uiReleased(ui) && hovered;
+    if (clicked)
+    {
+        ui->changed = 1;
+    }
+
+    b32 hot = uiIsHot(ui, id, hovered);
+    if (hot || ui->active == id)
+    {
+        uiDrawRect(ui, r, uiWidgetColor(ui, id, hot));
+    }
+    u32 flags = hot ? UiWidgetFlag_Hot : 0;
+    uiAddFrameWidget(ui, id, UiWidgetType_Item, label, r, flags, 0.0f);
+    uiPushRawId(ui, id);
+    uiPushLayout(ui, r, 1);
+    return clicked;
+}
+
+void uiEndItem(UiContext* ui)
+{
+    Assert(ui->layoutCount > 1 && uiLayout(ui)->row);
+    // NOTE: uiBeginItem already moved the parent layout past the item.
+    ui->layoutCount -= 1;
+    uiPopId(ui);
+}
+
 // Text fields. The caller's text is UTF-32 (UiTextBuffer), so every position is a character index and the field edits
 // it in place.
 

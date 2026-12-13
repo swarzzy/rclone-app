@@ -61,6 +61,8 @@
 // from its parent. Content is clipped to the view (a scissor rect in the DrawList command). A long list (thousands of
 // files) would overflow UI_MAX_WIDGETS, so uiBeginList says which rows of one height are in view; the app makes only
 // those, and uiBeginList/uiEndList move the layout past the rest. Rows out of view are not widgets, not in the dump.
+// A row the user clicks is an item: uiBeginItem takes a full-width row, highlights it under the mouse and returns the
+// click; the widgets until uiEndItem lay out left to right over it, their ids under the item's.
 //
 // DROPDOWN POPUP
 // Only one dropdown list can be open. uiDropdown copies its items, and uiEnd draws the list last, on top of
@@ -178,6 +180,10 @@ typedef struct UiList
 // one widget or uiBeginRow/uiEndRow each, then call uiEndList. Call in the scrollview's column, not in a row.
 UiList uiBeginList(UiContext* ui, u32 rowCount, f32 rowHeight);
 void uiEndList(UiContext* ui, UiList list);
+// NOTE: A clickable list row, height in 96-DPI units, full width: it highlights under the mouse and returns 1 when
+// clicked. The widgets between uiBeginItem and uiEndItem lay out left to right inside it, drawn over its highlight.
+b32 uiBeginItem(UiContext* ui, Str32 label, f32 height);
+void uiEndItem(UiContext* ui);
 // NOTE: Returns 1 when the text changed. Height 0 is one widget high. The label is the id, not drawn.
 b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 width, f32 height);
 
