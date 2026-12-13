@@ -79,7 +79,7 @@ int main(int argCount, char** args)
         printf("Can't connect to 127.0.0.1:%lu\n", port);
         return 1;
     }
-    S3FixtureObject object;
+    S3FixtureObject object = {0};
     const char* error = 0;
     u32 count = 0;
     while (s3SeedNext(fixture, connection, &object, &error))
@@ -88,7 +88,7 @@ int main(int argCount, char** args)
     }
     if (error)
     {
-        printf("%s, line %u: %s\n", args[1], count + 1, error);
+        printf("%s, line %u: %s\n", args[1], object.lineNumber, error);
         return 1;
     }
     WinHttpCloseHandle(connection);

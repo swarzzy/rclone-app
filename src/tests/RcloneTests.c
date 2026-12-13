@@ -113,7 +113,7 @@ static RcloneFile* testFindFile(RcloneListJob* job, Str32 path)
 
 static u32 testSeedS3(MemoryStack* stack, FILE* fixture, HINTERNET connection, RcloneFile* files, u32 capacity)
 {
-    S3FixtureObject object;
+    S3FixtureObject object = {0};
     const char* error = 0;
     u32 count = 0;
     while (s3SeedNext(fixture, connection, &object, &error))
@@ -129,13 +129,45 @@ static u32 testSeedS3(MemoryStack* stack, FILE* fixture, HINTERNET connection, R
     return Expect(!error) ? count : 0;
 }
 
+static const char* testFixtureError(const char* text)
+{
+    FILE* file = tmpfile();
+    if (!Expect(file))
+    {
+        return "";
+    }
+    fputs(text, file);
+    rewind(file);
+    S3FixtureObject object = {0};
+    const char* error = 0;
+    // NOTE: Every line here fails before any upload, so no connection.
+    b32 seeded = s3SeedNext(file, 0, &object, &error);
+    fclose(file);
+    Expect(!seeded && object.lineNumber == 1);
+    return error ? error : "";
+}
+
+Test(S3FixtureBadLines)
+{
+    Expect(!strcmp(testFixtureError("x a/b\n"), "a line doesn't start with a size in bytes and a space"));
+    Expect(!strcmp(testFixtureError("5 count=0 a/{n}\n"), "count isn't a number from 1 to 1000000"));
+    Expect(!strcmp(testFixtureError("5 count=1000001 a/{n}\n"), "count isn't a number from 1 to 1000000"));
+    Expect(!strcmp(testFixtureError("5 count=2x a/{n}\n"), "count isn't a number from 1 to 1000000"));
+    Expect(!strcmp(testFixtureError("5 size=2 a/b\n"), "unknown name=value field"));
+    Expect(!strcmp(testFixtureError("5 count=2\n"), "a line has no path"));
+    Expect(!strcmp(testFixtureError("5 count=2 a/b\n"), "count needs {n} in the path, after the bucket"));
+    Expect(!strcmp(testFixtureError("5 count=2 {n}/b\n"), "count needs {n} in the path, after the bucket"));
+    Expect(!strcmp(testFixtureError("5 a\n"), "a path isn't bucket/path"));
+    Expect(!strcmp(testFixtureError("5 a/\n"), "a path isn't bucket/path"));
+}
+
 static void testListS3(MemoryStack* stack, MemoryStack* scratch, FILE* fixture, u32 port)
 {
     HINTERNET session = WinHttpOpen(L"rclone-app tests", WINHTTP_ACCESS_TYPE_NO_PROXY, 0, 0, 0);
     Require(session);
     WinHttpSetTimeouts(session, 1000, 1000, 1000, 1000);
     HINTERNET connection = WinHttpConnect(session, L"127.0.0.1", (INTERNET_PORT)port, 0);
-    RcloneFile expected[16] = {0};
+    RcloneFile expected[32] = {0};
     u32 count = 0;
     if (Expect(connection))
     {

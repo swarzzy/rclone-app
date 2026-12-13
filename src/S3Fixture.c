@@ -1,15 +1,24 @@
-// Fills a running rclone serve s3 from a fixture file: one `<size in bytes> <bucket/path>` line per object, UTF-8.
-// Each object is that many zero bytes. Used by the tests and by s3-fake-server, which include this file.
+// Fills a running rclone serve s3 from a fixture file (format in README.md): one `<size> [name=value ...] <bucket/path>`
+// line per object, or per count objects. Each object is that many zero bytes. Used by the tests and by s3-fake-server,
+// which include this file.
 // NOTE: The includer brings <windows.h>, <winhttp.h>, <stdio.h> and <stdlib.h> and links winhttp.lib. A testing tool,
-// so it allocates with calloc.
+// so it uses the CRT freely.
 
 #include "Base.h"
 
+#define S3_FIXTURE_MAX_COUNT 1000000
+
+// NOTE: Zeroed before the first s3SeedNext. Keeps the current line between calls, for its count objects.
 typedef struct S3FixtureObject
 {
     char line[512];
-    Str8 path; // NOTE: bucket/path, in line.
+    char* pattern; // NOTE: bucket/path in line, {n} for the copy number.
     u64 size;
+    u32 count;
+    u32 done;
+    u32 lineNumber;
+    char name[512];
+    Str8 path; // NOTE: The last uploaded object's bucket/path, in name.
 } S3FixtureObject;
 
 static u32 s3Put(HINTERNET connection, const char* path, void* data, u32 size)
@@ -49,9 +58,9 @@ static u32 s3Put(HINTERNET connection, const char* path, void* data, u32 size)
     return status;
 }
 
-// Reads the fixture's next line and uploads its object, creating the bucket. Returns 0 at the end of the file, or
-// with *error set when the line is bad or an upload fails.
-static b32 s3SeedNext(FILE* fixture, HINTERNET connection, S3FixtureObject* object, const char** error)
+// Reads and checks the fixture's next line into object, and creates its bucket. Returns 0 at the end of the file, or
+// with *error set.
+static b32 s3ReadLine(FILE* fixture, HINTERNET connection, S3FixtureObject* object, const char** error)
 {
     char* line = object->line;
     if (!fgets(line, sizeof(object->line), fixture))
@@ -59,6 +68,7 @@ static b32 s3SeedNext(FILE* fixture, HINTERNET connection, S3FixtureObject* obje
         *error = ferror(fixture) ? "can't read the fixture" : 0;
         return 0;
     }
+    object->lineNumber += 1;
     char* end = 0;
     unsigned long long size = strtoull(line, &end, 10);
     // NOTE: WinHTTP sends at most 4 GB in one request.
@@ -67,24 +77,66 @@ static b32 s3SeedNext(FILE* fixture, HINTERNET connection, S3FixtureObject* obje
         *error = "a line doesn't start with a size in bytes and a space";
         return 0;
     }
-    char* path = end + 1;
-    uptr length = strcspn(path, "\r\n");
+    char* at = end + 1;
+    uptr length = strcspn(at, "\r\n");
     // NOTE: A line longer than the buffer would be read as two records.
-    if (!path[length] && !feof(fixture))
+    if (!at[length] && !feof(fixture))
     {
         *error = "a line is too long";
         return 0;
     }
-    path[length] = 0;
-    char* slash = strchr(path, '/');
-    if (!slash || slash == path || !slash[1])
+    at[length] = 0;
+
+    // NOTE: name=value fields until the path. A bucket name can't hold '=', so a field is a word with '=' before any '/'.
+    object->count = 1;
+    for (;;)
+    {
+        uptr wordLength = strcspn(at, " ");
+        uptr nameLength = strcspn(at, "=/ ");
+        if (at[nameLength] != '=')
+        {
+            break;
+        }
+        if (nameLength == 5 && memcmp(at, "count", 5) == 0)
+        {
+            char* value = at + 6;
+            unsigned long count = strtoul(value, &end, 10);
+            if (value[0] < '1' || value[0] > '9' || end != at + wordLength || count > S3_FIXTURE_MAX_COUNT)
+            {
+                *error = "count isn't a number from 1 to 1000000";
+                return 0;
+            }
+            object->count = count;
+        }
+        else
+        {
+            *error = "unknown name=value field";
+            return 0;
+        }
+        if (at[wordLength] != ' ')
+        {
+            *error = "a line has no path";
+            return 0;
+        }
+        at += wordLength + 1;
+    }
+
+    char* slash = strchr(at, '/');
+    if (!slash || slash == at || !slash[1])
     {
         *error = "a path isn't bucket/path";
         return 0;
     }
+    char* number = strstr(at, "{n}");
+    b32 numberMissing = object->count > 1 && !number;
+    if (numberMissing || (number && number < slash))
+    {
+        *error = "count needs {n} in the path, after the bucket";
+        return 0;
+    }
 
     *slash = 0;
-    u32 status = s3Put(connection, path, 0, 0);
+    u32 status = s3Put(connection, at, 0, 0);
     *slash = '/';
     // NOTE: Repeated bucket names are normal in the fixture.
     if (status != 200 && status != 409)
@@ -92,17 +144,53 @@ static b32 s3SeedNext(FILE* fixture, HINTERNET connection, S3FixtureObject* obje
         *error = "can't create a bucket";
         return 0;
     }
+    object->pattern = at;
+    object->size = size;
+    object->done = 0;
+    return 1;
+}
 
-    void* bytes = size ? calloc(1, size) : 0;
-    b32 uploaded = (!size || bytes) && s3Put(connection, path, bytes, (u32)size) == 200;
+// Uploads the fixture's next object, reading the next line once the current one has no copies left. Returns 0 at the
+// end of the file, or with *error set when a line is bad or an upload fails (object->lineNumber says where).
+static b32 s3SeedNext(FILE* fixture, HINTERNET connection, S3FixtureObject* object, const char** error)
+{
+    if (object->done == object->count && !s3ReadLine(fixture, connection, object, error))
+    {
+        return 0;
+    }
+
+    // NOTE: Every {n} becomes the copy number, from 1.
+    char number[16];
+    uptr numberLength = (uptr)snprintf(number, sizeof(number), "%u", object->done + 1);
+    uptr length = 0;
+    for (char* at = object->pattern; *at; at += 1)
+    {
+        b32 isNumber = at[0] == '{' && at[1] == 'n' && at[2] == '}';
+        uptr partLength = isNumber ? numberLength : 1;
+        if (length + partLength >= sizeof(object->name))
+        {
+            *error = "a path is too long";
+            return 0;
+        }
+        memcpy(object->name + length, isNumber ? number : at, partLength);
+        length += partLength;
+        if (isNumber)
+        {
+            at += 2;
+        }
+    }
+    object->name[length] = 0;
+
+    void* bytes = object->size ? calloc(1, object->size) : 0;
+    b32 uploaded = (!object->size || bytes) && s3Put(connection, object->name, bytes, (u32)object->size) == 200;
     free(bytes);
     if (!uploaded)
     {
         *error = "can't upload an object";
         return 0;
     }
-    object->path.data = (u8*)path;
+    object->path.data = (u8*)object->name;
     object->path.size = length;
-    object->size = size;
+    object->done += 1;
     return 1;
 }

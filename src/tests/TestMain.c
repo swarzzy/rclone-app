@@ -175,6 +175,7 @@ static const TestCase g_Tests[] =
     TestEntry(JsonJunk),
     TestEntry(JsonTruncatedReply),
     TestEntry(RcloneParseListReply),
+    TestEntry(S3FixtureBadLines),
     TestEntry(RcloneInit),
 };
 

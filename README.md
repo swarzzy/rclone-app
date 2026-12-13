@@ -44,18 +44,20 @@ endpoint = http://127.0.0.1:<port>
 
 ### Fixture format
 
-A UTF-8 text file, one object per line (LF or CRLF), no comments or blank lines:
+A UTF-8 text file, one line per object or group of objects (LF or CRLF), no comments or blank lines:
 
 ```
-<size> <bucket>/<path>
+<size> [<name>=<value> ...] <bucket>/<path>
 5 fixture-bucket/a&b.txt
 40 fixture-bucket/sub/café.bin
+3 count=12 fixture-bucket/many/file{n}.txt
 ```
 
-- `size`: decimal bytes, up to 4294967295. The object holds that many zero bytes.
-- One space, then the key: the bucket up to the first `/`, the rest is the object path (`/` makes folders). Neither part empty.
-- Buckets are created on first use; any number of buckets and lines.
-- A line is at most 509 bytes, line break excluded. A bad line stops the load with its line number.
+- `size`: decimal bytes, up to 4294967295. Each object holds that many zero bytes.
+- Then optional `name=value` fields, one space apart. A word with `=` before any `/` is a field (bucket names can't hold `=`). An unknown name is an error, so new fields can be added later.
+- `count=N` (1 to 1000000): N objects from one line. Every `{n}` in the path becomes 1 to N (`file1.txt` ... `file12.txt`). Needs `{n}` after the bucket.
+- Last, the key: the bucket up to the first `/`, the rest is the object path (`/` makes folders, spaces allowed). Neither part empty.
+- Buckets are created on first use. A line is at most 509 bytes, line break excluded. A bad line stops the load with its line number.
 
 ## Build
 
