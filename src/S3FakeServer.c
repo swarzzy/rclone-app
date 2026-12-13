@@ -14,23 +14,6 @@
 #include <windows.h>
 #include <winhttp.h>
 
-// NOTE: Copies of the Win32Platform.c page functions, which Memory.c calls; this exe leaves that file out.
-void* sysReservePages(uptr size)
-{
-    return VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
-}
-
-b32 sysCommitPages(void* memory, uptr size)
-{
-    return VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
-}
-
-void sysFreePages(void* memory)
-{
-    VirtualFree(memory, 0, MEM_RELEASE);
-}
-
-#include "Memory.c"
 #include "S3Fixture.c"
 
 static b32 fakeCall(RcloneLibrary* rclone, const char* method, const char* input)
@@ -89,10 +72,9 @@ int main(int argCount, char** args)
         return 1;
     }
 
-    MemoryStack stack = mmStackReserve(Gigabytes(4));
     HINTERNET session = WinHttpOpen(L"s3-fake-server", WINHTTP_ACCESS_TYPE_NO_PROXY, 0, 0, 0);
     HINTERNET connection = session ? WinHttpConnect(session, L"127.0.0.1", (INTERNET_PORT)port, 0) : 0;
-    if (!stack.memory || !connection)
+    if (!connection)
     {
         printf("Can't connect to 127.0.0.1:%lu\n", port);
         return 1;
@@ -100,7 +82,7 @@ int main(int argCount, char** args)
     S3FixtureObject object;
     const char* error = 0;
     u32 count = 0;
-    while (s3SeedNext(&stack, fixture, connection, &object, &error))
+    while (s3SeedNext(fixture, connection, &object, &error))
     {
         count += 1;
     }

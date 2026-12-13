@@ -1,9 +1,9 @@
 // Fills a running rclone serve s3 from a fixture file: one `<size in bytes> <bucket/path>` line per object, UTF-8.
 // Each object is that many zero bytes. Used by the tests and by s3-fake-server, which include this file.
-// NOTE: The includer brings <windows.h>, <winhttp.h> and <stdio.h> and links winhttp.lib.
+// NOTE: The includer brings <windows.h>, <winhttp.h>, <stdio.h> and <stdlib.h> and links winhttp.lib. A testing tool,
+// so it allocates with calloc.
 
 #include "Base.h"
-#include "Memory.h"
 
 typedef struct S3FixtureObject
 {
@@ -50,8 +50,8 @@ static u32 s3Put(HINTERNET connection, const char* path, void* data, u32 size)
 }
 
 // Reads the fixture's next line and uploads its object, creating the bucket. Returns 0 at the end of the file, or
-// with *error set when the line is bad or an upload fails. The object's bytes go on stack, which is rewound.
-static b32 s3SeedNext(MemoryStack* stack, FILE* fixture, HINTERNET connection, S3FixtureObject* object, const char** error)
+// with *error set when the line is bad or an upload fails.
+static b32 s3SeedNext(FILE* fixture, HINTERNET connection, S3FixtureObject* object, const char** error)
 {
     char* line = object->line;
     if (!fgets(line, sizeof(object->line), fixture))
@@ -93,14 +93,9 @@ static b32 s3SeedNext(MemoryStack* stack, FILE* fixture, HINTERNET connection, S
         return 0;
     }
 
-    MemoryStackMark mark = mmStackGetMark(stack);
-    void* bytes = size ? mmStackPush(stack, size) : 0;
-    if (bytes)
-    {
-        memset(bytes, 0, size);
-    }
+    void* bytes = size ? calloc(1, size) : 0;
     b32 uploaded = (!size || bytes) && s3Put(connection, path, bytes, (u32)size) == 200;
-    mmStackRewind(stack, mark);
+    free(bytes);
     if (!uploaded)
     {
         *error = "can't upload an object";

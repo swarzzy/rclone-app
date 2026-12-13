@@ -116,7 +116,7 @@ static u32 testSeedS3(MemoryStack* stack, FILE* fixture, HINTERNET connection, R
     S3FixtureObject object;
     const char* error = 0;
     u32 count = 0;
-    while (s3SeedNext(stack, fixture, connection, &object, &error))
+    while (s3SeedNext(fixture, connection, &object, &error))
     {
         if (!Expect(count < capacity))
         {
