@@ -11,7 +11,7 @@ typedef struct UiContext UiContext;
 typedef struct AppStats
 {
     const MemoryStack* permanent;
-    uptr frameUsed; // NOTE: Frame stack bytes the last update used, before its rewind.
+    uptr frameUsedBeforeRewind; // NOTE: Frame stack bytes the last update used.
     UiContext* ui;
     const DrawList* list;
 } AppStats;

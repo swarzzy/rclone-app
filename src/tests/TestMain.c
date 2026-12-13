@@ -42,6 +42,8 @@ void sysFreePages(void* memory)
 #include "Rclone.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
+#undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
+#include "DebugOverlay.c"
 
 // NOTE: Rclone.c logs its errors.
 void sysLog(LogLevel level, const char* format, ...)
@@ -69,6 +71,31 @@ void rUpdateTexture(u32 texture)
     (void)texture;
 }
 
+// NOTE: DebugOverlay.c reads the app's stats, the clock and files, and submits its list; the tests set stats themselves.
+AppStats appGetStats(void)
+{
+    AppStats stats = {0};
+    return stats;
+}
+
+f64 sysGetSeconds(void)
+{
+    return 0.0;
+}
+
+b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data)
+{
+    (void)stack;
+    (void)path;
+    (void)data;
+    return 0;
+}
+
+void rSubmit(const DrawList* list)
+{
+    (void)list;
+}
+
 // Tests.
 enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/BaseTests.c"
@@ -80,6 +107,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/UiTests.c"
 #include "tests/JsonTests.c"
 #include "tests/RcloneTests.c"
+#include "tests/DebugOverlayTests.c"
 
 static const TestCase g_Tests[] =
 {
@@ -104,6 +132,7 @@ static const TestCase g_Tests[] =
     TestEntry(InputCharCodepoints),
     TestEntry(InputCharDropsControlAndBrokenPairs),
     TestEntry(InputCharFullBuffer),
+    TestEntry(InputKeyHelpers),
     TestEntry(Utf8DecodeValid),
     TestEntry(Utf8DecodeBroken),
     TestEntry(Utf8DecodeStaysInside),
@@ -178,6 +207,8 @@ static const TestCase g_Tests[] =
     TestEntry(RcloneParseListReply),
     TestEntry(S3FixtureBadLines),
     TestEntry(RcloneInit),
+    TestEntry(OverlayF1Toggles),
+    TestEntry(OverlayStatsText),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

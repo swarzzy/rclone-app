@@ -717,7 +717,7 @@ b32 uiDropdown(UiContext* ui, Str32 label, const UiItem* items, u32 itemCount, u
 
         // NOTE: A press anywhere else, or Escape, closes the list without picking.
         b32 pressOutside = uiPressed(ui) && !ui->active && !uiRectContains(popup->rect, mouse);
-        if (pressOutside || ui->input->keys[Key_Escape].pressCount > 0)
+        if (pressOutside || sysGetKeyPressCount(ui->input, Key_Escape))
         {
             popup->owner = 0;
             ui->changed = 1;
@@ -1110,12 +1110,12 @@ Str32 uiGetCopiedText(UiContext* ui)
 // NOTE: AltGr arrives as Ctrl+Alt, so a shortcut is Ctrl without Alt, and AltGr letters still type.
 static b32 uiCtrlDown(SysInput* input)
 {
-    return input->keys[Key_Ctrl].down && !input->keys[Key_Alt].down;
+    return sysGetKeyDown(input, Key_Ctrl) && !sysGetKeyDown(input, Key_Alt);
 }
 
 b32 uiWantsPaste(UiContext* ui, SysInput* input)
 {
-    return ui->field.id && uiCtrlDown(input) && input->keys[Key_V].pressCount > 0;
+    return ui->field.id && uiCtrlDown(input) && sysGetKeyPressCount(input, Key_V);
 }
 
 static TextStyle uiFieldStyle(UiContext* ui)
@@ -1249,20 +1249,15 @@ static uptr uiFieldLineBelow(UiContext* ui, UiTextBuffer* text)
     return uiFieldHitLine(ui, text, lineEnd + 1, x, 0);
 }
 
-static u32 uiKeyPresses(UiContext* ui, Key key)
-{
-    return ui->input->keys[key].pressCount;
-}
-
 // NOTE: The focused field's keyboard: typing, shortcuts, editing and caret keys. Returns 1 when the text changed.
 static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b32 password)
 {
     UiFocusedField* field = &ui->field;
     SysInput* input = ui->input;
-    b32 shift = input->keys[Key_Shift].down;
+    b32 shift = sysGetKeyDown(input, Key_Shift);
     b32 ctrl = uiCtrlDown(input);
     b32 edited = 0;
-    if (uiKeyPresses(ui, Key_Escape))
+    if (sysGetKeyPressCount(ui->input, Key_Escape))
     {
         field->id = 0;
         return 0;
@@ -1276,7 +1271,7 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
     {
         edited |= uiFieldInsert(field, text, typed, multiline);
     }
-    if (ctrl && uiKeyPresses(ui, Key_A))
+    if (ctrl && sysGetKeyPressCount(ui->input, Key_A))
     {
         field->anchor = 0;
         field->caret = text->size;
@@ -1284,8 +1279,8 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
     uptr selectionSize = uiFieldSelectionEnd(field) - uiFieldSelectionStart(field);
     // NOTE: Nothing is copied or cut that the clipboard can't hold whole, so a cut never loses text.
     b32 canCopy = selectionSize > 0 && selectionSize <= UI_MAX_CLIPBOARD && !password;
-    b32 cut = ctrl && uiKeyPresses(ui, Key_X);
-    b32 copy = ctrl && uiKeyPresses(ui, Key_C);
+    b32 cut = ctrl && sysGetKeyPressCount(ui->input, Key_X);
+    b32 copy = ctrl && sysGetKeyPressCount(ui->input, Key_C);
     if ((copy || cut) && canCopy)
     {
         uptr start = uiFieldSelectionStart(field);
@@ -1301,7 +1296,7 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
             edited |= uiFieldDeleteSelection(field, text);
         }
     }
-    if (ctrl && uiKeyPresses(ui, Key_V))
+    if (ctrl && sysGetKeyPressCount(ui->input, Key_V))
     {
         Str32 clipboard =
         {
@@ -1318,12 +1313,12 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
             .data = &newline,
             .size = 1,
         };
-        for (u32 i = 0; i < uiKeyPresses(ui, Key_Enter); i += 1)
+        for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Enter); i += 1)
         {
             edited |= uiFieldInsert(field, text, enter, multiline);
         }
     }
-    for (u32 i = 0; i < uiKeyPresses(ui, Key_Backspace); i += 1)
+    for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Backspace); i += 1)
     {
         // NOTE: Without a selection, select the character before the caret, then delete the selection.
         if (field->caret == field->anchor && field->caret > 0)
@@ -1332,7 +1327,7 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
         }
         edited |= uiFieldDeleteSelection(field, text);
     }
-    for (u32 i = 0; i < uiKeyPresses(ui, Key_Delete); i += 1)
+    for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Delete); i += 1)
     {
         if (field->caret == field->anchor && field->caret < text->size)
         {
@@ -1341,7 +1336,7 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
         edited |= uiFieldDeleteSelection(field, text);
     }
 
-    for (u32 i = 0; i < uiKeyPresses(ui, Key_Left); i += 1)
+    for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Left); i += 1)
     {
         // NOTE: Without shift, a selection collapses to its end on that side first.
         if (!shift && field->caret != field->anchor)
@@ -1353,7 +1348,7 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
             uiFieldMoveCaret(field, field->caret - 1, shift);
         }
     }
-    for (u32 i = 0; i < uiKeyPresses(ui, Key_Right); i += 1)
+    for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Right); i += 1)
     {
         if (!shift && field->caret != field->anchor)
         {
@@ -1364,21 +1359,21 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
             uiFieldMoveCaret(field, field->caret + 1, shift);
         }
     }
-    if (uiKeyPresses(ui, Key_Home))
+    if (sysGetKeyPressCount(ui->input, Key_Home))
     {
         uiFieldMoveCaret(field, uiFieldLineStart(text, field->caret), shift);
     }
-    if (uiKeyPresses(ui, Key_End))
+    if (sysGetKeyPressCount(ui->input, Key_End))
     {
         uiFieldMoveCaret(field, uiFieldLineEnd(text, field->caret), shift);
     }
     if (multiline)
     {
-        for (u32 i = 0; i < uiKeyPresses(ui, Key_Up); i += 1)
+        for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Up); i += 1)
         {
             uiFieldMoveCaret(field, uiFieldLineAbove(ui, text), shift);
         }
-        for (u32 i = 0; i < uiKeyPresses(ui, Key_Down); i += 1)
+        for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Down); i += 1)
         {
             uiFieldMoveCaret(field, uiFieldLineBelow(ui, text), shift);
         }
@@ -1418,7 +1413,7 @@ b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 w
     uptr oldAnchor = field->anchor;
 
     // NOTE: A press on the field focuses it; a press anywhere else unfocuses it.
-    b32 shift = input->keys[Key_Shift].down;
+    b32 shift = sysGetKeyDown(input, Key_Shift);
     if (hovered && uiPressed(ui) && !ui->active)
     {
         uiSetActive(ui, id);

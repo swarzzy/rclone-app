@@ -118,6 +118,7 @@ typedef struct ButtonState
 {
     b32 down;
     u32 pressCount; // NOTE: Includes keyboard auto-repeat.
+    u32 repeatCount; // NOTE: The auto-repeat presses among pressCount.
     u32 releaseCount;
 } ButtonState;
 
@@ -137,4 +138,10 @@ typedef struct SysInput
     u32 text[SYS_INPUT_TEXT_CHARS]; // NOTE: Typed text, UTF-32, control characters removed (they arrive as keys).
     u32 textSize;
 } SysInput;
+
+// NOTE: Keys for app code (Input.c). Down: held now. Pressed: went down this update, auto-repeat not counted, for
+// toggles. Press count: presses this update with auto-repeat, for keys that act again while held (Backspace, arrows).
+b32 sysGetKeyDown(const SysInput* input, Key key);
+b32 sysGetKeyPressed(const SysInput* input, Key key);
+u32 sysGetKeyPressCount(const SysInput* input, Key key);
 

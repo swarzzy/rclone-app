@@ -33,7 +33,7 @@ typedef struct AppState
     // NOTE: permanent lives as long as the app, and holds the listing. frame is rewound after every update.
     MemoryStack permanent;
     MemoryStack frame;
-    uptr frameUsed;
+    uptr frameUsedBeforeRewind;
     TextContext* text;
     TextFont* font;
     UiContext* ui;
@@ -294,7 +294,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     }
 
     srunEndUpdate(&g_App.runner, &g_App.frame);
-    g_App.frameUsed = g_App.frame.used;
+    g_App.frameUsedBeforeRewind = g_App.frame.used;
     mmStackRewind(&g_App.frame, g_FrameStart);
     // NOTE: While the listing runs the app keeps ticking, to poll; the update that sees it finish still redraws.
     return changed || scriptRunning || listing || navigate;
@@ -311,7 +311,7 @@ AppStats appGetStats(void)
     AppStats stats =
     {
         .permanent = &g_App.permanent,
-        .frameUsed = g_App.frameUsed,
+        .frameUsedBeforeRewind = g_App.frameUsedBeforeRewind,
         .ui = g_App.ui,
         .list = &g_App.list,
     };
