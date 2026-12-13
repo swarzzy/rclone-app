@@ -3,6 +3,7 @@
 #include "Input.h"
 #include "Renderer.h"
 #include "App.h"
+#include "DebugOverlay.h"
 #include "Rclone.h"
 
 #include <windows.h>
@@ -588,7 +589,9 @@ static b32 win32RunFrame(b32* rendered)
     }
     while (g_Win32.lag >= UPDATE_STEP)
     {
-        g_Win32.animating = appUpdate(&g_Input, (f32)UPDATE_STEP);
+        b32 overlayAnimating = ovlUpdate(&g_Input, (f32)UPDATE_STEP);
+        b32 appAnimating = appUpdate(&g_Input, (f32)UPDATE_STEP);
+        g_Win32.animating = appAnimating || overlayAnimating;
         // NOTE: Edges go to exactly one update. With no update this pass they wait for the next one, so none is lost.
         inpEndUpdate(&g_Input);
         g_Win32.lag -= UPDATE_STEP;
@@ -604,6 +607,7 @@ static b32 win32RunFrame(b32* rendered)
             return 0;
         }
         appRender();
+        ovlRender();
         if (!rEndFrame())
         {
             // NOTE: The device was lost; the next rBeginFrame rebuilds it, so redraw right away.
@@ -852,6 +856,10 @@ static b32 win32InitApp(void)
             win32StartRclone(&stack, exeDirectory);
         }
         ok = ok && appInit(exeDirectory, args, count);
+        if (ok && !ovlInit(exeDirectory))
+        {
+            LogError("Debug overlay unavailable");
+        }
     }
     if (wideArgs)
     {

@@ -43,6 +43,7 @@ typedef struct AppState
     // and scratch work there, the latter under a mark of its own.
     MemoryStack permanent;
     MemoryStack frame;
+    uptr frameUsed;
     TextContext* text;
     TextFont* fonts[AppFont_Count];
     UiContext* ui;
@@ -449,6 +450,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     }
 
     srunEndUpdate(&g_App.runner, &g_App.frame);
+    g_App.frameUsed = g_App.frame.used;
     mmStackRewind(&g_App.frame, (MemoryStackMark){0});
     return changed || scriptRunning;
 }
@@ -457,4 +459,16 @@ void appRender(void)
 {
     rSubmit(&g_App.list);
     srunEndRender(&g_App.runner, &g_App.frame);
+}
+
+AppStats appGetStats(void)
+{
+    AppStats stats =
+    {
+        .permanent = &g_App.permanent,
+        .frameUsed = g_App.frameUsed,
+        .ui = g_App.ui,
+        .list = &g_App.list,
+    };
+    return stats;
 }

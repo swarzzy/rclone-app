@@ -1,8 +1,21 @@
 #pragma once
 
 #include "Base.h"
+#include "Memory.h"
 #include "Platform.h"
 #include "Renderer.h"
+
+typedef struct UiContext UiContext;
+
+typedef struct AppStats
+{
+    const MemoryStack* permanent;
+    uptr frameUsed;
+    UiContext* ui;
+    const DrawList* list;
+} AppStats;
+
+AppStats appGetStats(void);
 
 // NOTE: Called once before the first update. exeDirectory ends with a separator; args are the command line
 // without the exe name. All UTF-8, valid only during the call. Returns 0 when the app can't start.

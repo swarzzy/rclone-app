@@ -10,7 +10,7 @@
 // around it (ui->container), which the test channel's "Files/Open" paths walk.
 //
 //     Ui.h          this API, for app code
-//     UiInternal.h  UiContext and the widget records, for Ui.c, UiDebug.c, UiScript.c and the tests only
+//     UiInternal.h  UiContext and widget records, for Ui.c, UiDebug.c, UiScript.c, DebugOverlay.c and the tests
 //     UiDebug.c     the test channel's side of the UI: string copies for the widget records, lookups (uidbg prefix)
 //     UiScript.h    the test channel: scripted input, checks, and the widget dump (commands and format there)
 //
