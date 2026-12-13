@@ -4,6 +4,8 @@
 #include "UiInternal.h"
 #include "Utf8.h"
 
+#include <string.h>
+
 #if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Weverything"
@@ -23,7 +25,7 @@
 #define OVL_PANEL_HEIGHT 116.0f
 // NOTE: ProggyForever's 440-unit advance at 1000 units/em lands near 7 pixels at 96 DPI.
 #define OVL_TEXT_SIZE 16.0f
-#define OVL_MAP_HEIGHT 140.0f
+#define OVL_MIN_MAP_BODY 32.0f
 #define OVL_MAP_PADDING 8.0f
 #define OVL_LABEL_HEIGHT 20.0f
 #define OVL_LABEL_INSET 3.0f
@@ -55,6 +57,24 @@ typedef struct OverlayState
 
 static OverlayState g_Overlay;
 
+static i32 ovlMapHeight(i32 available, i32 pad, i32 minimum, i32* mapCount)
+{
+    i32 split = (available - 3 * pad) / 2;
+    if (split >= minimum)
+    {
+        *mapCount = 2;
+        return split;
+    }
+    i32 single = available - 2 * pad;
+    if (single >= minimum)
+    {
+        *mapCount = 1;
+        return single;
+    }
+    *mapCount = 0;
+    return 0;
+}
+
 b32 ovlInit(void)
 {
     g_Overlay.permanent = mmStackReserve(Megabytes(32));
@@ -68,7 +88,11 @@ b32 ovlInit(void)
 
     TextContext* text = txtCreate(&g_Overlay.permanent);
     // NOTE: txtAddFont retains the bytes, and Str8's data pointer is mutable.
-    Str8 fontBytes = {.data = (u8*)g_ProggyFont, .size = sizeof(g_ProggyFont)};
+    Str8 fontBytes =
+    {
+        .data = (u8*)g_ProggyFont,
+        .size = sizeof(g_ProggyFont),
+    };
     g_Overlay.font = text ? txtAddFont(text, fontBytes) : 0;
     if (!g_Overlay.font)
     {
@@ -135,7 +159,11 @@ static Str32 ovlStatsText(MemoryStack* stack, AppStats stats, f64 fps)
         "vertices %u   triangles %u   draw calls %u",
         fps, frameMs, permanentUsed, permanentCommitted, frameUsed, widgets,
         stats.list->vertexCount, stats.list->indexCount / 3, stats.list->commandCount);
-    Str8 utf8 = {.data = (u8*)text, .size = (uptr)length};
+    Str8 utf8 =
+    {
+        .data = (u8*)text,
+        .size = (uptr)length,
+    };
     return utf8ToStr32(stack, utf8);
 }
 
@@ -250,17 +278,45 @@ static void ovlFill(DrawList* list, DrawRect rect, DrawRect clip, u32 color)
 {
     DrawVertex vertices[] =
     {
-        {.position = {.x = (f32)rect.x0, .y = (f32)rect.y0}, .color = color},
-        {.position = {.x = (f32)rect.x1, .y = (f32)rect.y0}, .color = color},
-        {.position = {.x = (f32)rect.x1, .y = (f32)rect.y1}, .color = color},
-        {.position = {.x = (f32)rect.x0, .y = (f32)rect.y1}, .color = color},
+        {
+            .position =
+            {
+                .x = (f32)rect.x0,
+                .y = (f32)rect.y0,
+            },
+            .color = color,
+        },
+        {
+            .position =
+            {
+                .x = (f32)rect.x1,
+                .y = (f32)rect.y0,
+            },
+            .color = color,
+        },
+        {
+            .position =
+            {
+                .x = (f32)rect.x1,
+                .y = (f32)rect.y1,
+            },
+            .color = color,
+        },
+        {
+            .position =
+            {
+                .x = (f32)rect.x0,
+                .y = (f32)rect.y1,
+            },
+            .color = color,
+        },
     };
     const u32 indices[] = {0, 1, 2, 0, 2, 3};
     rListSetState(list, clip, RENDER_WHITE_TEXTURE, DrawShader_Textured);
     rListPush(list, vertices, ArrayCount(vertices), indices, ArrayCount(indices));
 }
 
-static void ovlDrawLabel(UiContext* ui, DrawList* list, const TextStyle* style, DrawRect rect, Str8 label)
+static void ovlDrawLabel(UiContext* ui, DrawList* list, const TextStyle* style, DrawRect rect, Str32 label)
 {
     DrawRect clip =
     {
@@ -280,7 +336,38 @@ static void ovlDrawLabel(UiContext* ui, DrawList* list, const TextStyle* style, 
         .w = (f32)(rect.x1 - rect.x0),
         .h = (f32)(rect.y1 - rect.y0),
     };
-    txtDraw(ui->text, list, clip, utf8ToStr32(&g_Overlay.frame, label), style, box);
+    txtDraw(ui->text, list, clip, label, style, box);
+}
+
+static Str32 ovlTileLabel(MemoryStack* stack, const char* name, uptr bytes)
+{
+    char size[32];
+    ovlFormatSize(size, sizeof(size), bytes);
+    uptr nameLength = strlen(name);
+    uptr sizeLength = strlen(size);
+    uptr length = nameLength + sizeLength + 3;
+    u32* data = mmStackPushAligned(stack, length * sizeof(*data), _Alignof(u32));
+    Str32 label = {0};
+    if (!data)
+    {
+        return label;
+    }
+
+    // NOTE: Scope names and formatted sizes are ASCII.
+    for (uptr i = 0; i < nameLength; i += 1)
+    {
+        data[i] = (u8)name[i];
+    }
+    data[nameLength] = ' ';
+    data[nameLength + 1] = '(';
+    for (uptr i = 0; i < sizeLength; i += 1)
+    {
+        data[nameLength + 2 + i] = (u8)size[i];
+    }
+    data[length - 1] = ')';
+    label.data = data;
+    label.size = length;
+    return label;
 }
 
 static void ovlDrawMap(UiContext* ui, DrawList* list, const TextStyle* style, const MemoryStack* stack,
@@ -294,8 +381,12 @@ static void ovlDrawMap(UiContext* ui, DrawList* list, const TextStyle* style, co
     i32 length = stbsp_snprintf(text, sizeof(text), "%s %s / committed %s", name, used, committed);
     DrawRect title = rect;
     title.y1 = title.y0 + labelHeight;
-    Str8 label = {.data = (u8*)text, .size = (uptr)length};
-    ovlDrawLabel(ui, list, style, title, label);
+    Str8 label =
+    {
+        .data = (u8*)text,
+        .size = (uptr)length,
+    };
+    ovlDrawLabel(ui, list, style, title, utf8ToStr32(&g_Overlay.frame, label));
 
     rect.y0 = title.y1;
     OvlTile tiles[2 * APP_MEMORY_SCOPE_CAPACITY + 1];
@@ -307,13 +398,12 @@ static void ovlDrawMap(UiContext* ui, DrawList* list, const TextStyle* style, co
         fill.x1 -= OVL_TILE_GAP;
         fill.y1 -= OVL_TILE_GAP;
         ovlFill(list, fill, ui->clips[0], tile->color);
-        char size[32];
-        ovlFormatSize(size, sizeof(size), tile->bytes);
-        length = stbsp_snprintf(text, sizeof(text), "%s (%s)", tile->name, size);
-        label.size = (uptr)iMin(length, (i32)sizeof(text) - 1);
         DrawRect row = fill;
         row.y1 = iMin(row.y1, row.y0 + labelHeight);
-        ovlDrawLabel(ui, list, style, row, label);
+        MemoryStackMark labelStart = mmStackGetMark(&g_Overlay.frame);
+        Str32 tileLabel = ovlTileLabel(&g_Overlay.frame, tile->name, tile->bytes);
+        ovlDrawLabel(ui, list, style, row, tileLabel);
+        mmStackRewind(&g_Overlay.frame, labelStart);
     }
 }
 
@@ -349,7 +439,10 @@ void ovlRender(void)
     i32 panelHeight = (i32)(OVL_PANEL_HEIGHT * ui->scale);
     i32 pad = (i32)(OVL_MAP_PADDING * ui->scale);
     i32 labelHeight = (i32)(OVL_LABEL_HEIGHT * ui->scale);
-    i32 mapHeight = (i32)(OVL_MAP_HEIGHT * ui->scale) + labelHeight;
+    i32 minimum = labelHeight + (i32)(OVL_MIN_MAP_BODY * ui->scale);
+    i32 mapCount;
+    i32 mapHeight = ovlMapHeight(g_Overlay.layoutInput.windowHeight - panelHeight, pad,
+        minimum, &mapCount);
     u32 color = DrawColor(12, 14, 18, 224);
     DrawRect panel =
     {
@@ -360,10 +453,9 @@ void ovlRender(void)
     {
         .y0 = panelHeight,
         .x1 = width,
-        .y1 = panelHeight + 2 * mapHeight + 3 * pad,
+        .y1 = panelHeight + mapCount * mapHeight + (mapCount + 1) * pad,
     };
     ovlFill(list, panel, ui->clips[0], color);
-    ovlFill(list, maps, ui->clips[0], color);
 
     TextStyle style =
     {
@@ -375,17 +467,24 @@ void ovlRender(void)
     AppStats stats = appGetStats();
     uiText(ui, ovlStatsText(&g_Overlay.frame, stats, g_Overlay.fps), &style, 0.0f, 0.0f);
     style.scale = ui->scale;
-    DrawRect map =
+    if (mapCount && width - 2 * pad >= OVL_MIN_TILE_PIXELS)
     {
-        .x0 = pad,
-        .y0 = maps.y0 + pad,
-        .x1 = width - pad,
-        .y1 = maps.y0 + pad + mapHeight,
-    };
-    ovlDrawMap(ui, list, &style, stats.permanent, "permanent", map, labelHeight);
-    map.y0 = map.y1 + pad;
-    map.y1 = map.y0 + mapHeight;
-    ovlDrawMap(ui, list, &style, stats.frame, "frame", map, labelHeight);
+        ovlFill(list, maps, ui->clips[0], color);
+        DrawRect map =
+        {
+            .x0 = pad,
+            .y0 = maps.y0 + pad,
+            .x1 = width - pad,
+            .y1 = maps.y0 + pad + mapHeight,
+        };
+        ovlDrawMap(ui, list, &style, stats.permanent, "permanent", map, labelHeight);
+        if (mapCount == 2)
+        {
+            map.y0 = map.y1 + pad;
+            map.y1 = map.y0 + mapHeight;
+            ovlDrawMap(ui, list, &style, stats.frame, "frame", map, labelHeight);
+        }
+    }
     uiEnd(ui);
     mmStackRewind(&g_Overlay.frame, frameStart);
     rSubmit(list);

@@ -48,14 +48,24 @@ Test(OverlayStatsText)
     Require(ui);
     ui->last = &ui->frames[0];
     ui->last->count = 105;
-    MemoryStack permanent = {.used = Megabytes(5) + Kilobytes(900), .committed = Megabytes(6)};
+    MemoryStack permanent =
+    {
+        .used = Megabytes(5) + Kilobytes(900),
+        .committed = Megabytes(6),
+    };
     DrawList* list = mmStackPush(&stack, sizeof(DrawList));
     Require(list);
     list->vertexCount = 2364;
     list->indexCount = 3540;
     list->commandCount = 133;
     MemoryStack frame = {.used = 804};
-    AppStats stats = {.permanent = &permanent, .frame = &frame, .ui = ui, .list = list};
+    AppStats stats =
+    {
+        .permanent = &permanent,
+        .frame = &frame,
+        .ui = ui,
+        .list = list,
+    };
     Str32 text = ovlStatsText(&stack, stats, 60.0);
     Str32 expected = utf8ToStr32(&stack, Str8Lit("fps 60   frame 16.7 ms\npermanent 5.9 MB / 6.0 MB\nframe 804 B\n"
         "widgets 105\nvertices 2364   triangles 1180   draw calls 133"));
@@ -65,15 +75,52 @@ Test(OverlayStatsText)
 
 Test(OverlayTreemap)
 {
+    i32 mapCount;
+    ExpectEq(ovlMapHeight(384, 8, 52, &mapCount), 180);
+    ExpectEq(mapCount, 2);
+    ExpectEq(ovlMapHeight(284, 8, 52, &mapCount), 130);
+    ExpectEq(mapCount, 2);
+    ExpectEq(ovlMapHeight(127, 8, 52, &mapCount), 111);
+    ExpectEq(mapCount, 1);
+    ExpectEq(ovlMapHeight(67, 8, 52, &mapCount), 0);
+    ExpectEq(mapCount, 0);
+
     MemoryScope records[] =
     {
-        {.name = "child", .start = 5, .end = 35},
-        {.name = "tiny", .start = 35, .end = 36},
-        {.name = "outer", .start = 0, .end = 60},
-        {.name = "second", .start = 60, .end = 90},
+        {
+            .name = "child",
+            .start = 5,
+            .end = 35,
+        },
+        {
+            .name = "tiny",
+            .start = 35,
+            .end = 36,
+        },
+        {
+            .name = "outer",
+            .start = 0,
+            .end = 60,
+        },
+        {
+            .name = "second",
+            .start = 60,
+            .end = 90,
+        },
     };
-    MemoryStack stack = {.scopes = records, .scopeCount = ArrayCount(records), .used = 100};
-    DrawRect bounds = {.x0 = 10, .y0 = 20, .x1 = 110, .y1 = 80};
+    MemoryStack stack =
+    {
+        .scopes = records,
+        .scopeCount = ArrayCount(records),
+        .used = 100,
+    };
+    DrawRect bounds =
+    {
+        .x0 = 10,
+        .y0 = 20,
+        .x1 = 110,
+        .y1 = 80,
+    };
     OvlTile tiles[2 * ArrayCount(records) + 1] = {0};
     OvlTile repeat[ArrayCount(tiles)] = {0};
     u32 count = ovlLayout(&stack, bounds, 10, tiles);

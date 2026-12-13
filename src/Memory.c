@@ -103,7 +103,11 @@ void mmStackBeginScope(MemoryStack* stack, const char* name)
     u32 index = stack->scopeDepth++;
     if (index < ArrayCount(stack->openScopes))
     {
-        MemoryOpenScope scope = {.name = name, .start = stack->used};
+        MemoryOpenScope scope =
+        {
+            .name = name,
+            .start = stack->used,
+        };
         stack->openScopes[index] = scope;
     }
     else
@@ -138,6 +142,11 @@ void mmStackEndScope(MemoryStack* stack)
         stack->scopesDropped += 1;
         return;
     }
-    MemoryScope scope = {.name = open.name, .start = open.start, .end = stack->used};
+    MemoryScope scope =
+    {
+        .name = open.name,
+        .start = open.start,
+        .end = stack->used,
+    };
     stack->scopes[stack->scopeCount++] = scope;
 }
