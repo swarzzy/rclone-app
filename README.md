@@ -42,6 +42,21 @@ endpoint = http://127.0.0.1:<port>
 
 `src/tests/ui/FakeS3.txt` checks the app lists `S3Fixture.txt` that way.
 
+### Fixture format
+
+A UTF-8 text file, one object per line (LF or CRLF), no comments or blank lines:
+
+```
+<size> <bucket>/<path>
+5 fixture-bucket/a&b.txt
+40 fixture-bucket/sub/café.bin
+```
+
+- `size`: decimal bytes, up to 4294967295. The object holds that many zero bytes.
+- One space, then the key: the bucket up to the first `/`, the rest is the object path (`/` makes folders). Neither part empty.
+- Buckets are created on first use; any number of buckets and lines.
+- A line is at most 509 bytes, line break excluded. A bad line stops the load with its line number.
+
 ## Build
 
 Needs the .NET 10 SDK and Visual Studio 2022 (or Build Tools) with the C++ workload.
@@ -78,7 +93,7 @@ The script runs on Windows or Linux. It needs `x86_64-w64-mingw32-clang` on PATH
 Unit tests cover pure logic (parsing, sync state, strings, memory), plus one test that loads librclone.dll and checks its version and paths. Platform and UI code stay out. UI is tested through the UI test channel above.
 
 The librclone test lists an in-process S3 server over loopback with anonymous access and in-memory objects.
-Its UTF-8 [fixture](src/tests/S3Fixture.txt) has one `<size in bytes> <bucket/path>` entry per line.
+Its [fixture](src/tests/S3Fixture.txt) is in the [fixture format](#fixture-format).
 
 `build.bat tests` builds `rclone-app-tests.exe` next to the app and runs it; a failing test fails the script. One line per test and per failed check, in the `file(line)` form VS jumps to:
 
