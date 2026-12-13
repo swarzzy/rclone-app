@@ -53,7 +53,7 @@ static RcloneListJob testParseList(MemoryStack* stack, const char* reply, b32* o
     return job;
 }
 
-static b32 testNamesAre(RcloneFile* files, const char* names)
+static b32 testCheckNames(RcloneFile* files, const char* names)
 {
     // NOTE: names is the expected order, one ASCII name each, separated by spaces.
     u32 i = 0;
@@ -118,13 +118,13 @@ Test(RcloneSortFiles)
     };
     u32 count = ArrayCount(files);
     rcSortFiles(files, count, RcloneSort_NameAscending);
-    Expect(testNamesAre(files, "A b a a.txt B.txt b.txt C"));
+    Expect(testCheckNames(files, "A b a a.txt B.txt b.txt C"));
     rcSortFiles(files, count, RcloneSort_NameDescending);
-    Expect(testNamesAre(files, "b A C b.txt B.txt a.txt a"));
+    Expect(testCheckNames(files, "b A C b.txt B.txt a.txt a"));
     rcSortFiles(files, count, RcloneSort_SizeAscending);
-    Expect(testNamesAre(files, "A b C B.txt b.txt a a.txt"));
+    Expect(testCheckNames(files, "A b C B.txt b.txt a a.txt"));
     rcSortFiles(files, count, RcloneSort_SizeDescending);
-    Expect(testNamesAre(files, "A b a.txt a b.txt B.txt C"));
+    Expect(testCheckNames(files, "A b a.txt a b.txt B.txt C"));
     rcSortFiles(files, 0, RcloneSort_SizeDescending);
 }
 

@@ -40,6 +40,7 @@ void sysFreePages(void* memory)
 #include "UiDebug.c"
 #include "Json.c"
 #include "Rclone.c"
+#include "FileCache.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
 
@@ -80,6 +81,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/UiTests.c"
 #include "tests/JsonTests.c"
 #include "tests/RcloneTests.c"
+#include "tests/FileCacheTests.c"
 
 static const TestCase g_Tests[] =
 {
@@ -177,6 +179,8 @@ static const TestCase g_Tests[] =
     TestEntry(JsonTruncatedReply),
     TestEntry(RcloneSortFiles),
     TestEntry(RcloneParseListReply),
+    TestEntry(FileCacheStoreAndOpen),
+    TestEntry(FileCacheManyDirsAndFiles),
     TestEntry(S3FixtureBadLines),
     TestEntry(RcloneInit),
 };

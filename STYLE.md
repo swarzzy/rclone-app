@@ -4,7 +4,7 @@ Plain C17, structs and functions. C++ only where an API truly needs it; D3D11 wo
 
 ## Naming
 
-No snake\_case except constants. Every function starts with its module prefix (`ui`, `rc`, `mm`, `sys`; 2-4 chars), so a module's API sorts and searches together. Layer prefixes keep the name of the OS or API they wrap (`win32`, `d3d11`).
+Function names say what they do, so they hold a verb, preferably: `rcSortFiles`, `fcStore`, not `appAsciiText`. No snake\_case except constants. Every function starts with its module prefix (`ui`, `rc`, `mm`, `sys`; 2-4 chars), so a module's API sorts and searches together. Layer prefixes keep the name of the OS or API they wrap (`win32`, `d3d11`).
 
 | Kind | Style | Example |
 | --- | --- | --- |

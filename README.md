@@ -16,9 +16,9 @@ UI test channel: `playground.exe --ui-script <file> --ui-dump <file>` runs a scr
 
 ## Remote
 
-`rclone-app.exe` browses the remote named `s3` one directory at a time in `rclone.conf` next to the exe (never the user's own rclone config). Click a directory to open it and `..` to go up. The current path appears above the list. The Name and Size headers sort the list (a second click flips it); directories stay first. A directory shows at most 10,000 rows, then a row with how many more there are.
+`rclone-app.exe` browses the remote named `s3` one directory at a time in `rclone.conf` next to the exe (never the user's own rclone config). Click a directory to open it and `..` to go up. The current path appears above the list. The Name and Size headers sort the list (a second click flips it); directories stay first.
 
-Every listed directory stays in an index in RAM for the app's run. Opening one shows its rows from the index at once, if it was listed before, while a new listing refreshes them; leaving a directory stops its listing. Write the gitignored config by hand:
+Every listed directory stays in a file cache in RAM for the app's run (`src/FileCache.h`): opening one shows its rows from the cache at once, while a new listing refreshes them; leaving a directory stops its listing. Write the gitignored config by hand:
 
 ```
 [s3]
@@ -44,7 +44,7 @@ endpoint = http://127.0.0.1:<port>
 
 With `delayMs`, rclone serves on `port + 1` and a proxy on `port` waits that long before it forwards each request, for a slow listing.
 
-`src/tests/ui/FakeS3.txt` checks navigation through the buckets and prefixes in `S3Fixture.txt`; `FakeS3Slow.txt` the same fixture with a 1000 ms delay (loading, `..` while loading, the index). `FakeS3List.txt` needs [`S3ListFixture.txt`](src/tests/S3ListFixture.txt) (22,006 objects, about 30 s to seed): sorting, and directories of 10,000 and 12,000 files.
+`src/tests/ui/FakeS3.txt` checks navigation through the buckets and prefixes in `S3Fixture.txt`; `FakeS3Slow.txt` the same fixture with a 1000 ms delay (loading, `..` while loading, the cache). `FakeS3List.txt` needs [`S3ListFixture.txt`](src/tests/S3ListFixture.txt) (12,006 objects, about 15 s to seed): sorting and a directory of 12,000 files.
 
 ### Fixture format
 

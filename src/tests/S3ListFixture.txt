@@ -4,5 +4,4 @@
 40 list-bucket/D.txt
 1 list-bucket/Zdir/x.txt
 1 list-bucket/adir/x.txt
-1 count=10000 list-bucket/ten/file{n}.txt
 1 count=12000 list-bucket/twelve/file{n}.txt

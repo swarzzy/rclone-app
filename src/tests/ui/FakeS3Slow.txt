@@ -1,5 +1,5 @@
 # Run against s3-fake-server with S3Fixture.txt, a 1000 ms delay, and the config from README.md.
-# Responsive loading and the index. Slash labels use the widget IDs from the dumps.
+# Responsive loading and the file cache. Slash labels use the widget IDs from the dumps.
 wait #97e91725 present 15
 click #97e91725
 frames 1
@@ -7,7 +7,7 @@ expect Loading... present
 expect .. present
 expect a&b.txt absent
 dump
-# Up before the listing finishes: the root shows from the index at once, refreshing.
+# Up before the listing finishes: the root shows from the cache at once, refreshing.
 click ..
 frames 1
 expect #97e91725 present

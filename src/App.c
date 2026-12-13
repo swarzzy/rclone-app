@@ -1,4 +1,5 @@
 #include "App.h"
+#include "FileCache.h"
 #include "Rclone.h"
 #include "Ui.h"
 #include "ScriptRunner.h"
@@ -27,24 +28,14 @@
 #define APP_POLL_INTERVAL 0.25f
 #define APP_ROW_HEIGHT 20.0f
 #define APP_SIZE_WIDTH 80.0f
-// NOTE: The most rows a directory shows, after sorting; a last row says how many more there are.
-#define APP_MAX_ROWS 10000
-
-// NOTE: One listed directory in the index, as the last finished listing of it left it, sorted by sort.
-typedef struct AppDir
-{
-    struct AppDir* next;
-    Str32 path;
-    RcloneFile* files;
-    u32 fileCount;
-    RcloneSort sort;
-} AppDir;
 
 typedef struct AppState
 {
-    // NOTE: permanent lives as long as the app, and holds the listing. frame is rewound after every update.
+    // NOTE: permanent lives as long as the app. frame is rewound after every update. listing holds the job's reply until
+    // the next job starts.
     MemoryStack permanent;
     MemoryStack frame;
+    MemoryStack listing;
     TextContext* text;
     TextFont* font;
     UiContext* ui;
@@ -52,12 +43,8 @@ typedef struct AppState
 
     ScriptRunner runner;
 
-    // NOTE: The index: every directory listed so far, in RAM. It only grows: a refresh leaves the old listing on
-    // permanent (#64 asks for no limits yet).
-    AppDir* dirs;
-    Str32 path;
-    RcloneListJob job; // NOTE: Lists path.
-    RcloneSort sort;
+    FileCache cache;
+    RcloneListJob job; // NOTE: Lists the cache's open path.
     f32 pollWait;
     UiScroll files;
 } AppState;
@@ -70,7 +57,8 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     // NOTE: Address space only; pages are committed as the stacks grow.
     g_App.permanent = mmStackReserve(Gigabytes(1));
     g_App.frame = mmStackReserve(Gigabytes(1));
-    if (!g_App.permanent.memory || !g_App.frame.memory)
+    g_App.listing = mmStackReserve(Gigabytes(1));
+    if (!g_App.permanent.memory || !g_App.frame.memory || !g_App.listing.memory || !fcCreate(&g_App.cache))
     {
         return 0;
     }
@@ -101,7 +89,7 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
         return 0;
     }
     srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
-    rcListStart(&g_App.frame, &g_App.permanent, Str8Lit("s3:"), g_App.path, &g_App.job);
+    rcListStart(&g_App.frame, &g_App.listing, Str8Lit("s3:"), g_App.cache.openPath, &g_App.job);
     // NOTE: The first poll after one interval: a job that fails at once still shows "Loading..." first.
     g_App.pollWait = APP_POLL_INTERVAL;
     return 1;
@@ -133,23 +121,6 @@ static void appMessage(UiContext* ui, Str32 text)
     uiText(ui, text, &style, 0, 0);
 }
 
-// NOTE: ASCII text from stbsp_snprintf, on the frame stack: each byte is one character.
-static Str32 appAsciiText(const char* text, i32 length)
-{
-    Str32 result = {0};
-    result.data = mmStackPushAligned(&g_App.frame, (uptr)length * sizeof(u32), _Alignof(u32));
-    if (!result.data)
-    {
-        return result;
-    }
-    for (i32 i = 0; i < length; i += 1)
-    {
-        result.data[i] = (u8)text[i];
-    }
-    result.size = (uptr)length;
-    return result;
-}
-
 // NOTE: Binary units, as Windows Explorer shows them: 1 KB is 1024 bytes.
 static Str32 appFormatSize(i64 size)
 {
@@ -171,7 +142,19 @@ static Str32 appFormatSize(i64 size)
         }
         length = stbsp_snprintf(text, sizeof(text), "%.1f %s", value, units[unit]);
     }
-    return appAsciiText(text, length);
+    // NOTE: The text is ASCII, so each byte is one character.
+    Str32 result = {0};
+    result.data = mmStackPushAligned(&g_App.frame, (uptr)length * sizeof(u32), _Alignof(u32));
+    if (!result.data)
+    {
+        return result;
+    }
+    for (i32 i = 0; i < length; i += 1)
+    {
+        result.data[i] = (u8)text[i];
+    }
+    result.size = (uptr)length;
+    return result;
 }
 
 static Str32 appJoinText(MemoryStack* stack, Str32 first, Str32 last)
@@ -197,62 +180,39 @@ static Str32 appJoinText(MemoryStack* stack, Str32 first, Str32 last)
     return text;
 }
 
-static AppDir* appFindDir(Str32 path)
+// NOTE: The open path, "/", name; just name at the root. On the frame stack.
+static Str32 appBuildFilePath(Str32 name)
 {
-    for (AppDir* dir = g_App.dirs; dir; dir = dir->next)
+    Str32 openPath = g_App.cache.openPath;
+    if (!openPath.size)
     {
-        if (str32Equals(dir->path, path))
-        {
-            return dir;
-        }
+        return name;
     }
-    return 0;
-}
-
-// NOTE: Puts a finished listing of path in the index, replacing the one there.
-static void appIndexListing(Str32 path, RcloneFile* files, u32 fileCount)
-{
-    AppDir* dir = appFindDir(path);
-    if (!dir)
-    {
-        dir = mmStackPushAligned(&g_App.permanent, sizeof(AppDir), _Alignof(AppDir));
-        if (!dir)
-        {
-            return;
-        }
-        AppDir none = {0};
-        *dir = none;
-        dir->path = path;
-        dir->next = g_App.dirs;
-        g_App.dirs = dir;
-    }
-    dir->files = files;
-    dir->fileCount = fileCount;
-    rcSortFiles(files, fileCount, g_App.sort);
-    dir->sort = g_App.sort;
+    return appJoinText(&g_App.frame, appJoinText(&g_App.frame, openPath, Str32Lit("/")), name);
 }
 
 // NOTE: Name and Size headers: a click sorts by that column, a second click flips it.
-static void appSortHeaders(UiContext* ui)
+static void appDrawSortHeaders(UiContext* ui)
 {
+    FileCache* cache = &g_App.cache;
     uiBeginRow(ui);
     if (uiButton(ui, Str32Lit("Size"), APP_SIZE_WIDTH))
     {
-        g_App.sort = g_App.sort == RcloneSort_SizeAscending ? RcloneSort_SizeDescending : RcloneSort_SizeAscending;
+        fcSort(cache, cache->sort == RcloneSort_SizeAscending ? RcloneSort_SizeDescending : RcloneSort_SizeAscending);
     }
     if (uiButton(ui, Str32Lit("Name"), 0))
     {
-        g_App.sort = g_App.sort == RcloneSort_NameAscending ? RcloneSort_NameDescending : RcloneSort_NameAscending;
+        fcSort(cache, cache->sort == RcloneSort_NameAscending ? RcloneSort_NameDescending : RcloneSort_NameAscending);
     }
     uiEndRow(ui);
 }
 
-// NOTE: Shows path's rows from the index at once, while the job refreshes them.
+// NOTE: Shows the open directory's rows from the cache at once, while the job refreshes them.
 static b32 appFileList(UiContext* ui, Str32* target)
 {
-    appMessage(ui, appJoinText(&g_App.frame, Str32Lit("s3:"), g_App.path));
+    FileCache* cache = &g_App.cache;
+    appMessage(ui, appJoinText(&g_App.frame, Str32Lit("s3:"), cache->openPath));
     RcloneListJob* job = &g_App.job;
-    AppDir* dir = appFindDir(g_App.path);
     if (!job->finished)
     {
         appMessage(ui, Str32Lit("Loading..."));
@@ -261,25 +221,17 @@ static b32 appFileList(UiContext* ui, Str32* target)
     {
         appMessage(ui, job->error);
     }
-    else if (dir && !dir->fileCount)
+    else if (cache->openCached && !cache->fileCount)
     {
         appMessage(ui, Str32Lit("No files"));
     }
 
-    u32 fileCount = dir ? dir->fileCount : 0;
-    if (fileCount)
+    if (cache->fileCount)
     {
-        appSortHeaders(ui);
-        if (dir->sort != g_App.sort)
-        {
-            rcSortFiles(dir->files, dir->fileCount, g_App.sort);
-            dir->sort = g_App.sort;
-        }
+        appDrawSortHeaders(ui);
     }
-    u32 hasParent = g_App.path.size != 0;
-    u32 shownCount = fileCount < APP_MAX_ROWS ? fileCount : APP_MAX_ROWS;
-    u32 moreCount = fileCount - shownCount;
-    u32 rowCount = hasParent + shownCount + (moreCount ? 1 : 0);
+    u32 hasParent = cache->openPath.size != 0;
+    u32 rowCount = hasParent + cache->fileCount;
     if (!rowCount)
     {
         return 0;
@@ -289,14 +241,7 @@ static b32 appFileList(UiContext* ui, Str32* target)
     UiList list = uiBeginList(ui, rowCount, APP_ROW_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
-        if (i == hasParent + shownCount)
-        {
-            char text[32];
-            i32 length = stbsp_snprintf(text, sizeof(text), "... %u more", moreCount);
-            appText(ui, appAsciiText(text, length), TextAlign_Left, 0);
-            continue;
-        }
-        RcloneFile* file = i < hasParent ? 0 : &dir->files[i - hasParent];
+        RcloneFile* file = i < hasParent ? 0 : &cache->files[i - hasParent];
         Str32 label = Str32Lit("..");
         if (file)
         {
@@ -311,7 +256,7 @@ static b32 appFileList(UiContext* ui, Str32* target)
         {
             if (!file)
             {
-                Str32 parent = g_App.path;
+                Str32 parent = cache->openPath;
                 while (parent.size && parent.data[parent.size - 1] != '/')
                 {
                     parent.size -= 1;
@@ -325,12 +270,12 @@ static b32 appFileList(UiContext* ui, Str32* target)
             }
             else if (file->isDir)
             {
-                *target = file->path;
+                *target = appBuildFilePath(file->name);
                 navigate = 1;
             }
             else
             {
-                LogInfo("clicked %s", utf8Text(file->path).data);
+                LogInfo("clicked %s", utf8Text(appBuildFilePath(file->name)).data);
             }
         }
         if (file && !file->isDir)
@@ -360,10 +305,10 @@ b32 appUpdate(SysInput* input, f32 dt)
         if (g_App.pollWait <= 0.0f)
         {
             g_App.pollWait = APP_POLL_INTERVAL;
-            rcListPoll(&g_App.frame, &g_App.permanent, job);
+            rcListPoll(&g_App.frame, &g_App.listing, job);
             if (job->finished && !job->error.size)
             {
-                appIndexListing(g_App.path, job->files, job->fileCount);
+                fcStore(&g_App.cache, g_App.cache.openPath, job->files, job->fileCount);
             }
         }
     }
@@ -375,14 +320,17 @@ b32 appUpdate(SysInput* input, f32 dt)
 
     if (navigate)
     {
-        // NOTE: target points into the index or the path, which permanent keeps. A reply of the stopped job is never
-        // polled, so it can't land in the new directory.
+        // NOTE: A reply of the stopped job is never polled, so it can't land in the new directory. target can point into
+        // the open path or the cache, which fcOpen changes: copy it first.
         if (!job->finished)
         {
             rcJobStop(&g_App.frame, job->id);
         }
-        g_App.path = target;
-        rcListStart(&g_App.frame, &g_App.permanent, Str8Lit("s3:"), g_App.path, &g_App.job);
+        Str32 none = {0};
+        fcOpen(&g_App.cache, appJoinText(&g_App.frame, target, none));
+        MemoryStackMark listingStart = {0};
+        mmStackRewind(&g_App.listing, listingStart);
+        rcListStart(&g_App.frame, &g_App.listing, Str8Lit("s3:"), g_App.cache.openPath, &g_App.job);
         g_App.pollWait = APP_POLL_INTERVAL;
         UiScroll scroll = {0};
         g_App.files = scroll;
