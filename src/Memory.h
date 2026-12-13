@@ -12,6 +12,13 @@
 // Scratch memory is a mark and a rewind on a stack that outlives the work, usually the frame stack.
 // Rewind keeps pages committed. Pushed memory is not zeroed. A zeroed MemoryStack has no memory, so
 // every push fails.
+//
+// Block allocator: each new block reserves and commits one system page on demand. The first
+// 128 bytes are a private header, leaving pageSize - 128 bytes for the caller. Free keeps pages
+// committed for LIFO reuse. Purge releases the free list. The count includes live and free pages.
+// Reused blocks retain their contents. A zeroed BlockAllocator is empty and allocations fail.
+// The header tracks whether the block is in use. Freeing a block of another allocator or a free
+// block asserts in debug and does nothing in release.
 
 #include "Base.h"
 
@@ -41,3 +48,18 @@ void* mmStackPush(MemoryStack* stack, uptr size);
 MemoryStackMark mmStackGetMark(MemoryStack* stack);
 // A mark already rewound past is a programmer error caught only by Assert.
 void mmStackRewind(MemoryStack* stack, MemoryStackMark mark);
+
+typedef struct BlockHeader BlockHeader;
+
+typedef struct BlockAllocator
+{
+    uptr pageSize;
+    uptr id;
+    uptr blockCount;
+    BlockHeader* freeList;
+} BlockAllocator;
+
+BlockAllocator mmCreateBlockAllocator(uptr pageSize);
+void* mmBlockAlloc(BlockAllocator* blocks);
+void mmBlockFree(BlockAllocator* blocks, void* block);
+void mmBlocksPurge(BlockAllocator* blocks);

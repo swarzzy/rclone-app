@@ -75,3 +75,82 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
         stack->used = mark.used;
     }
 }
+
+#define MM_BLOCK_HEADER_SIZE 128
+
+struct BlockHeader
+{
+    uptr allocatorId;
+    BlockHeader* next;
+    b32 inUse;
+};
+
+_Static_assert(sizeof(BlockHeader) <= MM_BLOCK_HEADER_SIZE, "block header fits");
+
+static uptr g_BlockAllocatorId;
+
+BlockAllocator mmCreateBlockAllocator(uptr pageSize)
+{
+    Assert(pageSize > MM_BLOCK_HEADER_SIZE);
+    BlockAllocator blocks = {0};
+    blocks.pageSize = pageSize;
+    blocks.id = ++g_BlockAllocatorId;
+    return blocks;
+}
+
+void* mmBlockAlloc(BlockAllocator* blocks)
+{
+    BlockHeader* header = blocks->freeList;
+    if (header)
+    {
+        blocks->freeList = header->next;
+    }
+    else
+    {
+        if (!blocks->pageSize)
+        {
+            return 0;
+        }
+        header = sysReservePages(blocks->pageSize);
+        if (!header)
+        {
+            return 0;
+        }
+        if (!sysCommitPages(header, blocks->pageSize))
+        {
+            sysFreePages(header);
+            return 0;
+        }
+        header->allocatorId = blocks->id;
+        blocks->blockCount += 1;
+    }
+    header->inUse = 1;
+    return (u8*)header + MM_BLOCK_HEADER_SIZE;
+}
+
+void mmBlockFree(BlockAllocator* blocks, void* block)
+{
+    Assert(block);
+    BlockHeader* header = (BlockHeader*)((u8*)block - MM_BLOCK_HEADER_SIZE);
+    Assert(header->allocatorId == blocks->id);
+    Assert(header->inUse);
+    // NOTE: Release ignores a block of another allocator or one already freed.
+    if (header->allocatorId != blocks->id || !header->inUse)
+    {
+        return;
+    }
+    header->inUse = 0;
+    header->next = blocks->freeList;
+    blocks->freeList = header;
+}
+
+void mmBlocksPurge(BlockAllocator* blocks)
+{
+    while (blocks->freeList)
+    {
+        BlockHeader* header = blocks->freeList;
+        blocks->freeList = header->next;
+        sysFreePages(header);
+        blocks->blockCount -= 1;
+    }
+}
