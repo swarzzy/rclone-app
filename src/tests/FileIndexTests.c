@@ -1,6 +1,6 @@
 // File index tests (FileIndex.c).
 
-static b32 testListingHasChildDir(FileIndexListing* listing, Str32 dirName)
+static b32 testDoesListingHaveChildDir(FileIndexListing* listing, Str32 dirName)
 {
     for (u32 i = 0; i < listing->childDirCount; i += 1)
     {
@@ -16,7 +16,7 @@ Test(FileIndexAddAndList)
 {
     _Alignas(16) u8 buffer[4096];
     MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
-    FileIndex fileIndex = fiCreate(testPageSize());
+    FileIndex fileIndex = fiCreateIndex(testPageSize());
     FileIndexFile files[] =
     {
         {.key = Str32Lit("b/a.txt"), .size = 5, .modifiedTime = 1700000000},
@@ -32,12 +32,12 @@ Test(FileIndexAddAndList)
     FileIndexListing rootListing = fiListDir(&fileIndex, &stack, Str32Lit(""));
     ExpectEq(rootListing.fileCount, 0);
     ExpectEq(rootListing.childDirCount, 2);
-    Expect(testListingHasChildDir(&rootListing, Str32Lit("b")));
-    Expect(testListingHasChildDir(&rootListing, Str32Lit("bc")));
+    Expect(testDoesListingHaveChildDir(&rootListing, Str32Lit("b")));
+    Expect(testDoesListingHaveChildDir(&rootListing, Str32Lit("bc")));
 
     FileIndexListing bListing = fiListDir(&fileIndex, &stack, Str32Lit("b"));
     ExpectEq(bListing.childDirCount, 1);
-    Expect(testListingHasChildDir(&bListing, Str32Lit("b/sub")));
+    Expect(testDoesListingHaveChildDir(&bListing, Str32Lit("b/sub")));
     Require(bListing.fileCount == 2);
     Expect(str32Equals(bListing.files[0].key, Str32Lit("b/a.txt")));
     ExpectEq(bListing.files[0].size, 5);
@@ -49,7 +49,7 @@ Test(FileIndexAddAndList)
     FileIndexListing subListing = fiListDir(&fileIndex, &stack, Str32Lit("b/sub"));
     ExpectEq(subListing.fileCount, 0);
     ExpectEq(subListing.childDirCount, 1);
-    Expect(testListingHasChildDir(&subListing, Str32Lit("b/sub/deep")));
+    Expect(testDoesListingHaveChildDir(&subListing, Str32Lit("b/sub/deep")));
 
     FileIndexListing missingListing = fiListDir(&fileIndex, &stack, Str32Lit("nope"));
     ExpectEq(missingListing.childDirCount, 0);
@@ -59,7 +59,7 @@ Test(FileIndexAddAndList)
 Test(FileIndexChainsBlocks)
 {
     MemoryStack stack = mmStackReserve(Megabytes(1));
-    FileIndex fileIndex = fiCreate(testPageSize());
+    FileIndex fileIndex = fiCreateIndex(testPageSize());
     u32 fileCount = 1000;
     FileIndexFile* files = mmStackPush(&stack, fileCount * sizeof(FileIndexFile));
     u32* keys = mmStackPushAligned(&stack, fileCount * 8 * sizeof(u32), _Alignof(u32));
@@ -99,7 +99,7 @@ Test(FileIndexReplacesDir)
 {
     _Alignas(16) u8 buffer[4096];
     MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
-    FileIndex fileIndex = fiCreate(testPageSize());
+    FileIndex fileIndex = fiCreateIndex(testPageSize());
     FileIndexFile firstFiles[] =
     {
         {.key = Str32Lit("a/1"), .size = 1},
@@ -136,7 +136,7 @@ Test(FileIndexAddFailsCleanly)
     _Alignas(16) u8 buffer[4096];
     MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
     uptr pageSize = testPageSize();
-    FileIndex fileIndex = fiCreate(pageSize);
+    FileIndex fileIndex = fiCreateIndex(pageSize);
     FileIndexFile oldFiles[] =
     {
         {.key = Str32Lit("a/old"), .size = 1},
@@ -185,7 +185,7 @@ Test(FileIndexListStackFull)
 {
     _Alignas(16) u8 buffer[16];
     MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
-    FileIndex fileIndex = fiCreate(testPageSize());
+    FileIndex fileIndex = fiCreateIndex(testPageSize());
     FileIndexFile files[] =
     {
         {.key = Str32Lit("a/1")},

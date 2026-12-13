@@ -50,8 +50,8 @@ static FileIndexBlock* fiAllocDirBlock(FileIndex* index, Str32 dirName)
     {
         return 0;
     }
-    FileIndexBlock empty = {0};
-    *block = empty;
+    FileIndexBlock emptyBlock = {0};
+    *block = emptyBlock;
     block->dirNameLength = (u32)dirName.size;
     if (dirName.size)
     {
@@ -66,29 +66,32 @@ static void fiFreeDirBlocks(FileIndex* index, FileIndexBlock* dirFirstBlock)
     FileIndexBlock* block = dirFirstBlock;
     while (block)
     {
-        FileIndexBlock* nextBlock = block->nextThisDirBlock;
+        FileIndexBlock* nextThisDirBlock = block->nextThisDirBlock;
         mmBlockFree(&index->blockAllocator, block);
-        block = nextBlock;
+        block = nextThisDirBlock;
     }
 }
 
 // NOTE: childDirName is one level below parentDirName: "a/b" under "a", "a" under the root "".
 static b32 fiIsChildDir(Str32 parentDirName, Str32 childDirName)
 {
-    uptr nameStart = 0;
+    uptr childNameStartIndex = 0;
     if (parentDirName.size)
     {
-        if (childDirName.size <= parentDirName.size + 1 || !str32StartsWith(childDirName, parentDirName) || childDirName.data[parentDirName.size] != '/')
+        b32 hasRoomForChildName = childDirName.size > parentDirName.size + 1;
+        b32 startsWithParentDir = hasRoomForChildName && str32StartsWith(childDirName, parentDirName);
+        b32 hasSeparatorAfterParentDir = startsWithParentDir && childDirName.data[parentDirName.size] == '/';
+        if (!hasSeparatorAfterParentDir)
         {
             return 0;
         }
-        nameStart = parentDirName.size + 1;
+        childNameStartIndex = parentDirName.size + 1;
     }
-    if (childDirName.size == nameStart)
+    if (childDirName.size == childNameStartIndex)
     {
         return 0;
     }
-    for (uptr i = nameStart; i < childDirName.size; i += 1)
+    for (uptr i = childNameStartIndex; i < childDirName.size; i += 1)
     {
         if (childDirName.data[i] == '/')
         {
@@ -98,7 +101,7 @@ static b32 fiIsChildDir(Str32 parentDirName, Str32 childDirName)
     return 1;
 }
 
-FileIndex fiCreate(uptr pageSize)
+FileIndex fiCreateIndex(uptr pageSize)
 {
     FileIndex index = {0};
     index.blockAllocator = mmCreateBlockAllocator(pageSize);
@@ -155,20 +158,20 @@ b32 fiAddDir(FileIndex* index, Str32 dirName, FileIndexFile* files, u32 fileCoun
         block->fileCount += 1;
     }
 
-    // NOTE: dirSlot ends on the pointer to the directory's old first block, or on the list's end. A replaced
+    // NOTE: dirFirstBlockLink ends on the pointer to the directory's old first block, or on the list's end. A replaced
     // directory keeps its place; a new one goes last.
-    FileIndexBlock** dirSlot = &index->firstBlock;
-    while (*dirSlot && !str32Equals(fiGetBlockDirName(*dirSlot), dirName))
+    FileIndexBlock** dirFirstBlockLink = &index->firstBlock;
+    while (*dirFirstBlockLink && !str32Equals(fiGetBlockDirName(*dirFirstBlockLink), dirName))
     {
-        dirSlot = &(*dirSlot)->nextAnotherDirBlock;
+        dirFirstBlockLink = &(*dirFirstBlockLink)->nextAnotherDirBlock;
     }
-    FileIndexBlock* oldFirstBlock = *dirSlot;
+    FileIndexBlock* oldFirstBlock = *dirFirstBlockLink;
     if (oldFirstBlock)
     {
         newFirstBlock->nextAnotherDirBlock = oldFirstBlock->nextAnotherDirBlock;
         fiFreeDirBlocks(index, oldFirstBlock);
     }
-    *dirSlot = newFirstBlock;
+    *dirFirstBlockLink = newFirstBlock;
     return 1;
 }
 
