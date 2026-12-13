@@ -1,5 +1,6 @@
 #include "App.h"
 #include "FileIndex.h"
+#include "Platform.h"
 #include "Ui.h"
 #include "ScriptRunner.h"
 #include "Strings.h"
@@ -21,15 +22,16 @@
 #pragma warning(pop)
 #endif
 
-// NOTE: The real app browses the file index, filled with fake directories until a listing module fills it from the
-// remote. The UI framework's test screen lives in Playground.c.
+// NOTE: The real app browses the remote through the file index, on a mocked RemoteFileSource for now. The UI
+// framework's test screen lives in Playground.c.
 
 #define APP_ROW_HEIGHT 20.0f
 #define APP_SIZE_WIDTH 80.0f
+#define APP_MODIFIED_WIDTH 130.0f
 
 typedef struct AppState
 {
-    // NOTE: permanent lives as long as the app, and holds the path. frame is rewound after every update.
+    // NOTE: permanent lives as long as the app. frame is rewound after every update.
     MemoryStack permanent;
     MemoryStack frame;
     TextContext* text;
@@ -39,9 +41,9 @@ typedef struct AppState
 
     ScriptRunner runner;
 
+    FileCache fileCache;
+    RemoteFileSource remoteFileSource;
     FileIndex fileIndex;
-    MemoryStackMark currentDirPathStackMark;
-    Str32 currentDirPath;
     UiScroll fileListScroll;
 } AppState;
 
@@ -152,55 +154,89 @@ static Str32 appGetLastPathPart(Str32 path)
     return name;
 }
 
-// TODO: Fake directories until a listing module fills the index from the remote.
-static void appAddFakeDirs(FileIndex* index)
+// NOTE: UTC, "YYYY-MM-DD HH:MM". The date is Howard Hinnant's days_from_civil inverse: years start on March 1, so the
+// leap day ends a year.
+static Str32 appFormatModifiedTime(i64 unixTime)
 {
-    i64 modifiedTime = 1765000000;
-    FileIndexFile bucketFiles[] =
+    i64 daysSinceEpoch = unixTime / 86400;
+    i64 secondOfDay = unixTime % 86400;
+    if (secondOfDay < 0)
     {
-        {.key = Str32Lit("fake-bucket/a&b.txt"), .size = 5, .modifiedTime = modifiedTime},
-        {.key = Str32Lit("fake-bucket/empty.txt"), .size = 0, .modifiedTime = modifiedTime},
-    };
-    FileIndexFile subFiles[] =
-    {
-        {.key = Str32Lit("fake-bucket/sub/café.bin"), .size = 40, .modifiedTime = modifiedTime},
-    };
-    FileIndexFile deepFiles[] =
-    {
-        {.key = Str32Lit("fake-bucket/sub/deep/x.txt"), .size = 7, .modifiedTime = modifiedTime},
-    };
-    // NOTE: Enough files for a chain of several blocks.
-    FileIndexFile manyFiles[300] = {0};
-    for (u32 i = 0; i < ArrayCount(manyFiles); i += 1)
-    {
-        char keyText[64];
-        i32 length = stbsp_snprintf(keyText, sizeof(keyText), "fake-bucket/many/file%u.txt", i + 1);
-        manyFiles[i].key = appConvertAsciiToStr32(&g_App.frame, keyText, length);
-        manyFiles[i].size = 3;
-        manyFiles[i].modifiedTime = modifiedTime;
+        secondOfDay += 86400;
+        daysSinceEpoch -= 1;
     }
-    b32 wereAllFakeDirsAdded = fiAddDir(index, Str32Lit("fake-bucket"), bucketFiles, ArrayCount(bucketFiles));
-    wereAllFakeDirsAdded = wereAllFakeDirsAdded && fiAddDir(index, Str32Lit("fake-bucket/many"), manyFiles, ArrayCount(manyFiles));
-    wereAllFakeDirsAdded = wereAllFakeDirsAdded && fiAddDir(index, Str32Lit("fake-bucket/sub"), subFiles, ArrayCount(subFiles));
-    wereAllFakeDirsAdded = wereAllFakeDirsAdded && fiAddDir(index, Str32Lit("fake-bucket/sub/deep"), deepFiles, ArrayCount(deepFiles));
-    if (!wereAllFakeDirsAdded)
+    i64 daysSinceYear0March = daysSinceEpoch + 719468;
+    i64 era = (daysSinceYear0March >= 0 ? daysSinceYear0March : daysSinceYear0March - 146096) / 146097;
+    i64 dayOfEra = daysSinceYear0March - era * 146097;
+    i64 yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
+    i64 dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
+    i64 monthSinceMarch = (5 * dayOfYear + 2) / 153;
+    i64 day = dayOfYear - (153 * monthSinceMarch + 2) / 5 + 1;
+    i64 month = monthSinceMarch < 10 ? monthSinceMarch + 3 : monthSinceMarch - 9;
+    i64 year = yearOfEra + era * 400 + (month <= 2);
+    char text[32];
+    i32 length = stbsp_snprintf(text, sizeof(text), "%04lld-%02lld-%02lld %02lld:%02lld", (long long)year, (long long)month,
+        (long long)day, (long long)(secondOfDay / 3600), (long long)(secondOfDay % 3600 / 60));
+    return appConvertAsciiToStr32(&g_App.frame, text, length);
+}
+
+// NOTE: A click on the column the list is sorted by flips the order; on another one sorts by it, ascending.
+static void appDrawSortHeader(UiContext* ui)
+{
+    FileIndex* index = &g_App.fileIndex;
+    static const char* sortKeyNames[FileIndexSortKey_Count] = {"name", "size", "modified"};
+    char text[64];
+    i32 length = stbsp_snprintf(text, sizeof(text), "Sorted by %s, %s", sortKeyNames[index->sortKey],
+        index->isSortDescending ? "descending" : "ascending");
+    appDrawMessage(ui, appConvertAsciiToStr32(&g_App.frame, text, length));
+
+    FileIndexSortKey clickedSortKey = FileIndexSortKey_Count;
+    uiBeginRow(ui);
+    if (uiButton(ui, Str32Lit("Size"), APP_SIZE_WIDTH))
     {
-        LogError("can't add the fake directories to the file index");
+        clickedSortKey = FileIndexSortKey_Size;
+    }
+    if (uiButton(ui, Str32Lit("Modified"), APP_MODIFIED_WIDTH))
+    {
+        clickedSortKey = FileIndexSortKey_Modified;
+    }
+    if (uiButton(ui, Str32Lit("Name"), 0))
+    {
+        clickedSortKey = FileIndexSortKey_Name;
+    }
+    uiEndRow(ui);
+    if (clickedSortKey != FileIndexSortKey_Count)
+    {
+        b32 isSortDescending = clickedSortKey == index->sortKey && !index->isSortDescending;
+        fiSetSort(index, clickedSortKey, isSortDescending);
     }
 }
 
 static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
 {
-    appDrawMessage(ui, appJoinText(&g_App.frame, Str32Lit("s3:"), g_App.currentDirPath));
-    FileIndexListing listing = fiListDir(&g_App.fileIndex, &g_App.frame, g_App.currentDirPath);
-    u32 entryCount = listing.childDirCount + listing.fileCount;
-    if (!entryCount)
+    FileIndex* index = &g_App.fileIndex;
+    appDrawMessage(ui, appJoinText(&g_App.frame, Str32Lit("s3:"), index->dirPath));
+    appDrawSortHeader(ui);
+    // NOTE: One status line, always there, so the rows don't move when it changes and a click aims where they were.
+    Str32 status = {0};
+    if (index->isLoading)
     {
-        appDrawMessage(ui, Str32Lit("No files"));
+        status = Str32Lit("Loading...");
     }
+    else if (!index->entryCount)
+    {
+        status = Str32Lit("No files");
+    }
+    else if (index->entryCount < index->dirEntryCount)
+    {
+        char text[64];
+        i32 length = stbsp_snprintf(text, sizeof(text), "Showing %u of %u entries", index->entryCount, index->dirEntryCount);
+        status = appConvertAsciiToStr32(&g_App.frame, text, length);
+    }
+    appDrawRowText(ui, status, TextAlign_Left, 0);
 
-    u32 parentRowCount = g_App.currentDirPath.size != 0;
-    u32 rowCount = entryCount + parentRowCount;
+    u32 parentRowCount = index->dirPath.size != 0;
+    u32 rowCount = index->entryCount + parentRowCount;
     if (!rowCount)
     {
         return 0;
@@ -210,50 +246,51 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
     UiList list = uiBeginList(ui, rowCount, APP_ROW_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
-        // NOTE: Rows are "..", then the directories, then the files.
-        u32 entryIndex = i - parentRowCount;
+        // NOTE: Rows are "..", then the entries: directories first.
         b32 isParentRow = i < parentRowCount;
-        b32 isDirRow = !isParentRow && entryIndex < listing.childDirCount;
-        FileIndexFile* file = isParentRow || isDirRow ? 0 : &listing.files[entryIndex - listing.childDirCount];
+        FileIndexEntry* entry = isParentRow ? 0 : &index->entries[i - parentRowCount];
         Str32 label = Str32Lit("..");
-        if (isDirRow)
+        if (entry && entry->isDir)
         {
-            label = appJoinText(&g_App.frame, appGetLastPathPart(listing.childDirNames[entryIndex]), Str32Lit("/"));
+            label = appJoinText(&g_App.frame, appGetLastPathPart(entry->path), Str32Lit("/"));
         }
-        else if (file)
+        else if (entry)
         {
-            label = appGetLastPathPart(file->key);
+            label = appGetLastPathPart(entry->path);
         }
         uiPushIndex(ui, i);
         if (uiBeginItem(ui, label, APP_ROW_HEIGHT))
         {
             if (isParentRow)
             {
-                Str32 parentDirPath = g_App.currentDirPath;
-                while (parentDirPath.size && parentDirPath.data[parentDirPath.size - 1] != '/')
-                {
-                    parentDirPath.size -= 1;
-                }
-                if (parentDirPath.size)
-                {
-                    parentDirPath.size -= 1;
-                }
-                *targetDirPath = parentDirPath;
+                *targetDirPath = str32GetParentPath(index->dirPath);
                 shouldNavigate = 1;
             }
-            else if (isDirRow)
+            else if (entry->isDir)
             {
-                *targetDirPath = listing.childDirNames[entryIndex];
+                *targetDirPath = entry->path;
                 shouldNavigate = 1;
             }
             else
             {
-                LogInfo("clicked %s", utf8Text(file->key).data);
+                LogInfo("clicked %s", utf8Text(entry->path).data);
             }
         }
-        if (file)
+        if (entry && !entry->isDir)
         {
-            appDrawRowText(ui, appFormatSize(file->size), TextAlign_Right, APP_SIZE_WIDTH);
+            appDrawRowText(ui, appFormatSize(entry->size), TextAlign_Right, APP_SIZE_WIDTH);
+            appDrawRowText(ui, appFormatModifiedTime(entry->modifiedTime), TextAlign_Right, APP_MODIFIED_WIDTH);
+        }
+        else if (entry)
+        {
+            // NOTE: Two cells, as a file row has, so the names line up; their labels differ, so their ids do.
+            appDrawRowText(ui, Str32Lit("Folder"), TextAlign_Right, APP_SIZE_WIDTH);
+            appDrawRowText(ui, Str32Lit(""), TextAlign_Right, APP_MODIFIED_WIDTH);
+        }
+        else
+        {
+            appDrawRowText(ui, Str32Lit(""), TextAlign_Right, APP_SIZE_WIDTH);
+            appDrawRowText(ui, Str32Lit(" "), TextAlign_Right, APP_MODIFIED_WIDTH);
         }
         appDrawRowText(ui, label, TextAlign_Left, 0);
         uiEndItem(ui);
@@ -300,10 +337,15 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         return 0;
     }
     srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
-    g_App.currentDirPathStackMark = mmStackGetMark(&g_App.permanent);
-    g_App.fileIndex = fiCreateIndex(systemInfo->pageSize);
-    appAddFakeDirs(&g_App.fileIndex);
-    mmStackRewind(&g_App.frame, g_FrameStart);
+    g_App.fileCache = fcacheCreate(systemInfo->pageSize);
+    if (!remoteCreate(&g_App.remoteFileSource))
+    {
+        return 0;
+    }
+    if (!fiCreate(&g_App.fileIndex, &g_App.fileCache, &g_App.remoteFileSource, &g_App.frame, sysGetSeconds()))
+    {
+        return 0;
+    }
     return 1;
 }
 
@@ -314,6 +356,8 @@ b32 appUpdate(SysInput* input, f32 dt)
     SysInput frameInput = *input;
     b32 scriptRunning = srunBeginUpdate(&g_App.runner, g_App.ui, &frameInput);
 
+    b32 isLoading = fiUpdate(&g_App.fileIndex, &g_App.frame, sysGetSeconds());
+
     uiBegin(g_App.ui, &frameInput, &g_App.list);
     Str32 targetDirPath = {0};
     b32 shouldNavigate = appDrawFileList(g_App.ui, &targetDirPath);
@@ -321,18 +365,14 @@ b32 appUpdate(SysInput* input, f32 dt)
 
     if (shouldNavigate)
     {
-        // NOTE: The parent path points into the old path, which the rewind frees: copy it to frame first.
-        Str32 emptyText = {0};
-        targetDirPath = appJoinText(&g_App.frame, targetDirPath, emptyText);
-        mmStackRewind(&g_App.permanent, g_App.currentDirPathStackMark);
-        g_App.currentDirPath = appJoinText(&g_App.permanent, targetDirPath, emptyText);
+        fiOpenDir(&g_App.fileIndex, &g_App.frame, targetDirPath, sysGetSeconds());
         UiScroll topScroll = {0};
         g_App.fileListScroll = topScroll;
     }
 
     srunEndUpdate(&g_App.runner, &g_App.frame);
     mmStackRewind(&g_App.frame, g_FrameStart);
-    return uiChanged || scriptRunning || shouldNavigate;
+    return uiChanged || scriptRunning || shouldNavigate || isLoading;
 }
 
 void appRender(void)
