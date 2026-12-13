@@ -158,8 +158,13 @@ static Str32 appGetLastPathPart(Str32 path)
 // leap day ends a year.
 static Str32 appFormatModifiedTime(i64 unixTime)
 {
-    i64 daysSinceEpoch = unixTime >= 0 ? unixTime / 86400 : (unixTime - 86399) / 86400;
-    i64 secondOfDay = unixTime - daysSinceEpoch * 86400;
+    i64 daysSinceEpoch = unixTime / 86400;
+    i64 secondOfDay = unixTime % 86400;
+    if (secondOfDay < 0)
+    {
+        secondOfDay += 86400;
+        daysSinceEpoch -= 1;
+    }
     i64 daysSinceYear0March = daysSinceEpoch + 719468;
     i64 era = (daysSinceYear0March >= 0 ? daysSinceYear0March : daysSinceYear0March - 146096) / 146097;
     i64 dayOfEra = daysSinceYear0March - era * 146097;
@@ -212,20 +217,23 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
     FileIndex* index = &g_App.fileIndex;
     appDrawMessage(ui, appJoinText(&g_App.frame, Str32Lit("s3:"), index->dirPath));
     appDrawSortHeader(ui);
-    if (index->entryCount < index->dirEntryCount)
-    {
-        char text[64];
-        i32 length = stbsp_snprintf(text, sizeof(text), "Showing %u of %u entries", index->entryCount, index->dirEntryCount);
-        appDrawMessage(ui, appConvertAsciiToStr32(&g_App.frame, text, length));
-    }
+    // NOTE: One status line, always there, so the rows don't move when it changes and a click aims where they were.
+    Str32 status = {0};
     if (index->isLoading)
     {
-        appDrawMessage(ui, Str32Lit("Loading..."));
+        status = Str32Lit("Loading...");
     }
     else if (!index->entryCount)
     {
-        appDrawMessage(ui, Str32Lit("No files"));
+        status = Str32Lit("No files");
     }
+    else if (index->entryCount < index->dirEntryCount)
+    {
+        char text[64];
+        i32 length = stbsp_snprintf(text, sizeof(text), "Showing %u of %u entries", index->entryCount, index->dirEntryCount);
+        status = appConvertAsciiToStr32(&g_App.frame, text, length);
+    }
+    appDrawRowText(ui, status, TextAlign_Left, 0);
 
     u32 parentRowCount = index->dirPath.size != 0;
     u32 rowCount = index->entryCount + parentRowCount;
@@ -273,9 +281,16 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
             appDrawRowText(ui, appFormatSize(entry->size), TextAlign_Right, APP_SIZE_WIDTH);
             appDrawRowText(ui, appFormatModifiedTime(entry->modifiedTime), TextAlign_Right, APP_MODIFIED_WIDTH);
         }
+        else if (entry)
+        {
+            // NOTE: Two cells, as a file row has, so the names line up; their labels differ, so their ids do.
+            appDrawRowText(ui, Str32Lit("Folder"), TextAlign_Right, APP_SIZE_WIDTH);
+            appDrawRowText(ui, Str32Lit(""), TextAlign_Right, APP_MODIFIED_WIDTH);
+        }
         else
         {
-            appDrawRowText(ui, Str32Lit(""), TextAlign_Right, APP_SIZE_WIDTH + APP_MODIFIED_WIDTH);
+            appDrawRowText(ui, Str32Lit(""), TextAlign_Right, APP_SIZE_WIDTH);
+            appDrawRowText(ui, Str32Lit(" "), TextAlign_Right, APP_MODIFIED_WIDTH);
         }
         appDrawRowText(ui, label, TextAlign_Left, 0);
         uiEndItem(ui);

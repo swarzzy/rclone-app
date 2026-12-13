@@ -6,51 +6,53 @@
 #include <string.h>
 
 // NOTE: ASCII letters' case ignored, then by character for ties, so "B" and "b" keep a fixed order.
-static i32 fiCompareNames(Str32 a, Str32 b)
+static i32 fiCompareNames(Str32 leftName, Str32 rightName)
 {
-    uptr commonLength = a.size < b.size ? a.size : b.size;
+    uptr commonLength = leftName.size < rightName.size ? leftName.size : rightName.size;
     for (uptr i = 0; i < commonLength; i += 1)
     {
-        u32 aLower = a.data[i] >= 'A' && a.data[i] <= 'Z' ? a.data[i] + ('a' - 'A') : a.data[i];
-        u32 bLower = b.data[i] >= 'A' && b.data[i] <= 'Z' ? b.data[i] + ('a' - 'A') : b.data[i];
-        if (aLower != bLower)
+        u32 leftCharacter = leftName.data[i];
+        u32 rightCharacter = rightName.data[i];
+        u32 leftFoldedCharacter = leftCharacter >= 'A' && leftCharacter <= 'Z' ? leftCharacter + ('a' - 'A') : leftCharacter;
+        u32 rightFoldedCharacter = rightCharacter >= 'A' && rightCharacter <= 'Z' ? rightCharacter + ('a' - 'A') : rightCharacter;
+        if (leftFoldedCharacter != rightFoldedCharacter)
         {
-            return aLower < bLower ? -1 : 1;
+            return leftFoldedCharacter < rightFoldedCharacter ? -1 : 1;
         }
     }
-    if (a.size != b.size)
+    if (leftName.size != rightName.size)
     {
-        return a.size < b.size ? -1 : 1;
+        return leftName.size < rightName.size ? -1 : 1;
     }
     for (uptr i = 0; i < commonLength; i += 1)
     {
-        if (a.data[i] != b.data[i])
+        if (leftName.data[i] != rightName.data[i])
         {
-            return a.data[i] < b.data[i] ? -1 : 1;
+            return leftName.data[i] < rightName.data[i] ? -1 : 1;
         }
     }
     return 0;
 }
 
 // NOTE: Entries share the directory's path, so comparing full paths compares names.
-static i32 fiCompareEntries(FileIndex* index, FileIndexEntry* a, FileIndexEntry* b)
+static i32 fiCompareEntries(FileIndex* index, FileIndexEntry* leftEntry, FileIndexEntry* rightEntry)
 {
-    if (a->isDir != b->isDir)
+    if (leftEntry->isDir != rightEntry->isDir)
     {
-        return a->isDir ? -1 : 1;
+        return leftEntry->isDir ? -1 : 1;
     }
     i32 order = 0;
-    if (index->sortKey == FileIndexSortKey_Size && a->size != b->size)
+    if (index->sortKey == FileIndexSortKey_Size && leftEntry->size != rightEntry->size)
     {
-        order = a->size < b->size ? -1 : 1;
+        order = leftEntry->size < rightEntry->size ? -1 : 1;
     }
-    else if (index->sortKey == FileIndexSortKey_Modified && a->modifiedTime != b->modifiedTime)
+    else if (index->sortKey == FileIndexSortKey_Modified && leftEntry->modifiedTime != rightEntry->modifiedTime)
     {
-        order = a->modifiedTime < b->modifiedTime ? -1 : 1;
+        order = leftEntry->modifiedTime < rightEntry->modifiedTime ? -1 : 1;
     }
     if (!order)
     {
-        order = fiCompareNames(a->path, b->path);
+        order = fiCompareNames(leftEntry->path, rightEntry->path);
     }
     return index->isSortDescending ? -order : order;
 }
@@ -153,18 +155,21 @@ b32 fiCreate(FileIndex* index, FileCache* cache, RemoteFileSource* remote, Memor
 
 void fiOpenDir(FileIndex* index, MemoryStack* scratch, Str32 dirPath, f64 nowSeconds)
 {
-    remoteCancelListDir(index->remote);
     // NOTE: dirPath may point into the text stack, which the rewind frees: copy it to scratch first.
     MemoryStackMark scratchStart = mmStackGetMark(scratch);
     Str32 dirPathCopy = str32Copy(scratch, dirPath);
+    if (dirPathCopy.size != dirPath.size)
+    {
+        mmStackRewind(scratch, scratchStart);
+        LogError("can't open a directory: its path doesn't fit in memory");
+        return;
+    }
+    remoteCancelListDir(index->remote);
     MemoryStackMark textStackStart = {0};
     mmStackRewind(&index->textStack, textStackStart);
+    // NOTE: Can't fail: the text stack, just emptied, reserves far more than one path.
     index->dirPath = str32Copy(&index->textStack, dirPathCopy);
     mmStackRewind(scratch, scratchStart);
-    if (index->dirPath.size != dirPath.size)
-    {
-        LogError("can't open a directory: its path doesn't fit in memory");
-    }
     index->entriesTextStart = mmStackGetMark(&index->textStack);
     fiLoadFromCache(index, scratch);
     remoteStartListDir(index->remote, index->dirPath, nowSeconds);

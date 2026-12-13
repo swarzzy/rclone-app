@@ -60,7 +60,8 @@ typedef struct FileIndex
 
 // Opens the root. Returns 0 when the address space can't be reserved.
 b32 fiCreate(FileIndex* index, FileCache* cache, RemoteFileSource* remote, MemoryStack* scratch, f64 nowSeconds);
-// dirPath may point into the index (an entry's path, or a part of dirPath). scratch is rewound.
+// dirPath may point into the index (an entry's path, or a part of dirPath). Logs and keeps the open directory when the
+// path doesn't fit in scratch. scratch is rewound.
 void fiOpenDir(FileIndex* index, MemoryStack* scratch, Str32 dirPath, f64 nowSeconds);
 // Polls the listing. Returns isLoading: 1 while the listing runs, so the caller keeps updating. scratch is rewound.
 b32 fiUpdate(FileIndex* index, MemoryStack* scratch, f64 nowSeconds);
