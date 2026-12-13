@@ -36,7 +36,9 @@ i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* outp
 
 typedef struct RcloneFile
 {
-    Str32 path; // NOTE: From the listed root: under "s3:" it starts with the bucket.
+    Str32 path; // NOTE: From the fs root, as rclone reports it.
+    Str32 name;
+    b32 isDir;
     i64 size; // NOTE: Bytes, as rclone reports them.
 } RcloneFile;
 
@@ -46,14 +48,14 @@ typedef struct RcloneListJob
     i64 id;
     b32 finished;
     Str32 error; // NOTE: When it failed: rclone's error text.
-    RcloneFile* files;
+    RcloneFile* files; // NOTE: Directories first, preserving rclone order within each group.
     u32 fileCount;
 } RcloneListJob;
 
-// Starts listing every file under fs ("s3:" walks every bucket; a local path works too), with sizes but no mod times:
-// on S3 each mod time costs a request. A start that fails finishes the job with the error. The reply goes on scratch,
-// which is rewound; the error on stack.
-void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, RcloneListJob* job);
+// Lists one level at remote, a path from the fs root (empty lists the root; for "s3:" that means buckets).
+// Skips mod times, which cost a request per S3 object. A failed start finishes the job with an error on stack.
+// The reply goes on scratch, which is rewound.
+void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, Str32 remote, RcloneListJob* job);
 // Asks rclone how the job is doing, while !job->finished. Once it finished, its files or error are pushed on stack.
 // rclone forgets a finished job after a minute, so poll more often than that.
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job);

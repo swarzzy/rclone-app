@@ -5,6 +5,8 @@
 #include "Strings.h"
 #include "Utf8.h"
 
+#include <string.h>
+
 
 #if defined(__clang__)
 #pragma clang diagnostic push
@@ -19,8 +21,7 @@
 #pragma warning(pop)
 #endif
 
-// NOTE: The real app: every file of the "s3" remote in rclone.conf, with its size. The UI framework's test screen
-// lives in Playground.c.
+// NOTE: The real app browses the "s3" remote in rclone.conf. The UI framework's test screen lives in Playground.c.
 
 // NOTE: Seconds between job/status calls while the listing runs.
 #define APP_POLL_INTERVAL 0.25f
@@ -39,6 +40,8 @@ typedef struct AppState
 
     ScriptRunner runner;
 
+    MemoryStackMark listingStart;
+    Str32 path;
     RcloneListJob job;
     f32 pollWait;
     UiScroll files;
@@ -83,7 +86,8 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
         return 0;
     }
     srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
-    rcListStart(&g_App.frame, &g_App.permanent, Str8Lit("s3:"), &g_App.job);
+    g_App.listingStart = mmStackGetMark(&g_App.permanent);
+    rcListStart(&g_App.frame, &g_App.permanent, Str8Lit("s3:"), g_App.path, &g_App.job);
     // NOTE: The first poll after one interval: a job that fails at once still shows "Loading..." first.
     g_App.pollWait = APP_POLL_INTERVAL;
     return 1;
@@ -151,41 +155,106 @@ static Str32 appFormatSize(i64 size)
     return result;
 }
 
-static void appFileList(UiContext* ui)
+static Str32 appJoinText(MemoryStack* stack, Str32 first, Str32 last)
 {
+    Str32 text = {0};
+    uptr size = first.size + last.size;
+    if (size)
+    {
+        text.data = mmStackPushAligned(stack, size * sizeof(u32), _Alignof(u32));
+        if (text.data)
+        {
+            if (first.size)
+            {
+                memcpy(text.data, first.data, first.size * sizeof(u32));
+            }
+            if (last.size)
+            {
+                memcpy(text.data + first.size, last.data, last.size * sizeof(u32));
+            }
+            text.size = size;
+        }
+    }
+    return text;
+}
+
+static b32 appFileList(UiContext* ui, Str32* target)
+{
+    appMessage(ui, appJoinText(&g_App.frame, Str32Lit("s3:"), g_App.path));
     RcloneListJob* job = &g_App.job;
     if (!job->finished)
     {
         appMessage(ui, Str32Lit("Loading..."));
-        return;
+        return 0;
     }
     if (job->error.size)
     {
         appMessage(ui, job->error);
-        return;
     }
-    if (!job->fileCount)
+    else if (!job->fileCount)
     {
         appMessage(ui, Str32Lit("No files"));
-        return;
     }
+
+    u32 hasParent = g_App.path.size != 0;
+    u32 rowCount = job->fileCount + hasParent;
+    if (!rowCount)
+    {
+        return 0;
+    }
+    b32 navigate = 0;
     uiBeginScroll(ui, Str32Lit("Files"), &g_App.files, 0, 0);
-    UiList list = uiBeginList(ui, job->fileCount, APP_ROW_HEIGHT);
+    UiList list = uiBeginList(ui, rowCount, APP_ROW_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
-        RcloneFile* file = &job->files[i];
-        uiPushIndex(ui, i);
-        if (uiBeginItem(ui, file->path, APP_ROW_HEIGHT))
+        RcloneFile* file = i < hasParent ? 0 : &job->files[i - hasParent];
+        Str32 label = Str32Lit("..");
+        if (file)
         {
-            LogInfo("clicked %s", utf8Text(file->path).data);
+            label = file->name;
+            if (file->isDir)
+            {
+                label = appJoinText(&g_App.frame, label, Str32Lit("/"));
+            }
         }
-        appText(ui, appFormatSize(file->size), TextAlign_Right, APP_SIZE_WIDTH);
-        appText(ui, file->path, TextAlign_Left, 0);
+        uiPushIndex(ui, i);
+        if (uiBeginItem(ui, label, APP_ROW_HEIGHT))
+        {
+            if (!file)
+            {
+                Str32 parent = g_App.path;
+                while (parent.size && parent.data[parent.size - 1] != '/')
+                {
+                    parent.size -= 1;
+                }
+                if (parent.size)
+                {
+                    parent.size -= 1;
+                }
+                *target = parent;
+                navigate = 1;
+            }
+            else if (file->isDir)
+            {
+                *target = file->path;
+                navigate = 1;
+            }
+            else
+            {
+                LogInfo("clicked %s", utf8Text(file->path).data);
+            }
+        }
+        if (file && !file->isDir)
+        {
+            appText(ui, appFormatSize(file->size), TextAlign_Right, APP_SIZE_WIDTH);
+        }
+        appText(ui, label, TextAlign_Left, 0);
         uiEndItem(ui);
         uiPopId(ui);
     }
     uiEndList(ui, list);
     uiEndScroll(ui);
+    return navigate;
 }
 
 b32 appUpdate(SysInput* input, f32 dt)
@@ -206,13 +275,27 @@ b32 appUpdate(SysInput* input, f32 dt)
     }
 
     uiBegin(g_App.ui, &frameInput, &g_App.list);
-    appFileList(g_App.ui);
+    Str32 target = {0};
+    b32 navigate = appFileList(g_App.ui, &target);
     b32 changed = uiEnd(g_App.ui);
+
+    if (navigate)
+    {
+        // NOTE: target points into permanent, which the rewind frees: copy it to frame first.
+        Str32 none = {0};
+        target = appJoinText(&g_App.frame, target, none);
+        mmStackRewind(&g_App.permanent, g_App.listingStart);
+        g_App.path = appJoinText(&g_App.permanent, target, none);
+        rcListStart(&g_App.frame, &g_App.permanent, Str8Lit("s3:"), g_App.path, &g_App.job);
+        g_App.pollWait = APP_POLL_INTERVAL;
+        UiScroll scroll = {0};
+        g_App.files = scroll;
+    }
 
     srunEndUpdate(&g_App.runner, &g_App.frame);
     mmStackRewind(&g_App.frame, g_FrameStart);
     // NOTE: While the listing runs the app keeps ticking, to poll; the update that sees it finish still redraws.
-    return changed || scriptRunning || listing;
+    return changed || scriptRunning || listing || navigate;
 }
 
 void appRender(void)

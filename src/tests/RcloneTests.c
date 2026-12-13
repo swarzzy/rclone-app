@@ -161,6 +161,21 @@ Test(S3FixtureBadLines)
     Expect(!strcmp(testFixtureError("5 a/\n"), "a path isn't bucket/path"));
 }
 
+static RcloneListJob testListRemote(MemoryStack* stack, MemoryStack* scratch, Str8 fs, Str32 remote)
+{
+    RcloneListJob job = {0};
+    rcListStart(scratch, stack, fs, remote, &job);
+    Expect(job.id > 0);
+    for (u32 i = 0; i < 500 && !job.finished; i += 1)
+    {
+        Sleep(10);
+        rcListPoll(scratch, stack, &job);
+    }
+    Expect(job.finished);
+    ExpectEq(job.error.size, 0);
+    return job;
+}
+
 static void testListS3(MemoryStack* stack, MemoryStack* scratch, FILE* fixture, u32 port)
 {
     HINTERNET session = WinHttpOpen(L"rclone-app tests", WINHTTP_ACCESS_TYPE_NO_PROXY, 0, 0, 0);
@@ -185,21 +200,47 @@ static void testListS3(MemoryStack* stack, MemoryStack* scratch, FILE* fixture, 
         .data = (u8*)remote,
         .size = (uptr)length,
     };
-    RcloneListJob job = {0};
-    rcListStart(scratch, stack, fs, &job);
-    Expect(job.id > 0);
-    for (u32 i = 0; i < 500 && !job.finished; i += 1)
-    {
-        Sleep(10);
-        rcListPoll(scratch, stack, &job);
-    }
-    Expect(job.finished);
-    ExpectEq(job.error.size, 0);
-    ExpectEq(job.fileCount, count);
+    Require(count == 16);
+    RcloneListJob root = testListRemote(stack, scratch, fs, Str32Lit(""));
+    Require(root.fileCount == 1);
+    Expect(root.files[0].isDir);
+    Expect(str32Equals(root.files[0].name, Str32Lit("fixture-bucket")));
+    Expect(str32Equals(root.files[0].path, Str32Lit("fixture-bucket")));
+
+    RcloneListJob bucket = testListRemote(stack, scratch, fs, Str32Lit("fixture-bucket"));
+    Require(bucket.fileCount == 4);
+    Expect(bucket.files[0].isDir && str32Equals(bucket.files[0].name, Str32Lit("many")));
+    Expect(bucket.files[1].isDir && str32Equals(bucket.files[1].name, Str32Lit("sub")));
+    Expect(!bucket.files[2].isDir && str32Equals(bucket.files[2].name, Str32Lit("a&b.txt")));
+    Expect(!bucket.files[3].isDir && str32Equals(bucket.files[3].name, Str32Lit("empty.txt")));
+    ExpectEq(bucket.files[2].size, 5);
+    ExpectEq(bucket.files[3].size, 0);
+
+    RcloneListJob many = testListRemote(stack, scratch, fs, Str32Lit("fixture-bucket/many"));
+    ExpectEq(many.fileCount, 12);
+    RcloneListJob sub = testListRemote(stack, scratch, fs, Str32Lit("fixture-bucket/sub"));
+    Require(sub.fileCount == 2);
+    Expect(sub.files[0].isDir && str32Equals(sub.files[0].name, Str32Lit("deep")));
+    RcloneListJob deep = testListRemote(stack, scratch, fs, Str32Lit("fixture-bucket/sub/deep"));
+    ExpectEq(deep.fileCount, 1);
+
+    // Every seeded object must still be listed with its original path and size.
     for (u32 i = 0; i < count; i += 1)
     {
-        RcloneFile* file = testFindFile(&job, expected[i].path);
-        Expect(file && file->size == expected[i].size);
+        RcloneFile* file = testFindFile(&bucket, expected[i].path);
+        if (!file)
+        {
+            file = testFindFile(&many, expected[i].path);
+        }
+        if (!file)
+        {
+            file = testFindFile(&sub, expected[i].path);
+        }
+        if (!file)
+        {
+            file = testFindFile(&deep, expected[i].path);
+        }
+        Expect(file && !file->isDir && file->size == expected[i].size);
     }
 }
 
@@ -287,7 +328,7 @@ Test(RcloneInit)
     fclose(fixture);
 
     RcloneListJob job = {0};
-    rcListStart(&scratch, &stack, Str8Lit("nosuchremote:"), &job);
+    rcListStart(&scratch, &stack, Str8Lit("nosuchremote:"), Str32Lit(""), &job);
     for (u32 i = 0; i < 500 && !job.finished; i += 1)
     {
         Sleep(10);

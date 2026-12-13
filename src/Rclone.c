@@ -1,6 +1,7 @@
 #include "Rclone.h"
 #include "Json.h"
 #include "Platform.h"
+#include "Utf8.h"
 
 #include <string.h>
 
@@ -8,12 +9,23 @@
 
 static RcloneLibrary g_Rclone;
 
-// NOTE: Only '\' needs escaping: Windows paths can't hold '"' or control characters.
+// NOTE: The most bytes rcJsonEscape writes for one input byte: a control character becomes \u00XX.
+#define RC_JSON_ESCAPED_MAX 6
+
 static char* rcJsonEscape(char* at, const u8* s, uptr size)
 {
+    static const char HEX_DIGITS[] = "0123456789abcdef";
     for (uptr i = 0; i < size; i += 1)
     {
-        if (s[i] == '\\')
+        if (s[i] < 0x20)
+        {
+            memcpy(at, "\\u00", 4);
+            at[4] = HEX_DIGITS[s[i] >> 4];
+            at[5] = HEX_DIGITS[s[i] & 15];
+            at += 6;
+            continue;
+        }
+        if (s[i] == '\\' || s[i] == '"')
         {
             *at = '\\';
             at += 1;
@@ -29,7 +41,8 @@ static char* rcJsonPath(MemoryStack* stack, const char* key, Str8 exeDirectory, 
 {
     uptr keySize = strlen(key);
     uptr fileSize = strlen(file);
-    char* result = mmStackPush(stack, keySize + 2 * (exeDirectory.size + fileSize) + 9);
+    // NOTE: 9: {" and ": " and "} around the key and path, and the terminator.
+    char* result = mmStackPush(stack, keySize + RC_JSON_ESCAPED_MAX * (exeDirectory.size + fileSize) + 9);
     if (!result)
     {
         return 0;
@@ -124,7 +137,6 @@ i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* outp
     return result.status;
 }
 
-// NOTE: output.list of a finished job: each file's Path and Size into job->files.
 static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
 {
     if (jsonPeek(json) != '[')
@@ -146,8 +158,8 @@ static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob*
         jsonFail(json);
         return;
     }
-    // NOTE: From 0, in case a reply had two "list"s: the last one wins.
-    job->fileCount = 0;
+    u32 dirs = 0;
+    u32 files = count;
     while (jsonNextItem(json))
     {
         RcloneFile file = {0};
@@ -158,6 +170,14 @@ static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob*
             {
                 file.path = jsonString(stack, json);
             }
+            else if (jsonKeyIs(key, "Name"))
+            {
+                file.name = jsonString(stack, json);
+            }
+            else if (jsonKeyIs(key, "IsDir"))
+            {
+                file.isDir = jsonBool(json);
+            }
             else if (jsonKeyIs(key, "Size"))
             {
                 file.size = jsonInteger(json);
@@ -167,9 +187,23 @@ static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob*
                 jsonSkipValue(json);
             }
         }
-        job->files[job->fileCount] = file;
-        job->fileCount += 1;
+        if (file.isDir)
+        {
+            job->files[dirs++] = file;
+        }
+        else
+        {
+            job->files[--files] = file;
+        }
     }
+    // NOTE: Files filled from the end. Reverse that group to restore rclone's order.
+    for (u32 i = 0; i < (count - files) / 2; i += 1)
+    {
+        RcloneFile file = job->files[files + i];
+        job->files[files + i] = job->files[count - 1 - i];
+        job->files[count - 1 - i] = file;
+    }
+    job->fileCount = count;
 }
 
 // NOTE: Reads an operations/list start reply ({"jobid": N}), a job/status reply, or an rc error ({"error": ...}) into
@@ -260,27 +294,33 @@ static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMar
     mmStackRewind(scratch, mark);
 }
 
-void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, RcloneListJob* job)
+void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, Str32 remote, RcloneListJob* job)
 {
     MemoryStackMark mark = mmStackGetMark(scratch);
     char head[] = "{\"fs\": \"";
     // NOTE: _config holds for this job only. With rclone's 10 retries and 1 minute connect timeout, a wrong or
     // unreachable endpoint shows "Loading..." for minutes (220 s for a refused connection); with these, 7 s.
-    char tail[] = "\", \"remote\": \"\", \"opt\": {\"recurse\": true, \"filesOnly\": true, \"noModTime\": true, "
+    char middle[] = "\", \"remote\": \"";
+    char tail[] = "\", \"opt\": {\"noModTime\": true, "
                   "\"noMimeType\": true}, \"_async\": true, \"_config\": {\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\"}}";
-    char* input = mmStackPush(scratch, sizeof(head) + 2 * fs.size + sizeof(tail));
+    Str8 remoteUtf8 = utf8FromStr32(scratch, remote);
+    char* input = mmStackPush(scratch, sizeof(head) + sizeof(middle) + sizeof(tail) + RC_JSON_ESCAPED_MAX * (fs.size + remoteUtf8.size));
     RcloneListJob none = {0};
     *job = none;
-    if (!input)
+    if (!input || (remote.size && !remoteUtf8.size))
     {
         job->finished = 1;
         job->error = Str32Lit("rclone: out of memory");
+        mmStackRewind(scratch, mark);
         return;
     }
     char* at = input;
     memcpy(at, head, sizeof(head) - 1);
     at += sizeof(head) - 1;
     at = rcJsonEscape(at, fs.data, fs.size);
+    memcpy(at, middle, sizeof(middle) - 1);
+    at += sizeof(middle) - 1;
+    at = rcJsonEscape(at, remoteUtf8.data, remoteUtf8.size);
     memcpy(at, tail, sizeof(tail));
     Str8 reply = {0};
     i32 status = rcCall(scratch, "operations/list", input, &reply);
