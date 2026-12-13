@@ -134,6 +134,11 @@ void mmBlockFree(BlockAllocator* blocks, void* block)
     BlockHeader* header = (BlockHeader*)((u8*)block - MM_BLOCK_HEADER_SIZE);
     Assert(header->allocatorId == blocks->id);
     Assert(header->inUse);
+    // NOTE: Release ignores a block of another allocator or one already freed.
+    if (header->allocatorId != blocks->id || !header->inUse)
+    {
+        return;
+    }
     header->inUse = 0;
     header->next = blocks->freeList;
     blocks->freeList = header;

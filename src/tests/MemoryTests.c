@@ -282,41 +282,65 @@ Test(MemoryBlockInUseFlag)
     mmBlocksPurge(&blocks);
 }
 
-#if BUILD_DEBUG
-static jmp_buf g_TestBlockDoubleFreeJump;
+static jmp_buf g_TestBadFreeJump;
 
-static LONG CALLBACK testCatchBlockDoubleFree(EXCEPTION_POINTERS* exception)
+static LONG CALLBACK testCatchBadFree(EXCEPTION_POINTERS* exception)
 {
     if (exception->ExceptionRecord->ExceptionCode == EXCEPTION_BREAKPOINT)
     {
-        longjmp(g_TestBlockDoubleFreeJump, 1);
+        longjmp(g_TestBadFreeJump, 1);
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-Test(MemoryBlockDoubleFreeAsserts)
+// Frees and reports whether an Assert fired. Debug asserts; release has no asserts.
+static b32 testBlockFreeAsserts(BlockAllocator* blocks, void* block)
 {
-    BlockAllocator blocks = mmCreateBlockAllocator(testPageSize());
-    void* block = mmBlockAlloc(&blocks);
-    Require(block);
-    mmBlockFree(&blocks, block);
-    BlockHeader* header = blocks.freeList;
-
-    void* handler = AddVectoredExceptionHandler(1, testCatchBlockDoubleFree);
-    if (Expect(handler))
+    b32 asserted = 0;
+    void* handler = AddVectoredExceptionHandler(1, testCatchBadFree);
+    if (setjmp(g_TestBadFreeJump) == 0)
     {
-        if (setjmp(g_TestBlockDoubleFreeJump) == 0)
-        {
-            mmBlockFree(&blocks, block);
-            Expect(0 && "double free must assert");
-        }
-        Expect(RemoveVectoredExceptionHandler(handler));
+        mmBlockFree(blocks, block);
     }
-    Expect(!header->next);
-    // NOTE: A missing assertion leaves a cycle, so release the page directly.
-    sysFreePages(header);
+    else
+    {
+        asserted = 1;
+    }
+    RemoveVectoredExceptionHandler(handler);
+    return asserted;
 }
-#endif
+
+Test(MemoryBlockBadFreeIgnored)
+{
+    BlockAllocator a = mmCreateBlockAllocator(testPageSize());
+    BlockAllocator b = mmCreateBlockAllocator(testPageSize());
+    u8* blockA = mmBlockAlloc(&a);
+    u8* blockB = mmBlockAlloc(&b);
+    Require(blockA && blockB);
+    BlockHeader* headerA = (BlockHeader*)(blockA - MM_BLOCK_HEADER_SIZE);
+    BlockHeader* headerB = (BlockHeader*)(blockB - MM_BLOCK_HEADER_SIZE);
+    mmBlockFree(&a, blockA);
+
+    // NOTE: Double free.
+    ExpectEq(testBlockFreeAsserts(&a, blockA), BUILD_DEBUG);
+    Expect(a.freeList == headerA);
+    Expect(!headerA->next);
+    Expect(!headerA->inUse);
+
+    // NOTE: A block of another allocator.
+    ExpectEq(testBlockFreeAsserts(&a, blockB), BUILD_DEBUG);
+    Expect(a.freeList == headerA);
+    Expect(!headerA->next);
+    Expect(headerB->inUse);
+    ExpectEq(a.blockCount, 1);
+
+    mmBlockFree(&b, blockB);
+    Expect(b.freeList == headerB);
+    mmBlocksPurge(&a);
+    mmBlocksPurge(&b);
+    ExpectEq(a.blockCount, 0);
+    ExpectEq(b.blockCount, 0);
+}
 
 Test(MemoryBlockCountAndPurge)
 {
