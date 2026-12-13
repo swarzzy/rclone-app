@@ -4,7 +4,7 @@
 #include <string.h>
 
 // NOTE: A block is this header, the directory path's characters, then the files: each an entry, its key's characters
-// right after it. Entries hold i64s, so each one starts at a multiple of 8 bytes.
+// right after it. Each entry starts aligned for its fields.
 struct FileIndexBlock
 {
     FileIndexBlock* nextDir; // NOTE: Set in a directory's first block only.
@@ -21,23 +21,24 @@ typedef struct FileIndexEntry
     u32 keySize; // NOTE: Characters.
 } FileIndexEntry;
 
-static uptr fiRoundUpTo8(uptr size)
+static uptr fiAlignToEntry(uptr size)
 {
-    return (size + 7) / 8 * 8;
+    uptr alignment = _Alignof(FileIndexEntry);
+    return (size + alignment - 1) / alignment * alignment;
 }
 
 // NOTE: Where the first entry starts: after the header and the directory path.
 static uptr fiBlockStart(Str32 dir)
 {
     uptr size = sizeof(FileIndexBlock) + dir.size * sizeof(u32);
-    return fiRoundUpTo8(size);
+    return fiAlignToEntry(size);
 }
 
 // NOTE: From this entry to the next.
 static uptr fiEntrySize(Str32 key)
 {
     uptr size = sizeof(FileIndexEntry) + key.size * sizeof(u32);
-    return fiRoundUpTo8(size);
+    return fiAlignToEntry(size);
 }
 
 static Str32 fiBlockDir(FileIndexBlock* block)
