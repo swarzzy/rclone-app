@@ -208,7 +208,10 @@ static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob*
         }
     }
     // NOTE: Files filled from the end. Reverse that group to restore rclone's order.
-    rcReverseFiles(job->files + files, count - files);
+    if (count)
+    {
+        rcReverseFiles(job->files + files, count - files);
+    }
     job->fileCount = count;
 }
 
@@ -364,7 +367,7 @@ static u32 rcFoldCase(u32 c)
 
 // NOTE: Case is only a tie-break, so "a" and "B" sort as a, B, and "B" goes before "b".
 // TODO: Fold case beyond ASCII.
-static int rcCompareNames(Str32 a, Str32 b)
+static i32 rcCompareNames(Str32 a, Str32 b)
 {
     uptr size = a.size < b.size ? a.size : b.size;
     for (uptr i = 0; i < size; i += 1)
@@ -410,6 +413,10 @@ static int rcCompareBySize(const void* a, const void* b)
 
 void rcSortFiles(RcloneFile* files, u32 count, RcloneSort sort)
 {
+    if (!count)
+    {
+        return;
+    }
     u32 dirCount = 0;
     while (dirCount < count && files[dirCount].isDir)
     {

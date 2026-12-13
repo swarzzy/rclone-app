@@ -71,8 +71,8 @@ static DWORD WINAPI fakeRelay(void* param)
     return 0;
 }
 
-// NOTE: Accepts on port forever; each connection gets a fresh one to servePort and two relay threads.
-static void fakeProxy(unsigned long port, unsigned long servePort, DWORD delayMs)
+// NOTE: Listens on port. Returns INVALID_SOCKET when it can't.
+static SOCKET fakeListen(unsigned long port)
 {
     struct sockaddr_in address =
     {
@@ -80,14 +80,24 @@ static void fakeProxy(unsigned long port, unsigned long servePort, DWORD delayMs
         .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
         .sin_port = htons((u_short)port),
     };
-    struct sockaddr_in serveAddress = address;
-    serveAddress.sin_port = htons((u_short)servePort);
     SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (listener == INVALID_SOCKET || bind(listener, (struct sockaddr*)&address, sizeof(address)) || listen(listener, SOMAXCONN))
+    if (listener != INVALID_SOCKET && (bind(listener, (struct sockaddr*)&address, sizeof(address)) || listen(listener, SOMAXCONN)))
     {
-        printf("Can't listen on 127.0.0.1:%lu\n", port);
-        return;
+        closesocket(listener);
+        listener = INVALID_SOCKET;
     }
+    return listener;
+}
+
+// NOTE: Accepts forever, never returns; each connection gets a fresh one to servePort and two relay threads.
+static void fakeProxy(SOCKET listener, unsigned long servePort, DWORD delayMs)
+{
+    struct sockaddr_in serveAddress =
+    {
+        .sin_family = AF_INET,
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+        .sin_port = htons((u_short)servePort),
+    };
     for (;;)
     {
         SOCKET client = accept(listener, 0, 0);
@@ -120,7 +130,8 @@ int main(int argCount, char** args)
     char* delayEnd = "";
     unsigned long port = argCount == 3 || argCount == 4 ? strtoul(args[2], &end, 10) : 0;
     unsigned long delayMs = argCount == 4 ? strtoul(args[3], &delayEnd, 10) : 0;
-    if (port == 0 || port > 65534 || *end || *delayEnd)
+    unsigned long maxPort = delayMs ? 65534 : 65535;
+    if (port == 0 || port > maxPort || *end || *delayEnd || delayMs > 60000)
     {
         printf("Usage: s3-fake-server.exe <fixture> <port> [delayMs]\n");
         return 1;
@@ -185,18 +196,25 @@ int main(int argCount, char** args)
     fclose(fixture);
 
     WSADATA wsa = {0};
-    if (delayMs && WSAStartup(MAKEWORD(2, 2), &wsa))
+    SOCKET listener = INVALID_SOCKET;
+    if (delayMs)
     {
-        printf("Can't start Winsock\n");
-        return 1;
+        listener = WSAStartup(MAKEWORD(2, 2), &wsa) ? INVALID_SOCKET : fakeListen(port);
+        if (listener == INVALID_SOCKET)
+        {
+            printf("Can't listen on 127.0.0.1:%lu\n", port);
+            return 1;
+        }
     }
     printf("Serving %u objects from %s at http://127.0.0.1:%lu, %lu ms delay. Ctrl+C stops.\n", count, args[1], port, delayMs);
     fflush(stdout);
     if (delayMs)
     {
-        fakeProxy(port, servePort, delayMs);
-        return 1;
+        fakeProxy(listener, servePort, delayMs);
     }
-    Sleep(INFINITE);
+    else
+    {
+        Sleep(INFINITE);
+    }
     return 0;
 }

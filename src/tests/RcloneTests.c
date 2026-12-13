@@ -87,13 +87,34 @@ Test(RcloneSortFiles)
 {
     RcloneFile files[] =
     {
-        {.name = Str32Lit("b"), .isDir = 1},
-        {.name = Str32Lit("A"), .isDir = 1},
-        {.name = Str32Lit("b.txt"), .size = 5},
-        {.name = Str32Lit("B.txt"), .size = 5},
-        {.name = Str32Lit("a.txt"), .size = 300},
-        {.name = Str32Lit("C"), .size = 0},
-        {.name = Str32Lit("a"), .size = 40},
+        {
+            .name = Str32Lit("b"),
+            .isDir = 1,
+        },
+        {
+            .name = Str32Lit("A"),
+            .isDir = 1,
+        },
+        {
+            .name = Str32Lit("b.txt"),
+            .size = 5,
+        },
+        {
+            .name = Str32Lit("B.txt"),
+            .size = 5,
+        },
+        {
+            .name = Str32Lit("a.txt"),
+            .size = 300,
+        },
+        {
+            .name = Str32Lit("C"),
+            .size = 0,
+        },
+        {
+            .name = Str32Lit("a"),
+            .size = 40,
+        },
     };
     u32 count = ArrayCount(files);
     rcSortFiles(files, count, RcloneSort_NameAscending);
