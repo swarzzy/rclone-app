@@ -36,6 +36,7 @@ typedef uintptr_t uptr;
 #define ArrayCount(a) (sizeof(a) / sizeof((a)[0]))
 #define Kilobytes(n) ((u64)(n) << 10)
 #define Megabytes(n) ((u64)(n) << 20)
+#define AlignTo(x, type) (((uptr)(x) + _Alignof(type) - 1) / _Alignof(type) * _Alignof(type))
 
 #if BUILD_DEBUG
 #define Assert(c) do { if (!(c)) __debugbreak(); } while (0)
