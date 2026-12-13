@@ -148,7 +148,11 @@ Test(OverlayTreemap)
     ExpectEq(tiles[4].bytes, 10);
     Expect(strcmp(tiles[4].name, "untracked") == 0);
 
-    Vector2 mouse = {.x = 20, .y = 35};
+    Vector2 mouse =
+    {
+        .x = 20,
+        .y = 35,
+    };
     Expect(ovlHitTile(tiles, count, mouse) == &tiles[1]);
     mouse.y = 25;
     Expect(ovlHitTile(tiles, count, mouse) == &tiles[0]);
@@ -157,6 +161,11 @@ Test(OverlayTreemap)
     mouse.x = 40;
     mouse.y = 35;
     Expect(ovlHitTile(tiles, count, mouse) == &tiles[0]);
+    mouse.x = 39;
+    Expect(ovlHitTile(tiles, count, mouse) == &tiles[0]);
+    mouse.x = 20;
+    mouse.y = 79;
+    Expect(!ovlHitTile(tiles, count, mouse));
 
     records[0].start = records[2].start;
     records[0].end = records[2].end;

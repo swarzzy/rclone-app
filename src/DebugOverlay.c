@@ -282,13 +282,21 @@ static u32 ovlLayout(const MemoryStack* stack, DrawRect rect, i32 labelHeight, O
     return count;
 }
 
+static DrawRect ovlTileFillRect(const OvlTile* tile)
+{
+    DrawRect rect = tile->rect;
+    rect.x1 -= OVL_TILE_GAP;
+    rect.y1 -= OVL_TILE_GAP;
+    return rect;
+}
+
 static const OvlTile* ovlHitTile(const OvlTile* tiles, u32 count, Vector2 mouse)
 {
     // NOTE: Layout emits parents before their descendants, which never overlap their parent's label row.
     while (count)
     {
         const OvlTile* tile = &tiles[--count];
-        DrawRect rect = tile->rect;
+        DrawRect rect = ovlTileFillRect(tile);
         if (mouse.x >= (f32)rect.x0 && mouse.x < (f32)rect.x1 &&
             mouse.y >= (f32)rect.y0 && mouse.y < (f32)rect.y1)
         {
@@ -374,7 +382,7 @@ static Str32 ovlTileLabel(MemoryStack* stack, const OvlTile* tile, b32 includePa
     {
         nameEnd += strlen(parent->name) + separator.size;
     }
-    uptr length = nameEnd + sizeLength + 3;
+    uptr length = nameEnd + sizeLength + (includeParents ? 2 : 3);
     u32* data = mmStackPushAligned(stack, length * sizeof(*data), _Alignof(u32));
     Str32 label = {0};
     if (!data)
@@ -383,11 +391,23 @@ static Str32 ovlTileLabel(MemoryStack* stack, const OvlTile* tile, b32 includePa
     }
 
     // NOTE: Scope names and formatted sizes are ASCII.
-    data[nameEnd] = ' ';
-    data[nameEnd + 1] = '(';
+    uptr sizeStart = 0;
+    if (includeParents)
+    {
+        data[sizeLength] = ' ';
+        data[sizeLength + 1] = ' ';
+        nameEnd = length;
+    }
+    else
+    {
+        data[nameEnd] = ' ';
+        data[nameEnd + 1] = '(';
+        data[length - 1] = ')';
+        sizeStart = nameEnd + 2;
+    }
     for (uptr i = 0; i < sizeLength; i += 1)
     {
-        data[nameEnd + 2 + i] = (u8)size[i];
+        data[sizeStart + i] = (u8)size[i];
     }
     for (const OvlTile* part = tile; part; part = includeParents ? part->parent : 0)
     {
@@ -403,7 +423,6 @@ static Str32 ovlTileLabel(MemoryStack* stack, const OvlTile* tile, b32 includePa
             memcpy(data + nameEnd, separator.data, separator.size * sizeof(*data));
         }
     }
-    data[length - 1] = ')';
     label.data = data;
     label.size = length;
     return label;
@@ -411,8 +430,6 @@ static Str32 ovlTileLabel(MemoryStack* stack, const OvlTile* tile, b32 includePa
 
 static void ovlDrawOutline(DrawList* list, DrawRect rect, DrawRect clip, f32 scale)
 {
-    rect.x1 -= OVL_TILE_GAP;
-    rect.y1 -= OVL_TILE_GAP;
     i32 thickness = iMax(1, (i32)(OVL_HOVER_BORDER * scale + 0.5f));
     i32 dx = iMin(thickness, rect.x1 - rect.x0);
     i32 dy = iMin(thickness, rect.y1 - rect.y0);
@@ -491,9 +508,7 @@ static void ovlDrawMap(UiContext* ui, DrawList* list, const TextStyle* style, co
     for (u32 i = 0; i < count; i += 1)
     {
         OvlTile* tile = &tiles[i];
-        DrawRect fill = tile->rect;
-        fill.x1 -= OVL_TILE_GAP;
-        fill.y1 -= OVL_TILE_GAP;
+        DrawRect fill = ovlTileFillRect(tile);
         ovlFill(list, fill, ui->clips[0], tile->color);
         DrawRect row = fill;
         row.y1 = iMin(row.y1, row.y0 + labelHeight);
@@ -506,7 +521,7 @@ static void ovlDrawMap(UiContext* ui, DrawList* list, const TextStyle* style, co
     const OvlTile* hovered = input->mouseInWindow ? ovlHitTile(tiles, count, input->mouse) : 0;
     if (hovered)
     {
-        ovlDrawOutline(list, hovered->rect, ui->clips[0], ui->scale);
+        ovlDrawOutline(list, ovlTileFillRect(hovered), ui->clips[0], ui->scale);
         *tooltip = ovlTileLabel(&g_Overlay.frame, hovered, 1);
     }
 }
