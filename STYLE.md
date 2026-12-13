@@ -19,6 +19,15 @@ No snake\_case except constants. Every function starts with its module prefix (`
 | Platform and backend code | layer prefix + VerbNoun | `win32OpenWindow`, `d3d11CreateDevice` |
 | Files | PascalCase | `Memory.c`, `Win32Platform.c` |
 
+A reader must understand a name without reading the code around it. Never shorten a name to save typing or tokens; long is fine.
+
+- Full words that say what the thing is or holds: `dirFirstBlock`, not `found`; `fileListScroll`, not `files`.
+- A function name has a verb after the prefix: `fiGetFileEntrySize`, `fiAllocDirBlock`; not `fiEntrySize`, `fiNewBlock`, `fiBlockDir`.
+- Units in the name: `Size` is bytes, `Length` is characters, `Count` is items, `Offset` is bytes from a start: `keyLength`, `nextEntryOffset`. (`Str8.size` and `Str32.size` are the old exception: bytes and characters.)
+- A link says where it leads: `nextThisDirBlock`, `nextAnotherDirBlock`; not `next`, `nextDir`.
+- Booleans read as a question: `isDirRow`, `hasParentRow`, `shouldNavigate`.
+- A comment says what a name can't: the unit or the invariant, never a restatement of the name.
+
 ## Base types, macros and asserts
 
 `Base.h` defines them; nothing else redefines them.

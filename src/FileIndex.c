@@ -3,93 +3,94 @@
 
 #include <string.h>
 
-// NOTE: A block is this header, the directory path's characters, then the files: each an entry, its key's characters
-// right after it. Each entry starts aligned for its fields.
+// NOTE: A block is this header, the directory name's characters, then the files: each a FileIndexFileEntry with its
+// key's characters right after it. Each entry starts aligned for its fields.
 struct FileIndexBlock
 {
-    FileIndexBlock* nextDir; // NOTE: Set in a directory's first block only.
-    FileIndexBlock* next; // NOTE: The same directory's next block.
-    u32 dirSize; // NOTE: Characters.
+    FileIndexBlock* nextAnotherDirBlock; // NOTE: Set in a directory's first block only.
+    FileIndexBlock* nextThisDirBlock; // NOTE: The same directory's next block.
+    u32 dirNameLength; // NOTE: Characters.
     u32 fileCount;
-    uptr used; // NOTE: Bytes from the block start, header included.
+    uptr nextEntryOffset; // NOTE: Where the next file entry goes, in bytes from the block start.
 };
 
-typedef struct FileIndexEntry
+typedef struct FileIndexFileEntry
 {
     uptr size;
-    i64 modified;
-    u32 keySize; // NOTE: Characters.
-} FileIndexEntry;
+    i64 modifiedTime;
+    u32 keyLength; // NOTE: Characters.
+} FileIndexFileEntry;
 
-// NOTE: Where the first entry starts: after the header and the directory path.
-static uptr fiBlockStart(Str32 dir)
+// NOTE: Where the first file entry starts: after the header and the directory name.
+static uptr fiGetFirstEntryOffset(Str32 dirName)
 {
-    uptr size = sizeof(FileIndexBlock) + dir.size * sizeof(u32);
-    return AlignTo(size, FileIndexEntry);
+    uptr size = sizeof(FileIndexBlock) + dirName.size * sizeof(u32);
+    return AlignTo(size, FileIndexFileEntry);
 }
 
-// NOTE: From this entry to the next.
-static uptr fiEntrySize(Str32 key)
+// NOTE: Bytes from this file entry to the next.
+static uptr fiGetFileEntrySize(Str32 key)
 {
-    uptr size = sizeof(FileIndexEntry) + key.size * sizeof(u32);
-    return AlignTo(size, FileIndexEntry);
+    uptr size = sizeof(FileIndexFileEntry) + key.size * sizeof(u32);
+    return AlignTo(size, FileIndexFileEntry);
 }
 
-static Str32 fiBlockDir(FileIndexBlock* block)
+static Str32 fiGetBlockDirName(FileIndexBlock* block)
 {
-    Str32 dir = {0};
-    dir.data = (u32*)(block + 1);
-    dir.size = block->dirSize;
-    return dir;
+    Str32 dirName = {0};
+    dirName.data = (u32*)(block + 1);
+    dirName.size = block->dirNameLength;
+    return dirName;
 }
 
-static FileIndexBlock* fiNewBlock(FileIndex* index, Str32 dir)
+static FileIndexBlock* fiAllocDirBlock(FileIndex* index, Str32 dirName)
 {
-    FileIndexBlock* block = mmBlockAlloc(&index->blocks);
+    FileIndexBlock* block = mmBlockAlloc(&index->blockAllocator);
     if (!block)
     {
         return 0;
     }
     FileIndexBlock empty = {0};
     *block = empty;
-    block->dirSize = (u32)dir.size;
-    if (dir.size)
+    block->dirNameLength = (u32)dirName.size;
+    if (dirName.size)
     {
-        memcpy(block + 1, dir.data, dir.size * sizeof(u32));
+        memcpy(block + 1, dirName.data, dirName.size * sizeof(u32));
     }
-    block->used = fiBlockStart(dir);
+    block->nextEntryOffset = fiGetFirstEntryOffset(dirName);
     return block;
 }
 
-static void fiFreeChain(FileIndex* index, FileIndexBlock* block)
+static void fiFreeDirBlocks(FileIndex* index, FileIndexBlock* dirFirstBlock)
 {
+    FileIndexBlock* block = dirFirstBlock;
     while (block)
     {
-        FileIndexBlock* next = block->next;
-        mmBlockFree(&index->blocks, block);
-        block = next;
+        FileIndexBlock* nextBlock = block->nextThisDirBlock;
+        mmBlockFree(&index->blockAllocator, block);
+        block = nextBlock;
     }
 }
 
-// NOTE: path is one level below parent: "a/b" under "a", "a" under the root "".
-static b32 fiIsChild(Str32 parent, Str32 path)
+// NOTE: childDirName is one level below parentDirName: "a/b" under "a", "a" under the root "".
+static b32 fiIsChildDir(Str32 parentDirName, Str32 childDirName)
 {
-    uptr start = 0;
-    if (parent.size)
+    uptr nameStart = 0;
+    if (parentDirName.size)
     {
-        if (path.size <= parent.size + 1 || !str32StartsWith(path, parent) || path.data[parent.size] != '/')
+        if (childDirName.size <= parentDirName.size + 1 || !str32StartsWith(childDirName, parentDirName) || childDirName.data[parentDirName.size] != '/')
         {
             return 0;
         }
-        start = parent.size + 1;
+        nameStart = parentDirName.size + 1;
     }
-    if (path.size == start)
+    if (childDirName.size == nameStart)
     {
         return 0;
     }
-    for (uptr i = start; i < path.size; i += 1)
+    for (uptr i = nameStart; i < childDirName.size; i += 1)
     {
-        if (path.data[i] == '/')
+        if (childDirName.data[i] == '/')
         {
             return 0;
         }
@@ -100,134 +101,135 @@ static b32 fiIsChild(Str32 parent, Str32 path)
 FileIndex fiCreate(uptr pageSize)
 {
     FileIndex index = {0};
-    index.blocks = mmCreateBlockAllocator(pageSize);
+    index.blockAllocator = mmCreateBlockAllocator(pageSize);
     return index;
 }
 
-b32 fiAddDir(FileIndex* index, Str32 dir, FileIndexFile* files, u32 fileCount)
+b32 fiAddDir(FileIndex* index, Str32 dirName, FileIndexFile* files, u32 fileCount)
 {
-    uptr blockSize = index->blocks.blockSize;
-    uptr start = fiBlockStart(dir);
-    if (start > blockSize)
+    uptr blockSize = index->blockAllocator.blockSize;
+    uptr firstEntryOffset = fiGetFirstEntryOffset(dirName);
+    if (firstEntryOffset > blockSize)
     {
         return 0;
     }
     for (u32 i = 0; i < fileCount; i += 1)
     {
-        if (fiEntrySize(files[i].key) > blockSize - start)
+        if (fiGetFileEntrySize(files[i].key) > blockSize - firstEntryOffset)
         {
             return 0;
         }
     }
 
-    // NOTE: The new chain is built in full before the old one goes, so a failure leaves the index as it was.
-    FileIndexBlock* first = fiNewBlock(index, dir);
-    if (!first)
+    // NOTE: The new chain is built in full before the oldFirstBlock one goes, so a failure leaves the index as it was.
+    FileIndexBlock* newFirstBlock = fiAllocDirBlock(index, dirName);
+    if (!newFirstBlock)
     {
         return 0;
     }
-    FileIndexBlock* block = first;
+    FileIndexBlock* block = newFirstBlock;
     for (u32 i = 0; i < fileCount; i += 1)
     {
         FileIndexFile* file = &files[i];
-        uptr entrySize = fiEntrySize(file->key);
-        if (block->used + entrySize > blockSize)
+        uptr fileEntrySize = fiGetFileEntrySize(file->key);
+        if (block->nextEntryOffset + fileEntrySize > blockSize)
         {
-            FileIndexBlock* next = fiNewBlock(index, dir);
-            if (!next)
+            FileIndexBlock* newBlock = fiAllocDirBlock(index, dirName);
+            if (!newBlock)
             {
-                fiFreeChain(index, first);
+                fiFreeDirBlocks(index, newFirstBlock);
                 return 0;
             }
-            block->next = next;
-            block = next;
+            block->nextThisDirBlock = newBlock;
+            block = newBlock;
         }
-        FileIndexEntry* entry = (FileIndexEntry*)((u8*)block + block->used);
-        entry->size = file->size;
-        entry->modified = file->modified;
-        entry->keySize = (u32)file->key.size;
+        FileIndexFileEntry* fileEntry = (FileIndexFileEntry*)((u8*)block + block->nextEntryOffset);
+        fileEntry->size = file->size;
+        fileEntry->modifiedTime = file->modifiedTime;
+        fileEntry->keyLength = (u32)file->key.size;
         if (file->key.size)
         {
-            memcpy(entry + 1, file->key.data, file->key.size * sizeof(u32));
+            memcpy(fileEntry + 1, file->key.data, file->key.size * sizeof(u32));
         }
-        block->used += entrySize;
+        block->nextEntryOffset += fileEntrySize;
         block->fileCount += 1;
     }
 
-    // NOTE: A replaced directory keeps its place in the list; a new one goes last.
-    FileIndexBlock** link = &index->firstDir;
-    while (*link && !str32Equals(fiBlockDir(*link), dir))
+    // NOTE: dirSlot ends on the pointer to the directory's old first block, or on the list's end. A replaced
+    // directory keeps its place; a new one goes last.
+    FileIndexBlock** dirSlot = &index->firstBlock;
+    while (*dirSlot && !str32Equals(fiGetBlockDirName(*dirSlot), dirName))
     {
-        link = &(*link)->nextDir;
+        dirSlot = &(*dirSlot)->nextAnotherDirBlock;
     }
-    FileIndexBlock* old = *link;
-    if (old)
+    FileIndexBlock* oldFirstBlock = *dirSlot;
+    if (oldFirstBlock)
     {
-        first->nextDir = old->nextDir;
-        fiFreeChain(index, old);
+        newFirstBlock->nextAnotherDirBlock = oldFirstBlock->nextAnotherDirBlock;
+        fiFreeDirBlocks(index, oldFirstBlock);
     }
-    *link = first;
+    *dirSlot = newFirstBlock;
     return 1;
 }
 
-FileIndexListing fiListDir(FileIndex* index, MemoryStack* stack, Str32 dir)
+FileIndexListing fiListDir(FileIndex* index, MemoryStack* stack, Str32 dirName)
 {
     FileIndexListing listing = {0};
-    FileIndexBlock* found = 0;
-    u32 dirCount = 0;
-    for (FileIndexBlock* block = index->firstDir; block; block = block->nextDir)
+    FileIndexBlock* dirFirstBlock = 0;
+    u32 childDirCount = 0;
+    for (FileIndexBlock* block = index->firstBlock; block; block = block->nextAnotherDirBlock)
     {
-        Str32 path = fiBlockDir(block);
-        if (fiIsChild(dir, path))
+        Str32 childDirName = fiGetBlockDirName(block);
+        if (fiIsChildDir(dirName, childDirName))
         {
-            dirCount += 1;
+            childDirCount += 1;
         }
-        else if (str32Equals(path, dir))
+        else if (str32Equals(childDirName, dirName))
         {
-            found = block;
+            dirFirstBlock = block;
         }
     }
     u32 fileCount = 0;
-    for (FileIndexBlock* block = found; block; block = block->next)
+    for (FileIndexBlock* block = dirFirstBlock; block; block = block->nextThisDirBlock)
     {
         fileCount += block->fileCount;
     }
 
-    MemoryStackMark mark = mmStackGetMark(stack);
-    Str32* dirs = mmStackPushAligned(stack, dirCount * sizeof(Str32), _Alignof(Str32));
+    MemoryStackMark stackMark = mmStackGetMark(stack);
+    Str32* childDirNames = mmStackPushAligned(stack, childDirCount * sizeof(Str32), _Alignof(Str32));
     FileIndexFile* files = mmStackPushAligned(stack, fileCount * sizeof(FileIndexFile), _Alignof(FileIndexFile));
     // NOTE: A push of 0 bytes may return 0; only a failed real push means the stack is full.
-    if ((dirCount && !dirs) || (fileCount && !files))
+    if ((childDirCount && !childDirNames) || (fileCount && !files))
     {
-        mmStackRewind(stack, mark);
+        mmStackRewind(stack, stackMark);
         return listing;
     }
 
-    for (FileIndexBlock* block = index->firstDir; block; block = block->nextDir)
+    for (FileIndexBlock* block = index->firstBlock; block; block = block->nextAnotherDirBlock)
     {
-        Str32 path = fiBlockDir(block);
-        if (fiIsChild(dir, path))
+        Str32 childDirName = fiGetBlockDirName(block);
+        if (fiIsChildDir(dirName, childDirName))
         {
-            dirs[listing.dirCount] = path;
-            listing.dirCount += 1;
+            childDirNames[listing.childDirCount] = childDirName;
+            listing.childDirCount += 1;
         }
     }
-    for (FileIndexBlock* block = found; block; block = block->next)
+    for (FileIndexBlock* block = dirFirstBlock; block; block = block->nextThisDirBlock)
     {
-        uptr offset = fiBlockStart(dir);
+        uptr fileEntryOffset = fiGetFirstEntryOffset(dirName);
         for (u32 i = 0; i < block->fileCount; i += 1)
         {
-            FileIndexEntry* entry = (FileIndexEntry*)((u8*)block + offset);
+            FileIndexFileEntry* fileEntry = (FileIndexFileEntry*)((u8*)block + fileEntryOffset);
             FileIndexFile* file = &files[listing.fileCount];
-            file->key.data = (u32*)(entry + 1);
-            file->key.size = entry->keySize;
-            file->size = entry->size;
-            file->modified = entry->modified;
+            file->key.data = (u32*)(fileEntry + 1);
+            file->key.size = fileEntry->keyLength;
+            file->size = fileEntry->size;
+            file->modifiedTime = fileEntry->modifiedTime;
             listing.fileCount += 1;
-            offset += fiEntrySize(file->key);
+            fileEntryOffset += fiGetFileEntrySize(file->key);
         }
     }
-    listing.dirs = dirs;
+    listing.childDirNames = childDirNames;
     listing.files = files;
     return listing;
 }

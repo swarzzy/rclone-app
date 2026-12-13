@@ -123,11 +123,16 @@ typedef struct ButtonState
 
 #define SYS_INPUT_TEXT_CHARS 64
 
+// NOTE: Constants of the machine, known before appInit.
+typedef struct SysInfo
+{
+    uptr pageSize;
+} SysInfo;
+
 typedef struct SysInput
 {
     ButtonState keys[Key_Count];
     ButtonState mouseButtons[MouseButton_Count];
-    uptr pageSize;
     u32 windowWidth; // NOTE: Client-area size in pixels.
     u32 windowHeight;
     Vector2 mouse; // NOTE: Client-area pixels. Can be outside the window while a mouse button is held.

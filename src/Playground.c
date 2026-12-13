@@ -135,8 +135,9 @@ static void appLoadFonts(Str8 exeDirectory)
     }
 }
 
-b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
+b32 appInit(const SysInfo* info, Str8 exeDirectory, Str8* args, u32 argCount)
 {
+    (void)info;
     // NOTE: Address space only; pages are committed as the stacks grow.
     g_App.permanent = mmStackReserve(Gigabytes(1));
     g_App.frame = mmStackReserve(Gigabytes(1));

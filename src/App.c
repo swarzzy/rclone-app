@@ -39,56 +39,16 @@ typedef struct AppState
 
     ScriptRunner runner;
 
-    FileIndex index; // NOTE: Created on the first update, which brings the page size.
-    MemoryStackMark pathStart;
-    Str32 path;
-    UiScroll files;
+    FileIndex fileIndex;
+    MemoryStackMark currentDirPathStackMark;
+    Str32 currentDirPath;
+    UiScroll fileListScroll;
 } AppState;
 
 static AppState g_App;
 static const MemoryStackMark g_FrameStart = {0}; // NOTE: The empty stack, to rewind the frame stack to.
 
-b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
-{
-    // NOTE: Address space only; pages are committed as the stacks grow.
-    g_App.permanent = mmStackReserve(Gigabytes(1));
-    g_App.frame = mmStackReserve(Gigabytes(1));
-    if (!g_App.permanent.memory || !g_App.frame.memory)
-    {
-        return 0;
-    }
-    g_App.text = txtCreate(&g_App.permanent);
-    if (!g_App.text)
-    {
-        return 0;
-    }
-    // NOTE: A missing font leaves 0: the app runs, but draws no text.
-    Str8 fontPath = str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/fonts/Roboto-Medium.ttf"));
-    Str8 fontFile = {0};
-    if (fontPath.data && sysReadFile(&g_App.permanent, fontPath, &fontFile))
-    {
-        g_App.font = txtAddFont(g_App.text, fontFile);
-    }
-    if (g_App.font)
-    {
-        txtPrewarm(g_App.text, g_App.font, ' ', '~');
-    }
-    else
-    {
-        LogError("can't load the font Roboto-Medium.ttf");
-    }
-    mmStackRewind(&g_App.frame, g_FrameStart);
-    g_App.ui = uiCreate(&g_App.permanent, g_App.text, g_App.font);
-    if (!g_App.ui)
-    {
-        return 0;
-    }
-    srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
-    g_App.pathStart = mmStackGetMark(&g_App.permanent);
-    return 1;
-}
-
-static void appText(UiContext* ui, Str32 text, TextAlign align, f32 width)
+static void appDrawRowText(UiContext* ui, Str32 text, TextAlign align, f32 width)
 {
     TextStyle style =
     {
@@ -102,7 +62,7 @@ static void appText(UiContext* ui, Str32 text, TextAlign align, f32 width)
 }
 
 // NOTE: A status or an error, wrapped to the window's width.
-static void appMessage(UiContext* ui, Str32 text)
+static void appDrawMessage(UiContext* ui, Str32 text)
 {
     TextStyle style =
     {
@@ -115,7 +75,7 @@ static void appMessage(UiContext* ui, Str32 text)
 }
 
 // NOTE: text is ASCII, so each byte is one character.
-static Str32 appAsciiText(MemoryStack* stack, const char* text, i32 length)
+static Str32 appAsciiToStr32(MemoryStack* stack, const char* text, i32 length)
 {
     Str32 result = {0};
     result.data = mmStackPushAligned(stack, (uptr)length * sizeof(u32), _Alignof(u32));
@@ -152,7 +112,7 @@ static Str32 appFormatSize(uptr size)
         }
         length = stbsp_snprintf(text, sizeof(text), "%.1f %s", value, units[unit]);
     }
-    return appAsciiText(&g_App.frame, text, length);
+    return appAsciiToStr32(&g_App.frame, text, length);
 }
 
 static Str32 appJoinText(MemoryStack* stack, Str32 first, Str32 last)
@@ -179,112 +139,112 @@ static Str32 appJoinText(MemoryStack* stack, Str32 first, Str32 last)
 }
 
 // NOTE: The last part of a path: "b" of "a/b".
-static Str32 appBaseName(Str32 path)
+static Str32 appGetLastPathPart(Str32 path)
 {
     Str32 name = path;
-    uptr start = path.size;
-    while (start && path.data[start - 1] != '/')
+    uptr nameStart = path.size;
+    while (nameStart && path.data[nameStart - 1] != '/')
     {
-        start -= 1;
+        nameStart -= 1;
     }
-    name.data += start;
-    name.size -= start;
+    name.data += nameStart;
+    name.size -= nameStart;
     return name;
 }
 
 // TODO: Fake directories until a listing module fills the index from the remote.
 static void appAddFakeDirs(FileIndex* index)
 {
-    i64 modified = 1765000000;
-    FileIndexFile bucket[] =
+    i64 modifiedTime = 1765000000;
+    FileIndexFile bucketFiles[] =
     {
-        {.key = Str32Lit("fake-bucket/a&b.txt"), .size = 5, .modified = modified},
-        {.key = Str32Lit("fake-bucket/empty.txt"), .size = 0, .modified = modified},
+        {.key = Str32Lit("fake-bucket/a&b.txt"), .size = 5, .modifiedTime = modifiedTime},
+        {.key = Str32Lit("fake-bucket/empty.txt"), .size = 0, .modifiedTime = modifiedTime},
     };
-    FileIndexFile sub[] =
+    FileIndexFile subFiles[] =
     {
-        {.key = Str32Lit("fake-bucket/sub/café.bin"), .size = 40, .modified = modified},
+        {.key = Str32Lit("fake-bucket/sub/café.bin"), .size = 40, .modifiedTime = modifiedTime},
     };
-    FileIndexFile deep[] =
+    FileIndexFile deepFiles[] =
     {
-        {.key = Str32Lit("fake-bucket/sub/deep/x.txt"), .size = 7, .modified = modified},
+        {.key = Str32Lit("fake-bucket/sub/deep/x.txt"), .size = 7, .modifiedTime = modifiedTime},
     };
     // NOTE: Enough files for a chain of several blocks.
-    FileIndexFile many[300] = {0};
-    for (u32 i = 0; i < ArrayCount(many); i += 1)
+    FileIndexFile manyFiles[300] = {0};
+    for (u32 i = 0; i < ArrayCount(manyFiles); i += 1)
     {
-        char key[64];
-        i32 length = stbsp_snprintf(key, sizeof(key), "fake-bucket/many/file%u.txt", i + 1);
-        many[i].key = appAsciiText(&g_App.frame, key, length);
-        many[i].size = 3;
-        many[i].modified = modified;
+        char keyText[64];
+        i32 length = stbsp_snprintf(keyText, sizeof(keyText), "fake-bucket/many/file%u.txt", i + 1);
+        manyFiles[i].key = appAsciiToStr32(&g_App.frame, keyText, length);
+        manyFiles[i].size = 3;
+        manyFiles[i].modifiedTime = modifiedTime;
     }
-    b32 added = fiAddDir(index, Str32Lit("fake-bucket"), bucket, ArrayCount(bucket));
-    added = added && fiAddDir(index, Str32Lit("fake-bucket/many"), many, ArrayCount(many));
-    added = added && fiAddDir(index, Str32Lit("fake-bucket/sub"), sub, ArrayCount(sub));
-    added = added && fiAddDir(index, Str32Lit("fake-bucket/sub/deep"), deep, ArrayCount(deep));
-    if (!added)
+    b32 allAdded = fiAddDir(index, Str32Lit("fake-bucket"), bucketFiles, ArrayCount(bucketFiles));
+    allAdded = allAdded && fiAddDir(index, Str32Lit("fake-bucket/many"), manyFiles, ArrayCount(manyFiles));
+    allAdded = allAdded && fiAddDir(index, Str32Lit("fake-bucket/sub"), subFiles, ArrayCount(subFiles));
+    allAdded = allAdded && fiAddDir(index, Str32Lit("fake-bucket/sub/deep"), deepFiles, ArrayCount(deepFiles));
+    if (!allAdded)
     {
         LogError("can't add the fake directories to the file index");
     }
 }
 
-static b32 appFileList(UiContext* ui, Str32* target)
+static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
 {
-    appMessage(ui, appJoinText(&g_App.frame, Str32Lit("s3:"), g_App.path));
-    FileIndexListing listing = fiListDir(&g_App.index, &g_App.frame, g_App.path);
-    u32 entryCount = listing.dirCount + listing.fileCount;
+    appDrawMessage(ui, appJoinText(&g_App.frame, Str32Lit("s3:"), g_App.currentDirPath));
+    FileIndexListing listing = fiListDir(&g_App.fileIndex, &g_App.frame, g_App.currentDirPath);
+    u32 entryCount = listing.childDirCount + listing.fileCount;
     if (!entryCount)
     {
-        appMessage(ui, Str32Lit("No files"));
+        appDrawMessage(ui, Str32Lit("No files"));
     }
 
-    u32 hasParent = g_App.path.size != 0;
-    u32 rowCount = entryCount + hasParent;
+    u32 hasParentRow = g_App.currentDirPath.size != 0;
+    u32 rowCount = entryCount + hasParentRow;
     if (!rowCount)
     {
         return 0;
     }
-    b32 navigate = 0;
-    uiBeginScroll(ui, Str32Lit("Files"), &g_App.files, 0, 0);
+    b32 shouldNavigate = 0;
+    uiBeginScroll(ui, Str32Lit("Files"), &g_App.fileListScroll, 0, 0);
     UiList list = uiBeginList(ui, rowCount, APP_ROW_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
         // NOTE: Rows are "..", then the directories, then the files.
-        u32 entry = i - hasParent;
-        b32 isParent = i < hasParent;
-        b32 isDir = !isParent && entry < listing.dirCount;
-        FileIndexFile* file = isParent || isDir ? 0 : &listing.files[entry - listing.dirCount];
+        u32 entryIndex = i - hasParentRow;
+        b32 isParentRow = i < hasParentRow;
+        b32 isDirRow = !isParentRow && entryIndex < listing.childDirCount;
+        FileIndexFile* file = isParentRow || isDirRow ? 0 : &listing.files[entryIndex - listing.childDirCount];
         Str32 label = Str32Lit("..");
-        if (isDir)
+        if (isDirRow)
         {
-            label = appJoinText(&g_App.frame, appBaseName(listing.dirs[entry]), Str32Lit("/"));
+            label = appJoinText(&g_App.frame, appGetLastPathPart(listing.childDirNames[entryIndex]), Str32Lit("/"));
         }
         else if (file)
         {
-            label = appBaseName(file->key);
+            label = appGetLastPathPart(file->key);
         }
         uiPushIndex(ui, i);
         if (uiBeginItem(ui, label, APP_ROW_HEIGHT))
         {
-            if (isParent)
+            if (isParentRow)
             {
-                Str32 parent = g_App.path;
-                while (parent.size && parent.data[parent.size - 1] != '/')
+                Str32 parentDirPath = g_App.currentDirPath;
+                while (parentDirPath.size && parentDirPath.data[parentDirPath.size - 1] != '/')
                 {
-                    parent.size -= 1;
+                    parentDirPath.size -= 1;
                 }
-                if (parent.size)
+                if (parentDirPath.size)
                 {
-                    parent.size -= 1;
+                    parentDirPath.size -= 1;
                 }
-                *target = parent;
-                navigate = 1;
+                *targetDirPath = parentDirPath;
+                shouldNavigate = 1;
             }
-            else if (isDir)
+            else if (isDirRow)
             {
-                *target = listing.dirs[entry];
-                navigate = 1;
+                *targetDirPath = listing.childDirNames[entryIndex];
+                shouldNavigate = 1;
             }
             else
             {
@@ -293,49 +253,86 @@ static b32 appFileList(UiContext* ui, Str32* target)
         }
         if (file)
         {
-            appText(ui, appFormatSize(file->size), TextAlign_Right, APP_SIZE_WIDTH);
+            appDrawRowText(ui, appFormatSize(file->size), TextAlign_Right, APP_SIZE_WIDTH);
         }
-        appText(ui, label, TextAlign_Left, 0);
+        appDrawRowText(ui, label, TextAlign_Left, 0);
         uiEndItem(ui);
         uiPopId(ui);
     }
     uiEndList(ui, list);
     uiEndScroll(ui);
-    return navigate;
+    return shouldNavigate;
+}
+
+b32 appInit(const SysInfo* info, Str8 exeDirectory, Str8* args, u32 argCount)
+{
+    // NOTE: Address space only; pages are committed as the stacks grow.
+    g_App.permanent = mmStackReserve(Gigabytes(1));
+    g_App.frame = mmStackReserve(Gigabytes(1));
+    if (!g_App.permanent.memory || !g_App.frame.memory)
+    {
+        return 0;
+    }
+    g_App.text = txtCreate(&g_App.permanent);
+    if (!g_App.text)
+    {
+        return 0;
+    }
+    // NOTE: A missing font leaves 0: the app runs, but draws no text.
+    Str8 fontPath = str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/fonts/Roboto-Medium.ttf"));
+    Str8 fontFile = {0};
+    if (fontPath.data && sysReadFile(&g_App.permanent, fontPath, &fontFile))
+    {
+        g_App.font = txtAddFont(g_App.text, fontFile);
+    }
+    if (g_App.font)
+    {
+        txtPrewarm(g_App.text, g_App.font, ' ', '~');
+    }
+    else
+    {
+        LogError("can't load the font Roboto-Medium.ttf");
+    }
+    mmStackRewind(&g_App.frame, g_FrameStart);
+    g_App.ui = uiCreate(&g_App.permanent, g_App.text, g_App.font);
+    if (!g_App.ui)
+    {
+        return 0;
+    }
+    srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
+    g_App.currentDirPathStackMark = mmStackGetMark(&g_App.permanent);
+    g_App.fileIndex = fiCreate(info->pageSize);
+    appAddFakeDirs(&g_App.fileIndex);
+    mmStackRewind(&g_App.frame, g_FrameStart);
+    return 1;
 }
 
 b32 appUpdate(SysInput* input, f32 dt)
 {
     (void)dt;
-    if (!g_App.index.blocks.pageSize)
-    {
-        g_App.index = fiCreate(input->pageSize);
-        appAddFakeDirs(&g_App.index);
-    }
-
     // NOTE: A copy, so a script can replace the mouse and press keys for this update only.
     SysInput frameInput = *input;
     b32 scriptRunning = srunBeginUpdate(&g_App.runner, g_App.ui, &frameInput);
 
     uiBegin(g_App.ui, &frameInput, &g_App.list);
-    Str32 target = {0};
-    b32 navigate = appFileList(g_App.ui, &target);
-    b32 changed = uiEnd(g_App.ui);
+    Str32 targetDirPath = {0};
+    b32 shouldNavigate = appDrawFileList(g_App.ui, &targetDirPath);
+    b32 uiChanged = uiEnd(g_App.ui);
 
-    if (navigate)
+    if (shouldNavigate)
     {
         // NOTE: The parent path points into the old path, which the rewind frees: copy it to frame first.
-        Str32 none = {0};
-        target = appJoinText(&g_App.frame, target, none);
-        mmStackRewind(&g_App.permanent, g_App.pathStart);
-        g_App.path = appJoinText(&g_App.permanent, target, none);
-        UiScroll scroll = {0};
-        g_App.files = scroll;
+        Str32 emptyText = {0};
+        targetDirPath = appJoinText(&g_App.frame, targetDirPath, emptyText);
+        mmStackRewind(&g_App.permanent, g_App.currentDirPathStackMark);
+        g_App.currentDirPath = appJoinText(&g_App.permanent, targetDirPath, emptyText);
+        UiScroll topScroll = {0};
+        g_App.fileListScroll = topScroll;
     }
 
     srunEndUpdate(&g_App.runner, &g_App.frame);
     mmStackRewind(&g_App.frame, g_FrameStart);
-    return changed || scriptRunning || navigate;
+    return uiChanged || scriptRunning || shouldNavigate;
 }
 
 void appRender(void)
