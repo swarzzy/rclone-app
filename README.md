@@ -16,7 +16,7 @@ UI test channel: `playground.exe --ui-script <file> --ui-dump <file>` runs a scr
 
 ## Remote
 
-`rclone-app.exe` browses the remote named `s3` one directory at a time in `rclone.conf` next to the exe (never the user's own rclone config). Click a directory to open it and `..` to go up. The current path appears above the list. Write the gitignored config by hand:
+`rclone-app.exe` starts rclone with `rclone.conf` next to the exe (never the user's own rclone config), with the remote named `s3`. Write the gitignored config by hand:
 
 ```
 [s3]
@@ -28,9 +28,9 @@ endpoint = s3.eu-west-4.idrivee2.com
 region = eu-west-4
 ```
 
-Without it, or with bad keys, the window shows rclone's error. For a test without S3, `type = local` makes `s3:` list the folder the app was started in. `src/tests/ui/FileList.txt` needs that, started in the build folder: it hovers and clicks `rclone-app.exe`; with stdout redirected the log shows `clicked rclone-app.exe`.
+The file list browses the file index (`src/FileIndex.h`), for now filled with fake directories from code (`appAddFakeDirs` in `src/App.c`), not from the remote. Click a directory to open it and `..` to go up. `src/tests/ui/FileList.txt` checks the navigation and the click; with stdout redirected the log shows `clicked fake-bucket/a&b.txt`.
 
-For a fake S3, `s3-fake-server.exe <fixture> <port>` (built next to the app) serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Point the app at it with:
+For a fake S3, `s3-fake-server.exe <fixture> <port>` (built next to the app) serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Point rclone at it with:
 
 ```
 [s3]
@@ -39,8 +39,6 @@ provider = Other
 env_auth = false
 endpoint = http://127.0.0.1:<port>
 ```
-
-`src/tests/ui/FakeS3.txt` checks navigation through the buckets and prefixes in `S3Fixture.txt`.
 
 ### Fixture format
 

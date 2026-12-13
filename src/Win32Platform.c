@@ -59,6 +59,7 @@ typedef struct Win32State
 
 static Win32State g_Win32;
 static SysInput g_Input = {0};
+static SysInfo g_Info = {0};
 
 void* sysReservePages(uptr size)
 {
@@ -851,7 +852,7 @@ static b32 win32InitApp(void)
         {
             win32StartRclone(&stack, exeDirectory);
         }
-        ok = ok && appInit(exeDirectory, args, count);
+        ok = ok && appInit(&g_Info, exeDirectory, args, count);
     }
     if (wideArgs)
     {
@@ -905,7 +906,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     UINT dpi = GetDpiForWindow(window);
     SYSTEM_INFO info = {0};
     GetSystemInfo(&info);
-    g_Input.pageSize = info.dwPageSize;
+    g_Info.pageSize = info.dwPageSize;
     g_Input.dpiScale = (f32)dpi / (f32)USER_DEFAULT_SCREEN_DPI;
     RECT rect =
     {

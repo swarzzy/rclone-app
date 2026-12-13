@@ -94,6 +94,7 @@ BlockAllocator mmCreateBlockAllocator(uptr pageSize)
     Assert(pageSize > MM_BLOCK_HEADER_SIZE);
     BlockAllocator blocks = {0};
     blocks.pageSize = pageSize;
+    blocks.blockSize = pageSize - MM_BLOCK_HEADER_SIZE;
     blocks.id = ++g_BlockAllocatorId;
     return blocks;
 }
