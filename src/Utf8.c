@@ -149,3 +149,25 @@ Str8 utf8FromStr32(MemoryStack* stack, Str32 s)
     }
     return result;
 }
+
+Utf8Text utf8Text(Str32 s)
+{
+    Utf8Text result = {0};
+    uptr size = 0;
+    for (uptr i = 0; i < s.size; i += 1)
+    {
+        u8 bytes[UTF8_MAX_BYTES];
+        u32 count = utf8Encode(s.data[i], bytes);
+        // NOTE: The last byte stays 0.
+        if (size + count >= UTF8_TEXT_MAX)
+        {
+            break;
+        }
+        for (u32 j = 0; j < count; j += 1)
+        {
+            result.data[size] = (char)bytes[j];
+            size += 1;
+        }
+    }
+    return result;
+}
