@@ -181,7 +181,7 @@ Test(MemoryReserveFails)
 Test(MemoryScopes)
 {
     u8 buffer[256];
-    MemoryScope records[4];
+    MemoryScope records[4] = {0};
     MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
     stack.scopes = records;
     stack.scopeCapacity = ArrayCount(records);
@@ -192,8 +192,7 @@ Test(MemoryScopes)
     mmStackPushAligned(&stack, 1, 1);
     mmStackRewind(&stack, scratch);
     mmStackEndScope(&stack);
-    ExpectEq(stack.scopeCount, 1);
-    ExpectEq(stack.openScope, 1);
+    ExpectEq(stack.scopeCount, 0);
     mmStackPushAligned(&stack, 10, 1);
     mmStackBeginScope(&stack, "child");
     mmStackPushAligned(&stack, 20, 1);
@@ -202,52 +201,59 @@ Test(MemoryScopes)
     mmStackEndScope(&stack);
     mmStackBeginScope(&stack, "discarded");
     mmStackPushAligned(&stack, 10, 1);
-    mmStackBeginScope(&stack, "also discarded");
+    mmStackEndScope(&stack);
+    mmStackBeginScope(&stack, "resumed");
+    mmStackRewind(&stack, mark);
+    ExpectEq(stack.scopeCount, 1);
+    ExpectEq(records[0].start, 10);
+    ExpectEq(records[0].end, 30);
+    mmStackPushAligned(&stack, 5, 1);
+    mmStackEndScope(&stack);
+    mmStackEndScope(&stack);
+    Require(stack.scopeCount == 3);
+    Expect(strcmp(records[0].name, "child") == 0);
+    Expect(strcmp(records[1].name, "resumed") == 0);
+    ExpectEq(records[1].start, 30);
+    ExpectEq(records[1].end, 35);
+    Expect(strcmp(records[2].name, "outer") == 0);
+    ExpectEq(records[2].start, 0);
+    ExpectEq(records[2].end, 35);
 
     mmStackRewind(&stack, mark);
     ExpectEq(stack.scopeCount, 2);
-    ExpectEq(records[1].parent, 1);
-    ExpectEq(records[1].start, 10);
+    Expect(strcmp(records[1].name, "outer") == 0);
     ExpectEq(records[1].end, 30);
-    mmStackEndScope(&stack);
-    mmStackEndScope(&stack);
-    mmStackPushAligned(&stack, 5, 1);
-    mmStackEndScope(&stack);
-    ExpectEq(records[0].parent, 0);
-    ExpectEq(records[0].end, 35);
-    ExpectEq(stack.used, 35);
-
-    mmStackBeginScope(&stack, "open");
-    mmStackPushAligned(&stack, 5, 1);
-    mark = mmStackGetMark(&stack);
-    mmStackPushAligned(&stack, 10, 1);
-    mmStackRewind(&stack, mark);
-    ExpectEq(records[2].end, 40);
-    mmStackEndScope(&stack);
-    ExpectEq(records[2].start, 35);
-    ExpectEq(records[2].end, 40);
-
-    mmStackBeginScope(&stack, "empty");
-    mmStackEndScope(&stack);
-    ExpectEq(stack.scopeCount, 3);
 }
 
 Test(MemoryScopeCapacity)
 {
     u8 buffer[16];
-    MemoryScope records[1];
+    MemoryScope records[1] = {0};
     MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
     stack.scopes = records;
     stack.scopeCapacity = ArrayCount(records);
-    mmStackBeginScope(&stack, "outer");
-    mmStackBeginScope(&stack, "overflow");
-    mmStackBeginScope(&stack, "nested overflow");
+    for (u32 i = 0; i < 7; i += 1)
+    {
+        mmStackBeginScope(&stack, "outer");
+    }
+    mmStackBeginScope(&stack, "recorded");
+    mmStackBeginScope(&stack, "ignored");
+    mmStackBeginScope(&stack, "also ignored");
     mmStackPushAligned(&stack, 8, 1);
     mmStackEndScope(&stack);
     mmStackEndScope(&stack);
+    ExpectEq(stack.scopeCount, 0);
+    ExpectEq(stack.scopesDropped, 2);
+    mmStackEndScope(&stack);
+    for (u32 i = 0; i < 7; i += 1)
+    {
+        mmStackEndScope(&stack);
+    }
+    mmStackBeginScope(&stack, "empty");
     mmStackEndScope(&stack);
     ExpectEq(stack.scopeCount, 1);
-    ExpectEq(stack.scopesDropped, 2);
+    ExpectEq(stack.scopesDropped, 9);
+    Expect(strcmp(records[0].name, "recorded") == 0);
     ExpectEq(records[0].end, 8);
 }
 
@@ -259,5 +265,4 @@ Test(MemoryScopesDisabled)
     mmStackEndScope(&stack);
     ExpectEq(stack.scopeCount, 0);
     ExpectEq(stack.scopesDropped, 0);
-    ExpectEq(stack.openScope, 0);
 }

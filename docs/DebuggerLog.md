@@ -27,3 +27,4 @@ cdb tips: big `--ui-timeout` (a stopped app still burns wall-clock time); `dx` a
 - 2026-12-13, Debug overlay (#67): set g_Overlay.shown in cdb, stepped ovlRender over 40 frames: stats match the screen (105 widgets, permanent 5.9 MB), fps sample and gap reset. A little, confirmation; nothing found. Codex's own cdb run was blocked by the GUI approval.
 - 2026-12-13, Debug overlay font (#67): stepped past txtPrewarm in cdb on OverlayFont. Confirmed the font loaded with 96 glyphs. No bug found.
 - 2026-12-13, Memory treemaps (#67): stepped mmStackRewind in cdb on the MemoryScopes test. No bug found.
+- 2026-12-13, Memory treemap scopes (#67): stepped the open-scope clamp in mmStackRewind on MemoryScopes. Confirmed one closed record survived compaction. No bug found.

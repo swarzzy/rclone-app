@@ -67,9 +67,9 @@ Test(OverlayTreemap)
 {
     MemoryScope records[] =
     {
+        {.name = "child", .start = 5, .end = 35},
+        {.name = "tiny", .start = 35, .end = 36},
         {.name = "outer", .start = 0, .end = 60},
-        {.name = "child", .start = 5, .end = 35, .parent = 1},
-        {.name = "tiny", .start = 35, .end = 36, .parent = 1},
         {.name = "second", .start = 60, .end = 90},
     };
     MemoryStack stack = {.scopes = records, .scopeCount = ArrayCount(records), .used = 100};
@@ -78,6 +78,8 @@ Test(OverlayTreemap)
     OvlTile repeat[ArrayCount(tiles)] = {0};
     u32 count = ovlLayout(&stack, bounds, 10, tiles);
     Require(count == 5);
+    Expect(strcmp(tiles[0].name, "outer") == 0);
+    Expect(strcmp(tiles[1].name, "child") == 0);
     ExpectEq(count, ovlLayout(&stack, bounds, 10, repeat));
     for (u32 i = 0; i < count; i += 1)
     {
@@ -98,4 +100,15 @@ Test(OverlayTreemap)
     ExpectEq(tiles[3].rect.x1, 100);
     ExpectEq(tiles[4].bytes, 10);
     Expect(strcmp(tiles[4].name, "untracked") == 0);
+
+    records[0].start = records[2].start;
+    records[0].end = records[2].end;
+    records[1] = records[2];
+    records[1].name = "middle";
+    count = ovlLayout(&stack, bounds, 10, tiles);
+    Require(count == 5);
+    Expect(strcmp(tiles[0].name, "outer") == 0);
+    Expect(strcmp(tiles[1].name, "middle") == 0);
+    Expect(strcmp(tiles[2].name, "child") == 0);
+    ExpectEq(tiles[2].rect.y0, 40);
 }

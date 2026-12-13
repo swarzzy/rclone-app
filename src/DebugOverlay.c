@@ -139,7 +139,13 @@ static Str32 ovlStatsText(MemoryStack* stack, AppStats stats, f64 fps)
     return utf8ToStr32(stack, utf8);
 }
 
-static void ovlLayoutChildren(const MemoryStack* stack, u32 parent, uptr bytes, DrawRect rect,
+typedef struct OvlScopeLinks
+{
+    u32 firstChild;
+    u32 nextSibling;
+} OvlScopeLinks;
+
+static void ovlLayoutChildren(const MemoryStack* stack, const OvlScopeLinks* links, u32 parent, uptr bytes, DrawRect rect,
     i32 labelHeight, u32 parentColor, OvlTile* tiles, u32* count)
 {
     i32 width = rect.x1 - rect.x0;
@@ -159,15 +165,12 @@ static void ovlLayoutChildren(const MemoryStack* stack, u32 parent, uptr bytes, 
     i32 span = horizontal ? width : height;
     uptr assigned = 0;
     u32 sibling = 0;
-    for (u32 i = parent; i <= stack->scopeCount; i += 1)
+    for (u32 id = links[parent].firstChild; id <= stack->scopeCount;
+        id = id ? links[id].nextSibling : stack->scopeCount + 1)
     {
         // NOTE: The last slice accounts for bytes outside the immediate children.
-        b32 remainder = i == stack->scopeCount;
-        const MemoryScope* scope = remainder ? 0 : &stack->scopes[i];
-        if (scope && scope->parent != parent)
-        {
-            continue;
-        }
+        b32 remainder = id == 0;
+        const MemoryScope* scope = remainder ? 0 : &stack->scopes[id - 1];
         uptr size = scope ? scope->end - scope->start : bytes - assigned;
         if (!size)
         {
@@ -207,10 +210,10 @@ static void ovlLayoutChildren(const MemoryStack* stack, u32 parent, uptr bytes, 
         tiles[*count] = tile;
         *count += 1;
 
-        if (scope && i + 1 < stack->scopeCount && stack->scopes[i + 1].parent == i + 1)
+        if (id && links[id].firstChild)
         {
             tileRect.y0 += labelHeight;
-            ovlLayoutChildren(stack, i + 1, size, tileRect, labelHeight, color, tiles, count);
+            ovlLayoutChildren(stack, links, id, size, tileRect, labelHeight, color, tiles, count);
         }
     }
 }
@@ -218,8 +221,28 @@ static void ovlLayoutChildren(const MemoryStack* stack, u32 parent, uptr bytes, 
 // NOTE: The caller provides room for the records, at most one remainder per record, and the root remainder.
 static u32 ovlLayout(const MemoryStack* stack, DrawRect rect, i32 labelHeight, OvlTile* tiles)
 {
+    Assert(stack->scopeCount <= APP_MEMORY_SCOPE_CAPACITY);
+    OvlScopeLinks links[APP_MEMORY_SCOPE_CAPACITY + 1] = {0};
+    for (u32 id = stack->scopeCount; id > 0; id -= 1)
+    {
+        const MemoryScope* scope = &stack->scopes[id - 1];
+        u32 parent = 0;
+        // NOTE: The first later container is the innermost parent, even for equal ranges.
+        for (u32 next = id + 1; next <= stack->scopeCount; next += 1)
+        {
+            const MemoryScope* outer = &stack->scopes[next - 1];
+            if (outer->start <= scope->start && outer->end >= scope->end)
+            {
+                parent = next;
+                break;
+            }
+        }
+        links[id].nextSibling = links[parent].firstChild;
+        links[parent].firstChild = id;
+    }
+
     u32 count = 0;
-    ovlLayoutChildren(stack, 0, stack->used, rect, labelHeight, 0, tiles, &count);
+    ovlLayoutChildren(stack, links, 0, stack->used, rect, labelHeight, 0, tiles, &count);
     return count;
 }
 

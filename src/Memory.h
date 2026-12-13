@@ -15,9 +15,10 @@
 //
 // To track named allocations, set scopes and scopeCapacity once to a caller-owned record buffer.
 // Pair mmStackBeginScope and mmStackEndScope, including across rewinds. Names must outlive the records.
-// Rewind drops records starting at or above the mark and trims ranges crossing it. A scope already
-// open when the mark was taken at its start stays open for scratch work. Empty scopes leave no record.
-// A full buffer counts omitted scopes in scopesDropped. Pushes do no tracking work.
+// End records nonempty scopes in close order. Later containing ranges are parents, including equal ranges.
+// Rewind drops records starting at or above the mark, trims ends crossing it, and clamps open starts to it.
+// Excess nesting and nonempty records omitted when the buffer is full count in scopesDropped.
+// Pushes do no tracking work.
 
 #include "Base.h"
 
@@ -29,8 +30,13 @@ typedef struct MemoryScope
     const char* name;
     uptr start;
     uptr end;
-    u32 parent; // NOTE: One-based record index, 0 at the root.
 } MemoryScope;
+
+typedef struct MemoryOpenScope
+{
+    const char* name;
+    uptr start;
+} MemoryOpenScope;
 
 typedef struct MemoryStack
 {
@@ -41,8 +47,8 @@ typedef struct MemoryStack
     MemoryScope* scopes;
     u32 scopeCapacity;
     u32 scopeCount;
-    u32 openScope; // NOTE: One-based index, 0 when none is open.
-    u32 skippedScopeDepth;
+    MemoryOpenScope openScopes[8];
+    u32 scopeDepth;
     u32 scopesDropped;
 } MemoryStack;
 
@@ -50,7 +56,6 @@ typedef struct MemoryStack
 typedef struct MemoryStackMark
 {
     uptr used;
-    u32 scopeCount;
 } MemoryStackMark;
 
 MemoryStack mmStackCreate(void* memory, uptr size);

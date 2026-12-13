@@ -62,45 +62,34 @@ void* mmStackPush(MemoryStack* stack, uptr size)
 
 MemoryStackMark mmStackGetMark(MemoryStack* stack)
 {
-    MemoryStackMark mark = {0};
-    mark.used = stack->used;
-    mark.scopeCount = stack->scopeCount;
+    MemoryStackMark mark = {.used = stack->used};
     return mark;
 }
 
 void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
 {
     Assert(mark.used <= stack->used);
-    if (mark.used <= stack->used)
+    if (mark.used > stack->used)
     {
-        stack->used = mark.used;
-        if (stack->scopes)
+        return;
+    }
+    stack->used = mark.used;
+    u32 count = 0;
+    for (u32 i = 0; i < stack->scopeCount; i += 1)
+    {
+        MemoryScope scope = stack->scopes[i];
+        if (scope.start < mark.used)
         {
-            while (stack->openScope)
-            {
-                MemoryScope* scope = &stack->scopes[stack->openScope - 1];
-                if (scope->start < mark.used || (scope->start == mark.used && stack->openScope <= mark.scopeCount))
-                {
-                    break;
-                }
-                stack->openScope = scope->parent;
-                stack->skippedScopeDepth += 1;
-            }
-            while (stack->scopeCount > stack->openScope && stack->scopes[stack->scopeCount - 1].start >= mark.used)
-            {
-                stack->scopeCount -= 1;
-            }
-            for (u32 i = 0; i < stack->scopeCount; i += 1)
-            {
-                if (stack->scopes[i].end > mark.used)
-                {
-                    stack->scopes[i].end = mark.used;
-                }
-            }
-            for (u32 id = stack->openScope; id; id = stack->scopes[id - 1].parent)
-            {
-                stack->scopes[id - 1].end = mark.used;
-            }
+            scope.end = scope.end > mark.used ? mark.used : scope.end;
+            stack->scopes[count++] = scope;
+        }
+    }
+    stack->scopeCount = count;
+    for (u32 i = 0; i < stack->scopeDepth && i < ArrayCount(stack->openScopes); i += 1)
+    {
+        if (stack->openScopes[i].start > mark.used)
+        {
+            stack->openScopes[i].start = mark.used;
         }
     }
 }
@@ -111,22 +100,16 @@ void mmStackBeginScope(MemoryStack* stack, const char* name)
     {
         return;
     }
-    if (stack->skippedScopeDepth || stack->scopeCount == stack->scopeCapacity)
+    u32 index = stack->scopeDepth++;
+    if (index < ArrayCount(stack->openScopes))
     {
-        stack->skippedScopeDepth += 1;
-        stack->scopesDropped += 1;
-        return;
+        MemoryOpenScope scope = {.name = name, .start = stack->used};
+        stack->openScopes[index] = scope;
     }
-    MemoryScope scope =
+    else
     {
-        .name = name,
-        .start = stack->used,
-        .end = stack->used,
-        .parent = stack->openScope,
-    };
-    stack->scopes[stack->scopeCount] = scope;
-    stack->scopeCount += 1;
-    stack->openScope = stack->scopeCount;
+        stack->scopesDropped += 1;
+    }
 }
 
 void mmStackEndScope(MemoryStack* stack)
@@ -135,20 +118,26 @@ void mmStackEndScope(MemoryStack* stack)
     {
         return;
     }
-    if (stack->skippedScopeDepth)
+    Assert(stack->scopeDepth);
+    if (!stack->scopeDepth)
     {
-        stack->skippedScopeDepth -= 1;
         return;
     }
-    Assert(stack->openScope);
-    if (stack->openScope)
+    u32 index = --stack->scopeDepth;
+    if (index >= ArrayCount(stack->openScopes))
     {
-        MemoryScope* scope = &stack->scopes[stack->openScope - 1];
-        scope->end = stack->used;
-        if (scope->start == scope->end)
-        {
-            stack->scopeCount -= 1;
-        }
-        stack->openScope = scope->parent;
+        return;
     }
+    MemoryOpenScope open = stack->openScopes[index];
+    if (stack->used <= open.start)
+    {
+        return;
+    }
+    if (stack->scopeCount == stack->scopeCapacity)
+    {
+        stack->scopesDropped += 1;
+        return;
+    }
+    MemoryScope scope = {.name = open.name, .start = open.start, .end = stack->used};
+    stack->scopes[stack->scopeCount++] = scope;
 }
