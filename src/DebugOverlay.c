@@ -19,6 +19,7 @@ typedef struct OverlayState
     f64 sampleStart;
     u32 frames;
     f64 fps;
+    f64 lastRender;
 } OverlayState;
 
 static OverlayState g_Overlay;
@@ -30,29 +31,17 @@ b32 ovlInit(Str8 exeDirectory)
     g_Overlay.list = mmStackPush(&g_Overlay.permanent, sizeof(DrawList));
     Str8 path = str8Concat(&g_Overlay.frame, exeDirectory, Str8Lit("assets/fonts/Roboto-Medium.ttf"));
     Str8 file = {0};
+    // NOTE: A failed init keeps its stacks: it runs once, and they are only reserved address space.
     if (!g_Overlay.list || !path.data || !sysReadFile(&g_Overlay.permanent, path, &file))
     {
-        sysFreePages(g_Overlay.frame.memory);
-        sysFreePages(g_Overlay.permanent.memory);
         return 0;
     }
 
     MemoryStackMark start = {0};
     mmStackRewind(&g_Overlay.frame, start);
     TextContext* text = txtCreate(&g_Overlay.permanent);
-    if (!text)
-    {
-        sysFreePages(g_Overlay.frame.memory);
-        sysFreePages(g_Overlay.permanent.memory);
-        return 0;
-    }
-    // NOTE: Once created, the renderer holds the atlas pixels for device recovery.
-    g_Overlay.font = txtAddFont(text, file);
-    if (!g_Overlay.font)
-    {
-        return 0;
-    }
-    g_Overlay.ui = uiCreate(&g_Overlay.permanent, text, g_Overlay.font);
+    g_Overlay.font = text ? txtAddFont(text, file) : 0;
+    g_Overlay.ui = g_Overlay.font ? uiCreate(&g_Overlay.permanent, text, g_Overlay.font) : 0;
     return g_Overlay.ui != 0;
 }
 
@@ -105,8 +94,15 @@ void ovlRender(void)
         return;
     }
 
-    g_Overlay.frames += 1;
+    // NOTE: A gap with no frames (minimized, idle) starts a new sample, so it doesn't read as a slow frame.
     f64 now = sysGetSeconds();
+    if (now - g_Overlay.lastRender > 0.25)
+    {
+        g_Overlay.sampleStart = now;
+        g_Overlay.frames = 0;
+    }
+    g_Overlay.lastRender = now;
+    g_Overlay.frames += 1;
     f64 elapsed = now - g_Overlay.sampleStart;
     if (elapsed >= 0.5)
     {

@@ -24,3 +24,4 @@ cdb tips: big `--ui-timeout` (a stopped app still burns wall-clock time); `dx` a
 - 2026-12-12, Fake S3 server: stepped s3SeedNext on the first fixture line. A little, confirmation: bucket `fixture-bucket` PUT 200, then `fixture-bucket/a&b.txt`, size 5, uploaded.
 - 2026-12-12, File list items: uiBeginItem/uiEndItem and the click log, on FileList.txt. A little, confirmation; nothing found. active set on press, clicked on release, layout and id depth back to (2,2) after uiEndItem.
 - 2026-12-13, S3 directories (#62): stepped the permanent-stack rewind in appUpdate and inspected target and current path lengths on entry and ascent with FakeS3.txt. Confirmed the root target was empty; no bug found.
+- 2026-12-13, Debug overlay (#67): set g_Overlay.shown in cdb, stepped ovlRender over 40 frames: stats match the screen (105 widgets, permanent 5.9 MB), fps sample and gap reset. A little, confirmation; nothing found. Codex's own cdb run was blocked by the GUI approval.

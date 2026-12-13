@@ -7,10 +7,11 @@
 
 typedef struct UiContext UiContext;
 
+// NOTE: For the debug overlay (DebugOverlay.c): the app's own memory, UI and draw list after its last update.
 typedef struct AppStats
 {
     const MemoryStack* permanent;
-    uptr frameUsed;
+    uptr frameUsed; // NOTE: Frame stack bytes the last update used, before its rewind.
     UiContext* ui;
     const DrawList* list;
 } AppStats;
