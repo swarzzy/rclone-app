@@ -6,7 +6,7 @@ Fill `<...>` and pass as `<prompt>` to the `codex exec` command in CLAUDE.md. Re
 
 ```
 Branch <branch>. Read AGENTS.md.
-Run: build.bat clang, build.bat release clang, build.bat tests, then every script in src/tests/ui/ from the repo root
+Run: build.bat clang, build.bat release clang, build.bat tests, build.bat (fresh debug exes), then every script in src/tests/ui/ from the repo root
 with <exe> --ui-script <script> --ui-dump <dump>: rclone-app.exe for App.txt and FileList.txt, playground.exe for the
 rest. Change no files.
 Report one line per command: PASS or FAIL. For each FAIL add the first error lines (at most 10). Nothing else.
