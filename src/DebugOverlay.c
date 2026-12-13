@@ -23,6 +23,20 @@
 #define OVL_PANEL_HEIGHT 116.0f
 // NOTE: ProggyForever's 440-unit advance at 1000 units/em lands near 7 pixels at 96 DPI.
 #define OVL_TEXT_SIZE 16.0f
+#define OVL_MAP_HEIGHT 140.0f
+#define OVL_MAP_PADDING 8.0f
+#define OVL_LABEL_HEIGHT 20.0f
+#define OVL_LABEL_INSET 3.0f
+#define OVL_MIN_TILE_PIXELS 3
+#define OVL_TILE_GAP 1
+
+typedef struct OvlTile
+{
+    const char* name;
+    uptr bytes;
+    DrawRect rect;
+    u32 color;
+} OvlTile;
 
 typedef struct OverlayState
 {
@@ -114,7 +128,7 @@ static Str32 ovlStatsText(MemoryStack* stack, AppStats stats, f64 fps)
     char frameUsed[32];
     ovlFormatSize(permanentUsed, sizeof(permanentUsed), stats.permanent->used);
     ovlFormatSize(permanentCommitted, sizeof(permanentCommitted), stats.permanent->committed);
-    ovlFormatSize(frameUsed, sizeof(frameUsed), stats.frameUsedBeforeRewind);
+    ovlFormatSize(frameUsed, sizeof(frameUsed), stats.frame->used);
     char text[256];
     i32 length = stbsp_snprintf(text, sizeof(text),
         "fps %.0f   frame %.1f ms\npermanent %s / %s\nframe %s\nwidgets %u\n"
@@ -123,6 +137,161 @@ static Str32 ovlStatsText(MemoryStack* stack, AppStats stats, f64 fps)
         stats.list->vertexCount, stats.list->indexCount / 3, stats.list->commandCount);
     Str8 utf8 = {.data = (u8*)text, .size = (uptr)length};
     return utf8ToStr32(stack, utf8);
+}
+
+static void ovlLayoutChildren(const MemoryStack* stack, u32 parent, uptr bytes, DrawRect rect,
+    i32 labelHeight, u32 parentColor, OvlTile* tiles, u32* count)
+{
+    i32 width = rect.x1 - rect.x0;
+    i32 height = rect.y1 - rect.y0;
+    if (!bytes || width < OVL_MIN_TILE_PIXELS || height < OVL_MIN_TILE_PIXELS)
+    {
+        return;
+    }
+
+    static const u32 colors[] =
+    {
+        DrawColor(68, 123, 170, 255), DrawColor(80, 146, 104, 255), DrawColor(157, 101, 150, 255),
+        DrawColor(169, 115, 64, 255), DrawColor(66, 142, 147, 255),
+    };
+    u32 childColor = 0xff000000u | ((parentColor & 0x00fefefeu) >> 1);
+    b32 horizontal = width >= height;
+    i32 span = horizontal ? width : height;
+    uptr assigned = 0;
+    u32 sibling = 0;
+    for (u32 i = parent; i <= stack->scopeCount; i += 1)
+    {
+        // NOTE: The last slice accounts for bytes outside the immediate children.
+        b32 remainder = i == stack->scopeCount;
+        const MemoryScope* scope = remainder ? 0 : &stack->scopes[i];
+        if (scope && scope->parent != parent)
+        {
+            continue;
+        }
+        uptr size = scope ? scope->end - scope->start : bytes - assigned;
+        if (!size)
+        {
+            continue;
+        }
+        i32 start = (i32)((f64)span * (f64)assigned / (f64)bytes + 0.5);
+        assigned += size;
+        i32 end = (i32)((f64)span * (f64)assigned / (f64)bytes + 0.5);
+        u32 color = childColor;
+        if (!parent)
+        {
+            color = remainder ? DrawColor(78, 82, 91, 255) : colors[sibling % ArrayCount(colors)];
+        }
+        sibling += 1;
+        if (end - start < OVL_MIN_TILE_PIXELS)
+        {
+            continue;
+        }
+        DrawRect tileRect = rect;
+        if (horizontal)
+        {
+            tileRect.x0 = rect.x0 + start;
+            tileRect.x1 = rect.x0 + end;
+        }
+        else
+        {
+            tileRect.y0 = rect.y0 + start;
+            tileRect.y1 = rect.y0 + end;
+        }
+        OvlTile tile =
+        {
+            .name = scope ? scope->name : (parent ? "other" : "untracked"),
+            .bytes = size,
+            .rect = tileRect,
+            .color = color,
+        };
+        tiles[*count] = tile;
+        *count += 1;
+
+        if (scope && i + 1 < stack->scopeCount && stack->scopes[i + 1].parent == i + 1)
+        {
+            tileRect.y0 += labelHeight;
+            ovlLayoutChildren(stack, i + 1, size, tileRect, labelHeight, color, tiles, count);
+        }
+    }
+}
+
+// NOTE: The caller provides room for the records, at most one remainder per record, and the root remainder.
+static u32 ovlLayout(const MemoryStack* stack, DrawRect rect, i32 labelHeight, OvlTile* tiles)
+{
+    u32 count = 0;
+    ovlLayoutChildren(stack, 0, stack->used, rect, labelHeight, 0, tiles, &count);
+    return count;
+}
+
+static void ovlFill(DrawList* list, DrawRect rect, DrawRect clip, u32 color)
+{
+    DrawVertex vertices[] =
+    {
+        {.position = {.x = (f32)rect.x0, .y = (f32)rect.y0}, .color = color},
+        {.position = {.x = (f32)rect.x1, .y = (f32)rect.y0}, .color = color},
+        {.position = {.x = (f32)rect.x1, .y = (f32)rect.y1}, .color = color},
+        {.position = {.x = (f32)rect.x0, .y = (f32)rect.y1}, .color = color},
+    };
+    const u32 indices[] = {0, 1, 2, 0, 2, 3};
+    rListSetState(list, clip, RENDER_WHITE_TEXTURE, DrawShader_Textured);
+    rListPush(list, vertices, ArrayCount(vertices), indices, ArrayCount(indices));
+}
+
+static void ovlDrawLabel(UiContext* ui, DrawList* list, const TextStyle* style, DrawRect rect, Str8 label)
+{
+    DrawRect clip =
+    {
+        .x0 = iMax(rect.x0, ui->clips[0].x0),
+        .y0 = iMax(rect.y0, ui->clips[0].y0),
+        .x1 = iMin(rect.x1, ui->clips[0].x1),
+        .y1 = iMin(rect.y1, ui->clips[0].y1),
+    };
+    if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1)
+    {
+        return;
+    }
+    TextBox box =
+    {
+        .x = (f32)rect.x0 + OVL_LABEL_INSET * ui->scale,
+        .y = (f32)rect.y0,
+        .w = (f32)(rect.x1 - rect.x0),
+        .h = (f32)(rect.y1 - rect.y0),
+    };
+    txtDraw(ui->text, list, clip, utf8ToStr32(&g_Overlay.frame, label), style, box);
+}
+
+static void ovlDrawMap(UiContext* ui, DrawList* list, const TextStyle* style, const MemoryStack* stack,
+    const char* name, DrawRect rect, i32 labelHeight)
+{
+    char used[32];
+    char committed[32];
+    char text[128];
+    ovlFormatSize(used, sizeof(used), stack->used);
+    ovlFormatSize(committed, sizeof(committed), stack->committed);
+    i32 length = stbsp_snprintf(text, sizeof(text), "%s %s / committed %s", name, used, committed);
+    DrawRect title = rect;
+    title.y1 = title.y0 + labelHeight;
+    Str8 label = {.data = (u8*)text, .size = (uptr)length};
+    ovlDrawLabel(ui, list, style, title, label);
+
+    rect.y0 = title.y1;
+    OvlTile tiles[2 * APP_MEMORY_SCOPE_CAPACITY + 1];
+    u32 count = ovlLayout(stack, rect, labelHeight, tiles);
+    for (u32 i = 0; i < count; i += 1)
+    {
+        OvlTile* tile = &tiles[i];
+        DrawRect fill = tile->rect;
+        fill.x1 -= OVL_TILE_GAP;
+        fill.y1 -= OVL_TILE_GAP;
+        ovlFill(list, fill, ui->clips[0], tile->color);
+        char size[32];
+        ovlFormatSize(size, sizeof(size), tile->bytes);
+        length = stbsp_snprintf(text, sizeof(text), "%s (%s)", tile->name, size);
+        label.size = (uptr)iMin(length, (i32)sizeof(text) - 1);
+        DrawRect row = fill;
+        row.y1 = iMin(row.y1, row.y0 + labelHeight);
+        ovlDrawLabel(ui, list, style, row, label);
+    }
 }
 
 void ovlRender(void)
@@ -153,19 +322,25 @@ void ovlRender(void)
     UiContext* ui = g_Overlay.ui;
     DrawList* list = g_Overlay.list;
     uiBegin(ui, &g_Overlay.layoutInput, list);
-    f32 right = OVL_PANEL_WIDTH * ui->scale;
-    f32 bottom = OVL_PANEL_HEIGHT * ui->scale;
+    i32 width = g_Overlay.layoutInput.windowWidth;
+    i32 panelHeight = (i32)(OVL_PANEL_HEIGHT * ui->scale);
+    i32 pad = (i32)(OVL_MAP_PADDING * ui->scale);
+    i32 labelHeight = (i32)(OVL_LABEL_HEIGHT * ui->scale);
+    i32 mapHeight = (i32)(OVL_MAP_HEIGHT * ui->scale) + labelHeight;
     u32 color = DrawColor(12, 14, 18, 224);
-    DrawVertex background[] =
+    DrawRect panel =
     {
-        {.position = {.x = 0.0f, .y = 0.0f}, .color = color},
-        {.position = {.x = right, .y = 0.0f}, .color = color},
-        {.position = {.x = right, .y = bottom}, .color = color},
-        {.position = {.x = 0.0f, .y = bottom}, .color = color},
+        .x1 = (i32)(OVL_PANEL_WIDTH * ui->scale),
+        .y1 = panelHeight,
     };
-    const u32 indices[] = {0, 1, 2, 0, 2, 3};
-    rListSetState(list, ui->clips[0], RENDER_WHITE_TEXTURE, DrawShader_Textured);
-    rListPush(list, background, ArrayCount(background), indices, ArrayCount(indices));
+    DrawRect maps =
+    {
+        .y0 = panelHeight,
+        .x1 = width,
+        .y1 = panelHeight + 2 * mapHeight + 3 * pad,
+    };
+    ovlFill(list, panel, ui->clips[0], color);
+    ovlFill(list, maps, ui->clips[0], color);
 
     TextStyle style =
     {
@@ -174,7 +349,20 @@ void ovlRender(void)
         .color = DrawColor(240, 242, 245, 255),
     };
     // NOTE: The app has already updated, including on frames with multiple update ticks.
-    uiText(ui, ovlStatsText(&g_Overlay.frame, appGetStats(), g_Overlay.fps), &style, 0.0f, 0.0f);
+    AppStats stats = appGetStats();
+    uiText(ui, ovlStatsText(&g_Overlay.frame, stats, g_Overlay.fps), &style, 0.0f, 0.0f);
+    style.scale = ui->scale;
+    DrawRect map =
+    {
+        .x0 = pad,
+        .y0 = maps.y0 + pad,
+        .x1 = width - pad,
+        .y1 = maps.y0 + pad + mapHeight,
+    };
+    ovlDrawMap(ui, list, &style, stats.permanent, "permanent", map, labelHeight);
+    map.y0 = map.y1 + pad;
+    map.y1 = map.y0 + mapHeight;
+    ovlDrawMap(ui, list, &style, stats.frame, "frame", map, labelHeight);
     uiEnd(ui);
     mmStackRewind(&g_Overlay.frame, frameStart);
     rSubmit(list);

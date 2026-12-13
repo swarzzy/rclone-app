@@ -12,11 +12,25 @@
 // Scratch memory is a mark and a rewind on a stack that outlives the work, usually the frame stack.
 // Rewind keeps pages committed. Pushed memory is not zeroed. A zeroed MemoryStack has no memory, so
 // every push fails.
+//
+// To track named allocations, set scopes and scopeCapacity once to a caller-owned record buffer.
+// Pair mmStackBeginScope and mmStackEndScope, including across rewinds. Names must outlive the records.
+// Rewind drops records starting at or above the mark and trims ranges crossing it. A scope already
+// open when the mark was taken at its start stays open for scratch work. Empty scopes leave no record.
+// A full buffer counts omitted scopes in scopesDropped. Pushes do no tracking work.
 
 #include "Base.h"
 
 #define MM_DEFAULT_ALIGNMENT 16
 #define MM_COMMIT_STEP Kilobytes(64)
+
+typedef struct MemoryScope
+{
+    const char* name;
+    uptr start;
+    uptr end;
+    u32 parent; // NOTE: One-based record index, 0 at the root.
+} MemoryScope;
 
 typedef struct MemoryStack
 {
@@ -24,12 +38,19 @@ typedef struct MemoryStack
     uptr size;
     uptr committed; // NOTE: Equals size for a caller's buffer.
     uptr used;
+    MemoryScope* scopes;
+    u32 scopeCapacity;
+    u32 scopeCount;
+    u32 openScope; // NOTE: One-based index, 0 when none is open.
+    u32 skippedScopeDepth;
+    u32 scopesDropped;
 } MemoryStack;
 
 // A position in a stack. The zero mark is the empty stack.
 typedef struct MemoryStackMark
 {
     uptr used;
+    u32 scopeCount;
 } MemoryStackMark;
 
 MemoryStack mmStackCreate(void* memory, uptr size);
@@ -41,3 +62,5 @@ void* mmStackPush(MemoryStack* stack, uptr size);
 MemoryStackMark mmStackGetMark(MemoryStack* stack);
 // A mark already rewound past is a programmer error caught only by Assert.
 void mmStackRewind(MemoryStack* stack, MemoryStackMark mark);
+void mmStackBeginScope(MemoryStack* stack, const char* name);
+void mmStackEndScope(MemoryStack* stack);

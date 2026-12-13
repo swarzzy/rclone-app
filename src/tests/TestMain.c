@@ -117,6 +117,9 @@ static const TestCase g_Tests[] =
     TestEntry(MemoryReserveCommitsOnPush),
     TestEntry(MemoryReserveOddSize),
     TestEntry(MemoryReserveFails),
+    TestEntry(MemoryScopes),
+    TestEntry(MemoryScopeCapacity),
+    TestEntry(MemoryScopesDisabled),
     TestEntry(InputPressAndReleaseInOneUpdate),
     TestEntry(InputRepeatAndStrayRelease),
     TestEntry(InputEndUpdateKeepsHeldState),
@@ -202,6 +205,7 @@ static const TestCase g_Tests[] =
     TestEntry(OverlayFont),
     TestEntry(OverlayF1Toggles),
     TestEntry(OverlayStatsText),
+    TestEntry(OverlayTreemap),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

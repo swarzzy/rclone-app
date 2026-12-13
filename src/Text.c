@@ -123,8 +123,12 @@ TextContext* txtCreate(MemoryStack* stack)
 {
     MemoryStackMark mark = mmStackGetMark(stack);
     TextContext* text = mmStackPush(stack, sizeof(TextContext));
+    mmStackBeginScope(stack, "atlas");
     u8* atlas = mmStackPush(stack, TEXT_ATLAS_SIZE * TEXT_ATLAS_SIZE);
+    mmStackEndScope(stack);
+    mmStackBeginScope(stack, "glyph scratch");
     void* scratch = mmStackPush(stack, TEXT_SCRATCH_SIZE);
+    mmStackEndScope(stack);
     if (!text || !atlas || !scratch)
     {
         mmStackRewind(stack, mark);

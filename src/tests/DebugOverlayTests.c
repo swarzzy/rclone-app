@@ -54,10 +54,48 @@ Test(OverlayStatsText)
     list->vertexCount = 2364;
     list->indexCount = 3540;
     list->commandCount = 133;
-    AppStats stats = {.permanent = &permanent, .frameUsedBeforeRewind = 804, .ui = ui, .list = list};
+    MemoryStack frame = {.used = 804};
+    AppStats stats = {.permanent = &permanent, .frame = &frame, .ui = ui, .list = list};
     Str32 text = ovlStatsText(&stack, stats, 60.0);
     Str32 expected = utf8ToStr32(&stack, Str8Lit("fps 60   frame 16.7 ms\npermanent 5.9 MB / 6.0 MB\nframe 804 B\n"
         "widgets 105\nvertices 2364   triangles 1180   draw calls 133"));
     Expect(str32Equals(text, expected));
     sysFreePages(stack.memory);
+}
+
+Test(OverlayTreemap)
+{
+    MemoryScope records[] =
+    {
+        {.name = "outer", .start = 0, .end = 60},
+        {.name = "child", .start = 5, .end = 35, .parent = 1},
+        {.name = "tiny", .start = 35, .end = 36, .parent = 1},
+        {.name = "second", .start = 60, .end = 90},
+    };
+    MemoryStack stack = {.scopes = records, .scopeCount = ArrayCount(records), .used = 100};
+    DrawRect bounds = {.x0 = 10, .y0 = 20, .x1 = 110, .y1 = 80};
+    OvlTile tiles[2 * ArrayCount(records) + 1] = {0};
+    OvlTile repeat[ArrayCount(tiles)] = {0};
+    u32 count = ovlLayout(&stack, bounds, 10, tiles);
+    Require(count == 5);
+    ExpectEq(count, ovlLayout(&stack, bounds, 10, repeat));
+    for (u32 i = 0; i < count; i += 1)
+    {
+        ExpectEq(tiles[i].rect.x0, repeat[i].rect.x0);
+        ExpectEq(tiles[i].rect.y0, repeat[i].rect.y0);
+        ExpectEq(tiles[i].rect.x1, repeat[i].rect.x1);
+        ExpectEq(tiles[i].rect.y1, repeat[i].rect.y1);
+        ExpectEq(tiles[i].color, repeat[i].color);
+    }
+    ExpectEq(tiles[0].rect.x1, 70);
+    ExpectEq(tiles[1].rect.y0, 30);
+    ExpectEq(tiles[1].rect.x1, 40);
+    ExpectEq(tiles[1].rect.y1, 80);
+    ExpectEq(tiles[2].bytes, 29);
+    ExpectEq(tiles[2].rect.x0, 41);
+    ExpectEq(tiles[2].rect.x1, 70);
+    Expect(strcmp(tiles[2].name, "other") == 0);
+    ExpectEq(tiles[3].rect.x1, 100);
+    ExpectEq(tiles[4].bytes, 10);
+    Expect(strcmp(tiles[4].name, "untracked") == 0);
 }

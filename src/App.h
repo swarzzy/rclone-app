@@ -7,11 +7,14 @@
 
 typedef struct UiContext UiContext;
 
+// NOTE: Startup records at most ten permanent scopes and an update uses fewer frame scopes.
+#define APP_MEMORY_SCOPE_CAPACITY 16
+
 // NOTE: For the debug overlay (DebugOverlay.c): the app's own memory, UI and draw list after its last update.
 typedef struct AppStats
 {
     const MemoryStack* permanent;
-    uptr frameUsedBeforeRewind; // NOTE: Frame stack bytes the last update used.
+    const MemoryStack* frame; // NOTE: Snapshot from before the last update rewound.
     UiContext* ui;
     const DrawList* list;
 } AppStats;

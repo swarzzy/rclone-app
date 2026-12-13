@@ -64,6 +64,7 @@ MemoryStackMark mmStackGetMark(MemoryStack* stack)
 {
     MemoryStackMark mark = {0};
     mark.used = stack->used;
+    mark.scopeCount = stack->scopeCount;
     return mark;
 }
 
@@ -73,5 +74,81 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
     if (mark.used <= stack->used)
     {
         stack->used = mark.used;
+        if (stack->scopes)
+        {
+            while (stack->openScope)
+            {
+                MemoryScope* scope = &stack->scopes[stack->openScope - 1];
+                if (scope->start < mark.used || (scope->start == mark.used && stack->openScope <= mark.scopeCount))
+                {
+                    break;
+                }
+                stack->openScope = scope->parent;
+                stack->skippedScopeDepth += 1;
+            }
+            while (stack->scopeCount > stack->openScope && stack->scopes[stack->scopeCount - 1].start >= mark.used)
+            {
+                stack->scopeCount -= 1;
+            }
+            for (u32 i = 0; i < stack->scopeCount; i += 1)
+            {
+                if (stack->scopes[i].end > mark.used)
+                {
+                    stack->scopes[i].end = mark.used;
+                }
+            }
+            for (u32 id = stack->openScope; id; id = stack->scopes[id - 1].parent)
+            {
+                stack->scopes[id - 1].end = mark.used;
+            }
+        }
+    }
+}
+
+void mmStackBeginScope(MemoryStack* stack, const char* name)
+{
+    if (!stack->scopes)
+    {
+        return;
+    }
+    if (stack->skippedScopeDepth || stack->scopeCount == stack->scopeCapacity)
+    {
+        stack->skippedScopeDepth += 1;
+        stack->scopesDropped += 1;
+        return;
+    }
+    MemoryScope scope =
+    {
+        .name = name,
+        .start = stack->used,
+        .end = stack->used,
+        .parent = stack->openScope,
+    };
+    stack->scopes[stack->scopeCount] = scope;
+    stack->scopeCount += 1;
+    stack->openScope = stack->scopeCount;
+}
+
+void mmStackEndScope(MemoryStack* stack)
+{
+    if (!stack->scopes)
+    {
+        return;
+    }
+    if (stack->skippedScopeDepth)
+    {
+        stack->skippedScopeDepth -= 1;
+        return;
+    }
+    Assert(stack->openScope);
+    if (stack->openScope)
+    {
+        MemoryScope* scope = &stack->scopes[stack->openScope - 1];
+        scope->end = stack->used;
+        if (scope->start == scope->end)
+        {
+            stack->scopeCount -= 1;
+        }
+        stack->openScope = scope->parent;
     }
 }
