@@ -30,6 +30,18 @@ region = eu-west-4
 
 Without it, or with bad keys, the window shows rclone's error. For a test without S3, `type = local` makes `s3:` list the folder the app was started in.
 
+For a fake S3, `s3-fake-server.exe <fixture> <port>` (built next to the app) serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Point the app at it with:
+
+```
+[s3]
+type = s3
+provider = Other
+env_auth = false
+endpoint = http://127.0.0.1:<port>
+```
+
+`src/tests/ui/FakeS3.txt` checks the app lists `S3Fixture.txt` that way.
+
 ## Build
 
 Needs the .NET 10 SDK and Visual Studio 2022 (or Build Tools) with the C++ workload.

@@ -2,6 +2,8 @@
 
 #include <winhttp.h>
 
+#include "S3Fixture.c"
+
 static Str8 testExeDirectory(MemoryStack* stack)
 {
     char path[MAX_PATH];
@@ -109,101 +111,18 @@ static RcloneFile* testFindFile(RcloneListJob* job, Str32 path)
     return 0;
 }
 
-static u32 testPutS3(HINTERNET connection, const char* path, void* data, u32 size)
-{
-    // NOTE: Encode UTF-8 bytes as URL escapes before handing the path to WinHTTP.
-    wchar_t url[3 * 512 + 2] = L"/";
-    const wchar_t hex[] = L"0123456789ABCDEF";
-    uptr at = 1;
-    for (const u8* byte = (const u8*)path; *byte; byte += 1)
-    {
-        u8 c = *byte;
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-            c == '/' || c == '-' || c == '_' || c == '.' || c == '~')
-        {
-            url[at++] = c;
-        }
-        else
-        {
-            url[at++] = L'%';
-            url[at++] = hex[c >> 4];
-            url[at++] = hex[c & 15];
-        }
-    }
-
-    HINTERNET request = WinHttpOpenRequest(connection, L"PUT", url, 0, 0, 0, WINHTTP_FLAG_ESCAPE_DISABLE);
-    DWORD status = 0;
-    if (request)
-    {
-        DWORD statusSize = sizeof(status);
-        if (WinHttpSendRequest(request, 0, 0, data, size, size, 0) && WinHttpReceiveResponse(request, 0))
-        {
-            WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
-        }
-        WinHttpCloseHandle(request);
-    }
-    return status;
-}
-
 static u32 testSeedS3(MemoryStack* stack, FILE* fixture, HINTERNET connection, RcloneFile* files, u32 capacity)
 {
-    char line[512];
+    S3FixtureObject object;
+    const char* error = 0;
     u32 count = 0;
-    while (fgets(line, sizeof(line), fixture))
+    while (Expect(count < capacity) && s3SeedNext(stack, fixture, connection, &object, &error))
     {
-        char* end = 0;
-        unsigned long size = strtoul(line, &end, 10);
-        if (!Expect(line[0] >= '0' && line[0] <= '9' && *end == ' ') || !Expect(count < capacity))
-        {
-            return 0;
-        }
-        char* path = end + 1;
-        uptr length = strcspn(path, "\r\n");
-        // NOTE: A line longer than the buffer would be read as two records.
-        if (!Expect(path[length] || feof(fixture)))
-        {
-            return 0;
-        }
-        path[length] = 0;
-        char* slash = strchr(path, '/');
-        if (!Expect(slash && slash != path && slash[1]))
-        {
-            return 0;
-        }
-
-        *slash = 0;
-        u32 status = testPutS3(connection, path, 0, 0);
-        *slash = '/';
-        // NOTE: Repeated bucket names are normal in the fixture.
-        if (!Expect(status == 200 || status == 409))
-        {
-            return 0;
-        }
-
-        Str8 name =
-        {
-            .data = (u8*)path,
-            .size = strlen(path),
-        };
-        files[count].path = utf8ToStr32(stack, name);
-        files[count].size = size;
-
-        MemoryStackMark mark = mmStackGetMark(stack);
-        void* bytes = size ? mmStackPush(stack, size) : 0;
-        if (bytes)
-        {
-            memset(bytes, 0, size);
-        }
-        b32 uploaded = Expect(!size || bytes) && ExpectEq(testPutS3(connection, path, bytes, size), 200);
-        mmStackRewind(stack, mark);
-        if (!uploaded)
-        {
-            return 0;
-        }
+        files[count].path = utf8ToStr32(stack, object.path);
+        files[count].size = (i64)object.size;
         count += 1;
     }
-    return Expect(!ferror(fixture)) ? count : 0;
+    return Expect(!error) ? count : 0;
 }
 
 static void testListS3(MemoryStack* stack, MemoryStack* scratch, FILE* fixture, u32 port)

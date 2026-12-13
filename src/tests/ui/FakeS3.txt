@@ -1,0 +1,7 @@
+# The real app against s3-fake-server serving src/tests/S3Fixture.txt, rclone.conf as in README.md.
+# NOTE: Labels with a / only by #id: fixture-bucket/a&b.txt, fixture-bucket/empty.txt, fixture-bucket/sub/café.bin.
+wait Loading... absent 60
+expect #1deea9e2 present
+expect #e76456f3 present
+expect #2794a13a present
+expect "40 B" present
