@@ -116,8 +116,12 @@ static u32 testSeedS3(MemoryStack* stack, FILE* fixture, HINTERNET connection, R
     S3FixtureObject object;
     const char* error = 0;
     u32 count = 0;
-    while (Expect(count < capacity) && s3SeedNext(stack, fixture, connection, &object, &error))
+    while (s3SeedNext(stack, fixture, connection, &object, &error))
     {
+        if (!Expect(count < capacity))
+        {
+            return 0;
+        }
         files[count].path = utf8ToStr32(stack, object.path);
         files[count].size = (i64)object.size;
         count += 1;

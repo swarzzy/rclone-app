@@ -47,8 +47,9 @@ static b32 fakeCall(RcloneLibrary* rclone, const char* method, const char* input
 
 int main(int argCount, char** args)
 {
-    unsigned long port = argCount == 3 ? strtoul(args[2], 0, 10) : 0;
-    if (port == 0 || port > 65535)
+    char* end = 0;
+    unsigned long port = argCount == 3 ? strtoul(args[2], &end, 10) : 0;
+    if (port == 0 || port > 65535 || *end)
     {
         printf("Usage: s3-fake-server.exe <fixture> <port>\n");
         return 1;
