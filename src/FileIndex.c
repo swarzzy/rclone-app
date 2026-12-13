@@ -21,24 +21,18 @@ typedef struct FileIndexEntry
     u32 keySize; // NOTE: Characters.
 } FileIndexEntry;
 
-static uptr fiAlignToEntry(uptr size)
-{
-    uptr alignment = _Alignof(FileIndexEntry);
-    return (size + alignment - 1) / alignment * alignment;
-}
-
 // NOTE: Where the first entry starts: after the header and the directory path.
 static uptr fiBlockStart(Str32 dir)
 {
     uptr size = sizeof(FileIndexBlock) + dir.size * sizeof(u32);
-    return fiAlignToEntry(size);
+    return AlignTo(size, FileIndexEntry);
 }
 
 // NOTE: From this entry to the next.
 static uptr fiEntrySize(Str32 key)
 {
     uptr size = sizeof(FileIndexEntry) + key.size * sizeof(u32);
-    return fiAlignToEntry(size);
+    return AlignTo(size, FileIndexEntry);
 }
 
 static Str32 fiBlockDir(FileIndexBlock* block)
