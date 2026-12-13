@@ -250,8 +250,8 @@ Test(MemoryBlockReuseOrder)
     mmBlockFree(&blocks, first);
     mmBlockFree(&blocks, second);
     uptr reserveCalls = g_TestPageReserveCalls;
-    Expect(mmBlockAlloc(&blocks) == second);
-    Expect(mmBlockAlloc(&blocks) == first);
+    Require(mmBlockAlloc(&blocks) == second);
+    Require(mmBlockAlloc(&blocks) == first);
     ExpectEq(first[0], 17);
     ExpectEq(second[0], 42);
     ExpectEq(g_TestPageReserveCalls, reserveCalls);
