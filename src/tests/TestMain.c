@@ -71,13 +71,7 @@ void rUpdateTexture(u32 texture)
     (void)texture;
 }
 
-// NOTE: DebugOverlay.c reads the app's stats and the clock and submits its list; the tests set stats themselves.
-AppStats appGetStats(void)
-{
-    AppStats stats = {0};
-    return stats;
-}
-
+// NOTE: DebugOverlay.c reads the clock and submits its list.
 f64 sysGetSeconds(void)
 {
     return 0.0;
@@ -117,9 +111,7 @@ static const TestCase g_Tests[] =
     TestEntry(MemoryReserveCommitsOnPush),
     TestEntry(MemoryReserveOddSize),
     TestEntry(MemoryReserveFails),
-    TestEntry(MemoryScopes),
-    TestEntry(MemoryScopeCapacity),
-    TestEntry(MemoryScopesDisabled),
+    TestEntry(MemoryScopeHooks),
     TestEntry(InputPressAndReleaseInOneUpdate),
     TestEntry(InputRepeatAndStrayRelease),
     TestEntry(InputEndUpdateKeepsHeldState),
@@ -205,6 +197,7 @@ static const TestCase g_Tests[] =
     TestEntry(OverlayFont),
     TestEntry(OverlayF1Toggles),
     TestEntry(OverlayStatsText),
+    TestEntry(OverlayMarks),
     TestEntry(OverlayTreemap),
 };
 

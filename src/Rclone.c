@@ -96,7 +96,7 @@ static b32 rcSetPaths(MemoryStack* scratch, Str8 exeDirectory)
 b32 rcInit(MemoryStack* scratch, const RcloneLibrary* library, Str8 exeDirectory)
 {
     g_Rclone = *library;
-    MemoryStackMark mark = mmStackGetMark(scratch);
+    MemoryStackMark mark = GetStackMark(scratch);
     b32 ok = rcSetPaths(scratch, exeDirectory);
     if (ok)
     {
@@ -266,7 +266,7 @@ static b32 rcParseListReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, 
 // succeed, finishes the job with an error.
 static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMark mark, i32 status, Str8 reply, RcloneListJob* job)
 {
-    MemoryStackMark stackMark = mmStackGetMark(stack);
+    MemoryStackMark stackMark = GetStackMark(stack);
     RcloneListJob parsed = *job;
     b32 success = 0;
     b32 ok = rcParseListReply(stack, reply, &parsed, &success);
@@ -296,7 +296,7 @@ static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMar
 
 void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, Str32 remote, RcloneListJob* job)
 {
-    MemoryStackMark mark = mmStackGetMark(scratch);
+    MemoryStackMark mark = GetStackMark(scratch);
     char head[] = "{\"fs\": \"";
     // NOTE: _config holds for this job only. With rclone's 10 retries and 1 minute connect timeout, a wrong or
     // unreachable endpoint shows "Loading..." for minutes (220 s for a refused connection); with these, 7 s.
@@ -329,7 +329,7 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, Str32 remote
 
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
 {
-    MemoryStackMark mark = mmStackGetMark(scratch);
+    MemoryStackMark mark = GetStackMark(scratch);
     char input[64];
     stbsp_snprintf(input, sizeof(input), "{\"jobid\": %lld}", (long long)job->id);
     Str8 reply = {0};

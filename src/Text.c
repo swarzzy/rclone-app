@@ -121,14 +121,10 @@ struct TextContext
 
 TextContext* txtCreate(MemoryStack* stack)
 {
-    MemoryStackMark mark = mmStackGetMark(stack);
+    MemoryStackMark mark = GetStackMark(stack);
     TextContext* text = mmStackPush(stack, sizeof(TextContext));
-    mmStackBeginScope(stack, "atlas");
     u8* atlas = mmStackPush(stack, TEXT_ATLAS_SIZE * TEXT_ATLAS_SIZE);
-    mmStackEndScope(stack);
-    mmStackBeginScope(stack, "glyph scratch");
     void* scratch = mmStackPush(stack, TEXT_SCRATCH_SIZE);
-    mmStackEndScope(stack);
     if (!text || !atlas || !scratch)
     {
         mmStackRewind(stack, mark);
@@ -310,7 +306,7 @@ static b32 txtBakeGlyph(TextContext* text, TextFont* font, u32 codepoint, TextGl
     glyph->index = index;
     glyph->advance = (f32)advance * font->bakeScale;
 
-    MemoryStackMark mark = mmStackGetMark(&text->scratch);
+    MemoryStackMark mark = GetStackMark(&text->scratch);
     int w = 0;
     int h = 0;
     int x0 = 0;

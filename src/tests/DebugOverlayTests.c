@@ -58,11 +58,10 @@ Test(OverlayStatsText)
     list->vertexCount = 2364;
     list->indexCount = 3540;
     list->commandCount = 133;
-    MemoryStack frame = {.used = 804};
-    AppStats stats =
+    OvlAppStats stats =
     {
         .permanent = &permanent,
-        .frame = &frame,
+        .frameUsed = 804,
         .ui = ui,
         .list = list,
     };
@@ -71,6 +70,40 @@ Test(OverlayStatsText)
         "widgets 105\nvertices 2364   triangles 1180   draw calls 133"));
     Expect(str32Equals(text, expected));
     sysFreePages(stack.memory);
+}
+
+Test(OverlayMarks)
+{
+    MemoryStack stack = {0};
+    OvlStackMarks marks = {0};
+    // NOTE: One mark per position: a later mark at the same position takes it over.
+    ovlAddMark(&marks, "a.c", 0);
+    ovlAddMark(&marks, "b.c", 10);
+    ovlAddMark(&marks, "c.c", 10);
+    ovlAddMark(&marks, "d.c", 40);
+    ExpectEq(marks.count, 3);
+    Expect(strcmp(marks.marks[1].scope, "c.c") == 0);
+    // NOTE: A rewind ends the scopes at or past it.
+    ovlRewindMarks(&marks, 10);
+    ExpectEq(marks.count, 1);
+    ovlRewindMarks(&marks, 0);
+    ExpectEq(marks.count, 0);
+
+    // NOTE: The hooks keep one list per stack and never record the overlay's own stacks.
+    OverlayState saved = g_Overlay;
+    OverlayState empty = {0};
+    g_Overlay = empty;
+    ovlOnMark(&stack, "app.c", 0);
+    ovlOnMark(&g_Overlay.frame, "DebugOverlay.c", 0);
+    ovlOnMark(&g_Overlay.permanent, "DebugOverlay.c", 0);
+    OvlStackMarks* found = ovlFindMarks(&stack);
+    Require(found);
+    ExpectEq(found->count, 1);
+    Expect(!ovlFindMarks(&g_Overlay.frame));
+    Expect(!ovlFindMarks(&g_Overlay.permanent));
+    ovlOnRewind(&stack, 0);
+    ExpectEq(found->count, 0);
+    g_Overlay = saved;
 }
 
 Test(OverlayTreemap)
@@ -85,35 +118,13 @@ Test(OverlayTreemap)
     ExpectEq(ovlMapHeight(67, 8, 52, &mapCount), 0);
     ExpectEq(mapCount, 0);
 
-    MemoryScope records[] =
-    {
-        {
-            .name = "child",
-            .start = 5,
-            .end = 35,
-        },
-        {
-            .name = "tiny",
-            .start = 35,
-            .end = 36,
-        },
-        {
-            .name = "outer",
-            .start = 0,
-            .end = 60,
-        },
-        {
-            .name = "second",
-            .start = 60,
-            .end = 90,
-        },
-    };
-    MemoryStack stack =
-    {
-        .scopes = records,
-        .scopeCount = ArrayCount(records),
-        .used = 100,
-    };
+    // NOTE: Bytes 0..10 have no mark, a.c holds 10..40 and again 41..60 after a one-byte tiny.c, which is too small to
+    // draw. b.c holds the rest.
+    OvlStackMarks marks = {0};
+    ovlAddMark(&marks, "src/a.c", 10);
+    ovlAddMark(&marks, "src\\tiny.c", 40);
+    ovlAddMark(&marks, "a.c", 41);
+    ovlAddMark(&marks, "C:/code/b.c", 60);
     DrawRect bounds =
     {
         .x0 = 10,
@@ -121,63 +132,36 @@ Test(OverlayTreemap)
         .x1 = 110,
         .y1 = 80,
     };
-    OvlTile tiles[2 * ArrayCount(records) + 1] = {0};
-    OvlTile repeat[ArrayCount(tiles)] = {0};
-    u32 count = ovlLayout(&stack, bounds, 10, tiles);
-    Require(count == 5);
-    Expect(strcmp(tiles[0].name, "outer") == 0);
-    Expect(strcmp(tiles[1].name, "child") == 0);
-    ExpectEq(count, ovlLayout(&stack, bounds, 10, repeat));
-    for (u32 i = 0; i < count; i += 1)
-    {
-        ExpectEq(tiles[i].rect.x0, repeat[i].rect.x0);
-        ExpectEq(tiles[i].rect.y0, repeat[i].rect.y0);
-        ExpectEq(tiles[i].rect.x1, repeat[i].rect.x1);
-        ExpectEq(tiles[i].rect.y1, repeat[i].rect.y1);
-        ExpectEq(tiles[i].color, repeat[i].color);
-    }
-    ExpectEq(tiles[0].rect.x1, 70);
-    ExpectEq(tiles[1].rect.y0, 30);
-    ExpectEq(tiles[1].rect.x1, 40);
+    OvlTile tiles[OVL_MAX_MARKS + 1] = {0};
+    u32 count = ovlLayout(&marks, 100, bounds, tiles);
+    Require(count == 4);
+    Expect(strcmp(tiles[0].name, "untracked") == 0);
+    ExpectEq(tiles[0].bytes, 10);
+    ExpectEq(tiles[0].rect.x0, 10);
+    ExpectEq(tiles[0].rect.x1, 20);
+    Expect(strcmp(tiles[1].name, "a.c") == 0);
+    ExpectEq(tiles[1].bytes, 30);
+    ExpectEq(tiles[1].rect.x1, 50);
+    ExpectEq(tiles[1].rect.y0, 20);
     ExpectEq(tiles[1].rect.y1, 80);
-    ExpectEq(tiles[2].bytes, 29);
-    ExpectEq(tiles[2].rect.x0, 41);
-    ExpectEq(tiles[2].rect.x1, 70);
-    Expect(strcmp(tiles[2].name, "other") == 0);
-    ExpectEq(tiles[3].rect.x1, 100);
-    ExpectEq(tiles[4].bytes, 10);
-    Expect(strcmp(tiles[4].name, "untracked") == 0);
+    Expect(strcmp(tiles[2].name, "a.c") == 0);
+    ExpectEq(tiles[2].rect.x0, 51);
+    Expect(strcmp(tiles[3].name, "b.c") == 0);
+    ExpectEq(tiles[3].bytes, 40);
+    ExpectEq(tiles[3].rect.x1, 110);
+    // NOTE: Same file, same color.
+    ExpectEq(tiles[1].color, tiles[2].color);
+    Expect(tiles[1].color != tiles[3].color);
 
     Vector2 mouse =
     {
-        .x = 20,
+        .x = 30,
         .y = 35,
     };
     Expect(ovlHitTile(tiles, count, mouse) == &tiles[1]);
-    mouse.y = 25;
-    Expect(ovlHitTile(tiles, count, mouse) == &tiles[0]);
-    mouse.x = 110;
+    // NOTE: The one-pixel gap after a tile is not part of it.
+    mouse.x = 49;
     Expect(!ovlHitTile(tiles, count, mouse));
-    mouse.x = 40;
-    mouse.y = 35;
-    Expect(ovlHitTile(tiles, count, mouse) == &tiles[0]);
-    mouse.x = 39;
-    Expect(ovlHitTile(tiles, count, mouse) == &tiles[0]);
-    mouse.x = 20;
-    mouse.y = 79;
+    mouse.x = 120;
     Expect(!ovlHitTile(tiles, count, mouse));
-
-    records[0].start = records[2].start;
-    records[0].end = records[2].end;
-    records[1] = records[2];
-    records[1].name = "middle";
-    count = ovlLayout(&stack, bounds, 10, tiles);
-    Require(count == 5);
-    Expect(strcmp(tiles[0].name, "outer") == 0);
-    Expect(strcmp(tiles[1].name, "middle") == 0);
-    Expect(strcmp(tiles[2].name, "child") == 0);
-    ExpectEq(tiles[2].rect.y0, 40);
-    mouse.x = 20;
-    mouse.y = 45;
-    Expect(ovlHitTile(tiles, count, mouse) == &tiles[2]);
 }

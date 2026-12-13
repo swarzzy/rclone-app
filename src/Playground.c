@@ -43,11 +43,6 @@ typedef struct AppState
     // and scratch work there, the latter under a mark of its own.
     MemoryStack permanent;
     MemoryStack frame;
-    MemoryStackMark frameStart;
-    MemoryStack frameSnapshot;
-    MemoryScope permanentScopes[APP_MEMORY_SCOPE_CAPACITY];
-    MemoryScope frameScopes[APP_MEMORY_SCOPE_CAPACITY];
-    MemoryScope frameSnapshotScopes[APP_MEMORY_SCOPE_CAPACITY];
     TextContext* text;
     TextFont* fonts[AppFont_Count];
     UiContext* ui;
@@ -87,7 +82,7 @@ static void appLoadIcons(Str8 exeDirectory)
     static const char* names[AppIcon_Count] = {"folder.png", "file.png", "cloud.png", "arrows.png"};
     for (u32 i = 0; i < AppIcon_Count; i += 1)
     {
-        MemoryStackMark mark = mmStackGetMark(&g_App.frame);
+        MemoryStackMark mark = GetStackMark(&g_App.frame);
         Str8 name =
         {
             .data = (u8*)names[i],
@@ -118,19 +113,16 @@ static void appLoadFonts(Str8 exeDirectory)
     static const char* names[AppFont_Count] = {"Roboto-Medium.ttf", "Neucha-Regular.ttf"};
     for (u32 i = 0; i < AppFont_Count; i += 1)
     {
-        MemoryStackMark mark = mmStackGetMark(&g_App.frame);
+        MemoryStackMark mark = GetStackMark(&g_App.frame);
         Str8 name =
         {
             .data = (u8*)names[i],
             .size = strlen(names[i]),
         };
         Str8 path = str8Concat(&g_App.frame, str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/fonts/")), name);
-        MemoryStackMark fileMark = mmStackGetMark(&g_App.permanent);
+        MemoryStackMark fileMark = GetStackMark(&g_App.permanent);
         Str8 file = {0};
-        mmStackBeginScope(&g_App.permanent, names[i]);
-        b32 loaded = path.data && sysReadFile(&g_App.permanent, path, &file);
-        mmStackEndScope(&g_App.permanent);
-        if (loaded)
+        if (path.data && sysReadFile(&g_App.permanent, path, &file))
         {
             g_App.fonts[i] = txtAddFont(g_App.text, file);
         }
@@ -152,15 +144,7 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     {
         return 0;
     }
-    g_App.permanent.scopes = g_App.permanentScopes;
-    g_App.permanent.scopeCapacity = ArrayCount(g_App.permanentScopes);
-    g_App.frame.scopes = g_App.frameScopes;
-    g_App.frame.scopeCapacity = ArrayCount(g_App.frameScopes);
-    g_App.frameStart = mmStackGetMark(&g_App.frame);
-
-    mmStackBeginScope(&g_App.permanent, "text");
     g_App.text = txtCreate(&g_App.permanent);
-    mmStackEndScope(&g_App.permanent);
     if (!g_App.text)
     {
         return 0;
@@ -171,19 +155,13 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
         // NOTE: Printable ASCII, so the first frames don't stall baking the UI's common glyphs.
         txtPrewarm(g_App.text, g_App.fonts[AppFont_Roboto], ' ', '~');
     }
-    mmStackBeginScope(&g_App.permanent, "ui");
     g_App.ui = uiCreate(&g_App.permanent, g_App.text, g_App.fonts[AppFont_Roboto]);
-    mmStackEndScope(&g_App.permanent);
     if (!g_App.ui)
     {
         return 0;
     }
-    mmStackBeginScope(&g_App.permanent, "icons");
     appLoadIcons(exeDirectory);
-    mmStackEndScope(&g_App.permanent);
-    mmStackBeginScope(&g_App.permanent, "script runner");
     srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
-    mmStackEndScope(&g_App.permanent);
     g_App.slider = 50.0f;
     g_App.textSize = 15.0f;
     g_App.textLineHeight = 1.0f;
@@ -450,7 +428,6 @@ b32 appUpdate(SysInput* input, f32 dt)
     if (!g_App.runner.script && uiWantsPaste(g_App.ui, &frameInput))
     {
         // NOTE: Busy, or too big for the frame stack: the UI's clipboard stays as it was.
-        mmStackBeginScope(&g_App.frame, "paste");
         Str8 clipboard = {0};
         if (sysGetClipboardText(&g_App.frame, &clipboard))
         {
@@ -460,31 +437,20 @@ b32 appUpdate(SysInput* input, f32 dt)
                 uiSetClipboard(g_App.ui, converted);
             }
         }
-        mmStackEndScope(&g_App.frame);
     }
 
     uiBegin(g_App.ui, &frameInput, &g_App.list);
-    mmStackBeginScope(&g_App.frame, "playground UI");
     appPlayground(g_App.ui);
-    mmStackEndScope(&g_App.frame);
     b32 changed = uiEnd(g_App.ui);
     Str32 copied = uiGetCopiedText(g_App.ui);
     if (!g_App.runner.script && copied.size)
     {
-        mmStackBeginScope(&g_App.frame, "copy");
         sysSetClipboardText(utf8FromStr32(&g_App.frame, copied));
-        mmStackEndScope(&g_App.frame);
     }
 
-    mmStackBeginScope(&g_App.frame, "script update");
     srunEndUpdate(&g_App.runner, &g_App.frame);
-    mmStackEndScope(&g_App.frame);
-
-    g_App.frameSnapshot = g_App.frame;
-    g_App.frameSnapshot.scopes = g_App.frameSnapshotScopes;
-    memcpy(g_App.frameSnapshotScopes, g_App.frameScopes, g_App.frame.scopeCount * sizeof(MemoryScope));
-    g_App.frame.scopesDropped = 0;
-    mmStackRewind(&g_App.frame, g_App.frameStart);
+    sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
+    mmStackRewind(&g_App.frame, (MemoryStackMark){0});
     return changed || scriptRunning;
 }
 
@@ -492,16 +458,4 @@ void appRender(void)
 {
     rSubmit(&g_App.list);
     srunEndRender(&g_App.runner, &g_App.frame);
-}
-
-AppStats appGetStats(void)
-{
-    AppStats stats =
-    {
-        .permanent = &g_App.permanent,
-        .frame = &g_App.frameSnapshot,
-        .ui = g_App.ui,
-        .list = &g_App.list,
-    };
-    return stats;
 }

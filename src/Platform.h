@@ -60,6 +60,13 @@ void sysLog(LogLevel level, const char* format, ...);
 #define LogInfo(...) sysLog(LogLevel_Info, __VA_ARGS__)
 #define LogError(...) sysLog(LogLevel_Error, __VA_ARGS__)
 
+typedef struct UiContext UiContext;
+typedef struct DrawList DrawList;
+
+// NOTE: For the debug overlay: the app reports its stacks, UI and draw list once per update, before it rewinds its
+// frame stack, so the overlay sees the frame stack's peak scopes.
+void sysRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, UiContext* ui, const DrawList* list);
+
 // Reads a whole file into memory pushed on stack. Returns 0 and pushes nothing when the file
 // can't be read or doesn't fit.
 b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data);

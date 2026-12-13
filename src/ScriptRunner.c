@@ -18,7 +18,7 @@
 // app exits with 2, like for a bad script.
 static void srunFail(ScriptRunner* runner, MemoryStack* scratch, const char* format, Str8 value)
 {
-    MemoryStackMark mark = mmStackGetMark(scratch);
+    MemoryStackMark mark = GetStackMark(scratch);
     char* message = mmStackPush(scratch, SRUN_MESSAGE_SIZE);
     if (message)
     {
@@ -146,7 +146,7 @@ void srunEndRender(ScriptRunner* runner, MemoryStack* scratch)
     {
         return;
     }
-    MemoryStackMark mark = mmStackGetMark(scratch);
+    MemoryStackMark mark = GetStackMark(scratch);
     Str32 path = uiScriptTakeShot(runner->script);
     if (path.size)
     {

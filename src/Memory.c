@@ -60,93 +60,35 @@ void* mmStackPush(MemoryStack* stack, uptr size)
     return mmStackPushAligned(stack, size, MM_DEFAULT_ALIGNMENT);
 }
 
-MemoryStackMark mmStackGetMark(MemoryStack* stack)
+static MemoryMarkHook* g_MemoryOnMark;
+static MemoryRewindHook* g_MemoryOnRewind;
+
+void mmSetScopeHooks(MemoryMarkHook* onMark, MemoryRewindHook* onRewind)
 {
-    MemoryStackMark mark = {.used = stack->used};
+    g_MemoryOnMark = onMark;
+    g_MemoryOnRewind = onRewind;
+}
+
+MemoryStackMark mmStackGetMark(MemoryStack* stack, const char* scope)
+{
+    MemoryStackMark mark = {0};
+    mark.used = stack->used;
+    if (g_MemoryOnMark)
+    {
+        g_MemoryOnMark(stack, scope, stack->used);
+    }
     return mark;
 }
 
 void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
 {
     Assert(mark.used <= stack->used);
-    if (mark.used > stack->used)
+    if (mark.used <= stack->used)
     {
-        return;
-    }
-    stack->used = mark.used;
-    u32 count = 0;
-    for (u32 i = 0; i < stack->scopeCount; i += 1)
-    {
-        MemoryScope scope = stack->scopes[i];
-        if (scope.start < mark.used)
+        stack->used = mark.used;
+        if (g_MemoryOnRewind)
         {
-            scope.end = scope.end > mark.used ? mark.used : scope.end;
-            stack->scopes[count++] = scope;
+            g_MemoryOnRewind(stack, stack->used);
         }
     }
-    stack->scopeCount = count;
-    for (u32 i = 0; i < stack->scopeDepth && i < ArrayCount(stack->openScopes); i += 1)
-    {
-        if (stack->openScopes[i].start > mark.used)
-        {
-            stack->openScopes[i].start = mark.used;
-        }
-    }
-}
-
-void mmStackBeginScope(MemoryStack* stack, const char* name)
-{
-    if (!stack->scopes)
-    {
-        return;
-    }
-    u32 index = stack->scopeDepth++;
-    if (index < ArrayCount(stack->openScopes))
-    {
-        MemoryOpenScope scope =
-        {
-            .name = name,
-            .start = stack->used,
-        };
-        stack->openScopes[index] = scope;
-    }
-    else
-    {
-        stack->scopesDropped += 1;
-    }
-}
-
-void mmStackEndScope(MemoryStack* stack)
-{
-    if (!stack->scopes)
-    {
-        return;
-    }
-    Assert(stack->scopeDepth);
-    if (!stack->scopeDepth)
-    {
-        return;
-    }
-    u32 index = --stack->scopeDepth;
-    if (index >= ArrayCount(stack->openScopes))
-    {
-        return;
-    }
-    MemoryOpenScope open = stack->openScopes[index];
-    if (stack->used <= open.start)
-    {
-        return;
-    }
-    if (stack->scopeCount == stack->scopeCapacity)
-    {
-        stack->scopesDropped += 1;
-        return;
-    }
-    MemoryScope scope =
-    {
-        .name = open.name,
-        .start = open.start,
-        .end = stack->used,
-    };
-    stack->scopes[stack->scopeCount++] = scope;
 }

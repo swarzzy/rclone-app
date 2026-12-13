@@ -1,7 +1,7 @@
 #pragma once
 
-// Ui.c's own types and helpers. The test channel and DebugOverlay.c read the frame's widget records.
-// App code uses Ui.h. All text here is UTF-32.
+// Ui.c's own types and helpers, shared only with UiDebug.c and UiScript.c (the test channel reads the frame's widget
+// list) and the unit tests. App code uses Ui.h. All text here is UTF-32.
 
 #include "Ui.h"
 

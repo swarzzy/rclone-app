@@ -76,6 +76,11 @@ void sysFreePages(void* memory)
     VirtualFree(memory, 0, MEM_RELEASE);
 }
 
+void sysRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, UiContext* ui, const DrawList* list)
+{
+    ovlRecordAppStats(permanent, frame, ui, list);
+}
+
 f64 sysGetSeconds(void)
 {
     LARGE_INTEGER counter;
@@ -255,7 +260,7 @@ static b32 win32FromWide(MemoryStack* stack, const wchar_t* wide, int count, Str
 // TODO: Paths over MAX_PATH need a \\?\ prefix or a longPathAware manifest.
 b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data)
 {
-    MemoryStackMark mark = mmStackGetMark(stack);
+    MemoryStackMark mark = GetStackMark(stack);
     wchar_t* widePath = win32ToWide(stack, path, 0);
     if (!widePath)
     {
@@ -308,7 +313,7 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
     {
         return 0;
     }
-    MemoryStackMark mark = mmStackGetMark(scratch);
+    MemoryStackMark mark = GetStackMark(scratch);
     b32 ok = 0;
     wchar_t* widePath = win32ToWide(scratch, path, 0);
     wchar_t* tempPath = win32ToWide(scratch, path, 4);
@@ -794,7 +799,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
 // rclone yet.
 static void win32StartRclone(MemoryStack* stack, Str8 exeDirectory)
 {
-    MemoryStackMark mark = mmStackGetMark(stack);
+    MemoryStackMark mark = GetStackMark(stack);
     const wchar_t* name = L"librclone.dll";
     wchar_t* path = win32ToWide(stack, exeDirectory, (u32)lstrlenW(name));
     HMODULE dll = 0;
@@ -855,6 +860,8 @@ static b32 win32InitApp(void)
         {
             win32StartRclone(&stack, exeDirectory);
         }
+        // NOTE: Before appInit, so the overlay sees the app's first marks.
+        mmSetScopeHooks(ovlOnMark, ovlOnRewind);
         ok = ok && appInit(exeDirectory, args, count);
         if (ok && !ovlInit())
         {

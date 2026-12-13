@@ -66,7 +66,7 @@ static void* imgRealloc(void* old, uptr oldSize, uptr newSize)
 b32 imgLoadPng(MemoryStack* stack, MemoryStack* scratch, Str8 path, Image* image)
 {
     Assert(stack != scratch);
-    MemoryStackMark scratchMark = mmStackGetMark(scratch);
+    MemoryStackMark scratchMark = GetStackMark(scratch);
     b32 ok = 0;
     Str8 file = {0};
     if (sysReadFile(scratch, path, &file) && file.size <= 0x7FFFFFFF)
@@ -105,7 +105,7 @@ static void imgPngOut(void* context, void* data, int size)
 
 b32 imgWritePng(MemoryStack* scratch, Str8 path, const Image* image)
 {
-    MemoryStackMark mark = mmStackGetMark(scratch);
+    MemoryStackMark mark = GetStackMark(scratch);
     g_ImageScratch = scratch;
     Str8 png = {0};
     int stride = (int)(image->width * sizeof(u32));

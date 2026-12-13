@@ -5,7 +5,7 @@
 // than it will use. mmStackCreate takes a buffer the caller owns, all usable from the start.
 //
 //     MemoryStack stack = mmStackReserve(Gigabytes(1));
-//     MemoryStackMark mark = mmStackGetMark(&stack);
+//     MemoryStackMark mark = GetStackMark(&stack);
 //     u8* text = mmStackPush(&stack, 256);
 //     mmStackRewind(&stack, mark);
 //
@@ -13,30 +13,14 @@
 // Rewind keeps pages committed. Pushed memory is not zeroed. A zeroed MemoryStack has no memory, so
 // every push fails.
 //
-// To track named allocations, set scopes and scopeCapacity once to a caller-owned record buffer.
-// Pair mmStackBeginScope and mmStackEndScope, including across rewinds. Names must outlive the records.
-// End records nonempty scopes in close order. Later containing ranges are parents, including equal ranges.
-// Rewind drops records starting at or above the mark, trims ends crossing it, and clamps open starts to it.
-// Excess nesting and nonempty records omitted when the buffer is full count in scopesDropped.
-// Pushes do no tracking work.
+// A mark also starts a scope, named after the file that took it: the bytes pushed after it belong to it until the
+// next mark or a rewind past it. The stack keeps no record of that; mmSetScopeHooks lets the platform hand marks and
+// rewinds to the debug overlay, which draws them.
 
 #include "Base.h"
 
 #define MM_DEFAULT_ALIGNMENT 16
 #define MM_COMMIT_STEP Kilobytes(64)
-
-typedef struct MemoryScope
-{
-    const char* name;
-    uptr start;
-    uptr end;
-} MemoryScope;
-
-typedef struct MemoryOpenScope
-{
-    const char* name;
-    uptr start;
-} MemoryOpenScope;
 
 typedef struct MemoryStack
 {
@@ -44,12 +28,6 @@ typedef struct MemoryStack
     uptr size;
     uptr committed; // NOTE: Equals size for a caller's buffer.
     uptr used;
-    MemoryScope* scopes;
-    u32 scopeCapacity;
-    u32 scopeCount;
-    MemoryOpenScope openScopes[8];
-    u32 scopeDepth;
-    u32 scopesDropped;
 } MemoryStack;
 
 // A position in a stack. The zero mark is the empty stack.
@@ -64,8 +42,14 @@ MemoryStack mmStackReserve(uptr size);
 // Returns 0 when the push does not fit or the OS can't commit the pages.
 void* mmStackPushAligned(MemoryStack* stack, uptr size, uptr alignment);
 void* mmStackPush(MemoryStack* stack, uptr size);
-MemoryStackMark mmStackGetMark(MemoryStack* stack);
+// NOTE: Use GetStackMark, which names the scope after the calling file.
+MemoryStackMark mmStackGetMark(MemoryStack* stack, const char* scope);
+#define GetStackMark(stack) mmStackGetMark(stack, __FILE__)
 // A mark already rewound past is a programmer error caught only by Assert.
 void mmStackRewind(MemoryStack* stack, MemoryStackMark mark);
-void mmStackBeginScope(MemoryStack* stack, const char* name);
-void mmStackEndScope(MemoryStack* stack);
+
+// NOTE: Called on every mark and rewind of any stack. used is the stack's used bytes
+// after the call. 0 for both (the default) calls nothing.
+typedef void MemoryMarkHook(const MemoryStack* stack, const char* scope, uptr used);
+typedef void MemoryRewindHook(const MemoryStack* stack, uptr used);
+void mmSetScopeHooks(MemoryMarkHook* onMark, MemoryRewindHook* onRewind);

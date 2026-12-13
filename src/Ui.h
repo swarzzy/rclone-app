@@ -10,12 +10,9 @@
 // around it (ui->container), which the test channel's "Files/Open" paths walk.
 //
 //     Ui.h          this API, for app code
-//     UiInternal.h  UiContext and widget records, for Ui.c, UiDebug.c, UiScript.c, DebugOverlay.c and the tests
+//     UiInternal.h  UiContext and the widget records, for Ui.c, UiDebug.c, UiScript.c and the tests only
 //     UiDebug.c     the test channel's side of the UI: string copies for the widget records, lookups (uidbg prefix)
 //     UiScript.h    the test channel: scripted input, checks, and the widget dump (commands and format there)
-//     DebugOverlay.c  its own UI and draw list, with treemaps of the app's recorded memory scopes
-//                     Treemaps share the client height below the stats and appear only when they fit.
-//                     Hover outlines the deepest filled block and shows its size followed by its scope path.
 //
 // All UI text is UTF-32 (Str32, Str32Lit): labels, text fields, the clipboard, the test script's commands. UTF-8
 // appears only where text leaves for the OS or a file: the app's clipboard sync and shot paths, the script file as read

@@ -33,11 +33,6 @@ typedef struct AppState
     // NOTE: permanent lives as long as the app, and holds the listing. frame is rewound after every update.
     MemoryStack permanent;
     MemoryStack frame;
-    MemoryStackMark frameStart;
-    MemoryStack frameSnapshot;
-    MemoryScope permanentScopes[APP_MEMORY_SCOPE_CAPACITY];
-    MemoryScope frameScopes[APP_MEMORY_SCOPE_CAPACITY];
-    MemoryScope frameSnapshotScopes[APP_MEMORY_SCOPE_CAPACITY];
     TextContext* text;
     TextFont* font;
     UiContext* ui;
@@ -53,6 +48,7 @@ typedef struct AppState
 } AppState;
 
 static AppState g_App;
+static const MemoryStackMark g_FrameStart = {0}; // NOTE: The empty stack, to rewind the frame stack to.
 
 b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
 {
@@ -63,15 +59,7 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     {
         return 0;
     }
-    g_App.permanent.scopes = g_App.permanentScopes;
-    g_App.permanent.scopeCapacity = ArrayCount(g_App.permanentScopes);
-    g_App.frame.scopes = g_App.frameScopes;
-    g_App.frame.scopeCapacity = ArrayCount(g_App.frameScopes);
-    g_App.frameStart = mmStackGetMark(&g_App.frame);
-
-    mmStackBeginScope(&g_App.permanent, "text");
     g_App.text = txtCreate(&g_App.permanent);
-    mmStackEndScope(&g_App.permanent);
     if (!g_App.text)
     {
         return 0;
@@ -79,10 +67,7 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     // NOTE: A missing font leaves 0: the app runs, but draws no text.
     Str8 fontPath = str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/fonts/Roboto-Medium.ttf"));
     Str8 fontFile = {0};
-    mmStackBeginScope(&g_App.permanent, "font file");
-    b32 loaded = fontPath.data && sysReadFile(&g_App.permanent, fontPath, &fontFile);
-    mmStackEndScope(&g_App.permanent);
-    if (loaded)
+    if (fontPath.data && sysReadFile(&g_App.permanent, fontPath, &fontFile))
     {
         g_App.font = txtAddFont(g_App.text, fontFile);
     }
@@ -94,21 +79,15 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
     {
         LogError("can't load the font Roboto-Medium.ttf");
     }
-    mmStackRewind(&g_App.frame, g_App.frameStart);
-    mmStackBeginScope(&g_App.permanent, "ui");
+    mmStackRewind(&g_App.frame, g_FrameStart);
     g_App.ui = uiCreate(&g_App.permanent, g_App.text, g_App.font);
-    mmStackEndScope(&g_App.permanent);
     if (!g_App.ui)
     {
         return 0;
     }
-    mmStackBeginScope(&g_App.permanent, "script runner");
     srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
-    mmStackEndScope(&g_App.permanent);
-    g_App.listingStart = mmStackGetMark(&g_App.permanent);
-    mmStackBeginScope(&g_App.permanent, "rclone files");
+    g_App.listingStart = GetStackMark(&g_App.permanent);
     rcListStart(&g_App.frame, &g_App.permanent, Str8Lit("s3:"), g_App.path, &g_App.job);
-    mmStackEndScope(&g_App.permanent);
     // NOTE: The first poll after one interval: a job that fails at once still shows "Loading..." first.
     g_App.pollWait = APP_POLL_INTERVAL;
     return 1;
@@ -224,7 +203,6 @@ static b32 appFileList(UiContext* ui, Str32* target)
         return 0;
     }
     b32 navigate = 0;
-    mmStackBeginScope(&g_App.frame, "rows");
     uiBeginScroll(ui, Str32Lit("Files"), &g_App.files, 0, 0);
     UiList list = uiBeginList(ui, rowCount, APP_ROW_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
@@ -276,7 +254,6 @@ static b32 appFileList(UiContext* ui, Str32* target)
     }
     uiEndList(ui, list);
     uiEndScroll(ui);
-    mmStackEndScope(&g_App.frame);
     return navigate;
 }
 
@@ -293,47 +270,31 @@ b32 appUpdate(SysInput* input, f32 dt)
         if (g_App.pollWait <= 0.0f)
         {
             g_App.pollWait = APP_POLL_INTERVAL;
-            mmStackBeginScope(&g_App.permanent, "rclone files");
             rcListPoll(&g_App.frame, &g_App.permanent, &g_App.job);
-            mmStackEndScope(&g_App.permanent);
         }
     }
 
     uiBegin(g_App.ui, &frameInput, &g_App.list);
     Str32 target = {0};
-    mmStackBeginScope(&g_App.frame, "listing UI");
     b32 navigate = appFileList(g_App.ui, &target);
-    mmStackEndScope(&g_App.frame);
     b32 changed = uiEnd(g_App.ui);
 
     if (navigate)
     {
         // NOTE: target points into permanent, which the rewind frees: copy it to frame first.
         Str32 none = {0};
-        mmStackBeginScope(&g_App.frame, "navigation");
         target = appJoinText(&g_App.frame, target, none);
-        mmStackEndScope(&g_App.frame);
         mmStackRewind(&g_App.permanent, g_App.listingStart);
-        mmStackBeginScope(&g_App.permanent, "listing path");
         g_App.path = appJoinText(&g_App.permanent, target, none);
-        mmStackEndScope(&g_App.permanent);
-        mmStackBeginScope(&g_App.permanent, "rclone files");
         rcListStart(&g_App.frame, &g_App.permanent, Str8Lit("s3:"), g_App.path, &g_App.job);
-        mmStackEndScope(&g_App.permanent);
         g_App.pollWait = APP_POLL_INTERVAL;
         UiScroll scroll = {0};
         g_App.files = scroll;
     }
 
-    mmStackBeginScope(&g_App.frame, "script update");
     srunEndUpdate(&g_App.runner, &g_App.frame);
-    mmStackEndScope(&g_App.frame);
-
-    g_App.frameSnapshot = g_App.frame;
-    g_App.frameSnapshot.scopes = g_App.frameSnapshotScopes;
-    memcpy(g_App.frameSnapshotScopes, g_App.frameScopes, g_App.frame.scopeCount * sizeof(MemoryScope));
-    g_App.frame.scopesDropped = 0;
-    mmStackRewind(&g_App.frame, g_App.frameStart);
+    sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
+    mmStackRewind(&g_App.frame, g_FrameStart);
     // NOTE: While the listing runs the app keeps ticking, to poll; the update that sees it finish still redraws.
     return changed || scriptRunning || listing || navigate;
 }
@@ -342,16 +303,4 @@ void appRender(void)
 {
     rSubmit(&g_App.list);
     srunEndRender(&g_App.runner, &g_App.frame);
-}
-
-AppStats appGetStats(void)
-{
-    AppStats stats =
-    {
-        .permanent = &g_App.permanent,
-        .frame = &g_App.frameSnapshot,
-        .ui = g_App.ui,
-        .list = &g_App.list,
-    };
-    return stats;
 }
