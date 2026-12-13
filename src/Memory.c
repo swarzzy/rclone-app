@@ -1,6 +1,8 @@
 #include "Memory.h"
 #include "Platform.h"
 
+#include <string.h>
+
 MemoryStack mmStackCreate(void* memory, uptr size)
 {
     MemoryStack stack = {0};
@@ -74,4 +76,68 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
     {
         stack->used = mark.used;
     }
+}
+
+MemoryBlock mmBlockCreate(void* memory, uptr size)
+{
+    MemoryBlock blocks = {0};
+    uptr pageSize = sysGetPageSize();
+    uptr padding = (pageSize - (uptr)memory % pageSize) % pageSize;
+    if (memory && padding <= size && size - padding >= pageSize)
+    {
+        blocks.memory = (u8*)memory + padding;
+        blocks.size = size - padding;
+        blocks.pageSize = pageSize;
+    }
+    return blocks;
+}
+
+MemoryBlock mmBlockReserve(uptr size)
+{
+    MemoryBlock blocks = {0};
+    uptr pageSize = sysGetPageSize();
+    size -= size % pageSize;
+    if (size)
+    {
+        blocks.memory = sysReservePages(size);
+        if (blocks.memory)
+        {
+            blocks.size = size;
+            blocks.pageSize = pageSize;
+            blocks.commitOnAlloc = 1;
+        }
+    }
+    return blocks;
+}
+
+void* mmBlockAlloc(MemoryBlock* blocks)
+{
+    if (blocks->freeList)
+    {
+        void* block = blocks->freeList;
+        memcpy(&blocks->freeList, block, sizeof(blocks->freeList));
+        return block;
+    }
+    if (!blocks->memory || blocks->size - blocks->used < blocks->pageSize)
+    {
+        return 0;
+    }
+
+    u8* block = blocks->memory + blocks->used;
+    if (blocks->commitOnAlloc && !sysCommitPages(block, blocks->pageSize))
+    {
+        return 0;
+    }
+    blocks->used += blocks->pageSize;
+    return block;
+}
+
+void mmBlockFree(MemoryBlock* blocks, void* block)
+{
+    uptr offset = (uptr)block - (uptr)blocks->memory;
+    Assert(block && offset < blocks->used && offset % blocks->pageSize == 0);
+
+    // NOTE: A caller's buffer can be a byte array, so copy the link as bytes.
+    memcpy(block, &blocks->freeList, sizeof(blocks->freeList));
+    blocks->freeList = block;
 }

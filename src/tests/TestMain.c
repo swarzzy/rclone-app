@@ -15,14 +15,23 @@
 #include <windows.h>
 
 // NOTE: Copies of the Win32Platform.c page functions, which Memory.c calls; the tests leave that file out.
+uptr sysGetPageSize(void)
+{
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    return info.dwPageSize;
+}
+
 void* sysReservePages(uptr size)
 {
     return VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
 }
 
+static b32 g_TestFailPageCommit;
+
 b32 sysCommitPages(void* memory, uptr size)
 {
-    return VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
+    return !g_TestFailPageCommit && VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
 }
 
 void sysFreePages(void* memory)
@@ -97,6 +106,14 @@ static const TestCase g_Tests[] =
     TestEntry(MemoryReserveCommitsOnPush),
     TestEntry(MemoryReserveOddSize),
     TestEntry(MemoryReserveFails),
+    TestEntry(MemoryBlockZeroIsEmpty),
+    TestEntry(MemoryBlockBufferFillsExactly),
+    TestEntry(MemoryBlockUnalignedBuffer),
+    TestEntry(MemoryBlockReuseOrder),
+    TestEntry(MemoryBlockReserveCommitsOnAlloc),
+    TestEntry(MemoryBlockReserveOddSize),
+    TestEntry(MemoryBlockReserveFails),
+    TestEntry(MemoryBlockCommitFails),
     TestEntry(InputPressAndReleaseInOneUpdate),
     TestEntry(InputRepeatAndStrayRelease),
     TestEntry(InputEndUpdateKeepsHeldState),

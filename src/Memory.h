@@ -12,6 +12,11 @@
 // Scratch memory is a mark and a rewind on a stack that outlives the work, usually the frame stack.
 // Rewind keeps pages committed. Pushed memory is not zeroed. A zeroed MemoryStack has no memory, so
 // every push fails.
+//
+// Block allocator: each allocation is one system page. mmBlockReserve commits pages as blocks
+// are needed. mmBlockCreate uses whole aligned pages within a caller-owned buffer. Freed blocks
+// are reused in reverse free order before carving new ones. Allocations are not cleared.
+// A zeroed MemoryBlock has no blocks, so every allocation fails.
 
 #include "Base.h"
 
@@ -41,3 +46,21 @@ void* mmStackPush(MemoryStack* stack, uptr size);
 MemoryStackMark mmStackGetMark(MemoryStack* stack);
 // A mark already rewound past is a programmer error caught only by Assert.
 void mmStackRewind(MemoryStack* stack, MemoryStackMark mark);
+
+typedef struct MemoryBlock
+{
+    u8* memory;
+    uptr size;
+    uptr used;
+    uptr pageSize;
+    void* freeList;
+    b32 commitOnAlloc;
+} MemoryBlock;
+
+MemoryBlock mmBlockCreate(void* memory, uptr size);
+// Free with sysFreePages(blocks.memory).
+MemoryBlock mmBlockReserve(uptr size);
+// Returns 0 when no block fits or the OS can't commit the page.
+void* mmBlockAlloc(MemoryBlock* blocks);
+// Takes a live block from this allocator. Free keeps the page committed.
+void mmBlockFree(MemoryBlock* blocks, void* block);

@@ -60,6 +60,13 @@ typedef struct Win32State
 static Win32State g_Win32;
 static SysInput g_Input;
 
+uptr sysGetPageSize(void)
+{
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    return info.dwPageSize;
+}
+
 void* sysReservePages(uptr size)
 {
     return VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);

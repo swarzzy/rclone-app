@@ -7,6 +7,7 @@
 #include "Maths.h"
 #include "Memory.h"
 
+uptr sysGetPageSize(void);
 // Reserves address space with no memory behind it, or returns 0. Commit pages before touching them.
 void* sysReservePages(uptr size);
 // Backs reserved pages with zeroed, read-write memory. Returns 0 when the OS is out of memory.
