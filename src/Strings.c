@@ -16,6 +16,18 @@ Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b)
     return result;
 }
 
+Str32 str32Copy(MemoryStack* stack, Str32 text)
+{
+    Str32 copy = {0};
+    copy.data = mmStackPushAligned(stack, text.size * sizeof(u32), _Alignof(u32));
+    if (copy.data && text.size)
+    {
+        memcpy(copy.data, text.data, text.size * sizeof(u32));
+        copy.size = text.size;
+    }
+    return copy;
+}
+
 b32 str32StartsWith(Str32 s, Str32 prefix)
 {
     if (s.size < prefix.size)
@@ -35,6 +47,20 @@ b32 str32StartsWith(Str32 s, Str32 prefix)
 b32 str32Equals(Str32 a, Str32 b)
 {
     return a.size == b.size && str32StartsWith(a, b);
+}
+
+Str32 str32GetParentPath(Str32 path)
+{
+    Str32 parentPath = path;
+    while (parentPath.size && parentPath.data[parentPath.size - 1] != '/')
+    {
+        parentPath.size -= 1;
+    }
+    if (parentPath.size)
+    {
+        parentPath.size -= 1;
+    }
+    return parentPath;
 }
 
 i32 str32HexDigit(u32 c)
