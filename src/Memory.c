@@ -76,8 +76,6 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
     }
 }
 
-#define MM_BLOCK_HEADER_SIZE 128
-
 struct BlockHeader
 {
     uptr allocatorId;

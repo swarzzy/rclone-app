@@ -1,5 +1,4 @@
-# The real app (rclone-app.exe): the file list of the "s3" remote in rclone.conf next to the exe. Loading shows first;
-# then the files, "No files", or rclone's error. The dump shows which.
-wait Loading... present
-wait Loading... absent 60
+# The real app (rclone-app.exe): the root of the file index, filled with fake directories (README.md).
+expect s3: present
+expect .. absent
 dump
