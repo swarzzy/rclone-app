@@ -180,7 +180,6 @@ static Str32 appJoinText(MemoryStack* stack, Str32 first, Str32 last)
 
 static b32 appFileList(UiContext* ui, Str32* target)
 {
-    Str32 empty = {0};
     appMessage(ui, appJoinText(&g_App.frame, Str32Lit("s3:"), g_App.path));
     RcloneListJob* job = &g_App.job;
     if (!job->finished)
@@ -232,13 +231,13 @@ static b32 appFileList(UiContext* ui, Str32* target)
                 {
                     parent.size -= 1;
                 }
-                *target = appJoinText(&g_App.frame, parent, empty);
-                navigate = !parent.size || target->size;
+                *target = parent;
+                navigate = 1;
             }
             else if (file->isDir)
             {
-                *target = appJoinText(&g_App.frame, file->path, empty);
-                navigate = target->size != 0;
+                *target = file->path;
+                navigate = 1;
             }
             else
             {
@@ -282,9 +281,11 @@ b32 appUpdate(SysInput* input, f32 dt)
 
     if (navigate)
     {
+        // NOTE: target points into permanent, which the rewind frees: copy it to frame first.
+        Str32 none = {0};
+        target = appJoinText(&g_App.frame, target, none);
         mmStackRewind(&g_App.permanent, g_App.listingStart);
-        Str32 empty = {0};
-        g_App.path = appJoinText(&g_App.permanent, target, empty);
+        g_App.path = appJoinText(&g_App.permanent, target, none);
         rcListStart(&g_App.frame, &g_App.permanent, Str8Lit("s3:"), g_App.path, &g_App.job);
         g_App.pollWait = APP_POLL_INTERVAL;
         UiScroll scroll = {0};

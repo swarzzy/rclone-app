@@ -11,14 +11,14 @@ static RcloneLibrary g_Rclone;
 
 static char* rcJsonEscape(char* at, const u8* s, uptr size)
 {
-    static const char hex[] = "0123456789abcdef";
+    static const char HEX_DIGITS[] = "0123456789abcdef";
     for (uptr i = 0; i < size; i += 1)
     {
         if (s[i] < 0x20)
         {
             memcpy(at, "\\u00", 4);
-            at[4] = hex[s[i] >> 4];
-            at[5] = hex[s[i] & 15];
+            at[4] = HEX_DIGITS[s[i] >> 4];
+            at[5] = HEX_DIGITS[s[i] & 15];
             at += 6;
             continue;
         }
