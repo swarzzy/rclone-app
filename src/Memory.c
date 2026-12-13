@@ -76,6 +76,8 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
     }
 }
 
+#define MM_BLOCK_HEADER_SIZE 128
+
 struct BlockHeader
 {
     uptr allocatorId;
@@ -92,6 +94,7 @@ BlockAllocator mmCreateBlockAllocator(uptr pageSize)
     Assert(pageSize > MM_BLOCK_HEADER_SIZE);
     BlockAllocator blocks = {0};
     blocks.pageSize = pageSize;
+    blocks.blockSize = pageSize - MM_BLOCK_HEADER_SIZE;
     blocks.id = ++g_BlockAllocatorId;
     return blocks;
 }

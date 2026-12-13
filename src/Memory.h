@@ -14,7 +14,7 @@
 // every push fails.
 //
 // Block allocator: each new block reserves and commits one system page on demand. The first
-// MM_BLOCK_HEADER_SIZE (128) bytes are a private header, leaving the rest for the caller. Free keeps pages
+// 128 bytes are a private header, leaving blockSize bytes for the caller. Free keeps pages
 // committed for LIFO reuse. Purge releases the free list. The count includes live and free pages.
 // Reused blocks retain their contents. A zeroed BlockAllocator is empty and allocations fail.
 // The header tracks whether the block is in use. Freeing a block of another allocator or a free
@@ -24,7 +24,6 @@
 
 #define MM_DEFAULT_ALIGNMENT 16
 #define MM_COMMIT_STEP Kilobytes(64)
-#define MM_BLOCK_HEADER_SIZE 128
 
 typedef struct MemoryStack
 {
@@ -55,6 +54,7 @@ typedef struct BlockHeader BlockHeader;
 typedef struct BlockAllocator
 {
     uptr pageSize;
+    uptr blockSize; // NOTE: Bytes the caller gets: pageSize minus the header.
     uptr id;
     uptr blockCount;
     BlockHeader* freeList;

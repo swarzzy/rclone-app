@@ -3,8 +3,8 @@
 
 #include <string.h>
 
-// NOTE: A block is this header, the directory path's characters, then the files, each an entry with its key's
-// characters right after it. Everything 8-byte aligned.
+// NOTE: A block is this header, the directory path's characters, then the files: each an entry, its key's characters
+// right after it. Entries hold i64s, so each one starts at a multiple of 8 bytes.
 struct FileIndexBlock
 {
     FileIndexBlock* nextDir; // NOTE: Set in a directory's first block only.
@@ -21,19 +21,23 @@ typedef struct FileIndexEntry
     u32 keySize; // NOTE: Characters.
 } FileIndexEntry;
 
-static uptr fiAlign(uptr size)
+static uptr fiRoundUpTo8(uptr size)
 {
-    return (size + 7) & ~(uptr)7;
+    return (size + 7) / 8 * 8;
 }
 
+// NOTE: Where the first entry starts: after the header and the directory path.
 static uptr fiBlockStart(Str32 dir)
 {
-    return fiAlign(sizeof(FileIndexBlock) + dir.size * sizeof(u32));
+    uptr size = sizeof(FileIndexBlock) + dir.size * sizeof(u32);
+    return fiRoundUpTo8(size);
 }
 
+// NOTE: From this entry to the next.
 static uptr fiEntrySize(Str32 key)
 {
-    return fiAlign(sizeof(FileIndexEntry) + key.size * sizeof(u32));
+    uptr size = sizeof(FileIndexEntry) + key.size * sizeof(u32);
+    return fiRoundUpTo8(size);
 }
 
 static Str32 fiBlockDir(FileIndexBlock* block)
@@ -107,7 +111,7 @@ FileIndex fiCreate(uptr pageSize)
 
 b32 fiAddDir(FileIndex* index, Str32 dir, FileIndexFile* files, u32 fileCount)
 {
-    uptr blockSize = index->blocks.pageSize - MM_BLOCK_HEADER_SIZE;
+    uptr blockSize = index->blocks.blockSize;
     uptr start = fiBlockStart(dir);
     if (start > blockSize)
     {

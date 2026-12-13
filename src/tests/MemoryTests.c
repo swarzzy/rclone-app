@@ -201,6 +201,7 @@ Test(MemoryBlockCreateIsLazy)
     BlockAllocator blocks = mmCreateBlockAllocator(pageSize);
     ExpectEq(g_TestPageReserveCalls, reserveCalls);
     ExpectEq(blocks.pageSize, pageSize);
+    ExpectEq(blocks.blockSize, pageSize - 128);
     ExpectEq(blocks.blockCount, 0);
     Expect(!blocks.freeList);
     Expect(blocks.id != 0);
