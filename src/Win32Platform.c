@@ -58,14 +58,7 @@ typedef struct Win32State
 } Win32State;
 
 static Win32State g_Win32;
-static SysInput g_Input;
-
-uptr sysGetPageSize(void)
-{
-    SYSTEM_INFO info = {0};
-    GetSystemInfo(&info);
-    return info.dwPageSize;
-}
+static SysInput g_Input = {0};
 
 void* sysReservePages(uptr size)
 {
@@ -910,6 +903,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
 
     // NOTE: The DPI is known only once the window sits on a monitor, so size it after creation.
     UINT dpi = GetDpiForWindow(window);
+    SYSTEM_INFO info = {0};
+    GetSystemInfo(&info);
+    g_Input.pageSize = info.dwPageSize;
     g_Input.dpiScale = (f32)dpi / (f32)USER_DEFAULT_SCREEN_DPI;
     RECT rect =
     {

@@ -7,7 +7,6 @@
 #include "Maths.h"
 #include "Memory.h"
 
-uptr sysGetPageSize(void);
 // Reserves address space with no memory behind it, or returns 0. Commit pages before touching them.
 void* sysReservePages(uptr size);
 // Backs reserved pages with zeroed, read-write memory. Returns 0 when the OS is out of memory.
@@ -128,6 +127,7 @@ typedef struct SysInput
 {
     ButtonState keys[Key_Count];
     ButtonState mouseButtons[MouseButton_Count];
+    uptr pageSize;
     u32 windowWidth; // NOTE: Client-area size in pixels.
     u32 windowHeight;
     Vector2 mouse; // NOTE: Client-area pixels. Can be outside the window while a mouse button is held.

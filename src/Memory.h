@@ -13,10 +13,10 @@
 // Rewind keeps pages committed. Pushed memory is not zeroed. A zeroed MemoryStack has no memory, so
 // every push fails.
 //
-// Block allocator: each allocation is one system page. mmBlockReserve commits pages as blocks
-// are needed. mmBlockCreate uses whole aligned pages within a caller-owned buffer. Freed blocks
-// are reused in reverse free order before carving new ones. Allocations are not cleared.
-// A zeroed MemoryBlock has no blocks, so every allocation fails.
+// Block allocator: each new block reserves and commits one system page on demand. The first
+// 128 bytes are a private header, leaving pageSize - 128 bytes for the caller. Free keeps pages
+// committed for LIFO reuse. Purge releases the free list. The count includes live and free pages.
+// Reused blocks retain their contents. A zeroed BlockAllocator is empty and allocations fail.
 
 #include "Base.h"
 
@@ -47,21 +47,17 @@ MemoryStackMark mmStackGetMark(MemoryStack* stack);
 // A mark already rewound past is a programmer error caught only by Assert.
 void mmStackRewind(MemoryStack* stack, MemoryStackMark mark);
 
-typedef struct MemoryBlock
-{
-    u8* memory;
-    uptr size;
-    uptr used;
-    uptr pageSize;
-    void* freeList;
-    b32 commitOnAlloc;
-} MemoryBlock;
+typedef struct BlockHeader BlockHeader;
 
-// Creation and reservation leave an empty allocator on failure.
-b32 mmBlockCreate(void* memory, uptr size, MemoryBlock* outBlocks);
-// Free with sysFreePages(blocks.memory).
-b32 mmBlockReserve(uptr size, MemoryBlock* outBlocks);
-// Clears outBlock when no block fits or the OS can't commit the page.
-b32 mmBlockAlloc(MemoryBlock* blocks, u8** outBlock);
-// Takes a live block from this allocator. Free keeps the page committed.
-void mmBlockFree(MemoryBlock* blocks, void* block);
+typedef struct BlockAllocator
+{
+    uptr pageSize;
+    uptr id;
+    uptr blockCount;
+    BlockHeader* freeList;
+} BlockAllocator;
+
+BlockAllocator mmCreateBlockAllocator(uptr pageSize);
+void* mmBlockAlloc(BlockAllocator* blocks);
+void mmBlockFree(BlockAllocator* blocks, void* block);
+void mmBlocksPurge(BlockAllocator* blocks);

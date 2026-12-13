@@ -15,19 +15,21 @@
 #include <windows.h>
 
 // NOTE: Copies of the Win32Platform.c page functions, which Memory.c calls; the tests leave that file out.
-uptr sysGetPageSize(void)
-{
-    SYSTEM_INFO info = {0};
-    GetSystemInfo(&info);
-    return info.dwPageSize;
-}
+static b32 g_TestFailPageReserve;
+static b32 g_TestFailPageCommit;
+static uptr g_TestPageReserveCalls;
+static void* g_TestLastPageReserve;
 
 void* sysReservePages(uptr size)
 {
-    return VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
+    g_TestPageReserveCalls += 1;
+    g_TestLastPageReserve = 0;
+    if (!g_TestFailPageReserve)
+    {
+        g_TestLastPageReserve = VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
+    }
+    return g_TestLastPageReserve;
 }
-
-static b32 g_TestFailPageCommit;
 
 b32 sysCommitPages(void* memory, uptr size)
 {
@@ -106,14 +108,15 @@ static const TestCase g_Tests[] =
     TestEntry(MemoryReserveCommitsOnPush),
     TestEntry(MemoryReserveOddSize),
     TestEntry(MemoryReserveFails),
+    TestEntry(MemoryBlockCreateIsLazy),
     TestEntry(MemoryBlockZeroIsEmpty),
-    TestEntry(MemoryBlockBufferFillsExactly),
-    TestEntry(MemoryBlockUnalignedBuffer),
+    TestEntry(MemoryBlockPageLayout),
     TestEntry(MemoryBlockReuseOrder),
-    TestEntry(MemoryBlockReserveCommitsOnAlloc),
-    TestEntry(MemoryBlockReserveOddSize),
+    TestEntry(MemoryBlockCountAndPurge),
+    TestEntry(MemoryBlockManyIndependentPages),
     TestEntry(MemoryBlockReserveFails),
     TestEntry(MemoryBlockCommitFails),
+    TestEntry(MemoryBlockIdsDiffer),
     TestEntry(InputPressAndReleaseInOneUpdate),
     TestEntry(InputRepeatAndStrayRelease),
     TestEntry(InputEndUpdateKeepsHeldState),

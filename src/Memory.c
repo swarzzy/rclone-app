@@ -1,8 +1,6 @@
 #include "Memory.h"
 #include "Platform.h"
 
-#include <string.h>
-
 MemoryStack mmStackCreate(void* memory, uptr size)
 {
     MemoryStack stack = {0};
@@ -78,71 +76,70 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
     }
 }
 
-b32 mmBlockCreate(void* memory, uptr size, MemoryBlock* outBlocks)
+#define MM_BLOCK_HEADER_SIZE 128
+
+struct BlockHeader
 {
-    MemoryBlock blocks = {0};
-    uptr pageSize = sysGetPageSize();
-    uptr padding = (pageSize - (uptr)memory % pageSize) % pageSize;
-    if (memory && padding <= size && size - padding >= pageSize)
-    {
-        blocks.memory = (u8*)memory + padding;
-        blocks.size = size - padding;
-        blocks.pageSize = pageSize;
-    }
-    *outBlocks = blocks;
-    return blocks.memory != 0;
+    uptr allocatorId;
+    BlockHeader* next;
+};
+
+static uptr g_BlockAllocatorId;
+
+BlockAllocator mmCreateBlockAllocator(uptr pageSize)
+{
+    Assert(pageSize > MM_BLOCK_HEADER_SIZE);
+    BlockAllocator blocks = {0};
+    blocks.pageSize = pageSize;
+    blocks.id = ++g_BlockAllocatorId;
+    return blocks;
 }
 
-b32 mmBlockReserve(uptr size, MemoryBlock* outBlocks)
+void* mmBlockAlloc(BlockAllocator* blocks)
 {
-    MemoryBlock blocks = {0};
-    uptr pageSize = sysGetPageSize();
-    size -= size % pageSize;
-    if (size)
+    BlockHeader* header = blocks->freeList;
+    if (header)
     {
-        blocks.memory = sysReservePages(size);
-        if (blocks.memory)
+        blocks->freeList = header->next;
+    }
+    else
+    {
+        if (!blocks->pageSize)
         {
-            blocks.size = size;
-            blocks.pageSize = pageSize;
-            blocks.commitOnAlloc = 1;
+            return 0;
         }
+        header = sysReservePages(blocks->pageSize);
+        if (!header)
+        {
+            return 0;
+        }
+        if (!sysCommitPages(header, blocks->pageSize))
+        {
+            sysFreePages(header);
+            return 0;
+        }
+        header->allocatorId = blocks->id;
+        blocks->blockCount += 1;
     }
-    *outBlocks = blocks;
-    return blocks.memory != 0;
+    return (u8*)header + MM_BLOCK_HEADER_SIZE;
 }
 
-b32 mmBlockAlloc(MemoryBlock* blocks, u8** outBlock)
+void mmBlockFree(BlockAllocator* blocks, void* block)
 {
-    *outBlock = 0;
-    if (blocks->freeList)
-    {
-        void* block = blocks->freeList;
-        memcpy(&blocks->freeList, block, sizeof(blocks->freeList));
-        *outBlock = block;
-        return 1;
-    }
-    if (!blocks->memory || blocks->size - blocks->used < blocks->pageSize)
-    {
-        return 0;
-    }
-
-    u8* block = blocks->memory + blocks->used;
-    if (blocks->commitOnAlloc && !sysCommitPages(block, blocks->pageSize))
-    {
-        return 0;
-    }
-    blocks->used += blocks->pageSize;
-    *outBlock = block;
-    return 1;
+    Assert(block);
+    BlockHeader* header = (BlockHeader*)((u8*)block - MM_BLOCK_HEADER_SIZE);
+    Assert(header->allocatorId == blocks->id);
+    header->next = blocks->freeList;
+    blocks->freeList = header;
 }
 
-void mmBlockFree(MemoryBlock* blocks, void* block)
+void mmBlocksPurge(BlockAllocator* blocks)
 {
-    uptr offset = (uptr)block - (uptr)blocks->memory;
-    Assert(block && offset < blocks->used && offset % blocks->pageSize == 0);
-
-    // NOTE: A caller's buffer can be a byte array, so copy the link as bytes.
-    memcpy(block, &blocks->freeList, sizeof(blocks->freeList));
-    blocks->freeList = block;
+    while (blocks->freeList)
+    {
+        BlockHeader* header = blocks->freeList;
+        blocks->freeList = header->next;
+        sysFreePages(header);
+        blocks->blockCount -= 1;
+    }
 }
