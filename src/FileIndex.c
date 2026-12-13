@@ -197,7 +197,8 @@ FileIndexListing fiListDir(FileIndex* index, MemoryStack* stack, Str32 dir)
     MemoryStackMark mark = mmStackGetMark(stack);
     Str32* dirs = mmStackPushAligned(stack, dirCount * sizeof(Str32), _Alignof(Str32));
     FileIndexFile* files = mmStackPushAligned(stack, fileCount * sizeof(FileIndexFile), _Alignof(FileIndexFile));
-    if (!dirs || !files)
+    // NOTE: A push of 0 bytes may return 0; only a failed real push means the stack is full.
+    if ((dirCount && !dirs) || (fileCount && !files))
     {
         mmStackRewind(stack, mark);
         return listing;
