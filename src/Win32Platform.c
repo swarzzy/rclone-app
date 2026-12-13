@@ -62,7 +62,7 @@ static SysInput g_Input;
 
 uptr sysGetPageSize(void)
 {
-    SYSTEM_INFO info;
+    SYSTEM_INFO info = {0};
     GetSystemInfo(&info);
     return info.dwPageSize;
 }

@@ -78,7 +78,7 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
     }
 }
 
-MemoryBlock mmBlockCreate(void* memory, uptr size)
+b32 mmBlockCreate(void* memory, uptr size, MemoryBlock* outBlocks)
 {
     MemoryBlock blocks = {0};
     uptr pageSize = sysGetPageSize();
@@ -89,10 +89,11 @@ MemoryBlock mmBlockCreate(void* memory, uptr size)
         blocks.size = size - padding;
         blocks.pageSize = pageSize;
     }
-    return blocks;
+    *outBlocks = blocks;
+    return blocks.memory != 0;
 }
 
-MemoryBlock mmBlockReserve(uptr size)
+b32 mmBlockReserve(uptr size, MemoryBlock* outBlocks)
 {
     MemoryBlock blocks = {0};
     uptr pageSize = sysGetPageSize();
@@ -107,16 +108,19 @@ MemoryBlock mmBlockReserve(uptr size)
             blocks.commitOnAlloc = 1;
         }
     }
-    return blocks;
+    *outBlocks = blocks;
+    return blocks.memory != 0;
 }
 
-void* mmBlockAlloc(MemoryBlock* blocks)
+b32 mmBlockAlloc(MemoryBlock* blocks, u8** outBlock)
 {
+    *outBlock = 0;
     if (blocks->freeList)
     {
         void* block = blocks->freeList;
         memcpy(&blocks->freeList, block, sizeof(blocks->freeList));
-        return block;
+        *outBlock = block;
+        return 1;
     }
     if (!blocks->memory || blocks->size - blocks->used < blocks->pageSize)
     {
@@ -129,7 +133,8 @@ void* mmBlockAlloc(MemoryBlock* blocks)
         return 0;
     }
     blocks->used += blocks->pageSize;
-    return block;
+    *outBlock = block;
+    return 1;
 }
 
 void mmBlockFree(MemoryBlock* blocks, void* block)

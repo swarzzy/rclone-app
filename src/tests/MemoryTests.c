@@ -180,29 +180,35 @@ Test(MemoryReserveFails)
 
 Test(MemoryBlockZeroIsEmpty)
 {
+    u8* result = 0;
     MemoryBlock blocks = {0};
-    Expect(mmBlockAlloc(&blocks) == 0);
+    Expect(!mmBlockAlloc(&blocks, &result));
 }
 
 Test(MemoryBlockBufferFillsExactly)
 {
+    u8* result = 0;
     uptr pageSize = sysGetPageSize();
-    u8* buffer = VirtualAlloc(0, 3 * pageSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    u8* buffer = sysReservePages(3 * pageSize);
     Require(buffer);
-    MemoryBlock blocks = mmBlockCreate(buffer, 3 * pageSize);
+    if (!Expect(sysCommitPages(buffer, 3 * pageSize)))
+    {
+        sysFreePages(buffer);
+        return;
+    }
+    MemoryBlock blocks = {0};
+    Require(mmBlockCreate(buffer, 3 * pageSize, &blocks));
 
     for (uptr i = 0; i < 3; i += 1)
     {
-        u8* block = mmBlockAlloc(&blocks);
+        u8* block = 0;
+        Require(mmBlockAlloc(&blocks, &block));
         Expect(block == buffer + i * pageSize);
         ExpectEq((uptr)block % pageSize, 0);
-        if (block)
-        {
-            memset(block, (i32)i + 1, pageSize);
-        }
+        memset(block, (i32)i + 1, pageSize);
     }
-    Expect(mmBlockAlloc(&blocks) == 0);
-    Expect(mmBlockAlloc(&blocks) == 0);
+    Expect(!mmBlockAlloc(&blocks, &result));
+    Expect(!mmBlockAlloc(&blocks, &result));
     for (uptr i = 0; i < 3 * pageSize; i += 1)
     {
         ExpectEq(buffer[i], i / pageSize + 1);
@@ -212,50 +218,64 @@ Test(MemoryBlockBufferFillsExactly)
 
 Test(MemoryBlockUnalignedBuffer)
 {
+    u8* result = 0;
     uptr pageSize = sysGetPageSize();
-    u8* buffer = VirtualAlloc(0, 3 * pageSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    u8* buffer = sysReservePages(3 * pageSize);
     Require(buffer);
-    MemoryBlock partial = mmBlockCreate(buffer + 1, pageSize - 2);
-    Expect(mmBlockAlloc(&partial) == 0);
-    MemoryBlock shortPage = mmBlockCreate(buffer + 1, 2 * pageSize - 2);
-    Expect(mmBlockAlloc(&shortPage) == 0);
-    MemoryBlock exact = mmBlockCreate(buffer + 1, 2 * pageSize - 1);
-    Expect(mmBlockAlloc(&exact) == buffer + pageSize);
-    Expect(mmBlockAlloc(&exact) == 0);
-    MemoryBlock odd = mmBlockCreate(buffer + 1, 2 * pageSize);
-    Expect(mmBlockAlloc(&odd) == buffer + pageSize);
-    Expect(mmBlockAlloc(&odd) == 0);
-    MemoryBlock noBuffer = mmBlockCreate(0, pageSize);
-    Expect(mmBlockAlloc(&noBuffer) == 0);
-    MemoryBlock zeroSize = mmBlockCreate(buffer, 0);
-    Expect(mmBlockAlloc(&zeroSize) == 0);
+    if (!Expect(sysCommitPages(buffer, 3 * pageSize)))
+    {
+        sysFreePages(buffer);
+        return;
+    }
+    MemoryBlock partial = {0};
+    Expect(!mmBlockCreate(buffer + 1, pageSize - 2, &partial));
+    Expect(!mmBlockAlloc(&partial, &result));
+    MemoryBlock shortPage = {0};
+    Expect(!mmBlockCreate(buffer + 1, 2 * pageSize - 2, &shortPage));
+    Expect(!mmBlockAlloc(&shortPage, &result));
+    MemoryBlock exact = {0};
+    Require(mmBlockCreate(buffer + 1, 2 * pageSize - 1, &exact));
+    Expect(mmBlockAlloc(&exact, &result) && result == buffer + pageSize);
+    Expect(!mmBlockAlloc(&exact, &result));
+    MemoryBlock odd = {0};
+    Require(mmBlockCreate(buffer + 1, 2 * pageSize, &odd));
+    Expect(mmBlockAlloc(&odd, &result) && result == buffer + pageSize);
+    Expect(!mmBlockAlloc(&odd, &result));
+    MemoryBlock noBuffer = {0};
+    Expect(!mmBlockCreate(0, pageSize, &noBuffer));
+    Expect(!mmBlockAlloc(&noBuffer, &result));
+    MemoryBlock zeroSize = {0};
+    Expect(!mmBlockCreate(buffer, 0, &zeroSize));
+    Expect(!mmBlockAlloc(&zeroSize, &result));
     sysFreePages(buffer);
 }
 
 Test(MemoryBlockReuseOrder)
 {
+    u8* result = 0;
     uptr pageSize = sysGetPageSize();
-    MemoryBlock blocks = mmBlockReserve(3 * pageSize);
-    Require(blocks.memory);
-    u8* a = mmBlockAlloc(&blocks);
-    u8* b = mmBlockAlloc(&blocks);
-    Require(a && b);
+    MemoryBlock blocks = {0};
+    Require(mmBlockReserve(3 * pageSize, &blocks));
+    u8* a = 0;
+    Require(mmBlockAlloc(&blocks, &a));
+    u8* b = 0;
+    Require(mmBlockAlloc(&blocks, &b));
     b[pageSize - 1] = 42;
 
     mmBlockFree(&blocks, a);
-    Expect(mmBlockAlloc(&blocks) == a);
+    Expect(mmBlockAlloc(&blocks, &result) && result == a);
     Expect(!testIsCommitted(blocks.memory + 2 * pageSize));
 
-    u8* c = mmBlockAlloc(&blocks);
-    Require(c);
-    Expect(mmBlockAlloc(&blocks) == 0);
+    u8* c = 0;
+    Require(mmBlockAlloc(&blocks, &c));
+    Expect(!mmBlockAlloc(&blocks, &result));
     for (i32 i = 0; i < 2; i += 1)
     {
         mmBlockFree(&blocks, a);
         mmBlockFree(&blocks, c);
-        Expect(mmBlockAlloc(&blocks) == c);
-        Expect(mmBlockAlloc(&blocks) == a);
-        Expect(mmBlockAlloc(&blocks) == 0);
+        Expect(mmBlockAlloc(&blocks, &result) && result == c);
+        Expect(mmBlockAlloc(&blocks, &result) && result == a);
+        Expect(!mmBlockAlloc(&blocks, &result));
         ExpectEq(b[pageSize - 1], 42);
     }
     sysFreePages(blocks.memory);
@@ -263,64 +283,72 @@ Test(MemoryBlockReuseOrder)
 
 Test(MemoryBlockReserveCommitsOnAlloc)
 {
+    u8* result = 0;
     uptr pageSize = sysGetPageSize();
-    MemoryBlock blocks = mmBlockReserve(3 * pageSize);
-    Require(blocks.memory);
+    MemoryBlock blocks = {0};
+    Require(mmBlockReserve(3 * pageSize, &blocks));
     for (uptr i = 0; i < 3; i += 1)
     {
         u8* page = blocks.memory + i * pageSize;
         Expect(!testIsCommitted(page));
-        u8* block = mmBlockAlloc(&blocks);
+        u8* block = 0;
+        Require(mmBlockAlloc(&blocks, &block));
         Require(block == page);
         ExpectEq((uptr)block % pageSize, 0);
         Expect(testIsCommitted(block));
         block[pageSize - 1] = 1;
     }
-    Expect(mmBlockAlloc(&blocks) == 0);
+    Expect(!mmBlockAlloc(&blocks, &result));
     mmBlockFree(&blocks, blocks.memory);
     Expect(testIsCommitted(blocks.memory));
-    Expect(mmBlockAlloc(&blocks) == blocks.memory);
+    Expect(mmBlockAlloc(&blocks, &result) && result == blocks.memory);
     sysFreePages(blocks.memory);
 }
 
 Test(MemoryBlockReserveOddSize)
 {
+    u8* result = 0;
     uptr pageSize = sysGetPageSize();
-    MemoryBlock zero = mmBlockReserve(0);
+    MemoryBlock zero = {0};
+    Expect(!mmBlockReserve(0, &zero));
     Expect(!zero.memory);
-    Expect(mmBlockAlloc(&zero) == 0);
-    MemoryBlock tooSmall = mmBlockReserve(pageSize - 1);
+    Expect(!mmBlockAlloc(&zero, &result));
+    MemoryBlock tooSmall = {0};
+    Expect(!mmBlockReserve(pageSize - 1, &tooSmall));
     Expect(!tooSmall.memory);
-    Expect(mmBlockAlloc(&tooSmall) == 0);
+    Expect(!mmBlockAlloc(&tooSmall, &result));
 
-    MemoryBlock blocks = mmBlockReserve(2 * pageSize - 1);
-    Require(blocks.memory);
-    Expect(mmBlockAlloc(&blocks) == blocks.memory);
-    Expect(mmBlockAlloc(&blocks) == 0);
+    MemoryBlock blocks = {0};
+    Require(mmBlockReserve(2 * pageSize - 1, &blocks));
+    Expect(mmBlockAlloc(&blocks, &result) && result == blocks.memory);
+    Expect(!mmBlockAlloc(&blocks, &result));
     sysFreePages(blocks.memory);
 }
 
 Test(MemoryBlockReserveFails)
 {
-    MemoryBlock failed = mmBlockReserve((uptr)1 << 62);
+    u8* result = 0;
+    MemoryBlock failed = {0};
+    Expect(!mmBlockReserve((uptr)1 << 62, &failed));
     Expect(!failed.memory);
-    Expect(mmBlockAlloc(&failed) == 0);
+    Expect(!mmBlockAlloc(&failed, &result));
 }
 
 Test(MemoryBlockCommitFails)
 {
+    u8* result = 0;
     uptr pageSize = sysGetPageSize();
-    MemoryBlock blocks = mmBlockReserve(2 * pageSize);
-    Require(blocks.memory);
-    u8* a = mmBlockAlloc(&blocks);
-    Require(a);
+    MemoryBlock blocks = {0};
+    Require(mmBlockReserve(2 * pageSize, &blocks));
+    u8* a = 0;
+    Require(mmBlockAlloc(&blocks, &a));
     g_TestFailPageCommit = 1;
-    Expect(mmBlockAlloc(&blocks) == 0);
+    Expect(!mmBlockAlloc(&blocks, &result));
     Expect(!testIsCommitted(blocks.memory + pageSize));
     mmBlockFree(&blocks, a);
-    Expect(mmBlockAlloc(&blocks) == a);
+    Expect(mmBlockAlloc(&blocks, &result) && result == a);
     g_TestFailPageCommit = 0;
-    Expect(mmBlockAlloc(&blocks) == blocks.memory + pageSize);
-    Expect(mmBlockAlloc(&blocks) == 0);
+    Expect(mmBlockAlloc(&blocks, &result) && result == blocks.memory + pageSize);
+    Expect(!mmBlockAlloc(&blocks, &result));
     sysFreePages(blocks.memory);
 }

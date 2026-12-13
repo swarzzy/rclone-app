@@ -17,7 +17,7 @@
 // NOTE: Copies of the Win32Platform.c page functions, which Memory.c calls; the tests leave that file out.
 uptr sysGetPageSize(void)
 {
-    SYSTEM_INFO info;
+    SYSTEM_INFO info = {0};
     GetSystemInfo(&info);
     return info.dwPageSize;
 }

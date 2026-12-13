@@ -57,10 +57,11 @@ typedef struct MemoryBlock
     b32 commitOnAlloc;
 } MemoryBlock;
 
-MemoryBlock mmBlockCreate(void* memory, uptr size);
+// Creation and reservation leave an empty allocator on failure.
+b32 mmBlockCreate(void* memory, uptr size, MemoryBlock* outBlocks);
 // Free with sysFreePages(blocks.memory).
-MemoryBlock mmBlockReserve(uptr size);
-// Returns 0 when no block fits or the OS can't commit the page.
-void* mmBlockAlloc(MemoryBlock* blocks);
+b32 mmBlockReserve(uptr size, MemoryBlock* outBlocks);
+// Clears outBlock when no block fits or the OS can't commit the page.
+b32 mmBlockAlloc(MemoryBlock* blocks, u8** outBlock);
 // Takes a live block from this allocator. Free keeps the page committed.
 void mmBlockFree(MemoryBlock* blocks, void* block);
