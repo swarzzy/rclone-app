@@ -1,6 +1,5 @@
-// Our copy of rclone's librclone/librclone.go: the same four exports, but only the S3 and
-// local backends. rclone has no build tag to drop backends, so the stock target links all of
-// them (~111 MB instead of ~30 MB).
+// Our copy of rclone's librclone/librclone.go: the same four exports, with only the S3,
+// local and memory backends. The stock target links every backend.
 package main
 
 /*
@@ -19,7 +18,9 @@ import (
 	"github.com/rclone/rclone/librclone/librclone"
 
 	_ "github.com/rclone/rclone/backend/local"
+	_ "github.com/rclone/rclone/backend/memory"
 	_ "github.com/rclone/rclone/backend/s3"
+	_ "github.com/rclone/rclone/cmd/serve/s3" // registers S3 and serve/* rc calls
 	_ "github.com/rclone/rclone/fs/operations" // operations/* rc calls
 	_ "github.com/rclone/rclone/fs/sync"       // sync/* rc calls
 )

@@ -11,6 +11,7 @@ namespace RcloneApp
         const string AppName = "rclone-app";
         const string PlaygroundName = "playground";
         const string TestsName = "rclone-app-tests";
+        const string FakeServerName = "s3-fake-server";
         const string RootDirectory = "build";
         const string TempBuildDirectory = "build/temp";
         const string ObjectFilesDirectory = "build/temp/obj";
@@ -72,7 +73,7 @@ namespace RcloneApp
 
             var version = await GetVersion(CancellationToken.None);
 
-            var what = tests ? TestsName : $"{AppName} and {PlaygroundName}";
+            var what = tests ? TestsName : $"{AppName}, {PlaygroundName} and {FakeServerName}";
             Console.WriteLine($"Building {what} ({buildMode}, {toolchain}, Version: {version})");
 
             Directory.CreateDirectory(RootDirectory);
@@ -91,6 +92,7 @@ namespace RcloneApp
                     await CompileShadersAsync(CancellationToken.None);
                     await BuildAppAsync(compiler, buildMode, version, AppName, "src/App.c", CancellationToken.None);
                     await BuildAppAsync(compiler, buildMode, version, PlaygroundName, "src/Playground.c", CancellationToken.None);
+                    await BuildFakeServerAsync(compiler, buildMode, CancellationToken.None);
                 }
             }
             catch (Exception e)
@@ -99,7 +101,7 @@ namespace RcloneApp
                 return 1;
             }
 
-            var resultNames = tests ? new[] { TestsName } : new[] { AppName, PlaygroundName };
+            var resultNames = tests ? new[] { TestsName } : new[] { AppName, PlaygroundName, FakeServerName };
             foreach (var resultName in resultNames)
             {
                 CopyResults(outputBuildDirectory, new[]
@@ -122,6 +124,7 @@ namespace RcloneApp
 
             if (tests)
             {
+                File.Copy("src/tests/S3Fixture.txt", Path.Combine(outputBuildDirectory, "S3Fixture.txt"), true);
                 return await RunTestsAsync(Path.Combine(outputBuildDirectory, $"{TestsName}.exe"), CancellationToken.None);
             }
 
@@ -252,6 +255,24 @@ namespace RcloneApp
             }
         }
 
+        private static async Task BuildFakeServerAsync(Compiler compiler, BuildMode buildMode, CancellationToken token)
+        {
+            var task = new BuildTask();
+            task.TaskName = "Fake S3 Server Executable";
+            task.Language = Language.C;
+            task.OutputType = OutputType.Executable;
+            task.ResultName = FakeServerName;
+            task.ExternalLibs.Add("winhttp.lib");
+
+            AddCommonDefines(task, buildMode);
+            task.IncludeDirectories.Add("src");
+
+            // NOTE: Unity build: S3FakeServer.c includes S3Fixture.c.
+            task.Sources.Add("src/S3FakeServer.c");
+
+            await compiler.CompileAsync(task, token).Unwrap();
+        }
+
         private static async Task BuildTestsAsync(Compiler compiler, BuildMode buildMode, CancellationToken token)
         {
             var task = new BuildTask();
@@ -259,6 +280,7 @@ namespace RcloneApp
             task.Language = Language.C;
             task.OutputType = OutputType.Executable;
             task.ResultName = TestsName;
+            task.ExternalLibs.Add("winhttp.lib");
 
             AddCommonDefines(task, buildMode);
             task.IncludeDirectories.Add("src");

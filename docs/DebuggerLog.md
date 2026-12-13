@@ -20,4 +20,6 @@ cdb tips: big `--ui-timeout` (a stopped app still burns wall-clock time); `dx` a
 - 2026-12-12, Playground split (#48): APP_NAME log path, window class and title in both exes, the empty app's idle/resize/close, playground script exit. A little, confirmation; nothing found. D3D11 debug layer reports live objects at shutdown (old, shutdown path unchanged).
 - 2026-12-12, librclone DLL and loader (#10): rcInit procs, config/setpath input, every rcCall return. A little, confirmation; nothing found. The real bug (`options/set` wants Go field `File`, not `log_file`) was caught by the test.
 - 2026-12-12, S3 file list (#50): rcListStart/Poll, reply parse, uiBeginList, app polling, on RcloneInit and App.txt (no config; a local "s3" remote). A little, confirmation; nothing found. The dump's temp file showed up in a listing of the cwd.
+- 2026-12-12, S3 fixture (#56): cdb confirmed the first PUT, three listed files, and the server ID passed to shutdown. No bug found.
+- 2026-12-12, Fake S3 server: stepped s3SeedNext on the first fixture line. A little, confirmation: bucket `fixture-bucket` PUT 200, then `fixture-bucket/a&b.txt`, size 5, uploaded.
 - 2026-12-12, File list items: uiBeginItem/uiEndItem and the click log, on FileList.txt. A little, confirmation; nothing found. active set on press, clicked on release, layout and id depth back to (2,2) after uiEndItem.
