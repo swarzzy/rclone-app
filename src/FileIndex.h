@@ -5,7 +5,7 @@
 // size, modified time. Directories are not entries; a directory exists when it was added, and its subdirectories are
 // the added directories one level below it.
 //
-//     FileIndex fileIndex = fiCreate(info->pageSize);
+//     FileIndex fileIndex = fiCreateIndex(systemInfo->pageSize);
 //     fiAddDir(&fileIndex, Str32Lit("bucket/sub"), files, fileCount);   // replaces bucket/sub if it was added before
 //     FileIndexListing listing = fiListDir(&fileIndex, &frameStack, Str32Lit("bucket"));
 //
@@ -38,7 +38,7 @@ typedef struct FileIndexListing
     u32 fileCount;
 } FileIndexListing;
 
-FileIndex fiCreate(uptr pageSize);
+FileIndex fiCreateIndex(uptr pageSize);
 // Copies the files in. Returns 0, leaving the index as it was, when a block can't be allocated or the path and one file
 // don't fit in one block.
 b32 fiAddDir(FileIndex* index, Str32 dirName, FileIndexFile* files, u32 fileCount);

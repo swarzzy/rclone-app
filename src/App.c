@@ -75,7 +75,7 @@ static void appDrawMessage(UiContext* ui, Str32 text)
 }
 
 // NOTE: text is ASCII, so each byte is one character.
-static Str32 appAsciiToStr32(MemoryStack* stack, const char* text, i32 length)
+static Str32 appConvertAsciiToStr32(MemoryStack* stack, const char* text, i32 length)
 {
     Str32 result = {0};
     result.data = mmStackPushAligned(stack, (uptr)length * sizeof(u32), _Alignof(u32));
@@ -112,7 +112,7 @@ static Str32 appFormatSize(uptr size)
         }
         length = stbsp_snprintf(text, sizeof(text), "%.1f %s", value, units[unit]);
     }
-    return appAsciiToStr32(&g_App.frame, text, length);
+    return appConvertAsciiToStr32(&g_App.frame, text, length);
 }
 
 static Str32 appJoinText(MemoryStack* stack, Str32 first, Str32 last)
@@ -142,13 +142,13 @@ static Str32 appJoinText(MemoryStack* stack, Str32 first, Str32 last)
 static Str32 appGetLastPathPart(Str32 path)
 {
     Str32 name = path;
-    uptr nameStart = path.size;
-    while (nameStart && path.data[nameStart - 1] != '/')
+    uptr nameStartIndex = path.size;
+    while (nameStartIndex && path.data[nameStartIndex - 1] != '/')
     {
-        nameStart -= 1;
+        nameStartIndex -= 1;
     }
-    name.data += nameStart;
-    name.size -= nameStart;
+    name.data += nameStartIndex;
+    name.size -= nameStartIndex;
     return name;
 }
 
@@ -175,15 +175,15 @@ static void appAddFakeDirs(FileIndex* index)
     {
         char keyText[64];
         i32 length = stbsp_snprintf(keyText, sizeof(keyText), "fake-bucket/many/file%u.txt", i + 1);
-        manyFiles[i].key = appAsciiToStr32(&g_App.frame, keyText, length);
+        manyFiles[i].key = appConvertAsciiToStr32(&g_App.frame, keyText, length);
         manyFiles[i].size = 3;
         manyFiles[i].modifiedTime = modifiedTime;
     }
-    b32 allAdded = fiAddDir(index, Str32Lit("fake-bucket"), bucketFiles, ArrayCount(bucketFiles));
-    allAdded = allAdded && fiAddDir(index, Str32Lit("fake-bucket/many"), manyFiles, ArrayCount(manyFiles));
-    allAdded = allAdded && fiAddDir(index, Str32Lit("fake-bucket/sub"), subFiles, ArrayCount(subFiles));
-    allAdded = allAdded && fiAddDir(index, Str32Lit("fake-bucket/sub/deep"), deepFiles, ArrayCount(deepFiles));
-    if (!allAdded)
+    b32 wereAllFakeDirsAdded = fiAddDir(index, Str32Lit("fake-bucket"), bucketFiles, ArrayCount(bucketFiles));
+    wereAllFakeDirsAdded = wereAllFakeDirsAdded && fiAddDir(index, Str32Lit("fake-bucket/many"), manyFiles, ArrayCount(manyFiles));
+    wereAllFakeDirsAdded = wereAllFakeDirsAdded && fiAddDir(index, Str32Lit("fake-bucket/sub"), subFiles, ArrayCount(subFiles));
+    wereAllFakeDirsAdded = wereAllFakeDirsAdded && fiAddDir(index, Str32Lit("fake-bucket/sub/deep"), deepFiles, ArrayCount(deepFiles));
+    if (!wereAllFakeDirsAdded)
     {
         LogError("can't add the fake directories to the file index");
     }
@@ -199,8 +199,8 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
         appDrawMessage(ui, Str32Lit("No files"));
     }
 
-    u32 hasParentRow = g_App.currentDirPath.size != 0;
-    u32 rowCount = entryCount + hasParentRow;
+    u32 parentRowCount = g_App.currentDirPath.size != 0;
+    u32 rowCount = entryCount + parentRowCount;
     if (!rowCount)
     {
         return 0;
@@ -211,8 +211,8 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
     for (u32 i = list.first; i < list.end; i += 1)
     {
         // NOTE: Rows are "..", then the directories, then the files.
-        u32 entryIndex = i - hasParentRow;
-        b32 isParentRow = i < hasParentRow;
+        u32 entryIndex = i - parentRowCount;
+        b32 isParentRow = i < parentRowCount;
         b32 isDirRow = !isParentRow && entryIndex < listing.childDirCount;
         FileIndexFile* file = isParentRow || isDirRow ? 0 : &listing.files[entryIndex - listing.childDirCount];
         Str32 label = Str32Lit("..");
@@ -264,7 +264,7 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
     return shouldNavigate;
 }
 
-b32 appInit(const SysInfo* info, Str8 exeDirectory, Str8* args, u32 argCount)
+b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount)
 {
     // NOTE: Address space only; pages are committed as the stacks grow.
     g_App.permanent = mmStackReserve(Gigabytes(1));
@@ -301,7 +301,7 @@ b32 appInit(const SysInfo* info, Str8 exeDirectory, Str8* args, u32 argCount)
     }
     srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
     g_App.currentDirPathStackMark = mmStackGetMark(&g_App.permanent);
-    g_App.fileIndex = fiCreate(info->pageSize);
+    g_App.fileIndex = fiCreateIndex(systemInfo->pageSize);
     appAddFakeDirs(&g_App.fileIndex);
     mmStackRewind(&g_App.frame, g_FrameStart);
     return 1;
