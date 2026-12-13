@@ -165,3 +165,20 @@ Test(OverlayTreemap)
     mouse.x = 120;
     Expect(!ovlHitTile(tiles, count, mouse));
 }
+
+Test(OverlayStackSlotFreed)
+{
+    OverlayState saved = g_Overlay;
+    OverlayState empty = {0};
+    g_Overlay = empty;
+    MemoryStack stacks[OVL_MAX_STACKS + 1] = {0};
+    // NOTE: Short-lived stacks rewound to empty give their slot back, so more stacks than slots still get one.
+    for (u32 i = 0; i < ArrayCount(stacks); i += 1)
+    {
+        ovlOnMark(&stacks[i], "a.c", 0);
+        Expect(ovlFindMarks(&stacks[i]) != 0);
+        ovlOnRewind(&stacks[i], 0);
+        Expect(!ovlFindMarks(&stacks[i]));
+    }
+    g_Overlay = saved;
+}

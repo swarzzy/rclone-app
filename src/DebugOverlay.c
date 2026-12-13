@@ -172,6 +172,11 @@ void ovlOnRewind(const MemoryStack* stack, uptr used)
     if (marks)
     {
         ovlRewindMarks(marks, used);
+        // NOTE: A stack with no marks left frees its slot, so short-lived stacks don't use them up.
+        if (!marks->count)
+        {
+            marks->stack = 0;
+        }
     }
 }
 
@@ -260,6 +265,17 @@ static void ovlFormatSize(char* buffer, i32 capacity, uptr size)
     }
 }
 
+// NOTE: text is what stbsp_snprintf wrote, cut to its buffer.
+static Str32 ovlAsciiText(MemoryStack* stack, const char* text)
+{
+    Str8 utf8 =
+    {
+        .data = (u8*)text,
+        .size = strlen(text),
+    };
+    return utf8ToStr32(stack, utf8);
+}
+
 // NOTE: The overlay's lines for the app's stats, on stack.
 static Str32 ovlStatsText(MemoryStack* stack, OvlAppStats stats, f64 fps)
 {
@@ -272,17 +288,12 @@ static Str32 ovlStatsText(MemoryStack* stack, OvlAppStats stats, f64 fps)
     ovlFormatSize(permanentCommitted, sizeof(permanentCommitted), stats.permanent->committed);
     ovlFormatSize(frameUsed, sizeof(frameUsed), stats.frameUsed);
     char text[256];
-    i32 length = stbsp_snprintf(text, sizeof(text),
+    stbsp_snprintf(text, sizeof(text),
         "fps %.0f   frame %.1f ms\npermanent %s / %s\nframe %s\nwidgets %u\n"
         "vertices %u   triangles %u   draw calls %u",
         fps, frameMs, permanentUsed, permanentCommitted, frameUsed, widgets,
         stats.list->vertexCount, stats.list->indexCount / 3, stats.list->commandCount);
-    Str8 utf8 =
-    {
-        .data = (u8*)text,
-        .size = (uptr)length,
-    };
-    return utf8ToStr32(stack, utf8);
+    return ovlAsciiText(stack, text);
 }
 
 // NOTE: The file name of a __FILE__ path.
@@ -461,24 +472,14 @@ static void ovlDrawLabel(UiContext* ui, DrawList* list, const TextStyle* style, 
     txtDraw(ui->text, list, clip, label, style, box);
 }
 
-static Str32 ovlAsciiText(MemoryStack* stack, const char* text, i32 length)
-{
-    Str8 utf8 =
-    {
-        .data = (u8*)text,
-        .size = (uptr)length,
-    };
-    return utf8ToStr32(stack, utf8);
-}
-
 // NOTE: "name (size)", drawn in the tile's top row.
 static Str32 ovlTileLabel(MemoryStack* stack, const OvlTile* tile)
 {
     char size[32];
     char text[128];
     ovlFormatSize(size, sizeof(size), tile->bytes);
-    i32 length = stbsp_snprintf(text, sizeof(text), "%s (%s)", tile->name, size);
-    return ovlAsciiText(stack, text, length);
+    stbsp_snprintf(text, sizeof(text), "%s (%s)", tile->name, size);
+    return ovlAsciiText(stack, text);
 }
 
 // NOTE: Size first, so a tooltip cut at the window's edge still shows it.
@@ -487,8 +488,8 @@ static Str32 ovlTooltipText(MemoryStack* stack, const OvlTile* tile)
     char size[32];
     char text[128];
     ovlFormatSize(size, sizeof(size), tile->bytes);
-    i32 length = stbsp_snprintf(text, sizeof(text), "%s  %s", size, tile->name);
-    return ovlAsciiText(stack, text, length);
+    stbsp_snprintf(text, sizeof(text), "%s  %s", size, tile->name);
+    return ovlAsciiText(stack, text);
 }
 
 static void ovlDrawOutline(DrawList* list, DrawRect rect, DrawRect clip, f32 scale)
@@ -555,10 +556,10 @@ static void ovlDrawMap(UiContext* ui, DrawList* list, const TextStyle* style, co
     char text[128];
     ovlFormatSize(usedText, sizeof(usedText), used);
     ovlFormatSize(committedText, sizeof(committedText), committed);
-    i32 length = stbsp_snprintf(text, sizeof(text), "%s %s / committed %s", name, usedText, committedText);
+    stbsp_snprintf(text, sizeof(text), "%s %s / committed %s", name, usedText, committedText);
     DrawRect title = rect;
     title.y1 = title.y0 + labelHeight;
-    ovlDrawLabel(ui, list, style, title, ovlAsciiText(&g_Overlay.frame, text, length));
+    ovlDrawLabel(ui, list, style, title, ovlAsciiText(&g_Overlay.frame, text));
 
     rect.y0 = title.y1;
     OvlTile tiles[OVL_MAX_MARKS + 1];
