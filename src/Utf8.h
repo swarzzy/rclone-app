@@ -27,3 +27,15 @@ u32 utf8Encode(u32 codepoint, u8 out[UTF8_MAX_BYTES]);
 // NOTE: Stored UTF-8 to UTF-32 to work on, and back (STYLE.md), pushed on stack. Size 0 when the stack is full.
 Str32 utf8ToStr32(MemoryStack* stack, Str8 s);
 Str8 utf8FromStr32(MemoryStack* stack, Str32 s);
+
+#define UTF8_TEXT_MAX 1024
+
+// NOTE: NUL-terminated UTF-8 for a "%s" in a log line. Returned by value, so it needs no stack and the format stays
+// checked: LogInfo("clicked %s", utf8Text(path).data).
+typedef struct Utf8Text
+{
+    char data[UTF8_TEXT_MAX];
+} Utf8Text;
+
+// NOTE: Cut before the first character that doesn't fit.
+Utf8Text utf8Text(Str32 s);

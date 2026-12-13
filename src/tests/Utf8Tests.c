@@ -312,3 +312,23 @@ Test(Utf8Str32Conversions)
     MemoryStack tiny = mmStackCreate(memory, 2);
     ExpectEq(utf8ToStr32(&tiny, text).size, 0);
 }
+
+Test(Utf8TextForLog)
+{
+    Utf8Text text = utf8Text(Str32Lit("aé😀"));
+    ExpectEq(strcmp(text.data, "a\xC3\xA9\xF0\x9F\x98\x80"), 0);
+    // NOTE: Too long: cut before the character that doesn't fit, leaving room for the NUL.
+    static u32 euros[UTF8_TEXT_MAX];
+    for (u32 i = 0; i < UTF8_TEXT_MAX; i += 1)
+    {
+        euros[i] = 0x20AC;
+    }
+    Str32 tooLong =
+    {
+        .data = euros,
+        .size = UTF8_TEXT_MAX,
+    };
+    Utf8Text cut = utf8Text(tooLong);
+    uptr fits = (UTF8_TEXT_MAX - 1) / 3;
+    ExpectEq(strlen(cut.data), fits * 3);
+}

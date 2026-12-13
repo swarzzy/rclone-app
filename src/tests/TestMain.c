@@ -111,6 +111,7 @@ static const TestCase g_Tests[] =
     TestEntry(Utf8RoundTripAll),
     TestEntry(Utf8DecodeAllShortStrings),
     TestEntry(Utf8Str32Conversions),
+    TestEntry(Utf8TextForLog),
     TestEntry(Str32Compare),
     TestEntry(TextParseTag),
     TestEntry(TextMarkup),

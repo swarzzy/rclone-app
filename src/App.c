@@ -177,8 +177,7 @@ static void appFileList(UiContext* ui)
         uiPushIndex(ui, i);
         if (uiBeginItem(ui, file->path, APP_ROW_HEIGHT))
         {
-            Str8 path = utf8FromStr32(&g_App.frame, file->path);
-            LogInfo("clicked %.*s", (int)path.size, (const char*)path.data);
+            LogInfo("clicked %s", utf8Text(file->path).data);
         }
         appText(ui, appFormatSize(file->size), TextAlign_Right, APP_SIZE_WIDTH);
         appText(ui, file->path, TextAlign_Left, 0);
