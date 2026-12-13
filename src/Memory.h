@@ -17,6 +17,7 @@
 // 128 bytes are a private header, leaving pageSize - 128 bytes for the caller. Free keeps pages
 // committed for LIFO reuse. Purge releases the free list. The count includes live and free pages.
 // Reused blocks retain their contents. A zeroed BlockAllocator is empty and allocations fail.
+// The header tracks whether the block is in use.
 
 #include "Base.h"
 

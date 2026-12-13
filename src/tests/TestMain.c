@@ -112,6 +112,10 @@ static const TestCase g_Tests[] =
     TestEntry(MemoryBlockZeroIsEmpty),
     TestEntry(MemoryBlockPageLayout),
     TestEntry(MemoryBlockReuseOrder),
+    TestEntry(MemoryBlockInUseFlag),
+#if BUILD_DEBUG
+    TestEntry(MemoryBlockDoubleFreeAsserts),
+#endif
     TestEntry(MemoryBlockCountAndPurge),
     TestEntry(MemoryBlockManyIndependentPages),
     TestEntry(MemoryBlockReserveFails),

@@ -1,5 +1,7 @@
 // Memory allocator tests, over caller buffers and reserved pages.
 
+#include <setjmp.h>
+
 Test(MemoryPushAlignment)
 {
     _Alignas(64) u8 buffer[1024];
@@ -262,6 +264,59 @@ Test(MemoryBlockReuseOrder)
     mmBlockFree(&blocks, second);
     mmBlocksPurge(&blocks);
 }
+
+Test(MemoryBlockInUseFlag)
+{
+    BlockAllocator blocks = mmCreateBlockAllocator(testPageSize());
+    u8* block = mmBlockAlloc(&blocks);
+    Require(block);
+    BlockHeader* header = (BlockHeader*)(block - MM_BLOCK_HEADER_SIZE);
+    Expect(header->inUse);
+
+    mmBlockFree(&blocks, block);
+    Expect(!header->inUse);
+    Require(mmBlockAlloc(&blocks) == block);
+    Expect(header->inUse);
+
+    mmBlockFree(&blocks, block);
+    mmBlocksPurge(&blocks);
+}
+
+#if BUILD_DEBUG
+static jmp_buf g_TestBlockDoubleFreeJump;
+
+static LONG CALLBACK testCatchBlockDoubleFree(EXCEPTION_POINTERS* exception)
+{
+    if (exception->ExceptionRecord->ExceptionCode == EXCEPTION_BREAKPOINT)
+    {
+        longjmp(g_TestBlockDoubleFreeJump, 1);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+Test(MemoryBlockDoubleFreeAsserts)
+{
+    BlockAllocator blocks = mmCreateBlockAllocator(testPageSize());
+    void* block = mmBlockAlloc(&blocks);
+    Require(block);
+    mmBlockFree(&blocks, block);
+    BlockHeader* header = blocks.freeList;
+
+    void* handler = AddVectoredExceptionHandler(1, testCatchBlockDoubleFree);
+    if (Expect(handler))
+    {
+        if (setjmp(g_TestBlockDoubleFreeJump) == 0)
+        {
+            mmBlockFree(&blocks, block);
+            Expect(0 && "double free must assert");
+        }
+        Expect(RemoveVectoredExceptionHandler(handler));
+    }
+    Expect(!header->next);
+    // NOTE: A missing assertion leaves a cycle, so release the page directly.
+    sysFreePages(header);
+}
+#endif
 
 Test(MemoryBlockCountAndPurge)
 {

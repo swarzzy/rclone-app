@@ -82,7 +82,10 @@ struct BlockHeader
 {
     uptr allocatorId;
     BlockHeader* next;
+    b32 inUse;
 };
+
+_Static_assert(sizeof(BlockHeader) <= MM_BLOCK_HEADER_SIZE, "block header fits");
 
 static uptr g_BlockAllocatorId;
 
@@ -121,6 +124,7 @@ void* mmBlockAlloc(BlockAllocator* blocks)
         header->allocatorId = blocks->id;
         blocks->blockCount += 1;
     }
+    header->inUse = 1;
     return (u8*)header + MM_BLOCK_HEADER_SIZE;
 }
 
@@ -129,6 +133,8 @@ void mmBlockFree(BlockAllocator* blocks, void* block)
     Assert(block);
     BlockHeader* header = (BlockHeader*)((u8*)block - MM_BLOCK_HEADER_SIZE);
     Assert(header->allocatorId == blocks->id);
+    Assert(header->inUse);
+    header->inUse = 0;
     header->next = blocks->freeList;
     blocks->freeList = header;
 }
