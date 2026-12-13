@@ -1,6 +1,6 @@
 #include "DebugOverlay.h"
 #include "App.h"
-#include "Strings.h"
+#include "ProggyFont.h"
 #include "UiInternal.h"
 #include "Utf8.h"
 
@@ -19,9 +19,10 @@
 
 // NOTE: The panel behind the stats, 96-DPI units: wide enough for the longest line, high enough for five lines of
 // OVL_TEXT_SIZE text and the UI's padding around them.
-#define OVL_PANEL_WIDTH 340.0f
+#define OVL_PANEL_WIDTH 368.0f
 #define OVL_PANEL_HEIGHT 116.0f
-#define OVL_TEXT_SIZE 13.0f
+// NOTE: ProggyForever's 440-unit advance at 1000 units/em lands near 7 pixels at 96 DPI.
+#define OVL_TEXT_SIZE 16.0f
 
 typedef struct OverlayState
 {
@@ -40,24 +41,28 @@ typedef struct OverlayState
 
 static OverlayState g_Overlay;
 
-b32 ovlInit(Str8 exeDirectory)
+b32 ovlInit(void)
 {
     g_Overlay.permanent = mmStackReserve(Megabytes(32));
     g_Overlay.frame = mmStackReserve(Megabytes(1));
     g_Overlay.list = mmStackPush(&g_Overlay.permanent, sizeof(DrawList));
-    MemoryStackMark frameStart = mmStackGetMark(&g_Overlay.frame);
-    Str8 path = str8Concat(&g_Overlay.frame, exeDirectory, Str8Lit("assets/fonts/Roboto-Medium.ttf"));
-    Str8 file = {0};
     // NOTE: A failed init keeps its stacks: it runs once, and they are only reserved address space.
-    if (!g_Overlay.list || !path.data || !sysReadFile(&g_Overlay.permanent, path, &file))
+    if (!g_Overlay.list)
     {
         return 0;
     }
 
-    mmStackRewind(&g_Overlay.frame, frameStart);
     TextContext* text = txtCreate(&g_Overlay.permanent);
-    g_Overlay.font = text ? txtAddFont(text, file) : 0;
-    g_Overlay.ui = g_Overlay.font ? uiCreate(&g_Overlay.permanent, text, g_Overlay.font) : 0;
+    // NOTE: txtAddFont retains the bytes, and Str8's data pointer is mutable.
+    Str8 fontBytes = {.data = (u8*)g_ProggyFont, .size = sizeof(g_ProggyFont)};
+    g_Overlay.font = text ? txtAddFont(text, fontBytes) : 0;
+    if (!g_Overlay.font)
+    {
+        return 0;
+    }
+
+    txtPrewarm(text, g_Overlay.font, ' ', '~');
+    g_Overlay.ui = uiCreate(&g_Overlay.permanent, text, g_Overlay.font);
     return g_Overlay.ui != 0;
 }
 

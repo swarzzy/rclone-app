@@ -71,7 +71,7 @@ void rUpdateTexture(u32 texture)
     (void)texture;
 }
 
-// NOTE: DebugOverlay.c reads the app's stats, the clock and files, and submits its list; the tests set stats themselves.
+// NOTE: DebugOverlay.c reads the app's stats and the clock and submits its list; the tests set stats themselves.
 AppStats appGetStats(void)
 {
     AppStats stats = {0};
@@ -81,14 +81,6 @@ AppStats appGetStats(void)
 f64 sysGetSeconds(void)
 {
     return 0.0;
-}
-
-b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data)
-{
-    (void)stack;
-    (void)path;
-    (void)data;
-    return 0;
 }
 
 void rSubmit(const DrawList* list)
@@ -207,6 +199,7 @@ static const TestCase g_Tests[] =
     TestEntry(RcloneParseListReply),
     TestEntry(S3FixtureBadLines),
     TestEntry(RcloneInit),
+    TestEntry(OverlayFont),
     TestEntry(OverlayF1Toggles),
     TestEntry(OverlayStatsText),
 };

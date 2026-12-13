@@ -8,7 +8,7 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 - **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later.
 - **rclone**: librclone (Go, built as a C shared library), loaded by the platform layer at startup; calls go through rclone's rc API.
 - **Main loop**: game-style update/render loop; when idle it renders only on change and otherwise sleeps.
-- **Debug overlay** toggles with F1 and uses its own UI and draw list to show the app's timing, memory and UI stats.
+- **Debug overlay** toggles with F1 and shows timing, memory and UI stats using its own UI, draw list and embedded ASCII ProggyForever font.
 - **Memory**: no `malloc`; `VirtualAlloc` pages carved by stacks, arenas and pools.
 - **Dependencies**: none outside the repo; third-party source is vendored in `ext/`.
 - **Build**: no third-party build system; a small C# program drives `cl.exe` or llvm-mingw clang.

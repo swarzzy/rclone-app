@@ -17,6 +17,7 @@
 // All UI text is UTF-32 (Str32, Str32Lit): labels, text fields, the clipboard, the test script's commands. UTF-8
 // appears only where text leaves for the OS or a file: the app's clipboard sync and shot paths, the script file as read
 // (decoded once in uiScriptCreate) and its dump.
+// The debug overlay uses an embedded printable ASCII ProggyForever font.
 //
 // USAGE
 // One frame per update, between uiBegin and uiEnd. uiEnd returns 1 when a widget changed state: run one more update,

@@ -1,4 +1,23 @@
-// Debug overlay (DebugOverlay.c): the F1 toggle and the stats text.
+// Debug overlay (DebugOverlay.c): the embedded font, the F1 toggle and the stats text.
+
+Test(OverlayFont)
+{
+    b32 loaded = ovlInit();
+    Expect(loaded && g_Overlay.font);
+    if (loaded && g_Overlay.font)
+    {
+        ExpectEq(g_Overlay.font->info.numGlyphs, '~' - ' ' + 2);
+        for (u32 codepoint = ' '; codepoint <= '~'; codepoint += 1)
+        {
+            Expect(stbtt_FindGlyphIndex(&g_Overlay.font->info, codepoint) != 0);
+        }
+        ExpectEq(stbtt_FindGlyphIndex(&g_Overlay.font->info, 0xA1), 0);
+    }
+    sysFreePages(g_Overlay.frame.memory);
+    sysFreePages(g_Overlay.permanent.memory);
+    OverlayState empty = {0};
+    g_Overlay = empty;
+}
 
 Test(OverlayF1Toggles)
 {

@@ -856,7 +856,7 @@ static b32 win32InitApp(void)
             win32StartRclone(&stack, exeDirectory);
         }
         ok = ok && appInit(exeDirectory, args, count);
-        if (ok && !ovlInit(exeDirectory))
+        if (ok && !ovlInit())
         {
             LogError("Debug overlay unavailable");
         }
