@@ -16,7 +16,7 @@ UI test channel: `playground.exe --ui-script <file> --ui-dump <file>` runs a scr
 
 ## Remote
 
-`rclone-app.exe` lists every file of the remote named `s3` in `rclone.conf` next to the exe (never the user's own rclone config). The file is gitignored; write it by hand:
+`rclone-app.exe` browses the remote named `s3` one directory at a time in `rclone.conf` next to the exe (never the user's own rclone config). Click a directory to open it and `..` to go up. The current path appears above the list. Write the gitignored config by hand:
 
 ```
 [s3]
@@ -40,7 +40,7 @@ env_auth = false
 endpoint = http://127.0.0.1:<port>
 ```
 
-`src/tests/ui/FakeS3.txt` checks the app lists `S3Fixture.txt` that way.
+`src/tests/ui/FakeS3.txt` checks navigation through the buckets and prefixes in `S3Fixture.txt`.
 
 ### Fixture format
 

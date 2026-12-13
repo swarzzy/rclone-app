@@ -2,3 +2,4 @@
 40 fixture-bucket/sub/café.bin
 0 fixture-bucket/empty.txt
 3 count=12 fixture-bucket/many/file{n}.txt
+7 fixture-bucket/sub/deep/x.txt
