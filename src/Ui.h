@@ -182,6 +182,7 @@ UiList uiBeginList(UiContext* ui, u32 rowCount, f32 rowHeight);
 void uiEndList(UiContext* ui, UiList list);
 // NOTE: A clickable list row, height in 96-DPI units, full width: it highlights under the mouse and returns 1 when
 // clicked. The widgets between uiBeginItem and uiEndItem lay out left to right inside it, drawn over its highlight.
+// NOTE: The item takes the press first, so only non-interactive widgets (text, icons) go inside.
 b32 uiBeginItem(UiContext* ui, Str32 label, f32 height);
 void uiEndItem(UiContext* ui);
 // NOTE: Returns 1 when the text changed. Height 0 is one widget high. The label is the id, not drawn.
