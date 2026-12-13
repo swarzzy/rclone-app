@@ -53,6 +53,60 @@ static RcloneListJob testParseList(MemoryStack* stack, const char* reply, b32* o
     return job;
 }
 
+static b32 testNamesAre(RcloneFile* files, const char* names)
+{
+    // NOTE: names is the expected order, one ASCII name each, separated by spaces.
+    u32 i = 0;
+    const char* at = names;
+    while (*at)
+    {
+        const char* end = at;
+        while (*end && *end != ' ')
+        {
+            end += 1;
+        }
+        Str32 name = files[i].name;
+        if (name.size != (uptr)(end - at))
+        {
+            return 0;
+        }
+        for (uptr c = 0; c < name.size; c += 1)
+        {
+            if (name.data[c] != (u8)at[c])
+            {
+                return 0;
+            }
+        }
+        i += 1;
+        at = *end ? end + 1 : end;
+    }
+    return 1;
+}
+
+Test(RcloneSortFiles)
+{
+    RcloneFile files[] =
+    {
+        {.name = Str32Lit("b"), .isDir = 1},
+        {.name = Str32Lit("A"), .isDir = 1},
+        {.name = Str32Lit("b.txt"), .size = 5},
+        {.name = Str32Lit("B.txt"), .size = 5},
+        {.name = Str32Lit("a.txt"), .size = 300},
+        {.name = Str32Lit("C"), .size = 0},
+        {.name = Str32Lit("a"), .size = 40},
+    };
+    u32 count = ArrayCount(files);
+    rcSortFiles(files, count, RcloneSort_NameAscending);
+    Expect(testNamesAre(files, "A b a a.txt B.txt b.txt C"));
+    rcSortFiles(files, count, RcloneSort_NameDescending);
+    Expect(testNamesAre(files, "b A C b.txt B.txt a.txt a"));
+    rcSortFiles(files, count, RcloneSort_SizeAscending);
+    Expect(testNamesAre(files, "A b C B.txt b.txt a a.txt"));
+    rcSortFiles(files, count, RcloneSort_SizeDescending);
+    Expect(testNamesAre(files, "A b a.txt a b.txt B.txt C"));
+    rcSortFiles(files, 0, RcloneSort_SizeDescending);
+}
+
 Test(RcloneParseListReply)
 {
     MemoryStack stack = mmStackReserve(Megabytes(1));

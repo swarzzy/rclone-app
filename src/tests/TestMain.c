@@ -175,6 +175,7 @@ static const TestCase g_Tests[] =
     TestEntry(JsonBadContainers),
     TestEntry(JsonJunk),
     TestEntry(JsonTruncatedReply),
+    TestEntry(RcloneSortFiles),
     TestEntry(RcloneParseListReply),
     TestEntry(S3FixtureBadLines),
     TestEntry(RcloneInit),

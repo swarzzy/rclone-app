@@ -30,8 +30,9 @@
 //                                          the app must build a new device (DeviceLoss.txt)
 //
 // A check is one of: present, absent, value <number> (compared as the dump prints it), flags <list> (a comma list of
-// flag names that must be set, !name for must be clear: "open,!hot"), text "<text>" (a text field's text). An action
-// takes effect in the frame after it, so check it with wait, or with expect after "frames 1".
+// flag names that must be set, !name for must be clear: "open,!hot"), text "<text>" (a text field's text), above <target>
+// (higher in the window than that target, which must be there too: checks a list's order). An action takes effect in
+// the frame after it, so check it with wait, or with expect after "frames 1".
 //
 // In a quoted string, \n is a newline and a \ before any other character is that character: \" and \\. type and text
 // undo these escapes; a target is matched as written.

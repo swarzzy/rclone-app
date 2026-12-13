@@ -263,6 +263,7 @@ namespace RcloneApp
             task.OutputType = OutputType.Executable;
             task.ResultName = FakeServerName;
             task.ExternalLibs.Add("winhttp.lib");
+            task.ExternalLibs.Add("ws2_32.lib");
 
             AddCommonDefines(task, buildMode);
             task.IncludeDirectories.Add("src");

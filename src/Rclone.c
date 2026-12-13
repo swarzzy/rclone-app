@@ -3,6 +3,7 @@
 #include "Platform.h"
 #include "Utf8.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include <stb/stb_sprintf.h>
@@ -137,6 +138,16 @@ i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* outp
     return result.status;
 }
 
+static void rcReverseFiles(RcloneFile* files, u32 count)
+{
+    for (u32 i = 0; i < count / 2; i += 1)
+    {
+        RcloneFile file = files[i];
+        files[i] = files[count - 1 - i];
+        files[count - 1 - i] = file;
+    }
+}
+
 static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
 {
     if (jsonPeek(json) != '[')
@@ -197,12 +208,7 @@ static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob*
         }
     }
     // NOTE: Files filled from the end. Reverse that group to restore rclone's order.
-    for (u32 i = 0; i < (count - files) / 2; i += 1)
-    {
-        RcloneFile file = job->files[files + i];
-        job->files[files + i] = job->files[count - 1 - i];
-        job->files[count - 1 - i] = file;
-    }
+    rcReverseFiles(job->files + files, count - files);
     job->fileCount = count;
 }
 
@@ -335,4 +341,91 @@ void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
     Str8 reply = {0};
     i32 status = rcCall(scratch, "job/status", input, &reply);
     rcListReply(scratch, stack, mark, status, reply, job);
+}
+
+void rcJobStop(MemoryStack* scratch, i64 id)
+{
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    char input[64];
+    stbsp_snprintf(input, sizeof(input), "{\"jobid\": %lld}", (long long)id);
+    Str8 reply = {0};
+    rcCall(scratch, "job/stop", input, &reply);
+    mmStackRewind(scratch, mark);
+}
+
+static u32 rcFoldCase(u32 c)
+{
+    if (c >= 'A' && c <= 'Z')
+    {
+        return c - 'A' + 'a';
+    }
+    return c;
+}
+
+// NOTE: Case is only a tie-break, so "a" and "B" sort as a, B, and "B" goes before "b".
+// TODO: Fold case beyond ASCII.
+static int rcCompareNames(Str32 a, Str32 b)
+{
+    uptr size = a.size < b.size ? a.size : b.size;
+    for (uptr i = 0; i < size; i += 1)
+    {
+        u32 x = rcFoldCase(a.data[i]);
+        u32 y = rcFoldCase(b.data[i]);
+        if (x != y)
+        {
+            return x < y ? -1 : 1;
+        }
+    }
+    if (a.size != b.size)
+    {
+        return a.size < b.size ? -1 : 1;
+    }
+    for (uptr i = 0; i < size; i += 1)
+    {
+        if (a.data[i] != b.data[i])
+        {
+            return a.data[i] < b.data[i] ? -1 : 1;
+        }
+    }
+    return 0;
+}
+
+static int rcCompareByName(const void* a, const void* b)
+{
+    const RcloneFile* x = a;
+    const RcloneFile* y = b;
+    return rcCompareNames(x->name, y->name);
+}
+
+static int rcCompareBySize(const void* a, const void* b)
+{
+    const RcloneFile* x = a;
+    const RcloneFile* y = b;
+    if (x->size != y->size)
+    {
+        return x->size < y->size ? -1 : 1;
+    }
+    return rcCompareNames(x->name, y->name);
+}
+
+void rcSortFiles(RcloneFile* files, u32 count, RcloneSort sort)
+{
+    u32 dirCount = 0;
+    while (dirCount < count && files[dirCount].isDir)
+    {
+        dirCount += 1;
+    }
+    RcloneFile* rest = files + dirCount;
+    u32 restCount = count - dirCount;
+    b32 bySize = sort == RcloneSort_SizeAscending || sort == RcloneSort_SizeDescending;
+    qsort(files, dirCount, sizeof(RcloneFile), rcCompareByName);
+    qsort(rest, restCount, sizeof(RcloneFile), bySize ? rcCompareBySize : rcCompareByName);
+    if (sort == RcloneSort_NameDescending)
+    {
+        rcReverseFiles(files, dirCount);
+    }
+    if (sort == RcloneSort_NameDescending || sort == RcloneSort_SizeDescending)
+    {
+        rcReverseFiles(rest, restCount);
+    }
 }

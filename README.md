@@ -16,7 +16,9 @@ UI test channel: `playground.exe --ui-script <file> --ui-dump <file>` runs a scr
 
 ## Remote
 
-`rclone-app.exe` browses the remote named `s3` one directory at a time in `rclone.conf` next to the exe (never the user's own rclone config). Click a directory to open it and `..` to go up. The current path appears above the list. Write the gitignored config by hand:
+`rclone-app.exe` browses the remote named `s3` one directory at a time in `rclone.conf` next to the exe (never the user's own rclone config). Click a directory to open it and `..` to go up. The current path appears above the list. The Name and Size headers sort the list (a second click flips it); directories stay first. A directory shows at most 10,000 rows, then a row with how many more there are.
+
+Every listed directory stays in an index in RAM for the app's run. Opening one shows its rows from the index at once, if it was listed before, while a new listing refreshes them; leaving a directory stops its listing. Write the gitignored config by hand:
 
 ```
 [s3]
@@ -30,7 +32,7 @@ region = eu-west-4
 
 Without it, or with bad keys, the window shows rclone's error. For a test without S3, `type = local` makes `s3:` list the folder the app was started in. `src/tests/ui/FileList.txt` needs that, started in the build folder: it hovers and clicks `rclone-app.exe`; with stdout redirected the log shows `clicked rclone-app.exe`.
 
-For a fake S3, `s3-fake-server.exe <fixture> <port>` (built next to the app) serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Point the app at it with:
+For a fake S3, `s3-fake-server.exe <fixture> <port> [delayMs]` (built next to the app) serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Point the app at it with:
 
 ```
 [s3]
@@ -40,7 +42,9 @@ env_auth = false
 endpoint = http://127.0.0.1:<port>
 ```
 
-`src/tests/ui/FakeS3.txt` checks navigation through the buckets and prefixes in `S3Fixture.txt`.
+With `delayMs`, rclone serves on `port + 1` and a proxy on `port` waits that long before it forwards each request, for a slow listing.
+
+`src/tests/ui/FakeS3.txt` checks navigation through the buckets and prefixes in `S3Fixture.txt`; `FakeS3Slow.txt` the same fixture with a 1000 ms delay (loading, `..` while loading, the index). `FakeS3List.txt` needs [`S3ListFixture.txt`](src/tests/S3ListFixture.txt) (22,006 objects, about 30 s to seed): sorting, and directories of 10,000 and 12,000 files.
 
 ### Fixture format
 

@@ -1,0 +1,58 @@
+# Run against s3-fake-server with S3ListFixture.txt and the config from README.md.
+# Sorting by the Name and Size headers, the index, and the 10,000-row cap. Slash labels use the widget IDs from the dumps.
+wait Size present
+click #736eb37c
+wait a.txt present
+expect s3:list-bucket present
+# Name ascending: dirs first, then names ignoring case.
+expect #c83a0310 above #f796aa2c
+expect #f796aa2c above a.txt
+expect a.txt above B.txt
+expect B.txt above c.txt
+expect c.txt above D.txt
+dump
+click Size
+frames 2
+expect #f796aa2c above B.txt
+expect B.txt above c.txt
+expect c.txt above D.txt
+expect D.txt above a.txt
+dump
+click Size
+frames 2
+expect a.txt above D.txt
+expect D.txt above c.txt
+expect c.txt above B.txt
+click Name
+frames 2
+expect a.txt above B.txt
+expect c.txt above D.txt
+click Name
+frames 2
+expect D.txt above c.txt
+expect B.txt above a.txt
+dump
+click Name
+frames 2
+# 10,000 entries: all rows to the end.
+click #80617110
+wait file1.txt present
+expect file1.txt above file10.txt
+drag Files/#scrollbar 0 1000
+wait file9999.txt present
+expect file9998.txt above file9999.txt
+expect .. absent
+dump
+drag Files/#scrollbar 0 -1000
+wait .. present
+click ..
+wait a.txt present
+# 12,000 entries: the first 10,000 by name, then a row for the rest.
+click #29ccd593
+wait file1.txt present
+drag Files/#scrollbar 0 1000
+wait "... 2000 more" present
+expect file8198.txt present
+expect file8199.txt absent
+expect file9999.txt absent
+dump

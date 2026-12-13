@@ -59,3 +59,20 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, Str32 remote
 // Asks rclone how the job is doing, while !job->finished. Once it finished, its files or error are pushed on stack.
 // rclone forgets a finished job after a minute, so poll more often than that.
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job);
+// Asks rclone to stop the job; its reply is ignored. The reply goes on scratch, which is rewound.
+void rcJobStop(MemoryStack* scratch, i64 id);
+
+// NOTE: Zeroed is by name, ascending.
+typedef enum RcloneSort
+{
+    RcloneSort_NameAscending,
+    RcloneSort_NameDescending,
+    RcloneSort_SizeAscending,
+    RcloneSort_SizeDescending,
+    RcloneSort_Count
+} RcloneSort;
+
+// Sorts a listing with directories first, as rcListPoll gives it. Directories stay first and go by name (descending
+// only for RcloneSort_NameDescending: they have no size). Names compare ignoring ASCII case, then by code point; equal
+// sizes go by name.
+void rcSortFiles(RcloneFile* files, u32 count, RcloneSort sort);

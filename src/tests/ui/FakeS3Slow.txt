@@ -1,0 +1,31 @@
+# Run against s3-fake-server with S3Fixture.txt, a 1000 ms delay, and the config from README.md.
+# Responsive loading and the index. Slash labels use the widget IDs from the dumps.
+wait #97e91725 present 15
+click #97e91725
+frames 1
+expect Loading... present
+expect .. present
+expect a&b.txt absent
+dump
+# Up before the listing finishes: the root shows from the index at once, refreshing.
+click ..
+frames 1
+expect #97e91725 present
+expect .. absent
+expect Loading... present
+wait Loading... absent 15
+expect a&b.txt absent
+expect #97e91725 present
+click #97e91725
+wait a&b.txt present 15
+click #3e5465c7
+wait café.bin present 15
+click ..
+frames 1
+expect a&b.txt present
+expect Loading... present
+expect café.bin absent
+dump
+wait Loading... absent 15
+expect a&b.txt present
+dump

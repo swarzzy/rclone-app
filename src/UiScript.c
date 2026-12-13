@@ -50,6 +50,7 @@ typedef enum UiCheck
     UiCheck_Value,
     UiCheck_Flags,
     UiCheck_Text,
+    UiCheck_Above,
     UiCheck_Count
 } UiCheck;
 
@@ -415,6 +416,11 @@ static b32 uiScriptParseCheck(Str32* args, u32 argCount, UiCommand* command)
         command->check = UiCheck_Text;
         used = 3;
     }
+    else if (uiStrEq(args[1], "above"))
+    {
+        command->check = UiCheck_Above;
+        used = 3;
+    }
     else
     {
         return 0;
@@ -434,6 +440,11 @@ static b32 uiScriptParseCheck(Str32* args, u32 argCount, UiCommand* command)
         else if (command->check == UiCheck_Text)
         {
             ok = 1;
+        }
+        else if (command->check == UiCheck_Above)
+        {
+            UiCommand below = {0};
+            ok = uiScriptParseTarget(args[2], &below);
         }
         else
         {
@@ -919,6 +930,19 @@ static b32 uiScriptCheck(UiContext* ui, UiCommand* command, const UiWidget** wid
             }
             stbsp_snprintf(got, gotSize, "other text");
             return uiScriptTextEq(command->expected, w->text);
+        }
+        case UiCheck_Above:
+        {
+            UiCommand below = {0};
+            uiScriptParseTarget(command->expected, &below);
+            const UiWidget* b = uiScriptFind(ui, &below);
+            if (!b)
+            {
+                stbsp_snprintf(got, gotSize, "no second target");
+                return 0;
+            }
+            stbsp_snprintf(got, gotSize, "y %d, the second target's %d", (int)w->rect.y, (int)b->rect.y);
+            return w->rect.y < b->rect.y;
         }
         default:
         {
