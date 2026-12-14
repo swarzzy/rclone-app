@@ -7,8 +7,7 @@ static RemoteFileSource g_TestRemoteFileSource;
 static void testCreateFileIndex(MemoryStack remoteStack)
 {
     memset(&g_TestFileIndex, 0, sizeof(g_TestFileIndex));
-    remoteCreate(&g_TestRemoteFileSource, remoteStack);
-    g_TestRemoteFileSource.configFileName = "remote-test.conf";
+    remoteCreate(&g_TestRemoteFileSource, remoteStack, "remote-test.conf");
     g_TestSeconds = 0.0;
     fiCreate(&g_TestFileIndex, &g_TestRemoteFileSource);
 }

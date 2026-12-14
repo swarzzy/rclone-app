@@ -2,12 +2,12 @@
 
 // Remote file source. Start a listing and poll it every update on the main thread. One listing runs at a time.
 //
-//     remoteCreate(&remote, listingStack);  // dedicated stack supplied by the caller
+//     remoteCreate(&remote, listingStack, "remote.conf");
 //     remoteStartListDir(&remote, Str32Lit("bucket/sub"));  // replaces a listing still running
 //     RemoteListDirResult result = remotePollListDir(&remote);
 //     if (result.isFinished && !result.hasFailed) { use result.listing; }
 //
-// Mocked for now. Each start reads remote.conf next to the exe (root path, then optional delay in seconds, default
+// Mocked for now. Each start reads the named config next to the exe (root path, then optional delay in seconds, default
 // 0.3). The first poll after the delay lists the directory under that root. A .virtual_dir file in the root supplies
 // the whole tree instead, in README.md's fixture format, with one fixed modified time. The empty path lists the root.
 // A new start replaces a pending listing and invalidates the previous result. Cancellation produces no result.
@@ -34,12 +34,13 @@ typedef struct RemoteListing
 
 typedef struct RemoteFileSource
 {
-    const char* configFileName; // NOTE: Next to the exe. Tests and UI scripts use their own.
-    struct RemoteConfig* config; // NOTE: Null when starting the listing failed.
-    MemoryStack stack; // NOTE: Path, config and result, rewound by every start.
+    struct RemoteConfig* config;
+    MemoryStack stack;
+    MemoryStackMark listingStart; // NOTE: Each start reuses the space after the config.
     Str32 dirPath; // NOTE: The last listing's path, on the stack.
     f64 listingReadySeconds;
     b32 isListing;
+    b32 startFailed;
 } RemoteFileSource;
 
 typedef struct RemoteListDirResult
@@ -49,8 +50,8 @@ typedef struct RemoteListDirResult
     RemoteListing listing; // NOTE: Valid until the next remoteStartListDir.
 } RemoteListDirResult;
 
-// Takes a dedicated stack and rewinds it for each listing.
-void remoteCreate(RemoteFileSource* remote, MemoryStack stack);
+// The caller supplies a dedicated stack and keeps configFileName alive for the life of the source.
+void remoteCreate(RemoteFileSource* remote, MemoryStack stack, const char* configFileName);
 // Copies dirPath, which can point into the previous listing.
 void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath);
 void remoteCancelListDir(RemoteFileSource* remote);

@@ -1,15 +1,16 @@
 // Remote file source tests (RemoteFileSource.c, mocked).
 
-// NOTE: A private root and config beside the test exe. Keep the working directory elsewhere.
+// NOTE: Each test has its own root and config beside the test exe.
 typedef struct TestRemote
 {
     RemoteFileSource source;
+    u8 memory[Kilobytes(8)];
     char configFileName[64];
     wchar_t configPath[MAX_PATH];
     wchar_t rootPath[MAX_PATH];
 } TestRemote;
 
-static b32 testCreateRemote(TestRemote* remote, MemoryStack remoteStack)
+static b32 testCreateRemote(TestRemote* remote, const char* testName)
 {
     wchar_t exePath[MAX_PATH];
     DWORD length = GetModuleFileNameW(0, exePath, ArrayCount(exePath));
@@ -19,27 +20,31 @@ static b32 testCreateRemote(TestRemote* remote, MemoryStack remoteStack)
     }
     wcsrchr(exePath, L'\\')[1] = 0;
     DWORD processId = GetCurrentProcessId();
-    snprintf(remote->configFileName, sizeof(remote->configFileName), "remote-%lu.conf", processId);
-    remoteCreate(&remote->source, remoteStack);
-    g_TestSeconds = 0.0;
-    remote->source.configFileName = remote->configFileName;
+    snprintf(remote->configFileName, sizeof(remote->configFileName), "remote-%lu-%s.conf", processId, testName);
     swprintf(remote->configPath, MAX_PATH, L"%ls%hs", exePath, remote->configFileName);
-    swprintf(remote->rootPath, MAX_PATH, L"%lstest café %lu", exePath, processId);
-    FILE* config = _wfopen(remote->configPath, L"wb");
-    if (!config)
+    swprintf(remote->rootPath, MAX_PATH, L"%lstest café %lu-%hs", exePath, processId, testName);
+    if (!CreateDirectoryW(remote->rootPath, 0))
     {
         return 0;
     }
-    fprintf(config, "test café %lu\r\n0.75\r\n", processId);
+    FILE* config = _wfopen(remote->configPath, L"wb");
+    if (!config)
+    {
+        Expect(RemoveDirectoryW(remote->rootPath));
+        return 0;
+    }
+    fprintf(config, "test café %lu-%s\r\n0.75\r\n", processId, testName);
     fclose(config);
-    return CreateDirectoryW(remote->rootPath, 0);
+    MemoryStack remoteStack = mmStackCreate(remote->memory, sizeof(remote->memory));
+    remoteCreate(&remote->source, remoteStack, remote->configFileName);
+    g_TestSeconds = 0.0;
+    return 1;
 }
 
 static void testRemoveRemote(TestRemote* remote)
 {
     Expect(RemoveDirectoryW(remote->rootPath));
     Expect(DeleteFileW(remote->configPath));
-    sysFreePages(remote->source.stack.memory);
 }
 
 static RemoteListDirResult testListRemoteDir(RemoteFileSource* source, Str32 dirPath)
@@ -52,9 +57,7 @@ static RemoteListDirResult testListRemoteDir(RemoteFileSource* source, Str32 dir
 Test(RemoteFileSourceDisk)
 {
     TestRemote remote = {0};
-    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
-    Require(remoteStack.memory);
-    Require(testCreateRemote(&remote, remoteStack));
+    Require(testCreateRemote(&remote, __func__));
     wchar_t rootFilePath[MAX_PATH];
     wchar_t dirPath[MAX_PATH];
     wchar_t childPath[MAX_PATH];
@@ -64,12 +67,24 @@ Test(RemoteFileSourceDisk)
     swprintf(childPath, MAX_PATH, L"%ls\\empty", dirPath);
     swprintf(filePath, MAX_PATH, L"%ls\\文😀.txt", dirPath);
     FILE* rootFile = _wfopen(rootFilePath, L"wb");
-    Require(rootFile);
+    if (!Expect(rootFile))
+    {
+        goto removeRemote;
+    }
     fclose(rootFile);
-    Require(CreateDirectoryW(dirPath, 0));
-    Require(CreateDirectoryW(childPath, 0));
+    if (!Expect(CreateDirectoryW(dirPath, 0)))
+    {
+        goto removeRootFile;
+    }
+    if (!Expect(CreateDirectoryW(childPath, 0)))
+    {
+        goto removeDir;
+    }
     HANDLE file = CreateFileW(filePath, GENERIC_WRITE, 0, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
-    Require(file != INVALID_HANDLE_VALUE);
+    if (!Expect(file != INVALID_HANDLE_VALUE))
+    {
+        goto removeChildDir;
+    }
     DWORD written = 0;
     Expect(WriteFile(file, "hello", 5, &written, 0));
     SYSTEMTIME time =
@@ -120,23 +135,30 @@ Test(RemoteFileSourceDisk)
     ExpectEq(result.listing.childDirCount, 0);
     ExpectEq(result.listing.fileCount, 0);
     Expect(testListRemoteDir(source, Str32Lit("empty.txt")).hasFailed);
-    Expect(DeleteFileW(rootFilePath));
+
     Expect(DeleteFileW(filePath));
+removeChildDir:
     Expect(RemoveDirectoryW(childPath));
+removeDir:
     Expect(RemoveDirectoryW(dirPath));
+removeRootFile:
+    Expect(DeleteFileW(rootFilePath));
+removeRemote:
     testRemoveRemote(&remote);
 }
 
 Test(RemoteFileSourceVirtualDir)
 {
     TestRemote remote = {0};
-    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
-    Require(remoteStack.memory);
-    Require(testCreateRemote(&remote, remoteStack));
+    Require(testCreateRemote(&remote, __func__));
     wchar_t fixturePath[MAX_PATH];
     swprintf(fixturePath, MAX_PATH, L"%ls\\any name.virtual_dir", remote.rootPath);
     FILE* fixture = _wfopen(fixturePath, L"wb");
-    Require(fixture);
+    if (!Expect(fixture))
+    {
+        testRemoveRemote(&remote);
+        return;
+    }
     fputs("7 a/b/sub/x\n23 count=3 a/b/café{n} {n}.txt\r\n0 a/b/sub/y\n5 a/bb/other\n", fixture);
     fclose(fixture);
 
@@ -169,9 +191,7 @@ Test(RemoteFileSourceVirtualDir)
 Test(RemoteFileSourceFailures)
 {
     TestRemote remote = {0};
-    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
-    Require(remoteStack.memory);
-    Require(testCreateRemote(&remote, remoteStack));
+    Require(testCreateRemote(&remote, __func__));
     RemoteFileSource* source = &remote.source;
     RemoteListDirResult result = testListRemoteDir(source, Str32Lit("missing"));
     Expect(result.isFinished && result.hasFailed);
@@ -180,23 +200,28 @@ Test(RemoteFileSourceFailures)
     wchar_t fixturePath[MAX_PATH];
     swprintf(fixturePath, MAX_PATH, L"%ls\\broken.virtual_dir", remote.rootPath);
     HANDLE lockedFile = CreateFileW(fixturePath, GENERIC_WRITE, 0, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
-    Require(lockedFile != INVALID_HANDLE_VALUE);
+    if (!Expect(lockedFile != INVALID_HANDLE_VALUE))
+    {
+        testRemoveRemote(&remote);
+        return;
+    }
     Expect(testListRemoteDir(source, Str32Lit("")).hasFailed);
     CloseHandle(lockedFile);
     FILE* fixture = _wfopen(fixturePath, L"wb");
-    Require(fixture);
-    fputs("4 a/b\n5 count=2 a/b\n", fixture);
-    fclose(fixture);
-    result = testListRemoteDir(source, Str32Lit("a"));
-    Expect(result.isFinished && result.hasFailed);
-    ExpectEq(result.listing.fileCount, 0);
+    if (Expect(fixture))
+    {
+        fputs("4 a/b\n5 count=2 a/b\n", fixture);
+        fclose(fixture);
+        result = testListRemoteDir(source, Str32Lit("a"));
+        Expect(result.isFinished && result.hasFailed);
+        ExpectEq(result.listing.fileCount, 0);
+    }
     Expect(DeleteFileW(fixturePath));
 
     Expect(RemoveDirectoryW(remote.rootPath));
     Expect(testListRemoteDir(source, Str32Lit("")).hasFailed);
     Expect(DeleteFileW(remote.configPath));
     Expect(testListRemoteDir(source, Str32Lit("")).hasFailed);
-    sysFreePages(source->stack.memory);
 }
 
 Test(RemoteFileSourceReusesCallerStack)
@@ -205,8 +230,7 @@ Test(RemoteFileSourceReusesCallerStack)
     MemoryStack remoteStack = mmStackCreate(memory, sizeof(memory));
     uptr reserveCalls = g_TestPageReserveCalls;
     RemoteFileSource remote = {0};
-    remoteCreate(&remote, remoteStack);
-    remote.configFileName = "remote-test.conf";
+    remoteCreate(&remote, remoteStack, "remote-test.conf");
     g_TestSeconds = 0.0;
 
     // NOTE: The 300 files overflow this stack. The next listing must start with the whole stack again.
@@ -225,8 +249,7 @@ Test(RemoteFileSourceListsAfterDelay)
     RemoteFileSource remote = {0};
     MemoryStack remoteStack = mmStackReserve(Megabytes(64));
     Require(remoteStack.memory);
-    remoteCreate(&remote, remoteStack);
-    remote.configFileName = "remote-test.conf";
+    remoteCreate(&remote, remoteStack, "remote-test.conf");
     g_TestSeconds = 2.0;
     remoteStartListDir(&remote, Str32Lit("fake-bucket"));
     g_TestSeconds = 2.0 + REMOTE_FAKE_DELAY_SECONDS / 2;
@@ -261,8 +284,7 @@ Test(RemoteFileSourceNewFetchReplacesOld)
     RemoteFileSource remote = {0};
     MemoryStack remoteStack = mmStackReserve(Megabytes(64));
     Require(remoteStack.memory);
-    remoteCreate(&remote, remoteStack);
-    remote.configFileName = "remote-test.conf";
+    remoteCreate(&remote, remoteStack, "remote-test.conf");
     g_TestSeconds = 0.0;
     remoteStartListDir(&remote, Str32Lit("fake-bucket/sub"));
     g_TestSeconds = REMOTE_FAKE_DELAY_SECONDS / 2;
@@ -282,8 +304,7 @@ Test(RemoteFileSourceCancel)
     RemoteFileSource remote = {0};
     MemoryStack remoteStack = mmStackReserve(Megabytes(64));
     Require(remoteStack.memory);
-    remoteCreate(&remote, remoteStack);
-    remote.configFileName = "remote-test.conf";
+    remoteCreate(&remote, remoteStack, "remote-test.conf");
     g_TestSeconds = 0.0;
     remoteStartListDir(&remote, Str32Lit("fake-bucket"));
     remoteCancelListDir(&remote);

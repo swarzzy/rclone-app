@@ -136,6 +136,7 @@ namespace RcloneApp
                 }
                 fixture.WriteLine("40 fake-bucket/sub/café.bin");
                 fixture.WriteLine("7 fake-bucket/sub/deep/x.txt");
+                fixture.WriteLine("0 fake-bucket/sub/deep/0 B");
             }
 
             if (!tests)

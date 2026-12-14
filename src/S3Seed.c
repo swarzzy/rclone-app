@@ -11,20 +11,22 @@ static u32 s3Put(HINTERNET connection, const char* path, void* data, u32 size)
     // NOTE: Encode UTF-8 bytes as URL escapes before handing the path to WinHTTP.
     wchar_t url[3 * 512 + 2] = L"/";
     const wchar_t hex[] = L"0123456789ABCDEF";
-    uptr at = 1;
+    uptr urlLength = 1;
     for (const u8* byte = (const u8*)path; *byte; byte += 1)
     {
         u8 c = *byte;
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
             c == '/' || c == '-' || c == '_' || c == '.' || c == '~')
         {
-            url[at++] = c;
+            url[urlLength] = c;
+            urlLength += 1;
         }
         else
         {
-            url[at++] = L'%';
-            url[at++] = hex[c >> 4];
-            url[at++] = hex[c & 15];
+            url[urlLength] = L'%';
+            url[urlLength + 1] = hex[c >> 4];
+            url[urlLength + 2] = hex[c & 15];
+            urlLength += 3;
         }
     }
 

@@ -11,8 +11,14 @@ Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b)
         return result;
     }
     result.size = a.size + b.size;
-    memcpy(result.data, a.data, a.size);
-    memcpy(result.data + a.size, b.data, b.size);
+    if (a.size)
+    {
+        memcpy(result.data, a.data, a.size);
+    }
+    if (b.size)
+    {
+        memcpy(result.data + a.size, b.data, b.size);
+    }
     return result;
 }
 

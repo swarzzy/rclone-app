@@ -105,9 +105,9 @@ The script runs on Windows or Linux. It needs `x86_64-w64-mingw32-clang` on PATH
 
 ## Tests
 
-Unit tests cover parsing, strings, memory, UI logic, remote listings and the file index. Remote source tests create temporary directories and configs beside the test exe.
+Unit tests cover parsing, strings, memory, UI logic, remote listings and the file index. Each remote test that writes to disk creates and removes its own directory and config beside the test exe.
 
-The build writes `remote-test.conf` and `TestRemote/Files.virtual_dir` beside the executables. FileIndex tests and `rclone-app.exe --ui-script` use that config and leave `remote.conf` alone. The fixture has `fake-bucket/sub/deep`, `many` (300 files) and `huge` (10,050). `src/tests/ui/FileList.txt` checks loading, navigation, sorting and the 10,000 cap. With stdout redirected the log shows `clicked fake-bucket/a&b.txt`.
+The build writes `remote-test.conf` and `TestRemote/Files.virtual_dir` beside the executables. FileIndex tests and `rclone-app.exe --ui-script` use that config and leave `remote.conf` alone. The fixture has `fake-bucket/sub/deep`, `many` (300 files) and `huge` (10,050). `src/tests/ui/FileList.txt` checks loading, navigation, sorting, a zero-byte file named `0 B` and the 10,000 cap. With stdout redirected the log shows `clicked fake-bucket/a&b.txt`.
 
 The librclone test lists an in-process S3 server over loopback with anonymous access and in-memory objects.
 Its [fixture](src/tests/S3Fixture.txt) is in the [fixture format](#fixture-format).

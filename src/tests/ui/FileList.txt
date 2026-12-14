@@ -83,6 +83,8 @@ click #8b2657ec
 wait x.txt present
 expect .. present
 expect "7 B" present
+# The file name and its formatted size are identical.
+expect "0 B" present
 expect café.bin absent
 expect #8b2657ec absent
 dump

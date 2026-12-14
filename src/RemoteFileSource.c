@@ -1,3 +1,4 @@
+// NOTE: windows.h and CRT file calls are a STYLE.md exception for this mock. Both go away with the real remote.
 #include "RemoteFileSource.h"
 #include "Platform.h"
 #include "Strings.h"
@@ -15,19 +16,14 @@
 
 typedef struct RemoteConfig
 {
+    const char* fileName;
     wchar_t path[REMOTE_PATH_CAPACITY]; // NOTE: Root with a trailing separator, then room for the search pattern.
     uptr rootLength;
-    f64 delaySeconds;
 } RemoteConfig;
 
 // NOTE: Both the config and relative roots are resolved from the exe, independent of the working directory.
-static RemoteConfig* remoteReadConfig(RemoteFileSource* remote)
+static b32 remoteReadConfig(RemoteConfig* config, f64* delaySeconds)
 {
-    RemoteConfig* config = mmStackPush(&remote->stack, sizeof(*config));
-    if (!config)
-    {
-        return 0;
-    }
     wchar_t* path = config->path;
     DWORD length = GetModuleFileNameW(0, path, ArrayCount(config->path));
     if (!length || length == ArrayCount(config->path))
@@ -35,7 +31,7 @@ static RemoteConfig* remoteReadConfig(RemoteFileSource* remote)
         return 0;
     }
     wchar_t* fileName = wcsrchr(path, L'\\') + 1;
-    if (swprintf(fileName, ArrayCount(config->path) - (fileName - path), L"%hs", remote->configFileName) < 0)
+    if (swprintf(fileName, ArrayCount(config->path) - (fileName - path), L"%hs", config->fileName) < 0)
     {
         return 0;
     }
@@ -70,10 +66,10 @@ static RemoteConfig* remoteReadConfig(RemoteFileSource* remote)
     }
     if (path[rootLength - 1] != L'\\' && path[rootLength - 1] != L'/')
     {
-        path[rootLength++] = L'\\';
+        path[rootLength] = L'\\';
+        rootLength += 1;
     }
     config->rootLength = rootLength;
-    config->delaySeconds = REMOTE_FAKE_DELAY_SECONDS;
     if (hasDelay)
     {
         delay[strcspn(delay, "\r\n")] = 0;
@@ -83,9 +79,9 @@ static RemoteConfig* remoteReadConfig(RemoteFileSource* remote)
         {
             return 0;
         }
-        config->delaySeconds = seconds;
+        *delaySeconds = seconds;
     }
-    return config;
+    return 1;
 }
 
 // NOTE: Both arrays start at one entry and double when full. The next start reclaims the old arrays too.
@@ -113,7 +109,8 @@ static b32 remoteAddEntry(MemoryStack* stack, RemoteListing* listing, Str32 key,
         {
             return 0;
         }
-        listing->childDirNames[listing->childDirCount++] = key;
+        listing->childDirNames[listing->childDirCount] = key;
+        listing->childDirCount += 1;
     }
     else
     {
@@ -122,10 +119,11 @@ static b32 remoteAddEntry(MemoryStack* stack, RemoteListing* listing, Str32 key,
         {
             return 0;
         }
-        RemoteFile* file = &listing->files[listing->fileCount++];
+        RemoteFile* file = &listing->files[listing->fileCount];
         file->key = key;
         file->size = size;
         file->modifiedTime = modifiedTime;
+        listing->fileCount += 1;
     }
     return 1;
 }
@@ -184,19 +182,20 @@ static b32 remoteListDisk(RemoteFileSource* remote, RemoteListing* listing)
     MemoryStack* stack = &remote->stack;
     RemoteConfig* config = remote->config;
     wchar_t* pattern = config->path + config->rootLength;
-    Str8 prefix = {0};
-    if (remote->dirPath.size)
+    Str32 dirPath = remote->dirPath;
+    uptr prefixLength = 0;
+    if (dirPath.size)
     {
         // NOTE: A remote path is a sequence of names below the configured root.
         uptr nameStart = 0;
-        for (uptr i = 0; i <= remote->dirPath.size; i += 1)
+        for (uptr i = 0; i <= dirPath.size; i += 1)
         {
-            u32 character = i == remote->dirPath.size ? '/' : remote->dirPath.data[i];
+            u32 character = i == dirPath.size ? '/' : dirPath.data[i];
             if (character == '/')
             {
                 Str32 part =
                 {
-                    .data = remote->dirPath.data + nameStart,
+                    .data = dirPath.data + nameStart,
                     .size = i - nameStart,
                 };
                 if (!part.size || str32Equals(part, Str32Lit(".")) || str32Equals(part, Str32Lit("..")))
@@ -210,21 +209,24 @@ static b32 remoteListDisk(RemoteFileSource* remote, RemoteListing* listing)
                 return 0;
             }
         }
-        Str8 dirPath = utf8FromStr32(stack, remote->dirPath);
-        prefix = str8Concat(stack, dirPath, Str8Lit("/"));
-        if (!dirPath.size || !prefix.size)
+        Str8 dirBytes = utf8FromStr32(stack, dirPath);
+        if (!dirBytes.size)
         {
             return 0;
         }
-        int capacity = (int)(ArrayCount(config->path) - config->rootLength - 2);
-        int length = MultiByteToWideChar(CP_UTF8, 0, (char*)prefix.data, (int)prefix.size, pattern, capacity);
+        int capacity = (int)(ArrayCount(config->path) - config->rootLength - 3);
+        int length = MultiByteToWideChar(CP_UTF8, 0, (char*)dirBytes.data, (int)dirBytes.size, pattern, capacity);
         if (!length)
         {
             return 0;
         }
-        pattern += length;
+        wcscpy(pattern + length, L"/*");
+        prefixLength = dirPath.size + 1;
     }
-    wcscpy(pattern, L"*");
+    else
+    {
+        wcscpy(pattern, L"*");
+    }
     WIN32_FIND_DATAW entry;
     HANDLE search = FindFirstFileW(config->path, &entry);
     if (search == INVALID_HANDLE_VALUE)
@@ -239,26 +241,41 @@ static b32 remoteListDisk(RemoteFileSource* remote, RemoteListing* listing)
             continue;
         }
         u8 nameBytes[MAX_PATH * UTF8_MAX_BYTES];
-        int length = WideCharToMultiByte(CP_UTF8, 0, entry.cFileName, -1, (char*)nameBytes, sizeof(nameBytes), 0, 0);
-        if (!length)
+        int nameLength = (int)wcslen(entry.cFileName);
+        int nameSize = WideCharToMultiByte(CP_UTF8, 0, entry.cFileName, nameLength, (char*)nameBytes, sizeof(nameBytes), 0, 0);
+        // NOTE: A UTF-16 code unit contributes at most one UTF-32 character.
+        uptr keyCapacity = prefixLength + (uptr)nameLength;
+        Str32 key = {0};
+        key.data = mmStackPushAligned(stack, keyCapacity * sizeof(u32), _Alignof(u32));
+        if (!nameSize || !key.data)
         {
             succeeded = 0;
             break;
         }
+        if (dirPath.size)
+        {
+            memcpy(key.data, dirPath.data, dirPath.size * sizeof(u32));
+            key.data[dirPath.size] = '/';
+            key.size = prefixLength;
+        }
         Str8 name =
         {
             .data = nameBytes,
-            .size = (uptr)length - 1,
+            .size = (uptr)nameSize,
         };
-        Str8 pathBytes = str8Concat(stack, prefix, name);
-        Str32 key = utf8ToStr32(stack, pathBytes);
+        uptr offset = 0;
+        while (offset < name.size)
+        {
+            key.data[key.size] = utf8Decode(name, &offset);
+            key.size += 1;
+        }
         b32 isDir = entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
         uptr size = ((u64)entry.nFileSizeHigh << 32) | entry.nFileSizeLow;
         FILETIME time = entry.ftLastWriteTime;
         // NOTE: Windows counts 100 ns ticks since 1601. Unix seconds start in 1970.
         u64 ticks = ((u64)time.dwHighDateTime << 32) | time.dwLowDateTime;
         i64 modifiedTime = (i64)(ticks / FILETIME_TICKS_PER_SECOND) - FILETIME_TO_UNIX_OFFSET_SECONDS;
-        if (!key.size || !remoteAddEntry(stack, listing, key, isDir, size, modifiedTime))
+        if (!remoteAddEntry(stack, listing, key, isDir, size, modifiedTime))
         {
             succeeded = 0;
             break;
@@ -308,18 +325,22 @@ static b32 remoteBuildListing(RemoteFileSource* remote, RemoteListing* listing)
     return remoteListDisk(remote, listing);
 }
 
-void remoteCreate(RemoteFileSource* remote, MemoryStack stack)
+void remoteCreate(RemoteFileSource* remote, MemoryStack stack, const char* configFileName)
 {
     RemoteFileSource emptyRemote = {0};
     *remote = emptyRemote;
     remote->stack = stack;
-    remote->configFileName = "remote.conf";
+    remote->config = mmStackPush(&remote->stack, sizeof(*remote->config));
+    if (remote->config)
+    {
+        remote->config->fileName = configFileName;
+    }
+    remote->listingStart = mmStackGetMark(&remote->stack);
 }
 
 void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath)
 {
-    MemoryStackMark stackStart = {0};
-    mmStackRewind(&remote->stack, stackStart);
+    mmStackRewind(&remote->stack, remote->listingStart);
     Str32 dirPathCopy = {0};
     if (dirPath.size && dirPath.size <= remote->stack.size / sizeof(u32))
     {
@@ -332,8 +353,8 @@ void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath)
         dirPathCopy.size = dirPath.size;
     }
     remote->dirPath = dirPathCopy;
-    remote->config = dirPathCopy.size == dirPath.size ? remoteReadConfig(remote) : 0;
-    f64 delaySeconds = remote->config ? remote->config->delaySeconds : REMOTE_FAKE_DELAY_SECONDS;
+    f64 delaySeconds = REMOTE_FAKE_DELAY_SECONDS;
+    remote->startFailed = !remote->config || dirPathCopy.size != dirPath.size || !remoteReadConfig(remote->config, &delaySeconds);
     remote->listingReadySeconds = sysGetSeconds() + delaySeconds;
     remote->isListing = 1;
 }
@@ -352,7 +373,7 @@ RemoteListDirResult remotePollListDir(RemoteFileSource* remote)
     }
     remote->isListing = 0;
     result.isFinished = 1;
-    result.hasFailed = !remote->config || !remoteBuildListing(remote, &result.listing);
+    result.hasFailed = remote->startFailed || !remoteBuildListing(remote, &result.listing);
     if (result.hasFailed)
     {
         RemoteListing emptyListing = {0};

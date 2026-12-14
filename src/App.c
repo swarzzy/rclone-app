@@ -292,7 +292,10 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
             appDrawRowText(ui, Str32Lit(""), TextAlign_Right, APP_SIZE_WIDTH);
             appDrawRowText(ui, Str32Lit(" "), TextAlign_Right, APP_MODIFIED_WIDTH);
         }
+        // NOTE: A name can match the size or modified time in the same row.
+        uiPushIndex(ui, FileIndexSortKey_Name);
         appDrawRowText(ui, label, TextAlign_Left, 0);
+        uiPopId(ui);
         uiEndItem(ui);
         uiPopId(ui);
     }
@@ -343,11 +346,8 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     {
         return 0;
     }
-    remoteCreate(&g_App.remoteFileSource, remoteStack);
-    if (g_App.runner.script)
-    {
-        g_App.remoteFileSource.configFileName = "remote-test.conf";
-    }
+    const char* configFileName = g_App.runner.script ? "remote-test.conf" : "remote.conf";
+    remoteCreate(&g_App.remoteFileSource, remoteStack, configFileName);
     fiCreate(&g_App.fileIndex, &g_App.remoteFileSource);
     return 1;
 }
