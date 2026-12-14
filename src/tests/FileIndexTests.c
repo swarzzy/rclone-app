@@ -154,3 +154,18 @@ Test(FileIndexKeepsWhatFits)
     Expect(index->entries[0].size >= index->entries[index->entryCount - 1].size);
     testFreeFileIndex();
 }
+
+Test(FileIndexKeepsPathsThatFit)
+{
+    Require(testCreateFileIndex());
+    FileIndex* index = &g_TestFileIndex;
+    fiOpenDir(index, Str32Lit("fake-bucket"), 1.0);
+    Str32 firstEntryPath = Str32Lit("fake-bucket/huge");
+    // NOTE: Leave room for exactly one path without enlarging the mocked listing.
+    index->pathTextUsedLength = FILE_INDEX_PATH_TEXT_LENGTH - (u32)firstEntryPath.size;
+    Expect(!fiUpdate(index, 2.0));
+    ExpectEq(index->dirEntryCount, 6);
+    ExpectEq(index->pathTextUsedLength, FILE_INDEX_PATH_TEXT_LENGTH);
+    Expect(testDoEntryPathsMatch(&firstEntryPath, 1));
+    testFreeFileIndex();
+}

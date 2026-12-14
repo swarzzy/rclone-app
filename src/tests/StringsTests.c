@@ -21,4 +21,3 @@ Test(Str32ParentPath)
     Expect(str32Equals(str32GetParentPath(Str32Lit("a")), Str32Lit("")));
     Expect(str32Equals(str32GetParentPath(Str32Lit("")), Str32Lit("")));
 }
-

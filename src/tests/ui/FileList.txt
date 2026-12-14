@@ -28,13 +28,25 @@ expect café.bin absent
 dump
 click Size
 wait "Sorted by size, ascending" present
+expect #f657ac8d present
 dump
 click Size
 wait "Sorted by size, descending" present
+expect #3f9af43a present
 dump
 click Modified
 wait "Sorted by modified, ascending" present
+expect #3f9af43a present
 dump
+click Modified
+wait "Sorted by modified, descending" present
+expect #f657ac8d present
+click Name
+wait "Sorted by name, ascending" present
+expect #13a1d447 present
+click Name
+wait "Sorted by name, descending" present
+expect #f657ac8d present
 click Name
 wait "Sorted by name, ascending" present
 click a&b.txt
@@ -58,6 +70,8 @@ expect x.txt absent
 dump
 # Leaving deep before its listing finishes: the late listing lands nowhere.
 click #8b2657ec
+wait Loading... present
+expect x.txt absent
 click ..
 wait café.bin present
 frames 40
