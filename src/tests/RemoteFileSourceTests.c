@@ -44,19 +44,30 @@ Test(RemoteFileSourceDisk)
 {
     TestRemote remote = {0};
     Require(testCreateRemote(&remote));
+    wchar_t rootFilePath[MAX_PATH];
     wchar_t dirPath[MAX_PATH];
     wchar_t childPath[MAX_PATH];
     wchar_t filePath[MAX_PATH];
+    swprintf(rootFilePath, MAX_PATH, L"%ls\\empty.txt", remote.rootPath);
     swprintf(dirPath, MAX_PATH, L"%ls\\café", remote.rootPath);
     swprintf(childPath, MAX_PATH, L"%ls\\empty", dirPath);
     swprintf(filePath, MAX_PATH, L"%ls\\文😀.txt", dirPath);
+    FILE* rootFile = _wfopen(rootFilePath, L"wb");
+    Require(rootFile);
+    fclose(rootFile);
     Require(CreateDirectoryW(dirPath, 0));
     Require(CreateDirectoryW(childPath, 0));
     HANDLE file = CreateFileW(filePath, GENERIC_WRITE, 0, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
     Require(file != INVALID_HANDLE_VALUE);
     DWORD written = 0;
     Expect(WriteFile(file, "hello", 5, &written, 0));
-    SYSTEMTIME time = {.wYear = 2024, .wMonth = 1, .wDay = 1, .wMilliseconds = 777};
+    SYSTEMTIME time =
+    {
+        .wYear = 2024,
+        .wMonth = 1,
+        .wDay = 1,
+        .wMilliseconds = 777,
+    };
     FILETIME modifiedTime;
     Expect(SystemTimeToFileTime(&time, &modifiedTime));
     Expect(SetFileTime(file, 0, 0, &modifiedTime));
@@ -67,7 +78,11 @@ Test(RemoteFileSourceDisk)
     Expect(!remotePollListDir(source, 1.74).isFinished);
     RemoteListDirResult result = remotePollListDir(source, 1.75);
     Expect(result.isFinished && !result.hasFailed);
-    ExpectEq(result.listing.fileCount, 0);
+    if (ExpectEq(result.listing.fileCount, 1))
+    {
+        Expect(str32Equals(result.listing.files[0].key, Str32Lit("empty.txt")));
+        ExpectEq(result.listing.files[0].size, 0);
+    }
     if (ExpectEq(result.listing.childDirCount, 1))
     {
         Expect(str32Equals(result.listing.childDirNames[0], Str32Lit("café")));
@@ -91,6 +106,9 @@ Test(RemoteFileSourceDisk)
     Expect(result.isFinished && !result.hasFailed);
     ExpectEq(result.listing.childDirCount, 0);
     ExpectEq(result.listing.fileCount, 0);
+    remoteStartListDir(source, Str32Lit("empty.txt"), 5.0);
+    Expect(remotePollListDir(source, 6.0).hasFailed);
+    Expect(DeleteFileW(rootFilePath));
     Expect(DeleteFileW(filePath));
     Expect(RemoveDirectoryW(childPath));
     Expect(RemoveDirectoryW(dirPath));
@@ -149,6 +167,11 @@ Test(RemoteFileSourceFailures)
 
     wchar_t fixturePath[MAX_PATH];
     swprintf(fixturePath, MAX_PATH, L"%ls\\broken.virtual_dir", remote.rootPath);
+    HANDLE lockedFile = CreateFileW(fixturePath, GENERIC_WRITE, 0, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
+    Require(lockedFile != INVALID_HANDLE_VALUE);
+    remoteStartListDir(source, Str32Lit(""), 0.0);
+    Expect(remotePollListDir(source, 1.0).hasFailed);
+    CloseHandle(lockedFile);
     FILE* fixture = _wfopen(fixturePath, L"wb");
     Require(fixture);
     fputs("4 a/b\n5 count=2 a/b\n", fixture);
@@ -163,6 +186,8 @@ Test(RemoteFileSourceFailures)
     remoteStartListDir(source, Str32Lit(""), 0.0);
     Expect(remotePollListDir(source, 1.0).hasFailed);
     Expect(DeleteFileW(remote.configPath));
+    remoteStartListDir(source, Str32Lit(""), 0.0);
+    Expect(remotePollListDir(source, 1.0).hasFailed);
     sysFreePages(source->stack.memory);
 }
 
