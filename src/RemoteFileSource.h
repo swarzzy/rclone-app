@@ -1,15 +1,16 @@
 #pragma once
 
-// Remote file source: lists a remote directory without blocking. The caller starts a listing and polls it every update
-// on the main thread; one listing runs at a time.
+// Remote file source. Start a listing and poll it every update on the main thread. One listing runs at a time.
 //
 //     remoteCreate(&remote, listingStack);  // dedicated stack supplied by the caller
 //     remoteStartListDir(&remote, Str32Lit("bucket/sub"));  // replaces a listing still running
 //     RemoteListDirResult result = remotePollListDir(&remote);
 //     if (result.isFinished && !result.hasFailed) { use result.listing; }
 //
-// TODO: Mocked: a fixed fake tree (fake-bucket with sub, sub/deep, many: 300 files, huge: 10050 files), each listing
-// REMOTE_FAKE_DELAY_SECONDS after its start. A directory not in the tree lists empty, as an S3 prefix with no keys does.
+// Mocked for now. Each start reads remote.conf next to the exe (root path, then optional delay in seconds, default
+// 0.3). The first poll after the delay lists the directory under that root. A .virtual_dir file in the root supplies
+// the whole tree instead, in README.md's fixture format, with one fixed modified time. The empty path lists the root.
+// A new start replaces a pending listing and invalidates the previous result. Cancellation produces no result.
 
 #include "Base.h"
 #include "Memory.h"
