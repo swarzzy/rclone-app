@@ -51,6 +51,7 @@ void sysFreePages(void* memory)
 #include "UiDebug.c"
 #include "Json.c"
 #include "Rclone.c"
+#include "RemoteFileSource.c"
 #include "FileIndex.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
@@ -92,6 +93,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/UiTests.c"
 #include "tests/JsonTests.c"
 #include "tests/RcloneTests.c"
+#include "tests/RemoteFileSourceTests.c"
 #include "tests/FileIndexTests.c"
 
 static const TestCase g_Tests[] =
@@ -137,6 +139,7 @@ static const TestCase g_Tests[] =
     TestEntry(Utf8Str32Conversions),
     TestEntry(Utf8TextForLog),
     TestEntry(Str32Compare),
+    TestEntry(Str32ParentPath),
     TestEntry(TextParseTag),
     TestEntry(TextMarkup),
     TestEntry(TextMarkupNesting),
@@ -202,11 +205,13 @@ static const TestCase g_Tests[] =
     TestEntry(RcloneParseListReply),
     TestEntry(S3FixtureBadLines),
     TestEntry(RcloneInit),
-    TestEntry(FileIndexAddAndList),
-    TestEntry(FileIndexChainsBlocks),
-    TestEntry(FileIndexReplacesDir),
-    TestEntry(FileIndexAddFailsCleanly),
-    TestEntry(FileIndexListStackFull),
+    TestEntry(RemoteFileSourceListsAfterDelay),
+    TestEntry(RemoteFileSourceNewFetchReplacesOld),
+    TestEntry(RemoteFileSourceCancel),
+    TestEntry(FileIndexLoadsFromRemote),
+    TestEntry(FileIndexLeavingDirCancelsFetch),
+    TestEntry(FileIndexSorts),
+    TestEntry(FileIndexKeepsWhatFits),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

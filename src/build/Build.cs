@@ -240,6 +240,7 @@ namespace RcloneApp
             task.Sources.Add("src/ScriptRunner.c");
             task.Sources.Add("src/Json.c");
             task.Sources.Add("src/Rclone.c");
+            task.Sources.Add("src/RemoteFileSource.c");
             task.Sources.Add("src/FileIndex.c");
             task.Sources.Add("src/D3D11Renderer.c");
 
