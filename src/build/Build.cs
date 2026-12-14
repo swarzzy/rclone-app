@@ -269,7 +269,7 @@ namespace RcloneApp
             AddCommonDefines(task, buildMode);
             task.IncludeDirectories.Add("src");
 
-            // NOTE: Unity build: S3FakeServer.c includes S3Fixture.c.
+            // NOTE: Unity build: S3FakeServer.c includes S3Seed.c and its fixture reader.
             task.Sources.Add("src/S3FakeServer.c");
 
             await compiler.CompileAsync(task, token).Unwrap();

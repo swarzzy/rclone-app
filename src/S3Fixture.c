@@ -1,14 +1,15 @@
-// Fills a running rclone serve s3 from a fixture file (format in README.md): one `<size> [name=value ...] <bucket/path>`
-// line per object, or per count objects. Each object is that many zero bytes. Used by the tests and by s3-fake-server,
-// which include this file.
-// NOTE: The includer brings <windows.h>, <winhttp.h>, <stdio.h> and <stdlib.h> and links winhttp.lib. A testing tool,
-// so it uses the CRT freely.
+#pragma once
 
+// Fixture reader shared by the mock remote and the S3 server (format in README.md).
 #include "Base.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define S3_FIXTURE_MAX_COUNT 1000000
 
-// NOTE: Zeroed before the first s3SeedNext. Keeps the current line between calls, for its count objects.
+// NOTE: Zeroed before the first s3ReadObject. Keeps the current line between calls, for its count objects.
 typedef struct S3FixtureObject
 {
     char line[512];
@@ -18,49 +19,11 @@ typedef struct S3FixtureObject
     u32 done;
     u32 lineNumber;
     char name[512];
-    Str8 path; // NOTE: The last uploaded object's bucket/path, in name.
+    Str8 path; // NOTE: The last object's bucket/path, in name.
 } S3FixtureObject;
 
-static u32 s3Put(HINTERNET connection, const char* path, void* data, u32 size)
-{
-    // NOTE: Encode UTF-8 bytes as URL escapes before handing the path to WinHTTP.
-    wchar_t url[3 * 512 + 2] = L"/";
-    const wchar_t hex[] = L"0123456789ABCDEF";
-    uptr at = 1;
-    for (const u8* byte = (const u8*)path; *byte; byte += 1)
-    {
-        u8 c = *byte;
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-            c == '/' || c == '-' || c == '_' || c == '.' || c == '~')
-        {
-            url[at++] = c;
-        }
-        else
-        {
-            url[at++] = L'%';
-            url[at++] = hex[c >> 4];
-            url[at++] = hex[c & 15];
-        }
-    }
-
-    HINTERNET request = WinHttpOpenRequest(connection, L"PUT", url, 0, 0, 0, WINHTTP_FLAG_ESCAPE_DISABLE);
-    DWORD status = 0;
-    if (request)
-    {
-        DWORD statusSize = sizeof(status);
-        if (WinHttpSendRequest(request, 0, 0, data, size, size, 0) && WinHttpReceiveResponse(request, 0))
-        {
-            WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
-        }
-        WinHttpCloseHandle(request);
-    }
-    return status;
-}
-
-// Reads and checks the fixture's next line into object, and creates its bucket. Returns 0 at the end of the file, or
-// with *error set.
-static b32 s3ReadLine(FILE* fixture, HINTERNET connection, S3FixtureObject* object, const char** error)
+// Reads and checks the fixture's next line into object.
+static b32 s3ReadLine(FILE* fixture, S3FixtureObject* object, const char** error)
 {
     char* line = object->line;
     if (!fgets(line, sizeof(object->line), fixture))
@@ -135,26 +98,16 @@ static b32 s3ReadLine(FILE* fixture, HINTERNET connection, S3FixtureObject* obje
         return 0;
     }
 
-    *slash = 0;
-    u32 status = s3Put(connection, at, 0, 0);
-    *slash = '/';
-    // NOTE: Repeated bucket names are normal in the fixture.
-    if (status != 200 && status != 409)
-    {
-        *error = "can't create a bucket";
-        return 0;
-    }
     object->pattern = at;
     object->size = size;
     object->done = 0;
     return 1;
 }
 
-// Uploads the fixture's next object, reading the next line once the current one has no copies left. Returns 0 at the
-// end of the file, or with *error set when a line is bad or an upload fails (object->lineNumber says where).
-static b32 s3SeedNext(FILE* fixture, HINTERNET connection, S3FixtureObject* object, const char** error)
+// Returns 0 at EOF or on a bad line (*error and object->lineNumber say why and where).
+static b32 s3ReadObject(FILE* fixture, S3FixtureObject* object, const char** error)
 {
-    if (object->done == object->count && !s3ReadLine(fixture, connection, object, error))
+    if (object->done == object->count && !s3ReadLine(fixture, object, error))
     {
         return 0;
     }
@@ -181,14 +134,6 @@ static b32 s3SeedNext(FILE* fixture, HINTERNET connection, S3FixtureObject* obje
     }
     object->name[length] = 0;
 
-    void* bytes = object->size ? calloc(1, object->size) : 0;
-    b32 uploaded = (!object->size || bytes) && s3Put(connection, object->name, bytes, (u32)object->size) == 200;
-    free(bytes);
-    if (!uploaded)
-    {
-        *error = "can't upload an object";
-        return 0;
-    }
     object->path.data = (u8*)object->name;
     object->path.size = length;
     object->done += 1;
