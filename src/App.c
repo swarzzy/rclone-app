@@ -248,14 +248,15 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
         // NOTE: Rows are "..", then the entries: directories first.
         b32 isParentRow = i < parentRowCount;
         FileIndexEntry* entry = isParentRow ? 0 : &index->entries[i - parentRowCount];
+        Str32 entryPath = entry ? fiGetEntryPath(index, entry) : Str32Lit("");
         Str32 label = Str32Lit("..");
         if (entry && entry->isDir)
         {
-            label = appJoinText(&g_App.frame, appGetLastPathPart(entry->path), Str32Lit("/"));
+            label = appJoinText(&g_App.frame, appGetLastPathPart(entryPath), Str32Lit("/"));
         }
         else if (entry)
         {
-            label = appGetLastPathPart(entry->path);
+            label = appGetLastPathPart(entryPath);
         }
         uiPushIndex(ui, i);
         if (uiBeginItem(ui, label, APP_ROW_HEIGHT))
@@ -267,12 +268,12 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
             }
             else if (entry->isDir)
             {
-                *targetDirPath = entry->path;
+                *targetDirPath = entryPath;
                 shouldNavigate = 1;
             }
             else
             {
-                LogInfo("clicked %s", utf8Text(entry->path).data);
+                LogInfo("clicked %s", utf8Text(entryPath).data);
             }
         }
         if (entry && !entry->isDir)

@@ -28,7 +28,7 @@ static b32 testDoEntryPathsMatch(Str32* paths, u32 pathCount)
     }
     for (u32 i = 0; i < pathCount; i += 1)
     {
-        if (!str32Equals(g_TestFileIndex.entries[i].path, paths[i]))
+        if (!str32Equals(fiGetEntryPath(&g_TestFileIndex, &g_TestFileIndex.entries[i]), paths[i]))
         {
             return 0;
         }
@@ -46,9 +46,9 @@ Test(FileIndexLoadsFromRemote)
     Expect(!fiUpdate(index, 1.0));
     Require(index->entryCount == 1);
     Expect(index->entries[0].isDir);
-    Expect(str32Equals(index->entries[0].path, Str32Lit("fake-bucket")));
+    Expect(str32Equals(fiGetEntryPath(index, &index->entries[0]), Str32Lit("fake-bucket")));
 
-    fiOpenDir(index, index->entries[0].path, 2.0);
+    fiOpenDir(index, fiGetEntryPath(index, &index->entries[0]), 2.0);
     Expect(str32Equals(index->dirPath, Str32Lit("fake-bucket")));
     ExpectEq(index->entryCount, 0);
     Expect(!fiUpdate(index, 3.0));
@@ -64,7 +64,7 @@ Test(FileIndexLoadsFromRemote)
     Expect(testDoEntryPathsMatch(bucketPaths, ArrayCount(bucketPaths)));
     ExpectEq(index->dirEntryCount, 6);
 
-    // NOTE: The parent path points into dirPath, in the source's memory, which the next listing reuses.
+    // NOTE: The parent path points into dirPath, at the start of pathText, where fiOpenDir moves it.
     fiOpenDir(index, Str32Lit("fake-bucket/sub"), 4.0);
     fiOpenDir(index, str32GetParentPath(index->dirPath), 4.0);
     Expect(str32Equals(index->dirPath, Str32Lit("fake-bucket")));
@@ -84,7 +84,7 @@ Test(FileIndexLeavingDirCancelsFetch)
     ExpectEq(index->entryCount, 0);
     Expect(!fiUpdate(index, 2.0));
     Require(index->entryCount == 1);
-    Expect(str32Equals(index->entries[0].path, Str32Lit("fake-bucket")));
+    Expect(str32Equals(fiGetEntryPath(index, &index->entries[0]), Str32Lit("fake-bucket")));
     testFreeFileIndex();
 }
 
@@ -139,8 +139,8 @@ Test(FileIndexKeepsWhatFits)
     Expect(!fiUpdate(index, 2.0));
     ExpectEq(index->dirEntryCount, 10050);
     Require(index->entryCount == FILE_INDEX_MAX_ENTRY_COUNT);
-    Expect(str32Equals(index->entries[0].path, Str32Lit("fake-bucket/huge/file1.txt")));
-    Expect(str32Equals(index->entries[1].path, Str32Lit("fake-bucket/huge/file10.txt")));
+    Expect(str32Equals(fiGetEntryPath(index, &index->entries[0]), Str32Lit("fake-bucket/huge/file1.txt")));
+    Expect(str32Equals(fiGetEntryPath(index, &index->entries[1]), Str32Lit("fake-bucket/huge/file10.txt")));
     fiSetSort(index, FileIndexSortKey_Size, 1);
     u32 unsortedCount = 0;
     for (u32 i = 0; i + 1 < index->entryCount; i += 1)

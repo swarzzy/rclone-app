@@ -51,7 +51,7 @@ static i32 fiCompareEntries(FileIndex* index, FileIndexEntry* leftEntry, FileInd
     }
     if (!order)
     {
-        order = fiCompareNames(leftEntry->path, rightEntry->path);
+        order = fiCompareNames(fiGetEntryPath(index, leftEntry), fiGetEntryPath(index, rightEntry));
     }
     return index->isSortDescending ? -order : order;
 }
@@ -98,15 +98,22 @@ static void fiSortEntries(FileIndex* index)
     }
 }
 
-// NOTE: Returns 0 when the array is full.
+// NOTE: Returns 0 when the array or pathText is full.
 static b32 fiAddEntry(FileIndex* index, Str32 path, uptr size, i64 modifiedTime, b32 isDir)
 {
-    if (index->entryCount == FILE_INDEX_MAX_ENTRY_COUNT)
+    b32 hasPathTextRoom = path.size <= FILE_INDEX_PATH_TEXT_LENGTH - index->pathTextUsedLength;
+    if (index->entryCount == FILE_INDEX_MAX_ENTRY_COUNT || !hasPathTextRoom)
     {
         return 0;
     }
     FileIndexEntry* entry = &index->entries[index->entryCount];
-    entry->path = path;
+    entry->pathOffset = index->pathTextUsedLength;
+    entry->pathLength = (u32)path.size;
+    if (path.size)
+    {
+        memcpy(index->pathText + entry->pathOffset, path.data, path.size * sizeof(u32));
+    }
+    index->pathTextUsedLength += entry->pathLength;
     entry->size = size;
     entry->modifiedTime = modifiedTime;
     entry->isDir = isDir;
@@ -120,10 +127,30 @@ void fiCreate(FileIndex* index, RemoteFileSource* remote, f64 nowSeconds)
     fiOpenDir(index, Str32Lit(""), nowSeconds);
 }
 
+Str32 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry)
+{
+    Str32 path = {0};
+    path.data = index->pathText + entry->pathOffset;
+    path.size = entry->pathLength;
+    return path;
+}
+
 void fiOpenDir(FileIndex* index, Str32 dirPath, f64 nowSeconds)
 {
-    remoteStartListDir(index->remote, dirPath, nowSeconds);
-    index->dirPath = index->remote->dirPath;
+    if (dirPath.size > FILE_INDEX_PATH_TEXT_LENGTH)
+    {
+        LogError("can't open a directory: its path doesn't fit in the file index");
+        return;
+    }
+    // NOTE: memmove: dirPath may lie in pathText, where it goes.
+    if (dirPath.size)
+    {
+        memmove(index->pathText, dirPath.data, dirPath.size * sizeof(u32));
+    }
+    index->dirPath.data = index->pathText;
+    index->dirPath.size = dirPath.size;
+    index->pathTextUsedLength = (u32)dirPath.size;
+    remoteStartListDir(index->remote, index->dirPath, nowSeconds);
     index->entryCount = 0;
     index->dirEntryCount = 0;
     index->isLoading = 1;

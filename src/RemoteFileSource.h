@@ -33,7 +33,7 @@ typedef struct RemoteListing
 typedef struct RemoteFileSource
 {
     MemoryStack stack; // NOTE: The running listing's path and its result, rewound by every start.
-    Str32 dirPath; // NOTE: The last listing's path, on the stack; kept after the listing finishes.
+    Str32 dirPath; // NOTE: The last listing's path, on the stack.
     f64 startSeconds;
     b32 isListing;
     b32 hasFailed; // NOTE: The path didn't fit the stack: the poll that finishes the listing fails it.
@@ -48,7 +48,7 @@ typedef struct RemoteListDirResult
 
 // Returns 0 when the address space can't be reserved.
 b32 remoteCreate(RemoteFileSource* remote);
-// Copies dirPath, which may point into the source's memory (remote->dirPath or a listed path). Fails the listing (hasFailed on the next poll) when the path doesn't fit.
+// Copies dirPath. Fails the listing (hasFailed on the next poll) when the path doesn't fit.
 void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath, f64 nowSeconds);
 // The running listing never finishes; nothing when none runs.
 void remoteCancelListDir(RemoteFileSource* remote);

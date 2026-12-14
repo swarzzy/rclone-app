@@ -138,7 +138,6 @@ b32 remoteCreate(RemoteFileSource* remote)
 
 void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath, f64 nowSeconds)
 {
-    // NOTE: dirPath may lie in the stack the rewind frees; its characters stay there, and memmove copies them down.
     MemoryStackMark stackStart = {0};
     mmStackRewind(&remote->stack, stackStart);
     Str32 dirPathCopy = {0};
@@ -146,7 +145,7 @@ void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath, f64 nowSeconds)
     remote->hasFailed = dirPath.size && !dirPathCopy.data;
     if (dirPathCopy.data)
     {
-        memmove(dirPathCopy.data, dirPath.data, dirPath.size * sizeof(u32));
+        memcpy(dirPathCopy.data, dirPath.data, dirPath.size * sizeof(u32));
         dirPathCopy.size = dirPath.size;
     }
     remote->dirPath = dirPathCopy;
