@@ -199,12 +199,34 @@ Test(RemoteFileSourceFailures)
     sysFreePages(source->stack.memory);
 }
 
+Test(RemoteFileSourceReusesCallerStack)
+{
+    u8 memory[Kilobytes(8)];
+    MemoryStack remoteStack = mmStackCreate(memory, sizeof(memory));
+    uptr reserveCalls = g_TestPageReserveCalls;
+    RemoteFileSource remote = {0};
+    remoteCreate(&remote, remoteStack);
+    remote.configFileName = "remote-test.conf";
+    g_TestSeconds = 0.0;
+
+    // NOTE: The 300 files overflow this stack. The next listing must start with the whole stack again.
+    RemoteListDirResult result = testListRemoteDir(&remote, Str32Lit("fake-bucket/many"));
+    Expect(result.isFinished && result.hasFailed);
+    ExpectEq(result.listing.fileCount, 0);
+    result = testListRemoteDir(&remote, Str32Lit("fake-bucket"));
+    Expect(result.isFinished && !result.hasFailed);
+    ExpectEq(result.listing.fileCount, 3);
+    ExpectEq(result.listing.childDirCount, 3);
+    ExpectEq(g_TestPageReserveCalls, reserveCalls);
+}
+
 Test(RemoteFileSourceListsAfterDelay)
 {
     RemoteFileSource remote = {0};
     MemoryStack remoteStack = mmStackReserve(Megabytes(64));
     Require(remoteStack.memory);
     remoteCreate(&remote, remoteStack);
+    remote.configFileName = "remote-test.conf";
     g_TestSeconds = 2.0;
     remoteStartListDir(&remote, Str32Lit("fake-bucket"));
     g_TestSeconds = 2.0 + REMOTE_FAKE_DELAY_SECONDS / 2;
@@ -229,6 +251,8 @@ Test(RemoteFileSourceListsAfterDelay)
     result = remotePollListDir(&remote);
     Require(result.listing.fileCount == 300);
     Expect(str32Equals(result.listing.files[299].key, Str32Lit("fake-bucket/many/file300.txt")));
+    const uptr LAST_GENERATED_FILE_SIZE = 67784;
+    ExpectEq(result.listing.files[299].size, LAST_GENERATED_FILE_SIZE);
     sysFreePages(remote.stack.memory);
 }
 
@@ -238,6 +262,7 @@ Test(RemoteFileSourceNewFetchReplacesOld)
     MemoryStack remoteStack = mmStackReserve(Megabytes(64));
     Require(remoteStack.memory);
     remoteCreate(&remote, remoteStack);
+    remote.configFileName = "remote-test.conf";
     g_TestSeconds = 0.0;
     remoteStartListDir(&remote, Str32Lit("fake-bucket/sub"));
     g_TestSeconds = REMOTE_FAKE_DELAY_SECONDS / 2;
@@ -258,6 +283,7 @@ Test(RemoteFileSourceCancel)
     MemoryStack remoteStack = mmStackReserve(Megabytes(64));
     Require(remoteStack.memory);
     remoteCreate(&remote, remoteStack);
+    remote.configFileName = "remote-test.conf";
     g_TestSeconds = 0.0;
     remoteStartListDir(&remote, Str32Lit("fake-bucket"));
     remoteCancelListDir(&remote);

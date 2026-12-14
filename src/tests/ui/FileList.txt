@@ -36,7 +36,8 @@ expect #3f9af43a present
 dump
 click Modified
 wait "Sorted by modified, ascending" present
-expect #3f9af43a present
+# Fixture timestamps tie, so name breaks the tie.
+expect #13a1d447 present
 dump
 click Modified
 wait "Sorted by modified, descending" present

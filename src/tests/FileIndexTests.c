@@ -8,6 +8,7 @@ static void testCreateFileIndex(MemoryStack remoteStack)
 {
     memset(&g_TestFileIndex, 0, sizeof(g_TestFileIndex));
     remoteCreate(&g_TestRemoteFileSource, remoteStack);
+    g_TestRemoteFileSource.configFileName = "remote-test.conf";
     g_TestSeconds = 0.0;
     fiCreate(&g_TestFileIndex, &g_TestRemoteFileSource);
 }
@@ -110,7 +111,7 @@ Test(FileIndexSorts)
     g_TestSeconds = 1.0;
     Expect(!fiUpdate(index));
 
-    // NOTE: Case ignored: a&b.txt before B.txt before empty.txt. Sizes: empty 0, a&b 5, B 2000. Times: B, a&b, empty.
+    // NOTE: Case ignored: a&b.txt before B.txt before empty.txt. Sizes: empty 0, a&b 5, B 2000.
     Str32 nameAscendingPaths[] =
     {
         Str32Lit("fake-bucket/huge"), Str32Lit("fake-bucket/many"), Str32Lit("fake-bucket/sub"),
@@ -130,7 +131,10 @@ Test(FileIndexSorts)
         Str32Lit("fake-bucket/huge"), Str32Lit("fake-bucket/many"), Str32Lit("fake-bucket/sub"),
         Str32Lit("fake-bucket/empty.txt"), Str32Lit("fake-bucket/a&b.txt"), Str32Lit("fake-bucket/B.txt"),
     };
-    Expect(testDoEntryPathsMatch(sizeAscendingPaths, ArrayCount(sizeAscendingPaths)));
+    Require(testDoEntryPathsMatch(sizeAscendingPaths, ArrayCount(sizeAscendingPaths)));
+    // NOTE: Fixture times tie. Make B older and empty newer to test the primary sort key.
+    index->entries[5].modifiedTime -= 1;
+    index->entries[3].modifiedTime += 1;
     fiSetSort(index, FileIndexSortKey_Modified, 0);
     Str32 modifiedAscendingPaths[] =
     {
@@ -139,12 +143,13 @@ Test(FileIndexSorts)
     };
     Expect(testDoEntryPathsMatch(modifiedAscendingPaths, ArrayCount(modifiedAscendingPaths)));
 
-    // NOTE: The sort stays for the next directory.
+    // NOTE: The sort stays. Reloading restores the tie, broken by name.
     g_TestSeconds = 2.0;
     fiOpenDir(index, Str32Lit("fake-bucket"));
     g_TestSeconds = 3.0;
     Expect(!fiUpdate(index));
-    Expect(testDoEntryPathsMatch(modifiedAscendingPaths, ArrayCount(modifiedAscendingPaths)));
+    ExpectEq(index->sortKey, FileIndexSortKey_Modified);
+    Expect(testDoEntryPathsMatch(nameAscendingPaths, ArrayCount(nameAscendingPaths)));
     testFreeFileIndex();
 }
 

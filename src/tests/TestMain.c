@@ -216,6 +216,7 @@ static const TestCase g_Tests[] =
     TestEntry(RemoteFileSourceDisk),
     TestEntry(RemoteFileSourceVirtualDir),
     TestEntry(RemoteFileSourceFailures),
+    TestEntry(RemoteFileSourceReusesCallerStack),
     TestEntry(RemoteFileSourceListsAfterDelay),
     TestEntry(RemoteFileSourceNewFetchReplacesOld),
     TestEntry(RemoteFileSourceCancel),
