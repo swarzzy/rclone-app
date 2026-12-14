@@ -4,7 +4,7 @@
 // array and starts a RemoteFileSource listing; when it finishes, fiUpdate fills the array from it. Opening another
 // directory first cancels the listing, so a late result never lands anywhere. dirPath, then the entries' paths, are
 // copied into pathText; an entry keeps its path's offset there (fiGetEntryPath). Entries that don't fit in the array or
-// in pathText are left out, as over FILE_INDEX_MAX_ENTRY_COUNT.
+// in pathText are left out.
 //
 //     static FileIndex fileIndex;                                     // big: keep it off the C stack
 //     fiCreate(&fileIndex, &remoteFileSource, sysGetSeconds());        // opens the root
@@ -13,12 +13,10 @@
 //     fiSetSort(&fileIndex, FileIndexSortKey_Size, 1);
 //
 // Directories come first; they have no size or time, so every key sorts them by name. Then files by the sort key, by
-// name on ties. Names compare with ASCII letters' case ignored, then by character. A directory with more entries than
-// FILE_INDEX_MAX_ENTRY_COUNT keeps the first ones listed (directories, then files in listing order) and sorts only
-// those; entryCount < dirEntryCount tells the UI.
+// name on ties. Names compare with ASCII letters' case ignored, then by character. The index keeps entries in listing
+// order (directories first) until either limit is reached, then sorts those entries. dirEntryCount is the full count.
 
 #include "Base.h"
-#include "Memory.h"
 #include "RemoteFileSource.h"
 
 #define FILE_INDEX_MAX_ENTRY_COUNT 10000
@@ -34,10 +32,10 @@ typedef enum FileIndexSortKey
 
 typedef struct FileIndexEntry
 {
-    u32 pathOffset; // NOTE: Characters from the start of pathText.
-    u32 pathLength; // NOTE: Characters. The full path.
+    uptr pathOffset; // NOTE: Bytes from the start of pathText.
     uptr size; // NOTE: Bytes; 0 for a directory.
     i64 modifiedTime; // NOTE: Unix time, seconds; 0 for a directory.
+    u32 pathLength; // NOTE: Characters. The full path.
     b32 isDir;
 } FileIndexEntry;
 

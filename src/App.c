@@ -222,15 +222,15 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
     {
         status = Str32Lit("Loading...");
     }
-    else if (!index->entryCount)
-    {
-        status = Str32Lit("No files");
-    }
     else if (index->entryCount < index->dirEntryCount)
     {
         char text[64];
         i32 length = stbsp_snprintf(text, sizeof(text), "Showing %u of %u entries", index->entryCount, index->dirEntryCount);
         status = appConvertAsciiToStr32(&g_App.frame, text, length);
+    }
+    else if (!index->entryCount)
+    {
+        status = Str32Lit("No files");
     }
     appDrawRowText(ui, status, TextAlign_Left, 0);
 

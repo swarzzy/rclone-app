@@ -36,7 +36,7 @@ static i32 fiCompareNames(Str32 leftName, Str32 rightName)
 // NOTE: Entries share the directory's path, so comparing full paths compares names.
 static i32 fiCompareEntries(FileIndex* index, FileIndexEntry* leftEntry, FileIndexEntry* rightEntry)
 {
-    if (leftEntry->isDir != rightEntry->isDir)
+    if (!!leftEntry->isDir != !!rightEntry->isDir)
     {
         return leftEntry->isDir ? -1 : 1;
     }
@@ -61,13 +61,13 @@ static void fiSortEntries(FileIndex* index)
 {
     FileIndexEntry* sourceEntries = index->entries;
     FileIndexEntry* targetEntries = index->sortScratchEntries;
-    u32 count = index->entryCount;
-    for (u32 runLength = 1; runLength < count; runLength *= 2)
+    u32 entryCount = index->entryCount;
+    for (u32 runLength = 1; runLength < entryCount; runLength *= 2)
     {
-        for (u32 runStart = 0; runStart < count; runStart += 2 * runLength)
+        for (u32 runStart = 0; runStart < entryCount; runStart += 2 * runLength)
         {
-            u32 rightRunStart = runStart + runLength < count ? runStart + runLength : count;
-            u32 rightRunEnd = runStart + 2 * runLength < count ? runStart + 2 * runLength : count;
+            u32 rightRunStart = runStart + runLength < entryCount ? runStart + runLength : entryCount;
+            u32 rightRunEnd = runStart + 2 * runLength < entryCount ? runStart + 2 * runLength : entryCount;
             u32 leftIndex = runStart;
             u32 rightIndex = rightRunStart;
             for (u32 targetIndex = runStart; targetIndex < rightRunEnd; targetIndex += 1)
@@ -94,7 +94,7 @@ static void fiSortEntries(FileIndex* index)
     }
     if (sourceEntries != index->entries)
     {
-        memcpy(index->entries, sourceEntries, count * sizeof(FileIndexEntry));
+        memcpy(index->entries, sourceEntries, entryCount * sizeof(FileIndexEntry));
     }
 }
 
@@ -107,11 +107,11 @@ static b32 fiAddEntry(FileIndex* index, Str32 path, uptr size, i64 modifiedTime,
         return 0;
     }
     FileIndexEntry* entry = &index->entries[index->entryCount];
-    entry->pathOffset = index->pathTextUsedLength;
+    entry->pathOffset = index->pathTextUsedLength * sizeof(u32);
     entry->pathLength = (u32)path.size;
     if (path.size)
     {
-        memcpy(index->pathText + entry->pathOffset, path.data, path.size * sizeof(u32));
+        memcpy(index->pathText + index->pathTextUsedLength, path.data, path.size * sizeof(u32));
     }
     index->pathTextUsedLength += entry->pathLength;
     entry->size = size;
@@ -130,7 +130,7 @@ void fiCreate(FileIndex* index, RemoteFileSource* remote, f64 nowSeconds)
 Str32 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry)
 {
     Str32 path = {0};
-    path.data = index->pathText + entry->pathOffset;
+    path.data = index->pathText + entry->pathOffset / sizeof(u32);
     path.size = entry->pathLength;
     return path;
 }
