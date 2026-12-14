@@ -11,6 +11,7 @@ static b32 testCreateFileIndex(void)
     {
         return 0;
     }
+    g_TestRemoteFileSource.configFileName = "remote-test.conf";
     fiCreate(&g_TestFileIndex, &g_TestRemoteFileSource, 0.0);
     return 1;
 }
@@ -95,7 +96,7 @@ Test(FileIndexSorts)
     fiOpenDir(index, Str32Lit("fake-bucket"), 0.0);
     Expect(!fiUpdate(index, 1.0));
 
-    // NOTE: Case ignored: a&b.txt before B.txt before empty.txt. Sizes: empty 0, a&b 5, B 2000. Times: B, a&b, empty.
+    // NOTE: Case ignored: a&b.txt before B.txt before empty.txt. Sizes: empty 0, a&b 5, B 2000.
     Str32 nameAscendingPaths[] =
     {
         Str32Lit("fake-bucket/huge"), Str32Lit("fake-bucket/many"), Str32Lit("fake-bucket/sub"),
@@ -115,7 +116,10 @@ Test(FileIndexSorts)
         Str32Lit("fake-bucket/huge"), Str32Lit("fake-bucket/many"), Str32Lit("fake-bucket/sub"),
         Str32Lit("fake-bucket/empty.txt"), Str32Lit("fake-bucket/a&b.txt"), Str32Lit("fake-bucket/B.txt"),
     };
-    Expect(testDoEntryPathsMatch(sizeAscendingPaths, ArrayCount(sizeAscendingPaths)));
+    Require(testDoEntryPathsMatch(sizeAscendingPaths, ArrayCount(sizeAscendingPaths)));
+    // NOTE: Fixture times tie. Make B older and empty newer to test the primary sort key.
+    index->entries[5].modifiedTime -= 1;
+    index->entries[3].modifiedTime += 1;
     fiSetSort(index, FileIndexSortKey_Modified, 0);
     Str32 modifiedAscendingPaths[] =
     {
@@ -124,10 +128,11 @@ Test(FileIndexSorts)
     };
     Expect(testDoEntryPathsMatch(modifiedAscendingPaths, ArrayCount(modifiedAscendingPaths)));
 
-    // NOTE: The sort stays for the next directory.
+    // NOTE: The sort stays. Reloading restores the tie, broken by name.
     fiOpenDir(index, Str32Lit("fake-bucket"), 2.0);
     Expect(!fiUpdate(index, 3.0));
-    Expect(testDoEntryPathsMatch(modifiedAscendingPaths, ArrayCount(modifiedAscendingPaths)));
+    ExpectEq(index->sortKey, FileIndexSortKey_Modified);
+    Expect(testDoEntryPathsMatch(nameAscendingPaths, ArrayCount(nameAscendingPaths)));
     testFreeFileIndex();
 }
 

@@ -342,6 +342,10 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     {
         return 0;
     }
+    if (g_App.runner.script)
+    {
+        g_App.remoteFileSource.configFileName = "remote-test.conf";
+    }
     fiCreate(&g_App.fileIndex, &g_App.remoteFileSource, sysGetSeconds());
     return 1;
 }

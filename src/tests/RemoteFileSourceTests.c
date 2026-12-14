@@ -170,6 +170,7 @@ Test(RemoteFileSourceListsAfterDelay)
 {
     RemoteFileSource remote = {0};
     Require(remoteCreate(&remote));
+    remote.configFileName = "remote-test.conf";
     remoteStartListDir(&remote, Str32Lit("fake-bucket"), 2.0);
     Expect(!remotePollListDir(&remote, 2.0 + REMOTE_FAKE_DELAY_SECONDS / 2).isFinished);
 
@@ -188,6 +189,7 @@ Test(RemoteFileSourceListsAfterDelay)
     result = remotePollListDir(&remote, 31.0);
     Require(result.listing.fileCount == 300);
     Expect(str32Equals(result.listing.files[299].key, Str32Lit("fake-bucket/many/file300.txt")));
+    ExpectEq(result.listing.files[299].size, 3 + 299 * 7919 % 100000);
     sysFreePages(remote.stack.memory);
 }
 
@@ -195,6 +197,7 @@ Test(RemoteFileSourceNewFetchReplacesOld)
 {
     RemoteFileSource remote = {0};
     Require(remoteCreate(&remote));
+    remote.configFileName = "remote-test.conf";
     remoteStartListDir(&remote, Str32Lit("fake-bucket/sub"), 0.0);
     remoteStartListDir(&remote, Str32Lit("fake-bucket"), REMOTE_FAKE_DELAY_SECONDS / 2);
     // NOTE: The first listing's time has passed, the second's not yet.
@@ -209,6 +212,7 @@ Test(RemoteFileSourceCancel)
 {
     RemoteFileSource remote = {0};
     Require(remoteCreate(&remote));
+    remote.configFileName = "remote-test.conf";
     remoteStartListDir(&remote, Str32Lit("fake-bucket"), 0.0);
     remoteCancelListDir(&remote);
     Expect(!remotePollListDir(&remote, 100.0).isFinished);

@@ -114,6 +114,25 @@ namespace RcloneApp
             // NOTE: Built by librclone/BuildRclone.cs and committed (Git LFS). The app and the tests load it from next to the exe.
             File.Copy("librclone/librclone.dll", Path.Combine(outputBuildDirectory, "librclone.dll"), true);
 
+            // NOTE: FileIndex tests and --ui-script share a remote, independent of remote.conf.
+            File.WriteAllText(Path.Combine(outputBuildDirectory, "remote-test.conf"), "TestRemote\n");
+            var testRoot = Directory.CreateDirectory(Path.Combine(outputBuildDirectory, "TestRemote"));
+            using (var fixture = File.CreateText(Path.Combine(testRoot.FullName, "Files.virtual_dir")))
+            {
+                fixture.WriteLine("5 fake-bucket/a&b.txt");
+                fixture.WriteLine("2000 fake-bucket/B.txt");
+                fixture.WriteLine("0 fake-bucket/empty.txt");
+                foreach (var (directory, fileCount) in new[] { ("huge", 10050), ("many", 300) })
+                {
+                    for (int i = 0; i < fileCount; i += 1)
+                    {
+                        fixture.WriteLine($"{3 + i * 7919 % 100000} fake-bucket/{directory}/file{i + 1}.txt");
+                    }
+                }
+                fixture.WriteLine("40 fake-bucket/sub/café.bin");
+                fixture.WriteLine("7 fake-bucket/sub/deep/x.txt");
+            }
+
             if (!tests)
             {
                 // NOTE: The playground loads its icons and fonts from assets/ next to the exe.
