@@ -33,6 +33,7 @@ typedef struct RemoteListing
 
 typedef struct RemoteFileSource
 {
+    const char* configFileName; // NOTE: Next to the exe. Tests and UI scripts use their own.
     MemoryStack stack; // NOTE: The running listing's path and its result, rewound by every start.
     Str32 dirPath; // NOTE: The last listing's path, on the stack.
     f64 listingReadySeconds;

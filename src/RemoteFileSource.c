@@ -4,6 +4,8 @@
 
 #include <string.h>
 
+#define REMOTE_FIXTURE_MODIFIED_TIME 1765000000
+
 typedef struct RemoteFakeDir
 {
     Str32 path;
@@ -60,11 +62,11 @@ static b32 remoteBuildFakeListing(RemoteFileSource* remote, RemoteListing* listi
     // NOTE: Sizes, times and letter case differ, so each sort order shows.
     RemoteFile fakeFiles[] =
     {
-        {.key = Str32Lit("fake-bucket/a&b.txt"), .size = 5, .modifiedTime = 1765000000},
+        {.key = Str32Lit("fake-bucket/a&b.txt"), .size = 5, .modifiedTime = REMOTE_FIXTURE_MODIFIED_TIME},
         {.key = Str32Lit("fake-bucket/B.txt"), .size = 2000, .modifiedTime = 1764900000},
         {.key = Str32Lit("fake-bucket/empty.txt"), .size = 0, .modifiedTime = 1765100000},
-        {.key = Str32Lit("fake-bucket/sub/café.bin"), .size = 40, .modifiedTime = 1765000000},
-        {.key = Str32Lit("fake-bucket/sub/deep/x.txt"), .size = 7, .modifiedTime = 1765000000},
+        {.key = Str32Lit("fake-bucket/sub/café.bin"), .size = 40, .modifiedTime = REMOTE_FIXTURE_MODIFIED_TIME},
+        {.key = Str32Lit("fake-bucket/sub/deep/x.txt"), .size = 7, .modifiedTime = REMOTE_FIXTURE_MODIFIED_TIME},
     };
 
     MemoryStack* stack = &remote->stack;
@@ -121,7 +123,7 @@ static b32 remoteBuildFakeListing(RemoteFileSource* remote, RemoteListing* listi
             return 0;
         }
         file->size = 3 + (uptr)(i * 7919 % 100000);
-        file->modifiedTime = 1765000000 - (i64)(i * 7577 % 1000000);
+        file->modifiedTime = REMOTE_FIXTURE_MODIFIED_TIME - (i64)(i * 7577 % 1000000);
         listing->fileCount += 1;
     }
     return 1;
