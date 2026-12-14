@@ -28,7 +28,22 @@ endpoint = s3.eu-west-4.idrivee2.com
 region = eu-west-4
 ```
 
-The file list shows the file index (`src/FileIndex.h`): the current directory's entries in a fixed array of 10,000, sorted by a click on the Size, Modified or Name header, directories first. Opening a directory lists it through the remote file source (`src/RemoteFileSource.h`); that is mocked for now: a fake tree in code, each listing 0.3 s late. Click a directory to open it and `..` to go up. `src/tests/ui/FileList.txt` checks loading, navigation, sorting and the 10,000 cap; with stdout redirected the log shows `clicked fake-bucket/a&b.txt`.
+### Mock file list
+
+The file list uses a local directory as the remote for now. Create a UTF-8 file named `remote.conf` next to `rclone-app.exe`.
+
+```
+C:\data\my remote
+0.3
+```
+
+Line one is the root path, without quotes. Relative paths start at the exe directory. Line two is optional and sets the delay in seconds (default `0.3`, use `0` for no delay). Each listing reads the config again.
+
+The root's own files and directories appear at `s3:`. Opening `a/b` lists `<root>/a/b` with disk sizes and last-write times. A `.virtual_dir` file of any name in the root replaces the whole tree with its [fixture](#fixture-format). All fixture files have the same modified time (Unix second `1765000000`). A missing config or root, an unreadable directory or a bad fixture line fails the listing.
+
+Click a directory to open it and `..` to go up. The [file index](src/FileIndex.h) keeps up to 10,000 entries. Click Size, Modified or Name to sort, directories first.
+
+### Fake S3 server
 
 For a fake S3, `s3-fake-server.exe <fixture> <port>` (built next to the app) serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Point rclone at it with:
 
@@ -90,7 +105,9 @@ The script runs on Windows or Linux. It needs `x86_64-w64-mingw32-clang` on PATH
 
 ## Tests
 
-Unit tests cover pure logic (parsing, sync state, strings, memory), plus one test that loads librclone.dll and checks its version and paths. Platform and UI code stay out. UI is tested through the UI test channel above.
+Unit tests cover parsing, strings, memory, UI logic, remote listings and the file index. Remote source tests create temporary directories and configs beside the test exe.
+
+The build writes `remote-test.conf` and `TestRemote/Files.virtual_dir` beside the executables. FileIndex tests and `rclone-app.exe --ui-script` use that config and leave `remote.conf` alone. The fixture has `fake-bucket/sub/deep`, `many` (300 files) and `huge` (10,050). `src/tests/ui/FileList.txt` checks loading, navigation, sorting and the 10,000 cap. With stdout redirected the log shows `clicked fake-bucket/a&b.txt`.
 
 The librclone test lists an in-process S3 server over loopback with anonymous access and in-memory objects.
 Its [fixture](src/tests/S3Fixture.txt) is in the [fixture format](#fixture-format).
