@@ -6,6 +6,7 @@
 // test fails or no test matches the filter.
 
 #include "Base.h"
+#include "Platform.h"
 #include "tests/Test.h"
 
 #include <stdarg.h>
@@ -39,6 +40,13 @@ b32 sysCommitPages(void* memory, uptr size)
 void sysFreePages(void* memory)
 {
     VirtualFree(memory, 0, MEM_RELEASE);
+}
+
+static f64 g_TestSeconds;
+
+f64 sysGetSeconds(void)
+{
+    return g_TestSeconds;
 }
 
 // Code under test.

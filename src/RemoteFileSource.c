@@ -1,9 +1,8 @@
 #include "RemoteFileSource.h"
+#include "Platform.h"
 #include "Strings.h"
 
 #include <string.h>
-
-#define REMOTE_STACK_SIZE Megabytes(64)
 
 typedef struct RemoteFakeDir
 {
@@ -128,15 +127,14 @@ static b32 remoteBuildFakeListing(RemoteFileSource* remote, RemoteListing* listi
     return 1;
 }
 
-b32 remoteCreate(RemoteFileSource* remote)
+void remoteCreate(RemoteFileSource* remote, MemoryStack stack)
 {
     RemoteFileSource emptyRemote = {0};
     *remote = emptyRemote;
-    remote->stack = mmStackReserve(REMOTE_STACK_SIZE);
-    return remote->stack.memory != 0;
+    remote->stack = stack;
 }
 
-void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath, f64 nowSeconds)
+void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath)
 {
     MemoryStackMark stackStart = {0};
     mmStackRewind(&remote->stack, stackStart);
@@ -153,7 +151,7 @@ void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath, f64 nowSeconds)
         dirPathCopy.size = dirPath.size;
     }
     remote->dirPath = dirPathCopy;
-    remote->listingReadySeconds = nowSeconds + REMOTE_FAKE_DELAY_SECONDS;
+    remote->listingReadySeconds = sysGetSeconds() + REMOTE_FAKE_DELAY_SECONDS;
     remote->isListing = 1;
 }
 
@@ -162,10 +160,10 @@ void remoteCancelListDir(RemoteFileSource* remote)
     remote->isListing = 0;
 }
 
-RemoteListDirResult remotePollListDir(RemoteFileSource* remote, f64 nowSeconds)
+RemoteListDirResult remotePollListDir(RemoteFileSource* remote)
 {
     RemoteListDirResult result = {0};
-    if (!remote->isListing || nowSeconds < remote->listingReadySeconds)
+    if (!remote->isListing || sysGetSeconds() < remote->listingReadySeconds)
     {
         return result;
     }

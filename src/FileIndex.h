@@ -7,9 +7,9 @@
 // in pathText are left out.
 //
 //     static FileIndex fileIndex;                                     // big: keep it off the C stack
-//     fiCreate(&fileIndex, &remoteFileSource, sysGetSeconds());        // opens the root
-//     fiOpenDir(&fileIndex, Str32Lit("bucket"), sysGetSeconds());
-//     fiUpdate(&fileIndex, sysGetSeconds());                           // every update; 1 while it loads
+//     fiCreate(&fileIndex, &remoteFileSource);                       // opens the root
+//     fiOpenDir(&fileIndex, Str32Lit("bucket"));
+//     fiUpdate(&fileIndex);                                         // every update; 1 while it loads
 //     fiSetSort(&fileIndex, FileIndexSortKey_Size, 1);
 //
 // Directories come first; they have no size or time, so every key sorts them by name. Then files by the sort key, by
@@ -20,7 +20,7 @@
 #include "RemoteFileSource.h"
 
 #define FILE_INDEX_MAX_ENTRY_COUNT 10000
-#define FILE_INDEX_PATH_TEXT_LENGTH (1 << 20) // NOTE: Characters: about 100 per entry.
+#define FILE_INDEX_PATH_TEXT_SIZE Megabytes(5)
 
 typedef enum FileIndexSortKey
 {
@@ -51,15 +51,15 @@ typedef struct FileIndex
     FileIndexEntry entries[FILE_INDEX_MAX_ENTRY_COUNT];
     FileIndexEntry sortScratchEntries[FILE_INDEX_MAX_ENTRY_COUNT];
     u32 pathTextUsedLength; // NOTE: Characters.
-    u32 pathText[FILE_INDEX_PATH_TEXT_LENGTH];
+    u32 pathText[FILE_INDEX_PATH_TEXT_SIZE / sizeof(u32)];
 } FileIndex;
 
 // Opens the root.
-void fiCreate(FileIndex* index, RemoteFileSource* remote, f64 nowSeconds);
+void fiCreate(FileIndex* index, RemoteFileSource* remote);
 // dirPath may point into the index (an entry's path, or a part of dirPath). Logs and keeps the open directory when the
 // path doesn't fit in pathText.
-void fiOpenDir(FileIndex* index, Str32 dirPath, f64 nowSeconds);
+void fiOpenDir(FileIndex* index, Str32 dirPath);
 // Polls the listing. Returns isLoading: 1 while the listing runs, so the caller keeps updating.
-b32 fiUpdate(FileIndex* index, f64 nowSeconds);
+b32 fiUpdate(FileIndex* index);
 Str32 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry);
 void fiSetSort(FileIndex* index, FileIndexSortKey sortKey, b32 isSortDescending);

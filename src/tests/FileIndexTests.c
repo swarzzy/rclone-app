@@ -4,15 +4,12 @@
 static FileIndex g_TestFileIndex;
 static RemoteFileSource g_TestRemoteFileSource;
 
-static b32 testCreateFileIndex(void)
+static void testCreateFileIndex(MemoryStack remoteStack)
 {
     memset(&g_TestFileIndex, 0, sizeof(g_TestFileIndex));
-    if (!remoteCreate(&g_TestRemoteFileSource))
-    {
-        return 0;
-    }
-    fiCreate(&g_TestFileIndex, &g_TestRemoteFileSource, 0.0);
-    return 1;
+    remoteCreate(&g_TestRemoteFileSource, remoteStack);
+    g_TestSeconds = 0.0;
+    fiCreate(&g_TestFileIndex, &g_TestRemoteFileSource);
 }
 
 static void testFreeFileIndex(void)
@@ -38,20 +35,26 @@ static b32 testDoEntryPathsMatch(Str32* paths, u32 pathCount)
 
 Test(FileIndexLoadsFromRemote)
 {
-    Require(testCreateFileIndex());
+    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
+    Require(remoteStack.memory);
+    testCreateFileIndex(remoteStack);
     FileIndex* index = &g_TestFileIndex;
     Expect(index->isLoading);
     ExpectEq(index->entryCount, 0);
-    Expect(fiUpdate(index, REMOTE_FAKE_DELAY_SECONDS / 2));
-    Expect(!fiUpdate(index, 1.0));
+    g_TestSeconds = REMOTE_FAKE_DELAY_SECONDS / 2;
+    Expect(fiUpdate(index));
+    g_TestSeconds = 1.0;
+    Expect(!fiUpdate(index));
     Require(index->entryCount == 1);
     Expect(index->entries[0].isDir);
     Expect(str32Equals(fiGetEntryPath(index, &index->entries[0]), Str32Lit("fake-bucket")));
 
-    fiOpenDir(index, fiGetEntryPath(index, &index->entries[0]), 2.0);
+    g_TestSeconds = 2.0;
+    fiOpenDir(index, fiGetEntryPath(index, &index->entries[0]));
     Expect(str32Equals(index->dirPath, Str32Lit("fake-bucket")));
     ExpectEq(index->entryCount, 0);
-    Expect(!fiUpdate(index, 3.0));
+    g_TestSeconds = 3.0;
+    Expect(!fiUpdate(index));
     Str32 bucketPaths[] =
     {
         Str32Lit("fake-bucket/huge"),
@@ -65,24 +68,32 @@ Test(FileIndexLoadsFromRemote)
     ExpectEq(index->dirEntryCount, 6);
 
     // NOTE: The parent path points into dirPath, at the start of pathText, where fiOpenDir moves it.
-    fiOpenDir(index, Str32Lit("fake-bucket/sub"), 4.0);
-    fiOpenDir(index, str32GetParentPath(index->dirPath), 4.0);
+    g_TestSeconds = 4.0;
+    fiOpenDir(index, Str32Lit("fake-bucket/sub"));
+    fiOpenDir(index, str32GetParentPath(index->dirPath));
     Expect(str32Equals(index->dirPath, Str32Lit("fake-bucket")));
-    Expect(!fiUpdate(index, 5.0));
+    g_TestSeconds = 5.0;
+    Expect(!fiUpdate(index));
     Expect(testDoEntryPathsMatch(bucketPaths, ArrayCount(bucketPaths)));
     testFreeFileIndex();
 }
 
 Test(FileIndexLeavingDirCancelsFetch)
 {
-    Require(testCreateFileIndex());
+    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
+    Require(remoteStack.memory);
+    testCreateFileIndex(remoteStack);
     FileIndex* index = &g_TestFileIndex;
-    fiOpenDir(index, Str32Lit("fake-bucket/sub"), 1.0);
-    fiOpenDir(index, Str32Lit(""), 1.1);
+    g_TestSeconds = 1.0;
+    fiOpenDir(index, Str32Lit("fake-bucket/sub"));
+    g_TestSeconds = 1.1;
+    fiOpenDir(index, Str32Lit(""));
     // NOTE: sub's listing would have finished by now; the root's not yet.
-    Expect(fiUpdate(index, 1.0 + REMOTE_FAKE_DELAY_SECONDS));
+    g_TestSeconds = 1.0 + REMOTE_FAKE_DELAY_SECONDS;
+    Expect(fiUpdate(index));
     ExpectEq(index->entryCount, 0);
-    Expect(!fiUpdate(index, 2.0));
+    g_TestSeconds = 2.0;
+    Expect(!fiUpdate(index));
     Require(index->entryCount == 1);
     Expect(str32Equals(fiGetEntryPath(index, &index->entries[0]), Str32Lit("fake-bucket")));
     testFreeFileIndex();
@@ -90,10 +101,14 @@ Test(FileIndexLeavingDirCancelsFetch)
 
 Test(FileIndexSorts)
 {
-    Require(testCreateFileIndex());
+    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
+    Require(remoteStack.memory);
+    testCreateFileIndex(remoteStack);
     FileIndex* index = &g_TestFileIndex;
-    fiOpenDir(index, Str32Lit("fake-bucket"), 0.0);
-    Expect(!fiUpdate(index, 1.0));
+    g_TestSeconds = 0.0;
+    fiOpenDir(index, Str32Lit("fake-bucket"));
+    g_TestSeconds = 1.0;
+    Expect(!fiUpdate(index));
 
     // NOTE: Case ignored: a&b.txt before B.txt before empty.txt. Sizes: empty 0, a&b 5, B 2000. Times: B, a&b, empty.
     Str32 nameAscendingPaths[] =
@@ -125,18 +140,24 @@ Test(FileIndexSorts)
     Expect(testDoEntryPathsMatch(modifiedAscendingPaths, ArrayCount(modifiedAscendingPaths)));
 
     // NOTE: The sort stays for the next directory.
-    fiOpenDir(index, Str32Lit("fake-bucket"), 2.0);
-    Expect(!fiUpdate(index, 3.0));
+    g_TestSeconds = 2.0;
+    fiOpenDir(index, Str32Lit("fake-bucket"));
+    g_TestSeconds = 3.0;
+    Expect(!fiUpdate(index));
     Expect(testDoEntryPathsMatch(modifiedAscendingPaths, ArrayCount(modifiedAscendingPaths)));
     testFreeFileIndex();
 }
 
 Test(FileIndexKeepsWhatFits)
 {
-    Require(testCreateFileIndex());
+    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
+    Require(remoteStack.memory);
+    testCreateFileIndex(remoteStack);
     FileIndex* index = &g_TestFileIndex;
-    fiOpenDir(index, Str32Lit("fake-bucket/huge"), 1.0);
-    Expect(!fiUpdate(index, 2.0));
+    g_TestSeconds = 1.0;
+    fiOpenDir(index, Str32Lit("fake-bucket/huge"));
+    g_TestSeconds = 2.0;
+    Expect(!fiUpdate(index));
     ExpectEq(index->dirEntryCount, 10050);
     Require(index->entryCount == FILE_INDEX_MAX_ENTRY_COUNT);
     Expect(str32Equals(fiGetEntryPath(index, &index->entries[0]), Str32Lit("fake-bucket/huge/file1.txt")));
@@ -157,15 +178,19 @@ Test(FileIndexKeepsWhatFits)
 
 Test(FileIndexKeepsPathsThatFit)
 {
-    Require(testCreateFileIndex());
+    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
+    Require(remoteStack.memory);
+    testCreateFileIndex(remoteStack);
     FileIndex* index = &g_TestFileIndex;
-    fiOpenDir(index, Str32Lit("fake-bucket"), 1.0);
+    g_TestSeconds = 1.0;
+    fiOpenDir(index, Str32Lit("fake-bucket"));
     Str32 firstEntryPath = Str32Lit("fake-bucket/huge");
     // NOTE: Leave room for exactly one path without enlarging the mocked listing.
-    index->pathTextUsedLength = FILE_INDEX_PATH_TEXT_LENGTH - (u32)firstEntryPath.size;
-    Expect(!fiUpdate(index, 2.0));
+    index->pathTextUsedLength = (u32)ArrayCount(index->pathText) - (u32)firstEntryPath.size;
+    g_TestSeconds = 2.0;
+    Expect(!fiUpdate(index));
     ExpectEq(index->dirEntryCount, 6);
-    ExpectEq(index->pathTextUsedLength, FILE_INDEX_PATH_TEXT_LENGTH);
+    ExpectEq(index->pathTextUsedLength, ArrayCount(index->pathText));
     Expect(testDoEntryPathsMatch(&firstEntryPath, 1));
     testFreeFileIndex();
 }

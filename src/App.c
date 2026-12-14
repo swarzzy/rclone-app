@@ -338,11 +338,13 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     }
     srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
     (void)systemInfo; // NOTE: Unused for now.
-    if (!remoteCreate(&g_App.remoteFileSource))
+    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
+    if (!remoteStack.memory)
     {
         return 0;
     }
-    fiCreate(&g_App.fileIndex, &g_App.remoteFileSource, sysGetSeconds());
+    remoteCreate(&g_App.remoteFileSource, remoteStack);
+    fiCreate(&g_App.fileIndex, &g_App.remoteFileSource);
     return 1;
 }
 
@@ -353,7 +355,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     SysInput frameInput = *input;
     b32 scriptRunning = srunBeginUpdate(&g_App.runner, g_App.ui, &frameInput);
 
-    b32 isLoading = fiUpdate(&g_App.fileIndex, sysGetSeconds());
+    b32 isLoading = fiUpdate(&g_App.fileIndex);
 
     uiBegin(g_App.ui, &frameInput, &g_App.list);
     Str32 targetDirPath = {0};
@@ -362,7 +364,7 @@ b32 appUpdate(SysInput* input, f32 dt)
 
     if (shouldNavigate)
     {
-        fiOpenDir(&g_App.fileIndex, targetDirPath, sysGetSeconds());
+        fiOpenDir(&g_App.fileIndex, targetDirPath);
         UiScroll topScroll = {0};
         g_App.fileListScroll = topScroll;
     }

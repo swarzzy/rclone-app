@@ -101,7 +101,7 @@ static void fiSortEntries(FileIndex* index)
 // NOTE: Returns 0 when the array or pathText is full.
 static b32 fiAddEntry(FileIndex* index, Str32 path, uptr size, i64 modifiedTime, b32 isDir)
 {
-    b32 hasPathTextRoom = path.size <= FILE_INDEX_PATH_TEXT_LENGTH - index->pathTextUsedLength;
+    b32 hasPathTextRoom = path.size <= ArrayCount(index->pathText) - index->pathTextUsedLength;
     if (index->entryCount == FILE_INDEX_MAX_ENTRY_COUNT || !hasPathTextRoom)
     {
         return 0;
@@ -121,10 +121,10 @@ static b32 fiAddEntry(FileIndex* index, Str32 path, uptr size, i64 modifiedTime,
     return 1;
 }
 
-void fiCreate(FileIndex* index, RemoteFileSource* remote, f64 nowSeconds)
+void fiCreate(FileIndex* index, RemoteFileSource* remote)
 {
     index->remote = remote;
-    fiOpenDir(index, Str32Lit(""), nowSeconds);
+    fiOpenDir(index, Str32Lit(""));
 }
 
 Str32 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry)
@@ -135,9 +135,9 @@ Str32 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry)
     return path;
 }
 
-void fiOpenDir(FileIndex* index, Str32 dirPath, f64 nowSeconds)
+void fiOpenDir(FileIndex* index, Str32 dirPath)
 {
-    if (dirPath.size > FILE_INDEX_PATH_TEXT_LENGTH)
+    if (dirPath.size > ArrayCount(index->pathText))
     {
         LogError("can't open a directory: its path doesn't fit in the file index");
         return;
@@ -150,19 +150,19 @@ void fiOpenDir(FileIndex* index, Str32 dirPath, f64 nowSeconds)
     index->dirPath.data = index->pathText;
     index->dirPath.size = dirPath.size;
     index->pathTextUsedLength = (u32)dirPath.size;
-    remoteStartListDir(index->remote, index->dirPath, nowSeconds);
+    remoteStartListDir(index->remote, index->dirPath);
     index->entryCount = 0;
     index->dirEntryCount = 0;
     index->isLoading = 1;
 }
 
-b32 fiUpdate(FileIndex* index, f64 nowSeconds)
+b32 fiUpdate(FileIndex* index)
 {
     if (!index->isLoading)
     {
         return 0;
     }
-    RemoteListDirResult result = remotePollListDir(index->remote, nowSeconds);
+    RemoteListDirResult result = remotePollListDir(index->remote);
     if (!result.isFinished)
     {
         return 1;
