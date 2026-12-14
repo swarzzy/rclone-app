@@ -34,24 +34,23 @@ typedef struct RemoteListing
 typedef struct RemoteFileSource
 {
     const char* configFileName; // NOTE: Next to the exe. Tests and UI scripts use their own.
-    MemoryStack stack; // NOTE: The running listing's path and its result, rewound by every start.
+    struct RemoteConfig* config; // NOTE: Null when starting the listing failed.
+    MemoryStack stack; // NOTE: Path, config and result, rewound by every start.
     Str32 dirPath; // NOTE: The last listing's path, on the stack.
     f64 listingReadySeconds;
     b32 isListing;
-    b32 hasFailed; // NOTE: The path didn't fit the stack: the poll that finishes the listing fails it.
 } RemoteFileSource;
 
 typedef struct RemoteListDirResult
 {
     b32 isFinished; // NOTE: 1 once, on the poll that finishes the listing.
-    b32 hasFailed; // NOTE: The listing didn't fit the source's memory.
+    b32 hasFailed; // NOTE: Config, directory, fixture or memory error. The listing is empty.
     RemoteListing listing; // NOTE: Valid until the next remoteStartListDir.
 } RemoteListDirResult;
 
 // Takes a dedicated stack and rewinds it for each listing.
 void remoteCreate(RemoteFileSource* remote, MemoryStack stack);
-// Copies dirPath. Fails the listing (hasFailed on the next poll) when the path doesn't fit.
+// Copies dirPath, which can point into the previous listing.
 void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath);
-// The running listing never finishes; nothing when none runs.
 void remoteCancelListDir(RemoteFileSource* remote);
 RemoteListDirResult remotePollListDir(RemoteFileSource* remote);
