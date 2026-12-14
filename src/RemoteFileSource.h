@@ -34,7 +34,7 @@ typedef struct RemoteFileSource
 {
     MemoryStack stack; // NOTE: The running listing's path and its result, rewound by every start.
     Str32 dirPath; // NOTE: The last listing's path, on the stack.
-    f64 startSeconds;
+    f64 listingReadySeconds;
     b32 isListing;
     b32 hasFailed; // NOTE: The path didn't fit the stack: the poll that finishes the listing fails it.
 } RemoteFileSource;

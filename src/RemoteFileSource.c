@@ -141,15 +141,19 @@ void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath, f64 nowSeconds)
     MemoryStackMark stackStart = {0};
     mmStackRewind(&remote->stack, stackStart);
     Str32 dirPathCopy = {0};
-    dirPathCopy.data = mmStackPushAligned(&remote->stack, dirPath.size * sizeof(u32), _Alignof(u32));
+    if (dirPath.size && dirPath.size <= remote->stack.size / sizeof(u32))
+    {
+        dirPathCopy.data = mmStackPushAligned(&remote->stack, dirPath.size * sizeof(u32), _Alignof(u32));
+    }
     remote->hasFailed = dirPath.size && !dirPathCopy.data;
     if (dirPathCopy.data)
     {
-        memcpy(dirPathCopy.data, dirPath.data, dirPath.size * sizeof(u32));
+        // NOTE: The path can be a slice of the previous result on this stack.
+        memmove(dirPathCopy.data, dirPath.data, dirPath.size * sizeof(u32));
         dirPathCopy.size = dirPath.size;
     }
     remote->dirPath = dirPathCopy;
-    remote->startSeconds = nowSeconds;
+    remote->listingReadySeconds = nowSeconds + REMOTE_FAKE_DELAY_SECONDS;
     remote->isListing = 1;
 }
 
@@ -161,7 +165,7 @@ void remoteCancelListDir(RemoteFileSource* remote)
 RemoteListDirResult remotePollListDir(RemoteFileSource* remote, f64 nowSeconds)
 {
     RemoteListDirResult result = {0};
-    if (!remote->isListing || nowSeconds - remote->startSeconds < REMOTE_FAKE_DELAY_SECONDS)
+    if (!remote->isListing || nowSeconds < remote->listingReadySeconds)
     {
         return result;
     }

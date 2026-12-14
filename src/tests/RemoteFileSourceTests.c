@@ -4,10 +4,10 @@ Test(RemoteFileSourceListsAfterDelay)
 {
     RemoteFileSource remote = {0};
     Require(remoteCreate(&remote));
-    remoteStartListDir(&remote, Str32Lit("fake-bucket"), 10.0);
-    Expect(!remotePollListDir(&remote, 10.0 + REMOTE_FAKE_DELAY_SECONDS / 2).isFinished);
+    remoteStartListDir(&remote, Str32Lit("fake-bucket"), 2.0);
+    Expect(!remotePollListDir(&remote, 2.0 + REMOTE_FAKE_DELAY_SECONDS / 2).isFinished);
 
-    RemoteListDirResult result = remotePollListDir(&remote, 11.0);
+    RemoteListDirResult result = remotePollListDir(&remote, 2.0 + REMOTE_FAKE_DELAY_SECONDS);
     Expect(result.isFinished);
     Expect(!result.hasFailed);
     Require(result.listing.childDirCount == 3);
