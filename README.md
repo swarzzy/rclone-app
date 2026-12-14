@@ -28,7 +28,7 @@ endpoint = s3.eu-west-4.idrivee2.com
 region = eu-west-4
 ```
 
-The file list browses the file index (`src/FileIndex.h`), for now filled with fake directories from code (`appAddFakeDirs` in `src/App.c`), not from the remote. Click a directory to open it and `..` to go up. `src/tests/ui/FileList.txt` checks the navigation and the click; with stdout redirected the log shows `clicked fake-bucket/a&b.txt`.
+The file list shows the file index (`src/FileIndex.h`): the current directory's entries in a fixed array of 10,000, sorted by a click on the Size, Modified or Name header, directories first. Opening a directory lists it through the remote file source (`src/RemoteFileSource.h`); that is mocked for now: a fake tree in code, each listing 0.3 s late. Click a directory to open it and `..` to go up. `src/tests/ui/FileList.txt` checks loading, navigation, sorting and the 10,000 cap; with stdout redirected the log shows `clicked fake-bucket/a&b.txt`.
 
 For a fake S3, `s3-fake-server.exe <fixture> <port>` (built next to the app) serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Point rclone at it with:
 

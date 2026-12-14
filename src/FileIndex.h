@@ -1,46 +1,65 @@
 #pragma once
 
-// File index: the app's cache of remote listings. One directory is a chain of blocks from a BlockAllocator, never
-// sharing a block with another directory. Every block holds its directory's name (full path), then its files: key (full path),
-// size, modified time. Directories are not entries; a directory exists when it was added, and its subdirectories are
-// the added directories one level below it.
+// File index: the entries of the directory the UI shows, in a fixed array, sorted. Opening a directory empties the
+// array and starts a RemoteFileSource listing; when it finishes, fiUpdate fills the array from it. Opening another
+// directory first cancels the listing, so a late result never lands anywhere. dirPath, then the entries' paths, are
+// copied into pathText; an entry keeps its path's offset there (fiGetEntryPath). Entries that don't fit in the array or
+// in pathText are left out.
 //
-//     FileIndex fileIndex = fiCreateIndex(systemInfo->pageSize);
-//     fiAddDir(&fileIndex, Str32Lit("bucket/sub"), files, fileCount);   // replaces bucket/sub if it was added before
-//     FileIndexListing listing = fiListDir(&fileIndex, &frameStack, Str32Lit("bucket"));
+//     static FileIndex fileIndex;                                     // big: keep it off the C stack
+//     fiCreate(&fileIndex, &remoteFileSource);                       // opens the root
+//     fiOpenDir(&fileIndex, Str32Lit("bucket"));
+//     fiUpdate(&fileIndex);                                         // every update; 1 while it loads
+//     fiSetSort(&fileIndex, FileIndexSortKey_Size, 1);
 //
-// A directory's name is its full path. Paths have no leading or trailing '/'; the root is "". Lookups walk every
-// directory (stage 1: no hash yet).
+// Directories come first; they have no size or time, so every key sorts them by name. Then files by the sort key, by
+// name on ties. Names compare with ASCII letters' case ignored, then by character. The index keeps entries in listing
+// order (directories first) until either limit is reached, then sorts those entries. dirEntryCount is the full count.
 
 #include "Base.h"
-#include "Memory.h"
+#include "RemoteFileSource.h"
 
-typedef struct FileIndexFile
+#define FILE_INDEX_MAX_ENTRY_COUNT 10000
+#define FILE_INDEX_PATH_TEXT_SIZE Megabytes(5)
+
+typedef enum FileIndexSortKey
 {
-    Str32 key; // NOTE: Full path, starting with the directory's path.
-    uptr size; // NOTE: Bytes.
-    i64 modifiedTime; // NOTE: Unix time, seconds.
-} FileIndexFile;
+    FileIndexSortKey_Name,
+    FileIndexSortKey_Size,
+    FileIndexSortKey_Modified,
+    FileIndexSortKey_Count
+} FileIndexSortKey;
 
-typedef struct FileIndexBlock FileIndexBlock;
+typedef struct FileIndexEntry
+{
+    uptr pathOffset; // NOTE: Bytes from the start of pathText.
+    uptr size; // NOTE: Bytes; 0 for a directory.
+    i64 modifiedTime; // NOTE: Unix time, seconds; 0 for a directory.
+    u32 pathLength; // NOTE: Characters. The full path.
+    b32 isDir;
+} FileIndexEntry;
 
 typedef struct FileIndex
 {
-    BlockAllocator blockAllocator;
-    FileIndexBlock* firstBlock;
+    RemoteFileSource* remote;
+    Str32 dirPath; // NOTE: At the start of pathText.
+    b32 isLoading;
+    FileIndexSortKey sortKey;
+    b32 isSortDescending;
+    u32 dirEntryCount; // NOTE: Entries the directory has; can exceed entryCount.
+    u32 entryCount;
+    FileIndexEntry entries[FILE_INDEX_MAX_ENTRY_COUNT];
+    FileIndexEntry sortScratchEntries[FILE_INDEX_MAX_ENTRY_COUNT];
+    u32 pathTextUsedLength; // NOTE: Characters.
+    u32 pathText[FILE_INDEX_PATH_TEXT_SIZE / sizeof(u32)];
 } FileIndex;
 
-typedef struct FileIndexListing
-{
-    Str32* childDirNames; // NOTE: Full paths of the subdirectories, in the order they were first added.
-    u32 childDirCount;
-    FileIndexFile* files; // NOTE: In the order given to fiAddDir.
-    u32 fileCount;
-} FileIndexListing;
-
-FileIndex fiCreateIndex(uptr pageSize);
-// Copies the files in. Returns 0, leaving the index as it was, when a block can't be allocated or the path and one file
-// don't fit in one block.
-b32 fiAddDir(FileIndex* index, Str32 dirName, FileIndexFile* files, u32 fileCount);
-// Arrays on stack; strings point into the index and stay valid until the next fiAddDir. Empty when the stack is full.
-FileIndexListing fiListDir(FileIndex* index, MemoryStack* stack, Str32 dirName);
+// Opens the root.
+void fiCreate(FileIndex* index, RemoteFileSource* remote);
+// dirPath may point into the index (an entry's path, or a part of dirPath). Logs and keeps the open directory when the
+// path doesn't fit in pathText.
+void fiOpenDir(FileIndex* index, Str32 dirPath);
+// Polls the listing. Returns isLoading: 1 while the listing runs, so the caller keeps updating.
+b32 fiUpdate(FileIndex* index);
+Str32 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry);
+void fiSetSort(FileIndex* index, FileIndexSortKey sortKey, b32 isSortDescending);

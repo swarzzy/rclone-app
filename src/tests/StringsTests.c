@@ -14,3 +14,10 @@ Test(Str32Compare)
     ExpectEq(str32HexDigit('g'), -1);
     ExpectEq(str32HexDigit(0x0661), -1); // NOTE: Arabic-Indic one is not a hex digit.
 }
+
+Test(Str32ParentPath)
+{
+    Expect(str32Equals(str32GetParentPath(Str32Lit("a/b/c")), Str32Lit("a/b")));
+    Expect(str32Equals(str32GetParentPath(Str32Lit("a")), Str32Lit("")));
+    Expect(str32Equals(str32GetParentPath(Str32Lit("")), Str32Lit("")));
+}

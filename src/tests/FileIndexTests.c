@@ -1,198 +1,196 @@
-// File index tests (FileIndex.c).
+// File index tests (FileIndex.c), on the mocked RemoteFileSource.
 
-static b32 testDoesListingHaveChildDir(FileIndexListing* listing, Str32 dirName)
+// NOTE: Static: a FileIndex is too big for the C stack.
+static FileIndex g_TestFileIndex;
+static RemoteFileSource g_TestRemoteFileSource;
+
+static void testCreateFileIndex(MemoryStack remoteStack)
 {
-    for (u32 i = 0; i < listing->childDirCount; i += 1)
+    memset(&g_TestFileIndex, 0, sizeof(g_TestFileIndex));
+    remoteCreate(&g_TestRemoteFileSource, remoteStack);
+    g_TestSeconds = 0.0;
+    fiCreate(&g_TestFileIndex, &g_TestRemoteFileSource);
+}
+
+static void testFreeFileIndex(void)
+{
+    sysFreePages(g_TestRemoteFileSource.stack.memory);
+}
+
+static b32 testDoEntryPathsMatch(Str32* paths, u32 pathCount)
+{
+    if (g_TestFileIndex.entryCount != pathCount)
     {
-        if (str32Equals(listing->childDirNames[i], dirName))
+        return 0;
+    }
+    for (u32 i = 0; i < pathCount; i += 1)
+    {
+        if (!str32Equals(fiGetEntryPath(&g_TestFileIndex, &g_TestFileIndex.entries[i]), paths[i]))
         {
-            return 1;
+            return 0;
         }
     }
-    return 0;
+    return 1;
 }
 
-Test(FileIndexAddAndList)
+Test(FileIndexLoadsFromRemote)
 {
-    _Alignas(16) u8 buffer[4096];
-    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
-    FileIndex fileIndex = fiCreateIndex(testPageSize());
-    FileIndexFile files[] =
+    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
+    Require(remoteStack.memory);
+    testCreateFileIndex(remoteStack);
+    FileIndex* index = &g_TestFileIndex;
+    Expect(index->isLoading);
+    ExpectEq(index->entryCount, 0);
+    g_TestSeconds = REMOTE_FAKE_DELAY_SECONDS / 2;
+    Expect(fiUpdate(index));
+    g_TestSeconds = 1.0;
+    Expect(!fiUpdate(index));
+    Require(index->entryCount == 1);
+    Expect(index->entries[0].isDir);
+    Expect(str32Equals(fiGetEntryPath(index, &index->entries[0]), Str32Lit("fake-bucket")));
+
+    g_TestSeconds = 2.0;
+    fiOpenDir(index, fiGetEntryPath(index, &index->entries[0]));
+    Expect(str32Equals(index->dirPath, Str32Lit("fake-bucket")));
+    ExpectEq(index->entryCount, 0);
+    g_TestSeconds = 3.0;
+    Expect(!fiUpdate(index));
+    Str32 bucketPaths[] =
     {
-        {.key = Str32Lit("b/a.txt"), .size = 5, .modifiedTime = 1700000000},
-        {.key = Str32Lit("b/café.bin"), .size = 40, .modifiedTime = 1700000001},
+        Str32Lit("fake-bucket/huge"),
+        Str32Lit("fake-bucket/many"),
+        Str32Lit("fake-bucket/sub"),
+        Str32Lit("fake-bucket/a&b.txt"),
+        Str32Lit("fake-bucket/B.txt"),
+        Str32Lit("fake-bucket/empty.txt"),
     };
-    Require(fiAddDir(&fileIndex, Str32Lit("b"), files, ArrayCount(files)));
-    Require(fiAddDir(&fileIndex, Str32Lit("b/sub"), 0, 0));
-    Require(fiAddDir(&fileIndex, Str32Lit("b/sub/deep"), 0, 0));
-    Require(fiAddDir(&fileIndex, Str32Lit("bc"), 0, 0));
-    // NOTE: One block per directory, even an empty one.
-    ExpectEq(fileIndex.blockAllocator.blockCount, 4);
+    Expect(testDoEntryPathsMatch(bucketPaths, ArrayCount(bucketPaths)));
+    ExpectEq(index->dirEntryCount, 6);
 
-    FileIndexListing rootListing = fiListDir(&fileIndex, &stack, Str32Lit(""));
-    ExpectEq(rootListing.fileCount, 0);
-    ExpectEq(rootListing.childDirCount, 2);
-    Expect(testDoesListingHaveChildDir(&rootListing, Str32Lit("b")));
-    Expect(testDoesListingHaveChildDir(&rootListing, Str32Lit("bc")));
-
-    FileIndexListing bListing = fiListDir(&fileIndex, &stack, Str32Lit("b"));
-    ExpectEq(bListing.childDirCount, 1);
-    Expect(testDoesListingHaveChildDir(&bListing, Str32Lit("b/sub")));
-    Require(bListing.fileCount == 2);
-    Expect(str32Equals(bListing.files[0].key, Str32Lit("b/a.txt")));
-    ExpectEq(bListing.files[0].size, 5);
-    ExpectEq(bListing.files[0].modifiedTime, 1700000000);
-    Expect(str32Equals(bListing.files[1].key, Str32Lit("b/café.bin")));
-    ExpectEq(bListing.files[1].size, 40);
-    ExpectEq(bListing.files[1].modifiedTime, 1700000001);
-
-    FileIndexListing subListing = fiListDir(&fileIndex, &stack, Str32Lit("b/sub"));
-    ExpectEq(subListing.fileCount, 0);
-    ExpectEq(subListing.childDirCount, 1);
-    Expect(testDoesListingHaveChildDir(&subListing, Str32Lit("b/sub/deep")));
-
-    FileIndexListing missingListing = fiListDir(&fileIndex, &stack, Str32Lit("nope"));
-    ExpectEq(missingListing.childDirCount, 0);
-    ExpectEq(missingListing.fileCount, 0);
+    // NOTE: The parent path points into dirPath, at the start of pathText, where fiOpenDir moves it.
+    g_TestSeconds = 4.0;
+    fiOpenDir(index, Str32Lit("fake-bucket/sub"));
+    fiOpenDir(index, str32GetParentPath(index->dirPath));
+    Expect(str32Equals(index->dirPath, Str32Lit("fake-bucket")));
+    g_TestSeconds = 5.0;
+    Expect(!fiUpdate(index));
+    Expect(testDoEntryPathsMatch(bucketPaths, ArrayCount(bucketPaths)));
+    testFreeFileIndex();
 }
 
-Test(FileIndexChainsBlocks)
+Test(FileIndexLeavingDirCancelsFetch)
 {
-    MemoryStack stack = mmStackReserve(Megabytes(1));
-    FileIndex fileIndex = fiCreateIndex(testPageSize());
-    u32 fileCount = 1000;
-    FileIndexFile* files = mmStackPush(&stack, fileCount * sizeof(FileIndexFile));
-    u32* keys = mmStackPushAligned(&stack, fileCount * 8 * sizeof(u32), _Alignof(u32));
-    Require(files && keys);
-    for (u32 i = 0; i < fileCount; i += 1)
-    {
-        // NOTE: "d/f" and four digits.
-        u32* key = keys + i * 8;
-        key[0] = 'd';
-        key[1] = '/';
-        key[2] = 'f';
-        key[3] = '0' + i / 1000 % 10;
-        key[4] = '0' + i / 100 % 10;
-        key[5] = '0' + i / 10 % 10;
-        key[6] = '0' + i % 10;
-        files[i].key.data = key;
-        files[i].key.size = 7;
-        files[i].size = i;
-        files[i].modifiedTime = i * 2;
-    }
-    Require(fiAddDir(&fileIndex, Str32Lit("d"), files, fileCount));
-    Expect(fileIndex.blockAllocator.blockCount > 1);
-
-    FileIndexListing listing = fiListDir(&fileIndex, &stack, Str32Lit("d"));
-    Require(listing.fileCount == fileCount);
-    ExpectEq(listing.childDirCount, 0);
-    for (u32 i = 0; i < fileCount; i += 1)
-    {
-        Expect(str32Equals(listing.files[i].key, files[i].key));
-        ExpectEq(listing.files[i].size, i);
-        ExpectEq(listing.files[i].modifiedTime, i * 2);
-    }
-    sysFreePages(stack.memory);
+    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
+    Require(remoteStack.memory);
+    testCreateFileIndex(remoteStack);
+    FileIndex* index = &g_TestFileIndex;
+    g_TestSeconds = 1.0;
+    fiOpenDir(index, Str32Lit("fake-bucket/sub"));
+    g_TestSeconds = 1.1;
+    fiOpenDir(index, Str32Lit(""));
+    // NOTE: sub's listing would have finished by now; the root's not yet.
+    g_TestSeconds = 1.0 + REMOTE_FAKE_DELAY_SECONDS;
+    Expect(fiUpdate(index));
+    ExpectEq(index->entryCount, 0);
+    g_TestSeconds = 2.0;
+    Expect(!fiUpdate(index));
+    Require(index->entryCount == 1);
+    Expect(str32Equals(fiGetEntryPath(index, &index->entries[0]), Str32Lit("fake-bucket")));
+    testFreeFileIndex();
 }
 
-Test(FileIndexReplacesDir)
+Test(FileIndexSorts)
 {
-    _Alignas(16) u8 buffer[4096];
-    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
-    FileIndex fileIndex = fiCreateIndex(testPageSize());
-    FileIndexFile firstFiles[] =
-    {
-        {.key = Str32Lit("a/1"), .size = 1},
-        {.key = Str32Lit("a/2"), .size = 2},
-    };
-    FileIndexFile secondFiles[] =
-    {
-        {.key = Str32Lit("a/3"), .size = 3},
-    };
-    Require(fiAddDir(&fileIndex, Str32Lit("a"), firstFiles, ArrayCount(firstFiles)));
-    Require(fiAddDir(&fileIndex, Str32Lit("b"), 0, 0));
-    Require(fiAddDir(&fileIndex, Str32Lit("a"), secondFiles, ArrayCount(secondFiles)));
+    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
+    Require(remoteStack.memory);
+    testCreateFileIndex(remoteStack);
+    FileIndex* index = &g_TestFileIndex;
+    g_TestSeconds = 0.0;
+    fiOpenDir(index, Str32Lit("fake-bucket"));
+    g_TestSeconds = 1.0;
+    Expect(!fiUpdate(index));
 
-    FileIndexListing aListing = fiListDir(&fileIndex, &stack, Str32Lit("a"));
-    Require(aListing.fileCount == 1);
-    Expect(str32Equals(aListing.files[0].key, Str32Lit("a/3")));
-    ExpectEq(aListing.files[0].size, 3);
-
-    // NOTE: The replaced directory keeps its place, and its old block is reused.
-    FileIndexListing rootListing = fiListDir(&fileIndex, &stack, Str32Lit(""));
-    Require(rootListing.childDirCount == 2);
-    Expect(str32Equals(rootListing.childDirNames[0], Str32Lit("a")));
-    Expect(str32Equals(rootListing.childDirNames[1], Str32Lit("b")));
-    uptr blockCount = fileIndex.blockAllocator.blockCount;
-    for (u32 i = 0; i < 10; i += 1)
+    // NOTE: Case ignored: a&b.txt before B.txt before empty.txt. Sizes: empty 0, a&b 5, B 2000. Times: B, a&b, empty.
+    Str32 nameAscendingPaths[] =
     {
-        Require(fiAddDir(&fileIndex, Str32Lit("a"), firstFiles, ArrayCount(firstFiles)));
-    }
-    ExpectEq(fileIndex.blockAllocator.blockCount, blockCount);
+        Str32Lit("fake-bucket/huge"), Str32Lit("fake-bucket/many"), Str32Lit("fake-bucket/sub"),
+        Str32Lit("fake-bucket/a&b.txt"), Str32Lit("fake-bucket/B.txt"), Str32Lit("fake-bucket/empty.txt"),
+    };
+    Expect(testDoEntryPathsMatch(nameAscendingPaths, ArrayCount(nameAscendingPaths)));
+    fiSetSort(index, FileIndexSortKey_Name, 1);
+    Str32 nameDescendingPaths[] =
+    {
+        Str32Lit("fake-bucket/sub"), Str32Lit("fake-bucket/many"), Str32Lit("fake-bucket/huge"),
+        Str32Lit("fake-bucket/empty.txt"), Str32Lit("fake-bucket/B.txt"), Str32Lit("fake-bucket/a&b.txt"),
+    };
+    Expect(testDoEntryPathsMatch(nameDescendingPaths, ArrayCount(nameDescendingPaths)));
+    fiSetSort(index, FileIndexSortKey_Size, 0);
+    Str32 sizeAscendingPaths[] =
+    {
+        Str32Lit("fake-bucket/huge"), Str32Lit("fake-bucket/many"), Str32Lit("fake-bucket/sub"),
+        Str32Lit("fake-bucket/empty.txt"), Str32Lit("fake-bucket/a&b.txt"), Str32Lit("fake-bucket/B.txt"),
+    };
+    Expect(testDoEntryPathsMatch(sizeAscendingPaths, ArrayCount(sizeAscendingPaths)));
+    fiSetSort(index, FileIndexSortKey_Modified, 0);
+    Str32 modifiedAscendingPaths[] =
+    {
+        Str32Lit("fake-bucket/huge"), Str32Lit("fake-bucket/many"), Str32Lit("fake-bucket/sub"),
+        Str32Lit("fake-bucket/B.txt"), Str32Lit("fake-bucket/a&b.txt"), Str32Lit("fake-bucket/empty.txt"),
+    };
+    Expect(testDoEntryPathsMatch(modifiedAscendingPaths, ArrayCount(modifiedAscendingPaths)));
+
+    // NOTE: The sort stays for the next directory.
+    g_TestSeconds = 2.0;
+    fiOpenDir(index, Str32Lit("fake-bucket"));
+    g_TestSeconds = 3.0;
+    Expect(!fiUpdate(index));
+    Expect(testDoEntryPathsMatch(modifiedAscendingPaths, ArrayCount(modifiedAscendingPaths)));
+    testFreeFileIndex();
 }
 
-Test(FileIndexAddFailsCleanly)
+Test(FileIndexKeepsWhatFits)
 {
-    _Alignas(16) u8 buffer[4096];
-    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
-    uptr pageSize = testPageSize();
-    FileIndex fileIndex = fiCreateIndex(pageSize);
-    FileIndexFile oldFiles[] =
+    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
+    Require(remoteStack.memory);
+    testCreateFileIndex(remoteStack);
+    FileIndex* index = &g_TestFileIndex;
+    g_TestSeconds = 1.0;
+    fiOpenDir(index, Str32Lit("fake-bucket/huge"));
+    g_TestSeconds = 2.0;
+    Expect(!fiUpdate(index));
+    ExpectEq(index->dirEntryCount, 10050);
+    Require(index->entryCount == FILE_INDEX_MAX_ENTRY_COUNT);
+    Expect(str32Equals(fiGetEntryPath(index, &index->entries[0]), Str32Lit("fake-bucket/huge/file1.txt")));
+    Expect(str32Equals(fiGetEntryPath(index, &index->entries[1]), Str32Lit("fake-bucket/huge/file10.txt")));
+    fiSetSort(index, FileIndexSortKey_Size, 1);
+    u32 unsortedCount = 0;
+    for (u32 i = 0; i + 1 < index->entryCount; i += 1)
     {
-        {.key = Str32Lit("a/old"), .size = 1},
-    };
-    Require(fiAddDir(&fileIndex, Str32Lit("a"), oldFiles, ArrayCount(oldFiles)));
-
-    // NOTE: A key as big as a whole block can't fit next to the directory path.
-    MemoryStack keyStack = mmStackReserve(pageSize);
-    FileIndexFile hugeFile = {0};
-    hugeFile.key.size = pageSize / sizeof(u32);
-    hugeFile.key.data = mmStackPushAligned(&keyStack, hugeFile.key.size * sizeof(u32), _Alignof(u32));
-    Require(hugeFile.key.data);
-    for (uptr i = 0; i < hugeFile.key.size; i += 1)
-    {
-        hugeFile.key.data[i] = 'k';
+        if (fiCompareEntries(index, &index->entries[i], &index->entries[i + 1]) > 0)
+        {
+            unsortedCount += 1;
+        }
     }
-    hugeFile.key.data[0] = 'a';
-    hugeFile.key.data[1] = '/';
-    Expect(!fiAddDir(&fileIndex, Str32Lit("a"), &hugeFile, 1));
-    sysFreePages(keyStack.memory);
-
-    // NOTE: Replacing "a" with itself leaves one free block. A two-block chain takes it, then fails to reserve a
-    // second page and hands the first back.
-    Require(fiAddDir(&fileIndex, Str32Lit("a"), oldFiles, ArrayCount(oldFiles)));
-    Require(fileIndex.blockAllocator.freeList);
-    FileIndexFile manyFiles[200] = {0};
-    for (u32 i = 0; i < ArrayCount(manyFiles); i += 1)
-    {
-        manyFiles[i].key = Str32Lit("a/some-file-name.txt");
-    }
-    uptr blockCount = fileIndex.blockAllocator.blockCount;
-    g_TestFailPageReserve = 1;
-    Expect(!fiAddDir(&fileIndex, Str32Lit("a"), manyFiles, ArrayCount(manyFiles)));
-    g_TestFailPageReserve = 0;
-    ExpectEq(fileIndex.blockAllocator.blockCount, blockCount);
-    Expect(fileIndex.blockAllocator.freeList);
-
-    FileIndexListing aListing = fiListDir(&fileIndex, &stack, Str32Lit("a"));
-    Require(aListing.fileCount == 1);
-    Expect(str32Equals(aListing.files[0].key, Str32Lit("a/old")));
-    FileIndexListing rootListing = fiListDir(&fileIndex, &stack, Str32Lit(""));
-    ExpectEq(rootListing.childDirCount, 1);
+    ExpectEq(unsortedCount, 0);
+    Expect(index->entries[0].size >= index->entries[index->entryCount - 1].size);
+    testFreeFileIndex();
 }
 
-Test(FileIndexListStackFull)
+Test(FileIndexKeepsPathsThatFit)
 {
-    _Alignas(16) u8 buffer[16];
-    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
-    FileIndex fileIndex = fiCreateIndex(testPageSize());
-    FileIndexFile files[] =
-    {
-        {.key = Str32Lit("a/1")},
-        {.key = Str32Lit("a/2")},
-    };
-    Require(fiAddDir(&fileIndex, Str32Lit("a"), files, ArrayCount(files)));
-    FileIndexListing listing = fiListDir(&fileIndex, &stack, Str32Lit("a"));
-    ExpectEq(listing.fileCount, 0);
-    ExpectEq(listing.childDirCount, 0);
+    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
+    Require(remoteStack.memory);
+    testCreateFileIndex(remoteStack);
+    FileIndex* index = &g_TestFileIndex;
+    g_TestSeconds = 1.0;
+    fiOpenDir(index, Str32Lit("fake-bucket"));
+    Str32 firstEntryPath = Str32Lit("fake-bucket/huge");
+    // NOTE: Leave room for exactly one path without enlarging the mocked listing.
+    index->pathTextUsedLength = (u32)ArrayCount(index->pathText) - (u32)firstEntryPath.size;
+    g_TestSeconds = 2.0;
+    Expect(!fiUpdate(index));
+    ExpectEq(index->dirEntryCount, 6);
+    ExpectEq(index->pathTextUsedLength, ArrayCount(index->pathText));
+    Expect(testDoEntryPathsMatch(&firstEntryPath, 1));
+    testFreeFileIndex();
 }

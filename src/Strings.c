@@ -37,6 +37,20 @@ b32 str32Equals(Str32 a, Str32 b)
     return a.size == b.size && str32StartsWith(a, b);
 }
 
+Str32 str32GetParentPath(Str32 path)
+{
+    Str32 parentPath = path;
+    while (parentPath.size && parentPath.data[parentPath.size - 1] != '/')
+    {
+        parentPath.size -= 1;
+    }
+    if (parentPath.size)
+    {
+        parentPath.size -= 1;
+    }
+    return parentPath;
+}
+
 i32 str32HexDigit(u32 c)
 {
     if (c >= '0' && c <= '9')

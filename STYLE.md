@@ -110,6 +110,7 @@ rListReset(&list, clip);
 No `malloc` or `free`. Memory is `VirtualAlloc` pages carved by stacks, arenas and pools.
 
 - The main tool is a stack: a bump allocator over reserved pages, committed as it grows, with mark and rewind. One permanent stack, one frame stack rewound every frame, one per rclone job that dies with it. Scratch work is a mark and rewind on the frame stack.
+- Create memory structs (stacks and block allocators) only at the app root (appInit in App.c, or in the test for tests) and pass them down to the modules that use them, so every allocation is easy to trace. A module never reserves its own. The platform layer's startup stack is exempt.
 - A zeroed struct is a valid empty state, so `= {0}` is all most things need.
 - Prefer fixed-capacity arrays where a hard limit makes sense (jobs, remotes). No container library.
 - Strings have a length, no NUL terminator.
