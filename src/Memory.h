@@ -43,8 +43,11 @@ MemoryStack mmStackReserve(uptr size);
 void* mmStackPushAligned(MemoryStack* stack, uptr size, uptr alignment);
 void* mmStackPush(MemoryStack* stack, uptr size);
 // NOTE: Use GetStackMark, which names the scope after the calling file.
-MemoryStackMark mmStackGetMark(MemoryStack* stack, const char* scope);
-#define GetStackMark(stack) mmStackGetMark(stack, __FILE__)
+
+MemoryStackMark _mmStackGetMark(MemoryStack* stack, const char** scopeTags, u32 tagsCount);
+#define mmStackGetMark(stack) _mmStackGetMark(stack, { MM_SCOPE_NAME }, 1)
+#define mmStackGetMarkNamed(stack, scopeName) _mmStackGetMark(stack, { MM_SCOPE_NAME, scopeName }, 2)
+
 // A mark already rewound past is a programmer error caught only by Assert.
 void mmStackRewind(MemoryStack* stack, MemoryStackMark mark);
 

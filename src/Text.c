@@ -3,6 +3,10 @@
 
 #include <string.h>
 
+#if defined(MM_SCOPE_NAME)
+#undef MM_SCOPE_NAME
+#define MM_SCOPE_NAME "TextRenderer"
+
 #define TEXT_MAX_FONTS 8
 // NOTE: The glyph cache is a hash table of 2^12 = 4096 slots, open addressing. A key's slot is the top 12 bits of
 // its hash, which is why the size is given in bits.
@@ -19,7 +23,7 @@
 #define TEXT_MAX_TAG_SIZE 400
 
 // NOTE: stb_truetype allocates from the context's scratch stack (fontinfo.userdata), which is rewound after each glyph.
-#define STBTT_malloc(size, user) mmStackPush((MemoryStack*)(user), (size))
+#define STBTT_malloc(size, user) mmStackPushNamed((MemoryStack*)(user), (size), ("STBTT"))
 #define STBTT_free(p, user) ((void)(p), (void)(user))
 #define STBTT_assert(c) Assert(c)
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -121,7 +125,7 @@ struct TextContext
 
 TextContext* txtCreate(MemoryStack* stack)
 {
-    MemoryStackMark mark = GetStackMark(stack);
+    MemoryStackMark mark = mmStackGetMarkNamed(stack, "TextContext");
     TextContext* text = mmStackPush(stack, sizeof(TextContext));
     u8* atlas = mmStackPush(stack, TEXT_ATLAS_SIZE * TEXT_ATLAS_SIZE);
     void* scratch = mmStackPush(stack, TEXT_SCRATCH_SIZE);
@@ -696,3 +700,5 @@ f32 txtWidth(TextContext* text, Str32 string, const TextStyle* style)
     }
     return width;
 }
+
+#undef MM_SCOPE_NAME
