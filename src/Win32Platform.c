@@ -283,14 +283,7 @@ b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data)
     {
         Str8 result = {0};
         result.size = (uptr)size.QuadPart;
-        if (result.size > Kilobytes(1))
-        {
-            mmStackGetMarkNamed(stack, "file buffer");
-        }
-        else if (result.size)
-        {
-            mmStackGetMark(stack);
-        }
+        mmStackGetMarkNamed(stack, "file buffer");
         result.data = mmStackPushAligned(stack, result.size, 1);
         if (result.size == 0)
         {
