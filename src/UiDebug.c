@@ -51,6 +51,7 @@ const UiWidget* uidbgFindWidget(UiContext* ui, u32 id)
 
 const char* uidbgWidgetTypeName(UiWidgetType type)
 {
-    static const char* names[UiWidgetType_Count] = {"button", "icon", "slider", "dropdown", "item", "scroll", "scrollbar", "text", "field", "listitem"};
+    static const char* names[UiWidgetType_Count] = {"button", "icon", "slider", "dropdown", "item", "scroll", "scrollbar", "text", "field", "listitem",
+        "window", "tab", "splitter", "tree", "surface", "value"};
     return type < UiWidgetType_Count ? names[type] : "?";
 }

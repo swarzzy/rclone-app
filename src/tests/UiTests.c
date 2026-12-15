@@ -1216,3 +1216,41 @@ Test(UiScriptTextCommands)
     Expect(!uiScriptParse(&script, Str32Lit("expect F text\n"), &errorLine));
     Expect(!uiScriptParse(&script, Str32Lit("expect F text \"a\\\"\n"), &errorLine));
 }
+
+Test(UiWindowTabsAndSplit)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiWindow window =
+    {
+        .width = 520.0f,
+        .height = 720.0f,
+    };
+    b32 shown = 1;
+    u32 selected = 0;
+    f32 fraction = 0.5f;
+    UiScroll scroll = {0};
+    Str32 tabs[] = {Str32Lit("Stats"), Str32Lit("Memory"), Str32Lit("UI")};
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiBeginWindow(ui, Str32Lit("Window"), &window, &shown);
+    uiTabs(ui, tabs, ArrayCount(tabs), &selected);
+    uiBeginSplit(ui, Str32Lit("Splitter"), &fraction);
+    uiBeginScrollPadded(ui, Str32Lit("Tree"), &scroll, 0.0f, 0.0f, 0.0f);
+    uiTreeRow(ui, Str32Lit("Root"), Str32Lit("window"), 0, 0, 0);
+    uiEndScroll(ui);
+    uiNextSplit(ui);
+    uiLabelValue(ui, Str32Lit("Children"), Str32Lit("0"));
+    uiEndRegion(ui);
+    uiEndWindow(ui);
+    uiEnd(ui);
+    const UiWidget* title = testFind(ui, Str32Lit("Window"));
+    const UiWidget* tree = testFind(ui, Str32Lit("Tree"));
+    const UiWidget* root = testFind(ui, Str32Lit("Root"));
+    const UiWidget* splitter = testFind(ui, Str32Lit("Splitter"));
+    Require(title && tree && root && splitter);
+    ExpectEq(title->rect.w, iMin(input.windowWidth, 520));
+    ExpectEq(root->rect.x, tree->rect.x);
+    ExpectEq(root->rect.y, tree->rect.y);
+    ExpectEq(root->parent, tree->id);
+    ExpectEq(splitter->rect.y, tree->rect.y + tree->rect.h);
+}

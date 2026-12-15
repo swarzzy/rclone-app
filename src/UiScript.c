@@ -199,7 +199,7 @@ static Key uiScriptKey(Str32 name)
 {
     static const struct { const char* name; Key key; } keys[] =
     {
-        {"escape", Key_Escape}, {"enter", Key_Enter}, {"tab", Key_Tab}, {"space", Key_Space},
+        {"f1", Key_F1}, {"escape", Key_Escape}, {"enter", Key_Enter}, {"tab", Key_Tab}, {"space", Key_Space},
         {"up", Key_Up}, {"down", Key_Down}, {"left", Key_Left}, {"right", Key_Right}, {"home", Key_Home},
         {"end", Key_End}, {"backspace", Key_Backspace}, {"delete", Key_Delete},
     };
@@ -699,7 +699,7 @@ static void uiScriptDumpWidget(UiScript* script, const UiWidget* w)
         uiScriptPrintChar(script, w->label.data[i]);
     }
     uiScriptPrint(script, "\" %d %d %d %d %s ", (int)w->rect.x, (int)w->rect.y, (int)w->rect.w, (int)w->rect.h, flags);
-    if (w->type != UiWidgetType_TextField)
+    if (w->type != UiWidgetType_TextField && w->type != UiWidgetType_Value)
     {
         uiScriptPrint(script, "%g\n", (double)w->value);
         return;
@@ -914,9 +914,9 @@ static b32 uiScriptCheck(UiContext* ui, UiCommand* command, const UiWidget** wid
         case UiCheck_Text:
         {
             // NOTE: The widget's line after the failure shows the text.
-            if (w->type != UiWidgetType_TextField)
+            if (w->type != UiWidgetType_TextField && w->type != UiWidgetType_Value)
             {
-                stbsp_snprintf(got, gotSize, "no text field");
+                stbsp_snprintf(got, gotSize, "no text value");
                 return 0;
             }
             stbsp_snprintf(got, gotSize, "other text");

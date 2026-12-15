@@ -6,7 +6,7 @@
 // Immediate mode, in the style of Dear ImGui. No widget objects: every update the app calls widget functions, each
 // lays itself out, draws into the DrawList, and returns what the user did. The app owns all state it cares about
 // (values, selection, UiScroll); UiContext keeps only interaction state (which widget is held, which popup is open)
-// and the widget records of the last two frames. Each record keeps its parent: the innermost scrollview or dropdown
+// and the widget records of the last two frames. Each record keeps its parent: the innermost widget container
 // around it (ui->container), which the test channel's "Files/Open" paths walk.
 //
 //     Ui.h          this API, for app code
@@ -49,6 +49,17 @@
 // Widgets flow down a column; uiBeginRow/uiEndRow lay them left to right. Sizes are 96-DPI units, scaled by the
 // input's dpiScale. Width 0 fills what is left of the row or column; a scrollview height of 0 fills the window height
 // that is left. Stored and dumped rects are window pixels.
+//
+// A region takes a rect from the current layout, clips what it contains, and starts a column with caller-supplied
+// padding. uiTakeRect reserves space for custom drawing in the same layout. uiSurface registers that rect for input
+// and the dump. A window takes its restore position and size from UiWindow in 96-DPI units. Its chrome clips the
+// body, drags the title, resizes the grip, maximizes/restores, and clears the caller's visibility on Close. Draw it
+// at the root and pair uiBeginWindow with uiEndWindow.
+// uiTabs uses equal-width tabs and a caller-owned selected index. uiBeginSplit and uiNextSplit lay out the top and
+// bottom panes of a horizontal splitter. The caller owns the top fraction and ends the bottom pane with uiEndRegion.
+// uiTreeRow returns a row selection, indents by depth, and toggles the caller's expansion state when its marker is
+// clicked. Pass no expansion pointer for a leaf. uiLabelValue draws a single row with its value right-aligned.
+// uiBeginScrollPadded takes explicit padding in 96-DPI units. Use zero for content flush with the view.
 //
 // INTERACTION
 // "Hot" is the widget under the mouse that can take a click; "active" is the one being held. A press on a hot widget
@@ -195,3 +206,34 @@ b32 uiWantsPaste(UiContext* ui, SysInput* input);
 void uiSetClipboard(UiContext* ui, Str32 text);
 // NOTE: The UI's clipboard when a field copied into it this update, else size 0: put it on the OS clipboard.
 Str32 uiGetCopiedText(UiContext* ui);
+typedef struct UiRect
+{
+    f32 x;
+    f32 y;
+    f32 w;
+    f32 h;
+} UiRect;
+
+typedef struct UiWindow
+{
+    f32 x;
+    f32 y;
+    f32 width;
+    f32 height;
+    b32 maximized;
+} UiWindow;
+
+void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown);
+void uiEndWindow(UiContext* ui);
+void uiTabs(UiContext* ui, const Str32* labels, u32 count, u32* selected);
+UiRect uiTakeRect(UiContext* ui, f32 width, f32 height);
+f32 uiRemainingWidth(UiContext* ui);
+void uiBeginRegion(UiContext* ui, f32 width, f32 height, f32 padding);
+void uiEndRegion(UiContext* ui);
+void uiBeginSplit(UiContext* ui, Str32 label, f32* fraction);
+void uiNextSplit(UiContext* ui);
+void uiLabelValue(UiContext* ui, Str32 label, Str32 value);
+#define UI_TREE_ROW_HEIGHT 18.0f
+b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 selected, b32* expanded);
+void uiBeginScrollPadded(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 height, f32 padding);
+b32 uiSurface(UiContext* ui, Str32 label, UiRect rect, b32* hot);

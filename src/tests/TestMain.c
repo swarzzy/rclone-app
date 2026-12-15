@@ -141,6 +141,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiHashKnownValues),
     TestEntry(UiIdsDependOnScope),
     TestEntry(UiLayoutColumnAndRow),
+    TestEntry(UiWindowTabsAndSplit),
     TestEntry(UiLayoutEmptyRowTakesNoSpace),
     TestEntry(UiLayoutScalesWithDpi),
     TestEntry(UiLayoutHeightZeroFillsWindow),
