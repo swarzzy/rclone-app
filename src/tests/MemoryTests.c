@@ -220,7 +220,8 @@ Test(MemoryScopeHooks)
     mmStackRewind(&stack, mark);
     ExpectEq(g_MemoryHookCalls.marks, 0);
 
-    mmSetScopeHooks(memoryTestOnMark, memoryTestOnRewind);
+    g_MemoryScopeHooks.onMark = memoryTestOnMark;
+    g_MemoryScopeHooks.onRewind = memoryTestOnRewind;
     mmStackPush(&stack, 32);
     mark = mmStackGetMarkNamed(&stack, "scope");
     ExpectEq(g_MemoryHookCalls.marks, 1);
@@ -233,7 +234,8 @@ Test(MemoryScopeHooks)
     mmStackGetMark(&stack);
     Expect(strcmp(g_MemoryHookCalls.subsystem, "Memory") == 0);
     Expect(!g_MemoryHookCalls.name);
-    mmSetScopeHooks(0, 0);
+    g_MemoryScopeHooks.onMark = 0;
+    g_MemoryScopeHooks.onRewind = 0;
 }
 
 static uptr testPageSize(void)

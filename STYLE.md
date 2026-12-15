@@ -87,6 +87,7 @@ b32 rcJobStart(RcloneJob* job, Str8 src, Str8 dst)
 ```
 
 - Every `if`, `for`, `while`, `switch` case and function body is in braces on its own lines, even one statement.
+- Separate logical steps inside a function with blank lines.
 - No heavy one-liners; split a long expression into named locals.
 - No inline compound literals such as `x = (Rect){f(a, b), c, d};`. Use a local with designated initialisers, one field per line:
 

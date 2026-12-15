@@ -1238,7 +1238,7 @@ Test(UiWindowTabsAndSplit)
     uiBeginScroll(ui, Str32Lit("Tree"), &scroll, 0.0f, 0.0f, 0.0f);
     uiTreeRow(ui, Str32Lit("Root"), Str32Lit("window"), 0, 0, 0);
     uiEndScroll(ui);
-    uiNextSplit(ui);
+    uiBeginSplitBottomPane(ui);
     uiLabelValue(ui, Str32Lit("Children"), Str32Lit("0"));
     uiEndRegion(ui);
     uiEndWindow(ui);

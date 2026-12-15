@@ -15,7 +15,7 @@
 // every push fails.
 //
 // A mark also starts a scope, with a subsystem and optional name: the bytes pushed after it belong to it until the
-// next mark or a rewind past it. The stack keeps no record of that; mmSetScopeHooks lets the platform hand marks and
+// next mark or a rewind past it. The stack keeps no record of that; g_MemoryScopeHooks lets the platform hand marks and
 // rewinds to the debug overlay, which draws them.
 //
 // Block allocator: each new block reserves and commits one system page on demand. The first
@@ -51,9 +51,9 @@ MemoryStack mmStackReserve(uptr size);
 void* mmStackPushAligned(MemoryStack* stack, uptr size, uptr alignment);
 void* mmStackPush(MemoryStack* stack, uptr size);
 // NOTE: The mark macros require a file-local MM_SCOPE_NAME.
-MemoryStackMark mmStackRecordMark(MemoryStack* stack, const char* subsystem, const char* name);
-#define mmStackGetMark(stack) mmStackRecordMark((stack), MM_SCOPE_NAME, 0)
-#define mmStackGetMarkNamed(stack, name) mmStackRecordMark((stack), MM_SCOPE_NAME, (name))
+MemoryStackMark _mmStackGetMark(MemoryStack* stack, const char* subsystem, const char* name);
+#define mmStackGetMark(stack) _mmStackGetMark((stack), MM_SCOPE_NAME, 0)
+#define mmStackGetMarkNamed(stack, name) _mmStackGetMark((stack), MM_SCOPE_NAME, (name))
 
 // A mark already rewound past is a programmer error caught only by Assert.
 void mmStackRewind(MemoryStack* stack, MemoryStackMark mark);
@@ -62,7 +62,13 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark);
 // after the call. 0 for both (the default) calls nothing.
 typedef void MemoryMarkHook(const MemoryStack* stack, const char* subsystem, const char* name, uptr used);
 typedef void MemoryRewindHook(const MemoryStack* stack, uptr used);
-void mmSetScopeHooks(MemoryMarkHook* onMark, MemoryRewindHook* onRewind);
+typedef struct MemoryScopeHooks
+{
+    MemoryMarkHook* onMark;
+    MemoryRewindHook* onRewind;
+} MemoryScopeHooks;
+
+extern MemoryScopeHooks g_MemoryScopeHooks;
 
 typedef struct BlockHeader BlockHeader;
 

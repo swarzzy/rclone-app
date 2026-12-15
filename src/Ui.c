@@ -1,6 +1,7 @@
 #define MM_SCOPE_NAME "UI"
 
 #include "UiInternal.h"
+#include "DebugIcons.h"
 
 #include <string.h>
 
@@ -1031,7 +1032,7 @@ static void uiOpenRegion(UiContext* ui, UiRect rect, f32 padding)
     uiPushLayout(ui, inner, 0);
 }
 
-UiRect uiTakeRect(UiContext* ui, f32 width, f32 height)
+UiRect uiReserveLayoutRect(UiContext* ui, f32 width, f32 height)
 {
     UiLayout* layout = uiLayout(ui);
     f32 availableWidth = fMax(uiLayoutWidth(ui, 0.0f), 0.0f);
@@ -1041,14 +1042,14 @@ UiRect uiTakeRect(UiContext* ui, f32 width, f32 height)
     return uiLayoutNext(ui, pixelsWide, pixelsHigh);
 }
 
-f32 uiRemainingWidth(UiContext* ui)
+f32 uiGetRemainingLayoutWidth(UiContext* ui)
 {
     return fMax(uiLayoutWidth(ui, 0.0f), 0.0f) / ui->scale;
 }
 
 void uiBeginRegion(UiContext* ui, f32 width, f32 height, f32 padding)
 {
-    uiOpenRegion(ui, uiTakeRect(ui, width, height), padding);
+    uiOpenRegion(ui, uiReserveLayoutRect(ui, width, height), padding);
 }
 
 void uiEndRegion(UiContext* ui)
@@ -1058,46 +1059,12 @@ void uiEndRegion(UiContext* ui)
     uiPopClip(ui);
 }
 
-#define UI_TITLE_HEIGHT 36.0f
+// NOTE: Internal dimensions in 96-DPI units. Callers position content using the available layout.
+#define UI_WINDOW_TITLE_BAR_HEIGHT 36.0f
+#define UI_TAB_BAR_HEIGHT 36.0f
 #define UI_WINDOW_MIN_WIDTH 280.0f
 #define UI_WINDOW_MIN_HEIGHT 220.0f
 #define UI_WINDOW_GRIP_SIZE 14.0f
-#define UI_CHROME_ICON_SIZE 10.0f
-
-static void uiDrawChromeIcon(UiContext* ui, UiRect rect, b32 close)
-{
-    f32 size = fFloor(fMin(UI_CHROME_ICON_SIZE * ui->scale, fMin(rect.w, rect.h)));
-    if (size < 2.0f)
-    {
-        return;
-    }
-    f32 stroke = fClamp(1.0f, fFloor(ui->scale + 0.5f), size * 0.5f);
-    f32 x = fFloor(rect.x + (rect.w - size) * 0.5f);
-    f32 y = fFloor(rect.y + (rect.h - size) * 0.5f);
-    if (!close)
-    {
-        uiDrawRect(ui, uiMakeRect(x, y, size, stroke), UI_COLOR_TEXT);
-        uiDrawRect(ui, uiMakeRect(x, y + size - stroke, size, stroke), UI_COLOR_TEXT);
-        uiDrawRect(ui, uiMakeRect(x, y + stroke, stroke, size - 2.0f * stroke), UI_COLOR_TEXT);
-        uiDrawRect(ui, uiMakeRect(x + size - stroke, y + stroke, stroke, size - 2.0f * stroke), UI_COLOR_TEXT);
-        return;
-    }
-
-    rListSetState(ui->list, uiClip(ui), RENDER_WHITE_TEXTURE, DrawShader_Textured);
-    DrawVertex vertices[] =
-    {
-        {.position = MakeVector2(x, y), .color = UI_COLOR_TEXT},
-        {.position = MakeVector2(x + stroke, y), .color = UI_COLOR_TEXT},
-        {.position = MakeVector2(x + size, y + size), .color = UI_COLOR_TEXT},
-        {.position = MakeVector2(x + size - stroke, y + size), .color = UI_COLOR_TEXT},
-        {.position = MakeVector2(x + size - stroke, y), .color = UI_COLOR_TEXT},
-        {.position = MakeVector2(x + size, y), .color = UI_COLOR_TEXT},
-        {.position = MakeVector2(x + stroke, y + size), .color = UI_COLOR_TEXT},
-        {.position = MakeVector2(x, y + size), .color = UI_COLOR_TEXT},
-    };
-    const u32 indices[] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
-    rListPush(ui->list, vertices, ArrayCount(vertices), indices, ArrayCount(indices));
-}
 
 static UiRect uiWindowRect(UiContext* ui, const UiWindow* window)
 {
@@ -1114,14 +1081,29 @@ static UiRect uiWindowRect(UiContext* ui, const UiWindow* window)
     return uiMakeRect(x, y, panelWidth, panelHeight);
 }
 
-static b32 uiChromeButton(UiContext* ui, Str32 label, UiRect rect, b32 close)
+static b32 uiDrawWindowButton(UiContext* ui, Str32 label, UiRect rect, u32* texture, const u32* bitmap)
 {
     u32 id = uiMakeId(ui, label);
     b32 hovered = uiHovered(ui, id, rect);
     b32 clicked = uiClickRect(ui, id, hovered);
     b32 hot = uiIsHot(ui, id, hovered);
     uiDrawRect(ui, rect, uiWidgetColor(ui, id, hot));
-    uiDrawChromeIcon(ui, rect, close);
+
+    // NOTE: Only windows need these textures. Keep their slots for subsequent frames and device recovery.
+    if (*texture == RENDER_WHITE_TEXTURE)
+    {
+        *texture = rCreateTexture(bitmap, DEBUG_WINDOW_ICON_SIZE, DEBUG_WINDOW_ICON_SIZE, RenderFormat_Rgba8);
+    }
+
+    f32 iconSize = fFloor(fMin(DEBUG_WINDOW_ICON_SIZE * ui->scale, fMin(rect.w, rect.h)));
+    if (*texture != RENDER_WHITE_TEXTURE && iconSize >= 2.0f)
+    {
+        f32 iconX = fFloor(rect.x + (rect.w - iconSize) * 0.5f);
+        f32 iconY = fFloor(rect.y + (rect.h - iconSize) * 0.5f);
+        UiRect iconRect = uiMakeRect(iconX, iconY, iconSize, iconSize);
+        uiDrawQuad(ui, iconRect, *texture, UI_COLOR_TEXT);
+    }
+
     uiAddFrameWidget(ui, id, UiWidgetType_Button, label, rect, hot ? UiWidgetFlag_Hot : 0, 0.0f);
     return clicked;
 }
@@ -1133,8 +1115,9 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
     u32 dragId = uiHash(Str32Lit("Title bar"), id);
     UiRect rect = uiWindowRect(ui, window);
     f32 buttonSize = UI_WIDGET_HEIGHT * ui->scale;
-    f32 titleHeight = fMin(UI_TITLE_HEIGHT * ui->scale, rect.h);
+    f32 titleHeight = fMin(UI_WINDOW_TITLE_BAR_HEIGHT * ui->scale, rect.h);
     f32 gripSize = fMin(UI_WINDOW_GRIP_SIZE * ui->scale, fMin(rect.w, rect.h));
+
     if (!window->maximized)
     {
         UiRect drag = uiMakeRect(rect.x, rect.y, fMax(rect.w - 2.0f * buttonSize, 0.0f), titleHeight);
@@ -1146,6 +1129,7 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
             window->x = (rect.x + move.x) / ui->scale;
             window->y = (rect.y + move.y) / ui->scale;
         }
+
         if (resize.x != 0.0f || resize.y != 0.0f)
         {
             f32 maxWidth = ((f32)ui->input->windowWidth - rect.x) / ui->scale;
@@ -1155,6 +1139,7 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
             window->width = fClamp(fMin(UI_WINDOW_MIN_WIDTH, maxWidth), (rect.w + resize.x) / ui->scale, maxWidth);
             window->height = fClamp(fMin(UI_WINDOW_MIN_HEIGHT, maxHeight), (rect.h + resize.y) / ui->scale, maxHeight);
         }
+
         rect = uiWindowRect(ui, window);
     }
 
@@ -1162,6 +1147,7 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
     uiPushRawId(ui, id);
     ui->container = id;
     uiDrawRect(ui, rect, UI_COLOR_POPUP);
+
     UiRect bar = uiMakeRect(rect.x, rect.y, rect.w, titleHeight);
     uiDrawRect(ui, bar, UI_COLOR_TRACK);
     buttonSize = fMin(buttonSize, rect.w * 0.5f);
@@ -1172,27 +1158,33 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
         uiAddFrameWidget(ui, dragId, UiWidgetType_Button, Str32Lit("Title bar"), drag, 0, 0.0f);
     }
     uiDrawLabel(ui, title, rect.x + UI_PADDING * ui->scale, controls, bar);
+
     f32 buttonHeight = fMin(buttonSize, titleHeight);
     f32 buttonY = bar.y + (bar.h - buttonHeight) * 0.5f;
-    UiRect maximize = uiMakeRect(controls, buttonY, buttonSize, buttonHeight);
-    UiRect close = uiMakeRect(controls + buttonSize, buttonY, buttonSize, buttonHeight);
-    b32 maximized = window->maximized;
-    if (uiChromeButton(ui, Str32Lit("Maximize"), maximize, 0))
+    UiRect maximizeButtonRect = uiMakeRect(controls, buttonY, buttonSize, buttonHeight);
+    UiRect closeButtonRect = uiMakeRect(controls + buttonSize, buttonY, buttonSize, buttonHeight);
+
+    static u32 maximizeIconTexture;
+    static u32 closeIconTexture;
+    b32 wasMaximized = window->maximized;
+    if (uiDrawWindowButton(ui, Str32Lit("Maximize"), maximizeButtonRect, &maximizeIconTexture, g_DebugWindowMaximizeBitmap))
     {
         window->maximized = !window->maximized;
     }
-    if (uiChromeButton(ui, Str32Lit("Close"), close, 1))
+
+    if (uiDrawWindowButton(ui, Str32Lit("Close"), closeButtonRect, &closeIconTexture, g_DebugWindowCloseBitmap))
     {
         *shown = 0;
     }
 
     ui->windowGrip = uiMakeRect(rect.x + rect.w - gripSize, rect.y + rect.h - gripSize, 0.0f, 0.0f);
-    if (!maximized)
+    if (!wasMaximized)
     {
         ui->windowGrip.w = gripSize;
         ui->windowGrip.h = gripSize;
         uiAddFrameWidget(ui, gripId, UiWidgetType_Button, Str32Lit("Resize"), ui->windowGrip, 0, 0.0f);
     }
+
     f32 bodyHeight = fMax(rect.h - titleHeight - ui->windowGrip.h, 0.0f);
     UiRect body = uiMakeRect(rect.x, rect.y + titleHeight, rect.w, bodyHeight);
     uiOpenRegion(ui, body, 0.0f);
@@ -1214,7 +1206,7 @@ void uiEndWindow(UiContext* ui)
 void uiTabs(UiContext* ui, const Str32* labels, u32 count, u32* selected)
 {
     Assert(count > 0);
-    UiRect bar = uiTakeRect(ui, 0.0f, UI_TITLE_HEIGHT);
+    UiRect bar = uiReserveLayoutRect(ui, 0.0f, UI_TAB_BAR_HEIGHT);
     uiPushClip(ui, bar);
     uiPushRawId(ui, uiMakeId(ui, Str32Lit("#tabs")));
     f32 width = bar.w / (f32)count;
@@ -1245,20 +1237,20 @@ void uiTabs(UiContext* ui, const Str32* labels, u32 count, u32* selected)
     uiPopClip(ui);
 }
 
-void uiBeginSplit(UiContext* ui, Str32 label, f32* fraction)
+void uiBeginSplit(UiContext* ui, Str32 label, f32* topPaneFraction)
 {
-    UiRect area = uiTakeRect(ui, 0.0f, 0.0f);
+    UiRect area = uiReserveLayoutRect(ui, 0.0f, 0.0f);
     f32 thickness = fMin(8.0f * ui->scale, area.h);
     f32 range = area.h - thickness;
     f32 minimum = fMin(48.0f * ui->scale, range * 0.5f);
-    f32 height = fFloor(fClamp(minimum, range * *fraction, range - minimum));
+    f32 height = fFloor(fClamp(minimum, range * *topPaneFraction, range - minimum));
     UiRect bar = uiMakeRect(area.x, area.y + height, area.w, thickness);
     u32 id = uiMakeId(ui, label);
     Vector2 delta = uiDragRect(ui, id, bar);
     if (range > 0.0f && delta.y != 0.0f)
     {
-        f32 position = fClamp(minimum, range * *fraction + delta.y, range - minimum);
-        *fraction = position / range;
+        f32 position = fClamp(minimum, range * *topPaneFraction + delta.y, range - minimum);
+        *topPaneFraction = position / range;
         height = fFloor(position);
         bar.y = area.y + height;
     }
@@ -1268,12 +1260,12 @@ void uiBeginSplit(UiContext* ui, Str32 label, f32* fraction)
     UiRect handle = uiMakeRect(bar.x + (bar.w - handleWidth) * 0.5f, bar.y + thickness * 0.375f,
         handleWidth, thickness * 0.25f);
     uiDrawRect(ui, handle, UI_COLOR_HANDLE);
-    uiAddFrameWidget(ui, id, UiWidgetType_Splitter, label, bar, hot ? UiWidgetFlag_Hot : 0, *fraction);
+    uiAddFrameWidget(ui, id, UiWidgetType_Splitter, label, bar, hot ? UiWidgetFlag_Hot : 0, *topPaneFraction);
     ui->splitBottom = uiMakeRect(area.x, bar.y + thickness, area.w, range - height);
     uiOpenRegion(ui, uiMakeRect(area.x, area.y, area.w, height), 0.0f);
 }
 
-void uiNextSplit(UiContext* ui)
+void uiBeginSplitBottomPane(UiContext* ui)
 {
     uiEndRegion(ui);
     uiOpenRegion(ui, ui->splitBottom, 0.0f);
@@ -1346,9 +1338,13 @@ b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 sele
             .valign = TextVAlign_Center,
             .scale = ui->scale,
         };
-        UiRect box = uiMakeRect(textX, rect.y, right - textX, rect.h);
-        uiPushClip(ui, box);
-        txtDrawFittedLine(ui->text, ui->list, uiClip(ui), description, &style, uiTextBox(box));
+        UiRect descriptionRect = uiMakeRect(textX, rect.y, right - textX, rect.h);
+        TextBox descriptionBox = uiTextBox(descriptionRect);
+        descriptionBox.maxLineCount = 1;
+        descriptionBox.shouldTruncateToFit = 1;
+
+        uiPushClip(ui, descriptionRect);
+        txtDraw(ui->text, ui->list, uiClip(ui), description, &style, descriptionBox);
         uiPopClip(ui);
     }
     u32 flags = hot ? UiWidgetFlag_Hot : 0;
@@ -1368,13 +1364,13 @@ b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 sele
     return clicked;
 }
 
-b32 uiSurface(UiContext* ui, Str32 label, UiRect rect, b32* hot)
+b32 uiRegisterClickableRect(UiContext* ui, Str32 label, UiRect rect, b32* isHot)
 {
     u32 id = uiMakeId(ui, label);
     b32 hovered = uiHovered(ui, id, rect);
     b32 clicked = uiClickRect(ui, id, hovered);
     u32 flags = uiIsHot(ui, id, hovered) ? UiWidgetFlag_Hot : 0;
-    *hot = flags != 0;
+    *isHot = flags != 0;
     uiAddFrameWidget(ui, id, UiWidgetType_Surface, label, rect, flags, 0.0f);
     return clicked;
 }

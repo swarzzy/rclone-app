@@ -21,6 +21,7 @@
 #pragma warning(pop)
 #endif
 
+// NOTE: Default window and content measurements are in 96-DPI units.
 #define OVL_WINDOW_WIDTH 520.0f
 #define OVL_WINDOW_HEIGHT 720.0f
 #define OVL_TEXT_SIZE 16.0f
@@ -30,17 +31,22 @@
 #define OVL_STACK_HEADER_HEIGHT 80.0f
 #define OVL_STACK_LABEL_WIDTH 48.0f
 #define OVL_SECTION_GAP 4.0f
+// NOTE: The tree starts with just over half of the splitter height.
 #define OVL_HIERARCHY_FRACTION 0.52f
 #define OVL_DETAILS_PADDING 16.0f
+// NOTE: Keep the treemap at the same share of the window as it has at the default width.
 #define OVL_MAP_WIDTH_RATIO (270.0f / OVL_WINDOW_WIDTH)
+// NOTE: Show only the largest scopes in the detail column.
 #define OVL_LARGEST_SCOPE_COUNT 6
 #define OVL_LABEL_INSET 3.0f
+// NOTE: Tile cutoff and gaps are device pixels so subpixel tiles cannot become hit targets.
 #define OVL_MIN_TILE_PIXELS 3
 #define OVL_TILE_GAP 1
+// NOTE: Hover border and tooltip measurements scale with DPI. The offset keeps the tooltip off the pointer.
 #define OVL_HOVER_BORDER 2.0f
 #define OVL_TOOLTIP_PADDING 5.0f
 #define OVL_TOOLTIP_OFFSET 14.0f
-// NOTE: Stacks the app marks (permanent, frame, a few scratch ones at startup) and marks alive at once on each.
+// NOTE: Tracking has fixed capacity for concurrent stacks and live marks per stack.
 #define OVL_MAX_STACKS 8
 #define OVL_MAX_MARKS 64
 
@@ -113,88 +119,100 @@ typedef struct OverlayState
     f32 splitFraction;
     b32 mouseCaptured;
     b32 appMouseCaptured;
-    b32 scripting;
+    b32 isUiScriptRunning;
     f64 sampleStart;
     u32 frames;
     f64 fps;
     f64 lastRender;
 
-    OvlStackMarks stacks[OVL_MAX_STACKS];
+    // NOTE: Once the platform installs the memory hooks, marks arrive from every stack in the process.
+    // The overlay excludes its own stacks, including scratch stacks backed by its permanent or frame memory.
+    OvlStackMarks trackedStacks[OVL_MAX_STACKS];
     OvlAppStats app;
     OvlStackMarks frameMarks; // NOTE: The app's frame stack marks before its rewind.
 } OverlayState;
 
 static OverlayState g_Overlay;
 
-static void ovlAddMark(OvlStackMarks* marks, const char* subsystem, const char* name, uptr used)
+static void ovlDiscardRewoundStackMarks(OvlStackMarks* stackMarks, uptr stackOffset)
 {
-    while (marks->count && marks->marks[marks->count - 1].used >= used)
+    while (stackMarks->count && stackMarks->marks[stackMarks->count - 1].used >= stackOffset)
     {
-        marks->count -= 1;
+        stackMarks->count -= 1;
     }
-    if (marks->count < OVL_MAX_MARKS)
+}
+
+static void ovlRecordStackMark(OvlStackMarks* stackMarks, const char* subsystem, const char* scopeName, uptr stackOffset)
+{
+    // NOTE: A mark at the same offset replaces the previous scope because it never acquired any bytes.
+    ovlDiscardRewoundStackMarks(stackMarks, stackOffset);
+    if (stackMarks->count < OVL_MAX_MARKS)
     {
         OvlMark mark =
         {
             .subsystem = subsystem,
-            .name = name,
-            .used = used,
+            .name = scopeName,
+            .used = stackOffset,
         };
-        marks->marks[marks->count] = mark;
-        marks->count += 1;
+        stackMarks->marks[stackMarks->count] = mark;
+        stackMarks->count += 1;
     }
 }
 
-static void ovlRewindMarks(OvlStackMarks* marks, uptr used)
+static OvlStackMarks* ovlFindTrackedStack(const MemoryStack* stack)
 {
-    while (marks->count && marks->marks[marks->count - 1].used >= used)
+    for (u32 stackIndex = 0; stackIndex < OVL_MAX_STACKS; stackIndex += 1)
     {
-        marks->count -= 1;
-    }
-}
-
-static OvlStackMarks* ovlFindMarks(const MemoryStack* stack)
-{
-    for (u32 i = 0; i < OVL_MAX_STACKS; i += 1)
-    {
-        if (g_Overlay.stacks[i].stack == stack)
+        if (g_Overlay.trackedStacks[stackIndex].stack == stack)
         {
-            return &g_Overlay.stacks[i];
+            return &g_Overlay.trackedStacks[stackIndex];
         }
     }
     return 0;
 }
 
-void ovlOnMark(const MemoryStack* stack, const char* subsystem, const char* name, uptr used)
+static b32 ovlOwnsMemoryStack(const MemoryStack* stack)
 {
-    if (stack == &g_Overlay.permanent || stack == &g_Overlay.frame)
+    uptr memoryAddress = (uptr)stack->memory;
+    // NOTE: Unsigned subtraction tests buffer membership without comparing unrelated pointers.
+    return stack == &g_Overlay.permanent || stack == &g_Overlay.frame ||
+        memoryAddress - (uptr)g_Overlay.permanent.memory < g_Overlay.permanent.size ||
+        memoryAddress - (uptr)g_Overlay.frame.memory < g_Overlay.frame.size;
+}
+
+void ovlTrackMemoryStackMark(const MemoryStack* stack, const char* subsystem, const char* scopeName, uptr stackOffset)
+{
+    if (ovlOwnsMemoryStack(stack))
     {
         return;
     }
-    OvlStackMarks* marks = ovlFindMarks(stack);
-    if (!marks)
+
+    OvlStackMarks* stackMarks = ovlFindTrackedStack(stack);
+    if (!stackMarks)
     {
-        // NOTE: No room for another stack: its marks are not shown.
-        marks = ovlFindMarks(0);
-        if (!marks)
+        // NOTE: A stack beyond the tracking capacity stays out of the treemap.
+        stackMarks = ovlFindTrackedStack(0);
+        if (!stackMarks)
         {
             return;
         }
-        marks->stack = stack;
+        stackMarks->stack = stack;
     }
-    ovlAddMark(marks, subsystem, name, used);
+
+    ovlRecordStackMark(stackMarks, subsystem, scopeName, stackOffset);
 }
 
-void ovlOnRewind(const MemoryStack* stack, uptr used)
+void ovlTrackMemoryStackRewind(const MemoryStack* stack, uptr stackOffset)
 {
-    OvlStackMarks* marks = stack ? ovlFindMarks(stack) : 0;
-    if (marks)
+    OvlStackMarks* stackMarks = stack ? ovlFindTrackedStack(stack) : 0;
+    if (stackMarks)
     {
-        ovlRewindMarks(marks, used);
+        ovlDiscardRewoundStackMarks(stackMarks, stackOffset);
+
         // NOTE: A stack with no marks left frees its slot, so short-lived stacks don't use them up.
-        if (!marks->count)
+        if (!stackMarks->count)
         {
-            marks->stack = 0;
+            stackMarks->stack = 0;
         }
     }
 }
@@ -210,7 +228,7 @@ void ovlRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, U
         .list = list,
     };
     g_Overlay.app = app;
-    OvlStackMarks* marks = ovlFindMarks(frame);
+    OvlStackMarks* marks = ovlFindTrackedStack(frame);
     OvlStackMarks none = {0};
     g_Overlay.frameMarks = marks ? *marks : none;
 }
@@ -248,9 +266,9 @@ b32 ovlInit(void)
     return g_Overlay.ui != 0;
 }
 
-UiContext* ovlOpenForScript(void)
+UiContext* ovlOpenForUiScript(void)
 {
-    g_Overlay.scripting = 1;
+    g_Overlay.isUiScriptRunning = 1;
     g_Overlay.shown = 1;
     return g_Overlay.ui;
 }
@@ -287,7 +305,7 @@ b32 ovlUpdate(SysInput* input, f32 dt)
         g_Overlay.mouseCaptured = overOverlay || (g_Overlay.shown && !window);
         g_Overlay.appMouseCaptured = !g_Overlay.mouseCaptured;
     }
-    if (!g_Overlay.appMouseCaptured && (overOverlay || g_Overlay.mouseCaptured || g_Overlay.scripting))
+    if (!g_Overlay.appMouseCaptured && (overOverlay || g_Overlay.mouseCaptured || g_Overlay.isUiScriptRunning))
     {
         input->mouse.x = -1.0f;
         input->mouse.y = -1.0f;
@@ -387,22 +405,23 @@ static void ovlDrawStats(UiContext* ui, OvlAppStats stats, f64 fps)
     ovlLabel(ui, Str32Lit("FRAME"), 0.0f);
     uiLabelValue(ui, Str32Lit("FPS"), ovlFormat("%.0f", fps));
     uiLabelValue(ui, Str32Lit("Frame time"), ovlFormat("%.1f ms", frameMs));
-    uiTakeRect(ui, 0.0f, OVL_SECTION_GAP);
+    uiReserveLayoutRect(ui, 0.0f, OVL_SECTION_GAP);
     ovlLabel(ui, Str32Lit("RENDER"), 0.0f);
     uiLabelValue(ui, Str32Lit("Draw calls"), ovlFormat("%u", stats.list->commandCount));
     uiLabelValue(ui, Str32Lit("Vertices"), ovlFormat("%u", stats.list->vertexCount));
     uiLabelValue(ui, Str32Lit("Triangles"), ovlFormat("%u", stats.list->indexCount / 3));
-    uiTakeRect(ui, 0.0f, OVL_SECTION_GAP);
+    uiReserveLayoutRect(ui, 0.0f, OVL_SECTION_GAP);
     ovlLabel(ui, Str32Lit("UI"), 0.0f);
     uiLabelValue(ui, Str32Lit("Widgets"), ovlFormat("%u", widgets));
-    uiTakeRect(ui, 0.0f, OVL_SECTION_GAP);
+    uiReserveLayoutRect(ui, 0.0f, OVL_SECTION_GAP);
     ovlLabel(ui, Str32Lit("MEMORY"), 0.0f);
     uiLabelValue(ui, Str32Lit("Permanent used / committed"), ovlSizePair(stats.permanent->used, stats.permanent->committed));
     uiLabelValue(ui, Str32Lit("Frame used / committed"), ovlSizePair(stats.frameUsed, stats.frameCommitted));
     uiEndRegion(ui);
 }
 
-static u32 ovlNameColor(const char* name)
+// NOTE: Hash the tile name so the same scope keeps its color as the treemap changes.
+static u32 ovlPickTreemapTileColor(const char* tileName)
 {
     static const u32 colors[] =
     {
@@ -414,7 +433,7 @@ static u32 ovlNameColor(const char* name)
         DrawColor(140, 132, 70, 255),
     };
     u32 hash = 2166136261u;
-    for (const char* character = name; *character; character += 1)
+    for (const char* character = tileName; *character; character += 1)
     {
         hash = (hash ^ (u8)*character) * 16777619u;
     }
@@ -436,7 +455,7 @@ static void ovlAddTileBytes(OvlTile* tiles, u32* count, const char* name, uptr b
     {
         .name = name,
         .bytes = bytes,
-        .color = ovlNameColor(name),
+        .color = ovlPickTreemapTileColor(name),
     };
     tiles[*count] = tile;
     *count += 1;
@@ -619,8 +638,10 @@ static void ovlDrawLabel(UiContext* ui, DrawList* list, const TextStyle* style, 
         .y = (f32)rect.y0,
         .w = (f32)rect.x1 - x,
         .h = (f32)(rect.y1 - rect.y0),
+        .maxLineCount = 1,
+        .shouldTruncateToFit = 1,
     };
-    txtDrawFittedLine(ui->text, list, clip, label, style, box);
+    txtDraw(ui->text, list, clip, label, style, box);
 }
 
 // NOTE: "name (size)", drawn in the tile's top row.
@@ -709,9 +730,9 @@ static void ovlDrawTooltip(UiContext* ui, DrawList* list, const TextStyle* style
 
 static void ovlDrawMap(UiContext* ui, const OvlStackMarks* marks, uptr used, Str32* tooltip)
 {
-    UiRect area = uiTakeRect(ui, 0.0f, 0.0f);
+    UiRect area = uiReserveLayoutRect(ui, 0.0f, 0.0f);
     b32 hot;
-    b32 clicked = uiSurface(ui, Str32Lit("Treemap"), area, &hot);
+    b32 clicked = uiRegisterClickableRect(ui, Str32Lit("Treemap"), area, &hot);
     DrawRect rect =
     {
         .x0 = (i32)area.x,
@@ -856,7 +877,7 @@ static void ovlDrawMemory(UiContext* ui, OvlAppStats stats, Str32* tooltip)
     uptr used = frame ? stats.frameUsed : stats.permanent->used;
     uptr committed = frame ? stats.frameCommitted : stats.permanent->committed;
     OvlStackMarks emptyMarks = {0};
-    const OvlStackMarks* marks = frame ? &g_Overlay.frameMarks : ovlFindMarks(stats.permanent);
+    const OvlStackMarks* marks = frame ? &g_Overlay.frameMarks : ovlFindTrackedStack(stats.permanent);
     if (!marks)
     {
         marks = &emptyMarks;
@@ -871,7 +892,7 @@ static void ovlDrawMemory(UiContext* ui, OvlAppStats stats, Str32* tooltip)
     uiEndRegion(ui);
 
     uiBeginRow(ui);
-    f32 mapWidth = uiRemainingWidth(ui) * OVL_MAP_WIDTH_RATIO;
+    f32 mapWidth = uiGetRemainingLayoutWidth(ui) * OVL_MAP_WIDTH_RATIO;
     uiBeginRegion(ui, mapWidth, 0.0f, 0.0f);
     uiLabelValue(ui, Str32Lit("TREEMAP"), Str32Lit(""));
     ovlDrawMap(ui, marks, used, tooltip);
@@ -1052,7 +1073,7 @@ static void ovlDrawHierarchy(UiContext* ui, UiContext* app)
     }
     uiEndList(ui, list);
     uiEndScroll(ui);
-    uiNextSplit(ui);
+    uiBeginSplitBottomPane(ui);
     uiBeginRegion(ui, 0.0f, 0.0f, OVL_DETAILS_PADDING);
     ovlLabel(ui, Str32Lit("DETAILS"), 0.0f);
     if (selected < count)
@@ -1083,7 +1104,7 @@ static void ovlDrawHierarchy(UiContext* ui, UiContext* app)
 void ovlBuild(void)
 {
     OvlAppStats stats = g_Overlay.app;
-    if (!g_Overlay.ui || !stats.permanent || (!g_Overlay.shown && !g_Overlay.scripting))
+    if (!g_Overlay.ui || !stats.permanent || (!g_Overlay.shown && !g_Overlay.isUiScriptRunning))
     {
         return;
     }

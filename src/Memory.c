@@ -60,22 +60,15 @@ void* mmStackPush(MemoryStack* stack, uptr size)
     return mmStackPushAligned(stack, size, MM_DEFAULT_ALIGNMENT);
 }
 
-static MemoryMarkHook* g_MemoryOnMark;
-static MemoryRewindHook* g_MemoryOnRewind;
+MemoryScopeHooks g_MemoryScopeHooks;
 
-void mmSetScopeHooks(MemoryMarkHook* onMark, MemoryRewindHook* onRewind)
-{
-    g_MemoryOnMark = onMark;
-    g_MemoryOnRewind = onRewind;
-}
-
-MemoryStackMark mmStackRecordMark(MemoryStack* stack, const char* subsystem, const char* name)
+MemoryStackMark _mmStackGetMark(MemoryStack* stack, const char* subsystem, const char* name)
 {
     MemoryStackMark mark = {0};
     mark.used = stack->used;
-    if (g_MemoryOnMark)
+    if (g_MemoryScopeHooks.onMark)
     {
-        g_MemoryOnMark(stack, subsystem, name, mark.used);
+        g_MemoryScopeHooks.onMark(stack, subsystem, name, mark.used);
     }
     return mark;
 }
@@ -86,9 +79,9 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
     if (mark.used <= stack->used)
     {
         stack->used = mark.used;
-        if (g_MemoryOnRewind)
+        if (g_MemoryScopeHooks.onRewind)
         {
-            g_MemoryOnRewind(stack, stack->used);
+            g_MemoryScopeHooks.onRewind(stack, stack->used);
         }
     }
 }

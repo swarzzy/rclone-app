@@ -90,31 +90,31 @@ Test(OverlayMarks)
     MemoryStack stack = {0};
     OvlStackMarks marks = {0};
     // NOTE: One mark per position: a later mark at the same position takes it over.
-    ovlAddMark(&marks, "a.c", 0, 0);
-    ovlAddMark(&marks, "b.c", 0, 10);
-    ovlAddMark(&marks, "c.c", 0, 10);
-    ovlAddMark(&marks, "d.c", 0, 40);
+    ovlRecordStackMark(&marks, "a.c", 0, 0);
+    ovlRecordStackMark(&marks, "b.c", 0, 10);
+    ovlRecordStackMark(&marks, "c.c", 0, 10);
+    ovlRecordStackMark(&marks, "d.c", 0, 40);
     ExpectEq(marks.count, 3);
     Expect(strcmp(marks.marks[1].subsystem, "c.c") == 0);
     // NOTE: A rewind ends the scopes at or past it.
-    ovlRewindMarks(&marks, 10);
+    ovlDiscardRewoundStackMarks(&marks, 10);
     ExpectEq(marks.count, 1);
-    ovlRewindMarks(&marks, 0);
+    ovlDiscardRewoundStackMarks(&marks, 0);
     ExpectEq(marks.count, 0);
 
     // NOTE: The hooks keep one list per stack and never record the overlay's own stacks.
     OverlayState saved = g_Overlay;
     OverlayState empty = {0};
     g_Overlay = empty;
-    ovlOnMark(&stack, "app.c", 0, 0);
-    ovlOnMark(&g_Overlay.frame, "DebugOverlay.c", 0, 0);
-    ovlOnMark(&g_Overlay.permanent, "DebugOverlay.c", 0, 0);
-    OvlStackMarks* found = ovlFindMarks(&stack);
+    ovlTrackMemoryStackMark(&stack, "app.c", 0, 0);
+    ovlTrackMemoryStackMark(&g_Overlay.frame, "DebugOverlay.c", 0, 0);
+    ovlTrackMemoryStackMark(&g_Overlay.permanent, "DebugOverlay.c", 0, 0);
+    OvlStackMarks* found = ovlFindTrackedStack(&stack);
     Require(found);
     ExpectEq(found->count, 1);
-    Expect(!ovlFindMarks(&g_Overlay.frame));
-    Expect(!ovlFindMarks(&g_Overlay.permanent));
-    ovlOnRewind(&stack, 0);
+    Expect(!ovlFindTrackedStack(&g_Overlay.frame));
+    Expect(!ovlFindTrackedStack(&g_Overlay.permanent));
+    ovlTrackMemoryStackRewind(&stack, 0);
     ExpectEq(found->count, 0);
     g_Overlay = saved;
 }
@@ -122,12 +122,12 @@ Test(OverlayMarks)
 Test(OverlayTreemap)
 {
     OvlStackMarks marks = {0};
-    ovlAddMark(&marks, "Text", "font atlas", 10);
-    ovlAddMark(&marks, "UI", "context", 30);
-    ovlAddMark(&marks, "Text", 0, 50);
-    ovlAddMark(&marks, "Text", "font atlas", 70);
-    ovlAddMark(&marks, "Tiny", 0, 99);
-    ovlAddMark(&marks, "UI", "unused", 100);
+    ovlRecordStackMark(&marks, "Text", "font atlas", 10);
+    ovlRecordStackMark(&marks, "UI", "context", 30);
+    ovlRecordStackMark(&marks, "Text", 0, 50);
+    ovlRecordStackMark(&marks, "Text", "font atlas", 70);
+    ovlRecordStackMark(&marks, "Tiny", 0, 99);
+    ovlRecordStackMark(&marks, "UI", "unused", 100);
     DrawRect bounds =
     {
         .x0 = 10,
@@ -214,7 +214,7 @@ Test(OverlayTreeRowFits)
     uiEnd(ui);
 }
 
-Test(OverlayChromeIcons)
+Test(OverlayWindowButtonBitmaps)
 {
     UiContext* ui = testUiReset();
     SysInput input = testUiInput(1.0f);
@@ -226,15 +226,17 @@ Test(OverlayChromeIcons)
     b32 shown = 1;
     uiBegin(ui, &input, &g_TestDrawList);
     uiBeginWindow(ui, Str32Lit("Overlay"), &window, &shown);
-    u32 iconVertices = 0;
-    for (u32 index = 0; index < g_TestDrawList.vertexCount; index += 1)
+    u32 bitmapCommands = 0;
+    for (u32 index = 0; index < g_TestDrawList.commandCount; index += 1)
     {
-        if (g_TestDrawList.vertices[index].color == UI_COLOR_TEXT)
+        const DrawCommand* command = &g_TestDrawList.commands[index];
+        if (command->texture != RENDER_WHITE_TEXTURE && command->shader == DrawShader_Textured)
         {
-            iconVertices += 1;
+            ExpectEq(command->indexCount, 6);
+            bitmapCommands += 1;
         }
     }
-    ExpectEq(iconVertices, 24);
+    ExpectEq(bitmapCommands, 2);
     uiEndWindow(ui);
     uiEnd(ui);
 }
@@ -244,14 +246,21 @@ Test(OverlayStackSlotFreed)
     OverlayState saved = g_Overlay;
     OverlayState empty = {0};
     g_Overlay = empty;
+    u8 overlayMemory[64] = {0};
+    g_Overlay.permanent = mmStackCreate(overlayMemory, sizeof(overlayMemory));
+    u8* scratchMemory = mmStackPush(&g_Overlay.permanent, 32);
+    MemoryStack overlayScratch = mmStackCreate(scratchMemory, 32);
+    ovlTrackMemoryStackMark(&overlayScratch, "Text", "glyph scratch", 0);
+    Expect(!ovlFindTrackedStack(&overlayScratch));
+
     MemoryStack stacks[OVL_MAX_STACKS + 1] = {0};
     // NOTE: Short-lived stacks rewound to empty give their slot back, so more stacks than slots still get one.
     for (u32 i = 0; i < ArrayCount(stacks); i += 1)
     {
-        ovlOnMark(&stacks[i], "a.c", 0, 0);
-        Expect(ovlFindMarks(&stacks[i]) != 0);
-        ovlOnRewind(&stacks[i], 0);
-        Expect(!ovlFindMarks(&stacks[i]));
+        ovlTrackMemoryStackMark(&stacks[i], "a.c", 0, 0);
+        Expect(ovlFindTrackedStack(&stacks[i]) != 0);
+        ovlTrackMemoryStackRewind(&stacks[i], 0);
+        Expect(!ovlFindTrackedStack(&stacks[i]));
     }
     g_Overlay = saved;
 }
@@ -276,9 +285,9 @@ Test(OverlayWindowScript)
     MemoryStack frame = {0};
     frame.used = Kilobytes(4);
     frame.committed = Kilobytes(64);
-    ovlOnMark(&permanent, "Text", "atlas", 0);
+    ovlTrackMemoryStackMark(&permanent, "Text", "atlas", 0);
     ovlRecordAppStats(&permanent, &frame, app, &g_TestDrawList);
-    UiContext* overlay = ovlOpenForScript();
+    UiContext* overlay = ovlOpenForUiScript();
     UiScript* script = testScriptCreate(
         "expect Stats value 1\nclick Maximize\nwait \"Debug overlay\" value 1\n"
         "click Maximize\nwait \"Debug overlay\" value 0\n"
@@ -317,7 +326,7 @@ Test(OverlayWindowScript)
     ExpectEq(g_Overlay.window.height, 678);
     Expect(g_Overlay.splitFraction > 0.52f);
 
-    ovlOnRewind(&permanent, 0);
+    ovlTrackMemoryStackRewind(&permanent, 0);
     sysFreePages(g_Overlay.frame.memory);
     sysFreePages(g_Overlay.permanent.memory);
     OverlayState empty = {0};

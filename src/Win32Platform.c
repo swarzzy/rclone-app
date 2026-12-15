@@ -885,7 +885,9 @@ static b32 win32InitApp(void)
             win32StartRclone(&stack, exeDirectory);
         }
         // NOTE: Before appInit, so the overlay sees the app's first marks.
-        mmSetScopeHooks(ovlOnMark, ovlOnRewind);
+        g_MemoryScopeHooks.onMark = ovlTrackMemoryStackMark;
+        g_MemoryScopeHooks.onRewind = ovlTrackMemoryStackRewind;
+
         Str8 overlayFlag = Str8Lit("--ui-overlay");
         b32 overlayScript = ok && count && args[0].size == overlayFlag.size &&
             memcmp(args[0].data, overlayFlag.data, overlayFlag.size) == 0;
@@ -904,7 +906,7 @@ static b32 win32InitApp(void)
                 if (ok)
                 {
                     srunStart(&g_OverlayScript, &g_OverlayScriptMemory, &g_OverlayScriptMemory, args + 1, count - 1);
-                    g_OverlayScriptUi = ovlOpenForScript();
+                    g_OverlayScriptUi = ovlOpenForUiScript();
                 }
             }
         }

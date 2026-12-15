@@ -79,6 +79,9 @@ typedef struct TextBox
     f32 y;
     f32 w;
     f32 h;
+    u32 maxLineCount; // NOTE: 0 uses the default layout limit.
+    // NOTE: Drop characters past the width instead of wrapping. Draw only when the resulting lines fit the height.
+    b32 shouldTruncateToFit;
 } TextBox;
 
 typedef struct TextContext TextContext;
@@ -96,11 +99,10 @@ void txtBeginFrame(TextContext* text);
 // NOTE: Uploads glyphs baked this frame. Returns 1 when some glyphs didn't fit: draw another frame.
 b32 txtEndFrame(TextContext* text);
 
-// NOTE: Lays text out in box and pushes its glyphs into list, cut by clip. Returns the width of the longest line and
-// the height of all lines; list 0 only measures (box.h and valign don't matter then).
+// NOTE: The box sets text position, alignment and line layout in pixels. The clip is the renderer's scissor: it
+// hides pixels outside its edges (for example, in a scroll view) without changing layout or measurements.
+// Returns the width of the longest line and the height of all laid-out lines. Pass list 0 to measure only.
 Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box);
-// NOTE: Draws the plain first line, stopping before a character would exceed the box width. Requires a full line of height.
-void txtDrawFittedLine(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box);
 // NOTE: The width of string drawn as one line, trailing spaces included (txtDraw drops them), for carets. No markup;
 // box, alignment and wrap don't matter.
 f32 txtWidth(TextContext* text, Str32 string, const TextStyle* style);

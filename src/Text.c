@@ -440,7 +440,7 @@ static void txtAddChar(TextContext* text, u32* count, u32 codepoint, f32 size, u
 }
 
 // NOTE: Fills text->chars from the string, applying tags when style->markup. Returns the character count.
-static u32 txtBuildChars(TextContext* text, Str32 string, const TextStyle* style)
+static u32 txtBuildChars(TextContext* text, Str32 string, const TextStyle* style, u32 maxLineCount)
 {
     f32 sizes[TEXT_MAX_TAG_DEPTH + 1];
     u32 colors[TEXT_MAX_TAG_DEPTH + 1];
@@ -451,6 +451,7 @@ static u32 txtBuildChars(TextContext* text, Str32 string, const TextStyle* style
 
     u32 count = 0;
     uptr at = 0;
+    u32 sourceLineCount = 0;
     while (at < string.size && count < TEXT_MAX_CHARS)
     {
         if (style->markup && string.data[at] == '<')
@@ -487,20 +488,36 @@ static u32 txtBuildChars(TextContext* text, Str32 string, const TextStyle* style
             }
         }
 
-        txtAddChar(text, &count, string.data[at], sizes[sizeDepth], colors[colorDepth], style);
+        u32 codepoint = string.data[at];
+        txtAddChar(text, &count, codepoint, sizes[sizeDepth], colors[colorDepth], style);
+        if (codepoint == '\n')
+        {
+            // NOTE: Wrapping can only add lines. Skip baking glyphs on source lines past the layout limit.
+            sourceLineCount += 1;
+            if (sourceLineCount == maxLineCount)
+            {
+                break;
+            }
+        }
         at += 1;
     }
     return count;
 }
 
 // NOTE: Splits the characters into text->lines. Returns the line count.
-static u32 txtBreakLines(TextContext* text, u32 charCount, const TextStyle* style, f32 maxWidth)
+static u32 txtBreakLines(TextContext* text, u32 charCount, const TextStyle* style, TextBox box)
 {
     TextChar* chars = text->chars;
     f32 spacing = style->letterSpacing * style->scale;
     u32 lineCount = 0;
     u32 first = 0;
-    while (first < charCount && lineCount < TEXT_MAX_LINES)
+    u32 maxLineCount = TEXT_MAX_LINES;
+    if (box.maxLineCount && box.maxLineCount < maxLineCount)
+    {
+        maxLineCount = box.maxLineCount;
+    }
+
+    while (first < charCount && lineCount < maxLineCount)
     {
         // NOTE: end is one past the line's last character, next the first character of the next line.
         u32 end = first;
@@ -508,6 +525,7 @@ static u32 txtBreakLines(TextContext* text, u32 charCount, const TextStyle* styl
         u32 lastSpace = 0;
         b32 hasSpace = 0;
         b32 wrapped = 0;
+        b32 wasTruncated = 0;
         f32 x = 0.0f;
         while (end < charCount)
         {
@@ -517,9 +535,26 @@ static u32 txtBreakLines(TextContext* text, u32 charCount, const TextStyle* styl
                 next = end + 1;
                 break;
             }
+            b32 exceedsWidth = x + ch->advance - spacing > box.w;
+            if (box.shouldTruncateToFit && exceedsWidth)
+            {
+                wasTruncated = 1;
+                // NOTE: The rest of this source line is discarded. Resume after its newline if another line fits.
+                next = end;
+                while (next < charCount && chars[next].codepoint != '\n')
+                {
+                    next += 1;
+                }
+                if (next < charCount)
+                {
+                    next += 1;
+                }
+                break;
+            }
+
             b32 space = ch->codepoint == ' ';
             // NOTE: The first character always goes on the line, however wide, so every line makes progress.
-            if (style->wrap && end > first && x + ch->advance - spacing > maxWidth)
+            if (style->wrap && end > first && exceedsWidth)
             {
                 wrapped = 1;
                 next = end;
@@ -569,8 +604,9 @@ static u32 txtBreakLines(TextContext* text, u32 charCount, const TextStyle* styl
         {
             line.width -= spacing;
         }
-        // NOTE: The dropped spaces and the '\n' count for the height, so an empty line is as tall as its text.
-        for (u32 i = first; i < next && i < charCount; i += 1)
+        // NOTE: Spaces and newlines count toward line height, except in a suffix discarded by truncation.
+        u32 heightEnd = wasTruncated ? end : next;
+        for (u32 i = first; i < heightEnd && i < charCount; i += 1)
         {
             line.size = fMax(line.size, chars[i].size);
         }
@@ -610,7 +646,7 @@ static Vector2 txtLayout(TextContext* text, DrawList* list, DrawRect clip, u32 c
 {
     Vector2 size = {0};
     TextFont* font = style->font;
-    u32 lineCount = txtBreakLines(text, charCount, style, box.w);
+    u32 lineCount = txtBreakLines(text, charCount, style, box);
     f32 lineHeight = style->lineHeight > 0.0f ? style->lineHeight : 1.0f;
     for (u32 i = 0; i < lineCount; i += 1)
     {
@@ -618,6 +654,11 @@ static Vector2 txtLayout(TextContext* text, DrawList* list, DrawRect clip, u32 c
         size.y += text->lines[i].size * font->lineHeight * lineHeight;
     }
     if (!list)
+    {
+        return size;
+    }
+
+    if (box.shouldTruncateToFit && (size.y > box.h || clip.x0 >= clip.x1 || clip.y0 >= clip.y1))
     {
         return size;
     }
@@ -680,43 +721,8 @@ Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str32 string, 
     {
         return size;
     }
-    u32 charCount = txtBuildChars(text, string, style);
+    u32 charCount = txtBuildChars(text, string, style, box.maxLineCount);
     return txtLayout(text, list, clip, charCount, style, box);
-}
-
-void txtDrawFittedLine(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box)
-{
-    if (!style->font || box.w <= 0.0f || clip.x0 >= clip.x1 || clip.y0 >= clip.y1)
-    {
-        return;
-    }
-    f32 lineHeight = style->lineHeight > 0.0f ? style->lineHeight : 1.0f;
-    if (style->size * style->scale * style->font->lineHeight * lineHeight > box.h)
-    {
-        return;
-    }
-
-    TextStyle plain = *style;
-    plain.markup = 0;
-    plain.wrap = 0;
-    uptr length = 0;
-    while (length < string.size && string.data[length] != '\n')
-    {
-        length += 1;
-    }
-    string.size = length;
-    u32 count = txtBuildChars(text, string, &plain);
-    f32 width = 0.0f;
-    u32 end = 0;
-    while (end < count && width + text->chars[end].advance <= box.w)
-    {
-        width += text->chars[end].advance;
-        end += 1;
-    }
-    if (end > 0)
-    {
-        txtLayout(text, list, clip, end, &plain, box);
-    }
 }
 
 f32 txtWidth(TextContext* text, Str32 string, const TextStyle* style)
@@ -727,7 +733,7 @@ f32 txtWidth(TextContext* text, Str32 string, const TextStyle* style)
     }
     TextStyle plain = *style;
     plain.markup = 0;
-    u32 charCount = txtBuildChars(text, string, &plain);
+    u32 charCount = txtBuildChars(text, string, &plain, 0);
     f32 width = 0.0f;
     for (u32 i = 0; i < charCount; i += 1)
     {

@@ -232,7 +232,7 @@ static const TestCase g_Tests[] =
     TestEntry(OverlayTreemap),
     TestEntry(OverlayTileLabelsFit),
     TestEntry(OverlayTreeRowFits),
-    TestEntry(OverlayChromeIcons),
+    TestEntry(OverlayWindowButtonBitmaps),
     TestEntry(OverlayStackSlotFreed),
     TestEntry(OverlayWindowScript),
     TestEntry(RemoteFileSourceDisk),

@@ -50,16 +50,9 @@
 // input's dpiScale. Width 0 fills what is left of the row or column; a scrollview height of 0 fills the window height
 // that is left. Stored and dumped rects are window pixels.
 //
-// A region takes a rect from the current layout, clips what it contains, and starts a column with caller-supplied
-// padding. uiTakeRect reserves space for custom drawing in the same layout. uiSurface registers that rect for input
-// and the dump. A window takes its restore position and size from UiWindow in 96-DPI units. Its chrome clips the
-// body, reserves space for the resize grip, drags the title, maximizes/restores, and clears visibility on Close. Draw it
-// at the root and pair uiBeginWindow with uiEndWindow.
-// uiTabs uses equal-width tabs and a caller-owned selected index. uiBeginSplit and uiNextSplit lay out the top and
-// bottom panes of a horizontal splitter. The caller owns the top fraction and ends the bottom pane with uiEndRegion.
-// uiTreeRow returns a row selection, indents by depth, and toggles the caller's expansion state when its marker is
-// clicked. It draws the first line of the description, fitted to the row width. Pass no expansion pointer
-// for a leaf. uiLabelValue draws a single row with its value right-aligned.
+// Use a region for a clipped column or reserve a rectangle for custom drawing and register it for input.
+// Root-level windows provide a title bar with drag, maximize and close controls, and a clipped body with a resize
+// grip. Window buttons use embedded bitmaps. The overlay uses tabs and a top/bottom splitter to organize its views.
 // uiBeginScroll takes explicit padding in 96-DPI units. Use zero for content flush with the view.
 //
 // INTERACTION
@@ -210,6 +203,7 @@ b32 uiWantsPaste(UiContext* ui, SysInput* input);
 void uiSetClipboard(UiContext* ui, Str32 text);
 // NOTE: The UI's clipboard when a field copied into it this update, else size 0: put it on the OS clipboard.
 Str32 uiGetCopiedText(UiContext* ui);
+
 typedef struct UiRect
 {
     f32 x;
@@ -227,16 +221,37 @@ typedef struct UiWindow
     b32 maximized;
 } UiWindow;
 
+// NOTE: At the root, open a clipped window body. The caller owns restore bounds in 96-DPI units and calls this
+// while shown is true. Close clears shown. Pair with uiEndWindow even if Close was clicked this frame.
 void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown);
+// NOTE: Ends the window body layout and clip and finishes drawing the window.
 void uiEndWindow(UiContext* ui);
+
+// NOTE: Draw a full-width strip of equal-width tabs. Pass a nonempty label array and a caller-owned selected index.
 void uiTabs(UiContext* ui, const Str32* labels, u32 count, u32* selected);
-UiRect uiTakeRect(UiContext* ui, f32 width, f32 height);
-f32 uiRemainingWidth(UiContext* ui);
+
+// NOTE: Advance the layout and return the reserved rectangle in window pixels for custom drawing. Width and height
+// are in 96-DPI units, clamped to available space. Use zero to fill the remaining space on that axis.
+UiRect uiReserveLayoutRect(UiContext* ui, f32 width, f32 height);
+// NOTE: Read available row or column width in 96-DPI units without advancing the layout.
+f32 uiGetRemainingLayoutWidth(UiContext* ui);
+// NOTE: Reserve a rectangle, clip to it, and start a column inset by padding on all sides in 96-DPI units.
 void uiBeginRegion(UiContext* ui, f32 width, f32 height, f32 padding);
+// NOTE: End the current region and resume the parent layout after the reserved rectangle.
 void uiEndRegion(UiContext* ui);
-void uiBeginSplit(UiContext* ui, Str32 label, f32* fraction);
-void uiNextSplit(UiContext* ui);
+
+// NOTE: Fill the remaining space with a top and bottom pane separated by a draggable bar. Pass the caller-owned
+// fraction of available pane height for the top pane. Draw the top pane first. Splitters cannot be nested.
+void uiBeginSplit(UiContext* ui, Str32 label, f32* topPaneFraction);
+// NOTE: End the top pane and enter the bottom pane. Finish the bottom pane with uiEndRegion.
+void uiBeginSplitBottomPane(UiContext* ui);
+
+// NOTE: Draw one row with a left-aligned label and a right-aligned value. Use a unique label for the widget ID.
 void uiLabelValue(UiContext* ui, Str32 label, Str32 value);
 #define UI_TREE_ROW_HEIGHT 18.0f
+// NOTE: Draw one indented row and return its selection click. The first line of description is fitted to the row.
+// Pass a caller-owned expanded state to show a separate toggle, or zero for a leaf.
 b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 selected, b32* expanded);
-b32 uiSurface(UiContext* ui, Str32 label, UiRect rect, b32* hot);
+// NOTE: Register a custom-drawn rectangle in window pixels for input and widget dumps. Return its click and write
+// whether it is hot so the caller can draw feedback. This does not reserve layout space or draw anything.
+b32 uiRegisterClickableRect(UiContext* ui, Str32 label, UiRect rect, b32* isHot);
