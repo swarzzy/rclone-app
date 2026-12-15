@@ -131,6 +131,12 @@ typedef struct ButtonState
 
 #define SYS_INPUT_TEXT_CHARS 64
 
+// NOTE: Constants of the machine, known before appInit.
+typedef struct SysInfo
+{
+    uptr pageSize;
+} SysInfo;
+
 typedef struct SysInput
 {
     ButtonState keys[Key_Count];

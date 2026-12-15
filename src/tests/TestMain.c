@@ -6,6 +6,7 @@
 // test fails or no test matches the filter.
 
 #include "Base.h"
+#include "Platform.h"
 #include "tests/Test.h"
 
 #include <stdarg.h>
@@ -15,19 +16,37 @@
 #include <windows.h>
 
 // NOTE: Copies of the Win32Platform.c page functions, which Memory.c calls; the tests leave that file out.
+static b32 g_TestFailPageReserve;
+static b32 g_TestFailPageCommit;
+static uptr g_TestPageReserveCalls;
+static void* g_TestLastPageReserve;
+
 void* sysReservePages(uptr size)
 {
-    return VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
+    g_TestPageReserveCalls += 1;
+    g_TestLastPageReserve = 0;
+    if (!g_TestFailPageReserve)
+    {
+        g_TestLastPageReserve = VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
+    }
+    return g_TestLastPageReserve;
 }
 
 b32 sysCommitPages(void* memory, uptr size)
 {
-    return VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
+    return !g_TestFailPageCommit && VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
 }
 
 void sysFreePages(void* memory)
 {
     VirtualFree(memory, 0, MEM_RELEASE);
+}
+
+static f64 g_TestSeconds;
+
+f64 sysGetSeconds(void)
+{
+    return g_TestSeconds;
 }
 
 // Code under test.
@@ -40,6 +59,8 @@ void sysFreePages(void* memory)
 #include "UiDebug.c"
 #include "Json.c"
 #include "Rclone.c"
+#include "RemoteFileSource.c"
+#include "FileIndex.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
 #undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
@@ -71,12 +92,7 @@ void rUpdateTexture(u32 texture)
     (void)texture;
 }
 
-// NOTE: DebugOverlay.c reads the clock and submits its list.
-f64 sysGetSeconds(void)
-{
-    return 0.0;
-}
-
+// NOTE: DebugOverlay.c submits its list without a renderer in the tests.
 void rSubmit(const DrawList* list)
 {
     (void)list;
@@ -94,6 +110,8 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/JsonTests.c"
 #include "tests/RcloneTests.c"
 #include "tests/DebugOverlayTests.c"
+#include "tests/RemoteFileSourceTests.c"
+#include "tests/FileIndexTests.c"
 
 static const TestCase g_Tests[] =
 {
@@ -112,6 +130,17 @@ static const TestCase g_Tests[] =
     TestEntry(MemoryReserveOddSize),
     TestEntry(MemoryReserveFails),
     TestEntry(MemoryScopeHooks),
+    TestEntry(MemoryBlockCreateIsLazy),
+    TestEntry(MemoryBlockZeroIsEmpty),
+    TestEntry(MemoryBlockPageLayout),
+    TestEntry(MemoryBlockReuseOrder),
+    TestEntry(MemoryBlockInUseFlag),
+    TestEntry(MemoryBlockBadFreeIgnored),
+    TestEntry(MemoryBlockCountAndPurge),
+    TestEntry(MemoryBlockManyIndependentPages),
+    TestEntry(MemoryBlockReserveFails),
+    TestEntry(MemoryBlockCommitFails),
+    TestEntry(MemoryBlockIdsDiffer),
     TestEntry(InputPressAndReleaseInOneUpdate),
     TestEntry(InputRepeatAndStrayRelease),
     TestEntry(InputEndUpdateKeepsHeldState),
@@ -129,6 +158,7 @@ static const TestCase g_Tests[] =
     TestEntry(Utf8Str32Conversions),
     TestEntry(Utf8TextForLog),
     TestEntry(Str32Compare),
+    TestEntry(Str32ParentPath),
     TestEntry(TextParseTag),
     TestEntry(TextMarkup),
     TestEntry(TextMarkupNesting),
@@ -205,6 +235,18 @@ static const TestCase g_Tests[] =
     TestEntry(OverlayChromeIcons),
     TestEntry(OverlayStackSlotFreed),
     TestEntry(OverlayWindowScript),
+    TestEntry(RemoteFileSourceDisk),
+    TestEntry(RemoteFileSourceVirtualDir),
+    TestEntry(RemoteFileSourceFailures),
+    TestEntry(RemoteFileSourceReusesCallerStack),
+    TestEntry(RemoteFileSourceListsAfterDelay),
+    TestEntry(RemoteFileSourceNewFetchReplacesOld),
+    TestEntry(RemoteFileSourceCancel),
+    TestEntry(FileIndexLoadsFromRemote),
+    TestEntry(FileIndexLeavingDirCancelsFetch),
+    TestEntry(FileIndexSorts),
+    TestEntry(FileIndexKeepsWhatFits),
+    TestEntry(FileIndexKeepsPathsThatFit),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

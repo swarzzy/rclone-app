@@ -19,6 +19,15 @@ No snake\_case except constants. Every function starts with its module prefix (`
 | Platform and backend code | layer prefix + VerbNoun | `win32OpenWindow`, `d3d11CreateDevice` |
 | Files | PascalCase | `Memory.c`, `Win32Platform.c` |
 
+A reader must understand a name without reading the code around it. Never shorten a name to save typing or tokens; long is fine.
+
+- Full words that say what the thing is or holds: `dirFirstBlock`, not `found`; `fileListScroll`, not `files`.
+- A function name has a verb after the prefix: `fiGetFileEntrySize`, `fiAllocDirBlock`; not `fiEntrySize`, `fiNewBlock`, `fiBlockDir`.
+- Units in the name: `Size` is bytes, `Length` is characters, `Count` is items, `Offset` is bytes from a start: `keyLength`, `nextEntryOffset`. (`Str8.size` and `Str32.size` are the old exception: bytes and characters.)
+- A link says where it leads: `nextThisDirBlock`, `nextAnotherDirBlock`; not `next`, `nextDir`.
+- Booleans read as a question: `isDirRow`, `hasParentRow`, `shouldNavigate`.
+- A comment says what a name can't: the unit or the invariant, never a restatement of the name.
+
 ## Base types, macros and asserts
 
 `Base.h` defines them; nothing else redefines them.
@@ -36,6 +45,7 @@ typedef uintptr_t uptr;
 #define ArrayCount(a) (sizeof(a) / sizeof((a)[0]))
 #define Kilobytes(n) ((u64)(n) << 10)
 #define Megabytes(n) ((u64)(n) << 20)
+#define AlignTo(valueToAlign, type) (((uptr)(valueToAlign) + _Alignof(type) - 1) / _Alignof(type) * _Alignof(type))
 
 #if BUILD_DEBUG
 #define Assert(c) do { if (!(c)) __debugbreak(); } while (0)
@@ -101,6 +111,7 @@ No `malloc` or `free`. Memory is `VirtualAlloc` pages carved by stacks, arenas a
 
 - The main tool is a stack: a bump allocator over reserved pages, committed as it grows, with mark and rewind. One permanent stack, one frame stack rewound every frame, one per rclone job that dies with it. Scratch work is a mark and rewind on the frame stack.
 - Every `.c` file that takes stack marks defines `MM_SCOPE_NAME` at the top and undefines it at the end. Use the same subsystem name across related files. Use `mmStackGetMark` for small allocations (shown as "uncategorized") and `mmStackGetMarkNamed` for allocations above roughly 1 KB.
+- Create memory structs (stacks and block allocators) only at the app root (appInit in App.c, or in the test for tests) and pass them down to the modules that use them, so every allocation is easy to trace. A module never reserves its own. The platform layer's startup stack is exempt.
 - A zeroed struct is a valid empty state, so `= {0}` is all most things need.
 - Prefer fixed-capacity arrays where a hard limit makes sense (jobs, remotes). No container library.
 - Strings have a length, no NUL terminator.

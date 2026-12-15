@@ -63,7 +63,8 @@ typedef struct Win32State
 } Win32State;
 
 static Win32State g_Win32;
-static SysInput g_Input;
+static SysInput g_Input = {0};
+static SysInfo g_SystemInfo = {0};
 static ScriptRunner g_OverlayScript;
 static MemoryStack g_OverlayScriptMemory;
 static UiContext* g_OverlayScriptUi;
@@ -888,7 +889,7 @@ static b32 win32InitApp(void)
         Str8 overlayFlag = Str8Lit("--ui-overlay");
         b32 overlayScript = ok && count && args[0].size == overlayFlag.size &&
             memcmp(args[0].data, overlayFlag.data, overlayFlag.size) == 0;
-        ok = ok && appInit(exeDirectory, args, overlayScript ? 0 : count);
+        ok = ok && appInit(&g_SystemInfo, exeDirectory, args, overlayScript ? 0 : count);
         if (ok)
         {
             if (!ovlInit())
@@ -958,6 +959,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
 
     // NOTE: The DPI is known only once the window sits on a monitor, so size it after creation.
     UINT dpi = GetDpiForWindow(window);
+    SYSTEM_INFO info = {0};
+    GetSystemInfo(&info);
+    g_SystemInfo.pageSize = info.dwPageSize;
     g_Input.dpiScale = (f32)dpi / (f32)USER_DEFAULT_SCREEN_DPI;
     RECT rect =
     {

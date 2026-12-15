@@ -37,6 +37,8 @@ typedef struct Str32
 #define Kilobytes(n) ((u64)(n) << 10)
 #define Megabytes(n) ((u64)(n) << 20)
 #define Gigabytes(n) ((u64)(n) << 30)
+// NOTE: valueToAlign (a size, an offset or a pointer) rounded up to a multiple of type's alignment, as a uptr.
+#define AlignTo(valueToAlign, type) (((uptr)(valueToAlign) + _Alignof(type) - 1) / _Alignof(type) * _Alignof(type))
 
 #if BUILD_DEBUG
 #define Assert(c) do { if (!(c)) __debugbreak(); } while (0)

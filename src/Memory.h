@@ -17,6 +17,13 @@
 // A mark also starts a scope, with a subsystem and optional name: the bytes pushed after it belong to it until the
 // next mark or a rewind past it. The stack keeps no record of that; mmSetScopeHooks lets the platform hand marks and
 // rewinds to the debug overlay, which draws them.
+//
+// Block allocator: each new block reserves and commits one system page on demand. The first
+// 128 bytes are a private header, leaving blockSize bytes for the caller. Free keeps pages
+// committed for LIFO reuse. Purge releases the free list. The count includes live and free pages.
+// Reused blocks retain their contents. A zeroed BlockAllocator is empty and allocations fail.
+// The header tracks whether the block is in use. Freeing a block of another allocator or a free
+// block asserts in debug and does nothing in release.
 
 #include "Base.h"
 
@@ -56,3 +63,19 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark);
 typedef void MemoryMarkHook(const MemoryStack* stack, const char* subsystem, const char* name, uptr used);
 typedef void MemoryRewindHook(const MemoryStack* stack, uptr used);
 void mmSetScopeHooks(MemoryMarkHook* onMark, MemoryRewindHook* onRewind);
+
+typedef struct BlockHeader BlockHeader;
+
+typedef struct BlockAllocator
+{
+    uptr pageSize;
+    uptr blockSize; // NOTE: Bytes the caller gets: pageSize minus the header.
+    uptr id;
+    uptr blockCount;
+    BlockHeader* freeList;
+} BlockAllocator;
+
+BlockAllocator mmCreateBlockAllocator(uptr pageSize);
+void* mmBlockAlloc(BlockAllocator* blocks);
+void mmBlockFree(BlockAllocator* blocks, void* block);
+void mmBlocksPurge(BlockAllocator* blocks);

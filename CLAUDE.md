@@ -23,7 +23,7 @@ Waiting for Codex: run it in the foreground with stdin closed (`< /dev/null`, or
 - A solution that needs lots of edge-case logic is the wrong one; find another. Do fewer things, reliably.
 - Only code the user asked for and that is used. No helpers, options or API "for later".
 - rclone asks: don't trust them blindly. First check the ask is possible and sensible, and look for a better approach.
-- Every token matters: keep answers, docs and log lines short.
+- Every token matters: keep answers, docs and log lines short. Never in names: identifiers are full and clear (STYLE.md, Naming).
 
 ## 3. Every feature (PR with code), in order
 

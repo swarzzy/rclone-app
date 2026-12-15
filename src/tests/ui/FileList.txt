@@ -1,9 +1,110 @@
-# The real app's file list: each file is an item that highlights under the mouse and logs its path when clicked.
-# Needs rclone.conf with "[s3]" and "type = local", the app started in its build folder, so rclone-app.exe is listed.
-# Check the click with stdout redirected: the log has "clicked rclone-app.exe".
-wait Loading... absent 60
-expect Files/rclone-app.exe flags !hot
-click Files/rclone-app.exe
-frames 1
-expect Files/rclone-app.exe flags hot
+# Browses the mocked remote (src/RemoteFileSource.c) through the file index: loading, a listing left before it
+# finishes, sorting, and a directory over the index's 10000 entries. Slash labels use the widget IDs from the dumps:
+# fake-bucket/ #f7252e61; in fake-bucket huge/ #0efe85b3, many/ #ffb81088, sub/ #838e572c; in sub deep/ #8b2657ec.
+wait #f7252e61 present
+expect s3: present
+expect .. absent
+expect "Sorted by name, ascending" present
+dump
+click #f7252e61
+wait Loading... present
+expect .. present
+expect a&b.txt absent
+wait a&b.txt present
+expect Loading... absent
+expect s3:fake-bucket present
+expect #f7252e61 absent
+expect #0efe85b3 present
+expect #ffb81088 present
+expect #838e572c present
+expect B.txt present
+expect empty.txt present
+expect "5 B" present
+expect "2.0 KB" present
+expect "0 B" present
+expect "2025-12-06 05:46" present
+expect file1.txt absent
+expect café.bin absent
+dump
+click Size
+wait "Sorted by size, ascending" present
+expect #f657ac8d present
+dump
+click Size
+wait "Sorted by size, descending" present
+expect #3f9af43a present
+dump
+click Modified
+wait "Sorted by modified, ascending" present
+# Fixture timestamps tie, so name breaks the tie.
+expect #13a1d447 present
+dump
+click Modified
+wait "Sorted by modified, descending" present
+expect #f657ac8d present
+click Name
+wait "Sorted by name, ascending" present
+expect #13a1d447 present
+click Name
+wait "Sorted by name, descending" present
+expect #f657ac8d present
+click Name
+wait "Sorted by name, ascending" present
+click a&b.txt
+click #ffb81088
+wait file1.txt present
+expect .. present
+expect "3 B" present
+expect file300.txt absent
+expect a&b.txt absent
+dump
+click ..
+wait a&b.txt present
+expect file1.txt absent
+click #838e572c
+wait café.bin present
+expect .. present
+expect #8b2657ec present
+expect "40 B" present
+expect a&b.txt absent
+expect x.txt absent
+dump
+# Leaving deep before its listing finishes: the late listing lands nowhere.
+click #8b2657ec
+wait Loading... present
+expect x.txt absent
+click ..
+wait café.bin present
+frames 40
+expect café.bin present
+expect x.txt absent
+expect Loading... absent
+click #8b2657ec
+wait x.txt present
+expect .. present
+expect "7 B" present
+# The file name and its formatted size are identical.
+expect "0 B" present
+expect café.bin absent
+expect #8b2657ec absent
+dump
+click ..
+wait café.bin present
+expect x.txt absent
+click ..
+wait a&b.txt present
+click #0efe85b3
+wait "Showing 10000 of 10050 entries" present
+expect file1.txt present
+expect a&b.txt absent
+dump
+click ..
+wait a&b.txt present
+expect "Showing 10000 of 10050 entries" absent
+click ..
+wait #f7252e61 present
+expect s3: present
+expect .. absent
+expect a&b.txt absent
+expect #0efe85b3 absent
 dump
