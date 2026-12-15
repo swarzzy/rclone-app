@@ -167,6 +167,78 @@ Test(OverlayTreemap)
     Expect(!ovlHitTile(tiles, count, mouse));
 }
 
+Test(OverlayTileLabelsFit)
+{
+    UiContext* ui = testUiReset();
+    ui->text = testText();
+    Require(ui->text);
+    SysInput input = testUiInput(1.0f);
+    uiBegin(ui, &input, &g_TestDrawList);
+    TextStyle style = testTextStyle();
+    DrawRect tile =
+    {
+        .x1 = 25,
+        .y1 = 5,
+    };
+    Str32 label = Str32Lit("MMMM");
+    ovlDrawLabel(ui, &g_TestDrawList, &style, tile, label);
+    ExpectEq(g_TestDrawList.vertexCount, 0);
+    tile.x1 = 5;
+    tile.y1 = 30;
+    ovlDrawLabel(ui, &g_TestDrawList, &style, tile, label);
+    ExpectEq(g_TestDrawList.vertexCount, 0);
+    tile.x1 = 25;
+    ovlDrawLabel(ui, &g_TestDrawList, &style, tile, label);
+    ExpectEq(g_TestDrawList.vertexCount, 4);
+    DrawRect clip = g_TestDrawList.commands[g_TestDrawList.commandCount - 1].clip;
+    ExpectEq(clip.x1, tile.x1);
+    ExpectEq(clip.y1, tile.y1);
+    uiEnd(ui);
+}
+
+Test(OverlayTreeRowFits)
+{
+    UiContext* ui = testUiReset();
+    ui->text = testText();
+    Require(ui->text);
+    ui->font = g_TestRoboto;
+    SysInput input = testUiInput(1.0f);
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiTreeRow(ui, Str32Lit("Multiline"), Str32Lit("M\nMMMM"), 0, 0, 0);
+    ExpectEq(g_TestDrawList.vertexCount, 4);
+    u32 start = g_TestDrawList.vertexCount;
+    uiBeginRegion(ui, 40.0f, 60.0f, 0.0f);
+    uiTreeRow(ui, Str32Lit("Wide"), Str32Lit("MMMM"), 0, 0, 0);
+    ExpectEq(g_TestDrawList.vertexCount - start, 4);
+    uiEndRegion(ui);
+    uiEnd(ui);
+}
+
+Test(OverlayChromeIcons)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiWindow window =
+    {
+        .width = 400.0f,
+        .height = 300.0f,
+    };
+    b32 shown = 1;
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiBeginWindow(ui, Str32Lit("Overlay"), &window, &shown);
+    u32 iconVertices = 0;
+    for (u32 index = 0; index < g_TestDrawList.vertexCount; index += 1)
+    {
+        if (g_TestDrawList.vertices[index].color == UI_COLOR_TEXT)
+        {
+            iconVertices += 1;
+        }
+    }
+    ExpectEq(iconVertices, 24);
+    uiEndWindow(ui);
+    uiEnd(ui);
+}
+
 Test(OverlayStackSlotFreed)
 {
     OverlayState saved = g_Overlay;
@@ -192,7 +264,7 @@ Test(OverlayWindowScript)
     input.windowHeight = 720;
     UiScroll files = {0};
     uiBegin(app, &input, &g_TestDrawList);
-    uiBeginScroll(app, Str32Lit("Files"), &files, 0.0f, 0.0f);
+    uiBeginScroll(app, Str32Lit("Files"), &files, 0.0f, 0.0f, 6.0f);
     uiButton(app, Str32Lit("Open"), 0.0f);
     uiEndScroll(app);
     uiEnd(app);
@@ -227,6 +299,12 @@ Test(OverlayWindowScript)
         uiScriptStep(script, overlay, &scripted, (f64)update / 120.0);
         ovlUpdate(&scripted, 0.0f);
         ovlBuild();
+        const UiWidget* map = testFind(overlay, Str32Lit("Treemap"));
+        const UiWidget* grip = testFind(overlay, Str32Lit("Resize"));
+        if (map && grip)
+        {
+            Expect(map->rect.y + map->rect.h <= grip->rect.y);
+        }
     }
     ExpectEq(uiScriptExitCode(script), 0);
     if (uiScriptExitCode(script) != 0)

@@ -125,7 +125,7 @@ Test(UiLayoutScalesWithDpi)
 static void testUiScrollFrame(UiContext* ui, SysInput* input, UiScroll* scroll)
 {
     uiBegin(ui, input, &g_TestDrawList);
-    uiBeginScroll(ui, Str32Lit("List"), scroll, 200, 100);
+    uiBeginScroll(ui, Str32Lit("List"), scroll, 200, 100, 6.0f);
     for (u32 i = 0; i < 5; i += 1)
     {
         uiPushIndex(ui, i);
@@ -143,7 +143,7 @@ Test(UiLayoutHeightZeroFillsWindow)
     UiScroll scroll = {0};
     uiBegin(ui, &input, &g_TestDrawList);
     uiButton(ui, Str32Lit("A"), 100);
-    uiBeginScroll(ui, Str32Lit("V"), &scroll, 0, 0);
+    uiBeginScroll(ui, Str32Lit("V"), &scroll, 0, 0, 6.0f);
     uiEndScroll(ui);
     uiEnd(ui);
 
@@ -219,7 +219,7 @@ Test(UiLayoutRowInScrollview)
     SysInput input = testUiInput(1.0f);
     UiScroll scroll = {0};
     uiBegin(ui, &input, &g_TestDrawList);
-    uiBeginScroll(ui, Str32Lit("V"), &scroll, 300, 200);
+    uiBeginScroll(ui, Str32Lit("V"), &scroll, 300, 200, 6.0f);
     uiBeginRow(ui);
     uiButton(ui, Str32Lit("A"), 100);
     uiButton(ui, Str32Lit("B"), 0);
@@ -268,7 +268,7 @@ Test(UiScrollClipsAndMeasures)
 static void testUiListFrame(UiContext* ui, SysInput* input, UiScroll* scroll, u32 rowCount)
 {
     uiBegin(ui, input, &g_TestDrawList);
-    uiBeginScroll(ui, Str32Lit("List"), scroll, 200, 100);
+    uiBeginScroll(ui, Str32Lit("List"), scroll, 200, 100, 6.0f);
     UiList list = uiBeginList(ui, rowCount, 28);
     for (u32 i = list.first; i < list.end; i += 1)
     {
@@ -361,9 +361,9 @@ Test(UiParentIsContainer)
     ui->popup.owner = uiHash(Str32Lit("D"), 0);
     uiBegin(ui, &input, &g_TestDrawList);
     uiDropdown(ui, Str32Lit("D"), items, ArrayCount(items), &selected, 100);
-    uiBeginScroll(ui, Str32Lit("Outer"), &outer, 300, 300);
+    uiBeginScroll(ui, Str32Lit("Outer"), &outer, 300, 300, 6.0f);
     uiPushIndex(ui, 0);
-    uiBeginScroll(ui, Str32Lit("Inner"), &inner, 200, 100);
+    uiBeginScroll(ui, Str32Lit("Inner"), &inner, 200, 100, 6.0f);
     uiButton(ui, Str32Lit("Row"), 0);
     uiEndScroll(ui);
     uiPopId(ui);
@@ -489,7 +489,7 @@ static b32 testScriptUpdate(UiContext* ui, UiScript* script, SysInput* input, Te
         uiButton(ui, Str32Lit("Late"), 100);
     }
     uiSlider(ui, Str32Lit("S"), &screen->value, 0.0f, 100.0f, 200);
-    uiBeginScroll(ui, Str32Lit("V"), &screen->scroll, 200, 100);
+    uiBeginScroll(ui, Str32Lit("V"), &screen->scroll, 200, 100, 6.0f);
     for (u32 i = 0; i < 5; i += 1)
     {
         uiPushIndex(ui, i);
@@ -689,8 +689,8 @@ static const UiWidget* testFind(UiContext* ui, Str32 target)
 static void testLocatorFrame(UiContext* ui, SysInput* input, UiScroll* outer, UiScroll* inner)
 {
     uiBegin(ui, input, &g_TestDrawList);
-    uiBeginScroll(ui, Str32Lit("Outer"), outer, 300, 300);
-    uiBeginScroll(ui, Str32Lit("V"), inner, 200, 60);
+    uiBeginScroll(ui, Str32Lit("Outer"), outer, 300, 300, 6.0f);
+    uiBeginScroll(ui, Str32Lit("V"), inner, 200, 60, 6.0f);
     for (u32 i = 0; i < 5; i += 1)
     {
         uiPushIndex(ui, i);
@@ -1235,7 +1235,7 @@ Test(UiWindowTabsAndSplit)
     uiBeginWindow(ui, Str32Lit("Window"), &window, &shown);
     uiTabs(ui, tabs, ArrayCount(tabs), &selected);
     uiBeginSplit(ui, Str32Lit("Splitter"), &fraction);
-    uiBeginScrollPadded(ui, Str32Lit("Tree"), &scroll, 0.0f, 0.0f, 0.0f);
+    uiBeginScroll(ui, Str32Lit("Tree"), &scroll, 0.0f, 0.0f, 0.0f);
     uiTreeRow(ui, Str32Lit("Root"), Str32Lit("window"), 0, 0, 0);
     uiEndScroll(ui);
     uiNextSplit(ui);

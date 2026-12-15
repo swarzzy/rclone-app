@@ -200,6 +200,9 @@ static const TestCase g_Tests[] =
     TestEntry(OverlayStatsText),
     TestEntry(OverlayMarks),
     TestEntry(OverlayTreemap),
+    TestEntry(OverlayTileLabelsFit),
+    TestEntry(OverlayTreeRowFits),
+    TestEntry(OverlayChromeIcons),
     TestEntry(OverlayStackSlotFreed),
     TestEntry(OverlayWindowScript),
 };

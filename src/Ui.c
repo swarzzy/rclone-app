@@ -808,12 +808,7 @@ void uiText(UiContext* ui, Str32 text, const TextStyle* style, f32 width, f32 he
     uiAddFrameWidget(ui, id, UiWidgetType_Text, text, r, 0, size.x);
 }
 
-void uiBeginScroll(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 height)
-{
-    uiBeginScrollPadded(ui, label, scroll, width, height, UI_SPACING);
-}
-
-void uiBeginScrollPadded(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 height, f32 padding)
+void uiBeginScroll(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 height, f32 padding)
 {
     if (ui->scrollCount == UI_MAX_DEPTH)
     {
@@ -1067,6 +1062,42 @@ void uiEndRegion(UiContext* ui)
 #define UI_WINDOW_MIN_WIDTH 280.0f
 #define UI_WINDOW_MIN_HEIGHT 220.0f
 #define UI_WINDOW_GRIP_SIZE 14.0f
+#define UI_CHROME_ICON_SIZE 10.0f
+
+static void uiDrawChromeIcon(UiContext* ui, UiRect rect, b32 close)
+{
+    f32 size = fFloor(fMin(UI_CHROME_ICON_SIZE * ui->scale, fMin(rect.w, rect.h)));
+    if (size < 2.0f)
+    {
+        return;
+    }
+    f32 stroke = fClamp(1.0f, fFloor(ui->scale + 0.5f), size * 0.5f);
+    f32 x = fFloor(rect.x + (rect.w - size) * 0.5f);
+    f32 y = fFloor(rect.y + (rect.h - size) * 0.5f);
+    if (!close)
+    {
+        uiDrawRect(ui, uiMakeRect(x, y, size, stroke), UI_COLOR_TEXT);
+        uiDrawRect(ui, uiMakeRect(x, y + size - stroke, size, stroke), UI_COLOR_TEXT);
+        uiDrawRect(ui, uiMakeRect(x, y + stroke, stroke, size - 2.0f * stroke), UI_COLOR_TEXT);
+        uiDrawRect(ui, uiMakeRect(x + size - stroke, y + stroke, stroke, size - 2.0f * stroke), UI_COLOR_TEXT);
+        return;
+    }
+
+    rListSetState(ui->list, uiClip(ui), RENDER_WHITE_TEXTURE, DrawShader_Textured);
+    DrawVertex vertices[] =
+    {
+        {.position = MakeVector2(x, y), .color = UI_COLOR_TEXT},
+        {.position = MakeVector2(x + stroke, y), .color = UI_COLOR_TEXT},
+        {.position = MakeVector2(x + size, y + size), .color = UI_COLOR_TEXT},
+        {.position = MakeVector2(x + size - stroke, y + size), .color = UI_COLOR_TEXT},
+        {.position = MakeVector2(x + size - stroke, y), .color = UI_COLOR_TEXT},
+        {.position = MakeVector2(x + size, y), .color = UI_COLOR_TEXT},
+        {.position = MakeVector2(x + stroke, y + size), .color = UI_COLOR_TEXT},
+        {.position = MakeVector2(x, y + size), .color = UI_COLOR_TEXT},
+    };
+    const u32 indices[] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+    rListPush(ui->list, vertices, ArrayCount(vertices), indices, ArrayCount(indices));
+}
 
 static UiRect uiWindowRect(UiContext* ui, const UiWindow* window)
 {
@@ -1083,14 +1114,14 @@ static UiRect uiWindowRect(UiContext* ui, const UiWindow* window)
     return uiMakeRect(x, y, panelWidth, panelHeight);
 }
 
-static b32 uiChromeButton(UiContext* ui, Str32 label, Str32 symbol, UiRect rect)
+static b32 uiChromeButton(UiContext* ui, Str32 label, UiRect rect, b32 close)
 {
     u32 id = uiMakeId(ui, label);
     b32 hovered = uiHovered(ui, id, rect);
     b32 clicked = uiClickRect(ui, id, hovered);
     b32 hot = uiIsHot(ui, id, hovered);
     uiDrawRect(ui, rect, uiWidgetColor(ui, id, hot));
-    uiDrawLabel(ui, symbol, rect.x + rect.w / 3.0f, rect.x + rect.w, rect);
+    uiDrawChromeIcon(ui, rect, close);
     uiAddFrameWidget(ui, id, UiWidgetType_Button, label, rect, hot ? UiWidgetFlag_Hot : 0, 0.0f);
     return clicked;
 }
@@ -1145,24 +1176,25 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
     f32 buttonY = bar.y + (bar.h - buttonHeight) * 0.5f;
     UiRect maximize = uiMakeRect(controls, buttonY, buttonSize, buttonHeight);
     UiRect close = uiMakeRect(controls + buttonSize, buttonY, buttonSize, buttonHeight);
-    Str32 symbol = window->maximized ? Str32Lit("[]") : Str32Lit("[ ]");
-    if (uiChromeButton(ui, Str32Lit("Maximize"), symbol, maximize))
+    b32 maximized = window->maximized;
+    if (uiChromeButton(ui, Str32Lit("Maximize"), maximize, 0))
     {
         window->maximized = !window->maximized;
     }
-    if (uiChromeButton(ui, Str32Lit("Close"), Str32Lit("X"), close))
+    if (uiChromeButton(ui, Str32Lit("Close"), close, 1))
     {
         *shown = 0;
     }
 
     ui->windowGrip = uiMakeRect(rect.x + rect.w - gripSize, rect.y + rect.h - gripSize, 0.0f, 0.0f);
-    if (!window->maximized)
+    if (!maximized)
     {
         ui->windowGrip.w = gripSize;
         ui->windowGrip.h = gripSize;
         uiAddFrameWidget(ui, gripId, UiWidgetType_Button, Str32Lit("Resize"), ui->windowGrip, 0, 0.0f);
     }
-    UiRect body = uiMakeRect(rect.x, rect.y + titleHeight, rect.w, rect.h - titleHeight);
+    f32 bodyHeight = fMax(rect.h - titleHeight - ui->windowGrip.h, 0.0f);
+    UiRect body = uiMakeRect(rect.x, rect.y + titleHeight, rect.w, bodyHeight);
     uiOpenRegion(ui, body, 0.0f);
 }
 
@@ -1303,7 +1335,22 @@ b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 sele
         Str32 marker = *expanded ? Str32Lit("v") : Str32Lit(">");
         uiDrawLabel(ui, marker, markerX, fMin(markerX + markerWidth, right), rect);
     }
-    uiDrawLabel(ui, description, markerX + markerWidth, right, rect);
+    f32 textX = markerX + markerWidth;
+    if (ui->text && textX < right)
+    {
+        TextStyle style =
+        {
+            .font = ui->font,
+            .size = UI_FONT_SIZE,
+            .color = UI_COLOR_TEXT,
+            .valign = TextVAlign_Center,
+            .scale = ui->scale,
+        };
+        UiRect box = uiMakeRect(textX, rect.y, right - textX, rect.h);
+        uiPushClip(ui, box);
+        txtDrawFittedLine(ui->text, ui->list, uiClip(ui), description, &style, uiTextBox(box));
+        uiPopClip(ui);
+    }
     u32 flags = hot ? UiWidgetFlag_Hot : 0;
     if (expanded && *expanded)
     {

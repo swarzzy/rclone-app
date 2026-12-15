@@ -612,14 +612,15 @@ static void ovlDrawLabel(UiContext* ui, DrawList* list, const TextStyle* style, 
     {
         return;
     }
+    f32 x = (f32)rect.x0 + OVL_LABEL_INSET * ui->scale;
     TextBox box =
     {
-        .x = (f32)rect.x0 + OVL_LABEL_INSET * ui->scale,
+        .x = x,
         .y = (f32)rect.y0,
-        .w = (f32)(rect.x1 - rect.x0),
+        .w = (f32)rect.x1 - x,
         .h = (f32)(rect.y1 - rect.y0),
     };
-    txtDraw(ui->text, list, clip, label, style, box);
+    txtDrawFittedLine(ui->text, list, clip, label, style, box);
 }
 
 // NOTE: "name (size)", drawn in the tile's top row.
@@ -1007,7 +1008,7 @@ static void ovlDrawHierarchy(UiContext* ui, UiContext* app)
     Str32 root = ovlFormat("Root  window %u x %u", ui->input->windowWidth, ui->input->windowHeight);
     uiBeginSplit(ui, Str32Lit("Hierarchy splitter"), &g_Overlay.splitFraction);
     uiLabelValue(ui, Str32Lit("HIERARCHY"), Str32Lit(""));
-    uiBeginScrollPadded(ui, Str32Lit("Tree"), &g_Overlay.treeScroll, 0.0f, 0.0f, 0.0f);
+    uiBeginScroll(ui, Str32Lit("Tree"), &g_Overlay.treeScroll, 0.0f, 0.0f, 0.0f);
     UiList list = uiBeginList(ui, rowCount, UI_TREE_ROW_HEIGHT);
     for (u32 row = list.first; row < list.end; row += 1)
     {

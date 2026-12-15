@@ -30,7 +30,7 @@
 //     uiSlider(ui, Str32Lit("Bandwidth"), &limit, 0.0f, 100.0f, 200);
 //     uiTextField(ui, Str32Lit("Bucket"), &bucket, 0, 300, 0);      // bucket: UiTextBuffer over the caller's u32s
 //     uiEndRow(ui);
-//     uiBeginScroll(ui, Str32Lit("Files"), &filesScroll, 0, 0);
+//     uiBeginScroll(ui, Str32Lit("Files"), &filesScroll, 0, 0, 6.0f);
 //     for (u32 i = 0; i < fileCount; i += 1)
 //     {
 //         uiPushIndex(ui, i);                                      // same label in a loop: the index tells them apart
@@ -53,13 +53,14 @@
 // A region takes a rect from the current layout, clips what it contains, and starts a column with caller-supplied
 // padding. uiTakeRect reserves space for custom drawing in the same layout. uiSurface registers that rect for input
 // and the dump. A window takes its restore position and size from UiWindow in 96-DPI units. Its chrome clips the
-// body, drags the title, resizes the grip, maximizes/restores, and clears the caller's visibility on Close. Draw it
+// body, reserves space for the resize grip, drags the title, maximizes/restores, and clears visibility on Close. Draw it
 // at the root and pair uiBeginWindow with uiEndWindow.
 // uiTabs uses equal-width tabs and a caller-owned selected index. uiBeginSplit and uiNextSplit lay out the top and
 // bottom panes of a horizontal splitter. The caller owns the top fraction and ends the bottom pane with uiEndRegion.
 // uiTreeRow returns a row selection, indents by depth, and toggles the caller's expansion state when its marker is
-// clicked. Pass no expansion pointer for a leaf. uiLabelValue draws a single row with its value right-aligned.
-// uiBeginScrollPadded takes explicit padding in 96-DPI units. Use zero for content flush with the view.
+// clicked. It draws the first line of the description, fitted to the row width. Pass no expansion pointer
+// for a leaf. uiLabelValue draws a single row with its value right-aligned.
+// uiBeginScroll takes explicit padding in 96-DPI units. Use zero for content flush with the view.
 //
 // INTERACTION
 // "Hot" is the widget under the mouse that can take a click; "active" is the one being held. A press on a hot widget
@@ -174,7 +175,7 @@ b32 uiSlider(UiContext* ui, Str32 label, f32* value, f32 min, f32 max, f32 width
 b32 uiDropdown(UiContext* ui, Str32 label, const UiItem* items, u32 itemCount, u32* selected, f32 width);
 // NOTE: The text is also the label. Width 0 fills the row or column; height 0 fits the text. The UI sets style.scale.
 void uiText(UiContext* ui, Str32 text, const TextStyle* style, f32 width, f32 height);
-void uiBeginScroll(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 height);
+void uiBeginScroll(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 height, f32 padding);
 void uiEndScroll(UiContext* ui);
 
 // NOTE: Rows [first, end) of a list are in view; uiBeginList and uiEndList take the space of the others.
@@ -235,5 +236,4 @@ void uiNextSplit(UiContext* ui);
 void uiLabelValue(UiContext* ui, Str32 label, Str32 value);
 #define UI_TREE_ROW_HEIGHT 18.0f
 b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 selected, b32* expanded);
-void uiBeginScrollPadded(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 height, f32 padding);
 b32 uiSurface(UiContext* ui, Str32 label, UiRect rect, b32* hot);

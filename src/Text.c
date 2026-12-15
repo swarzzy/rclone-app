@@ -684,6 +684,41 @@ Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str32 string, 
     return txtLayout(text, list, clip, charCount, style, box);
 }
 
+void txtDrawFittedLine(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box)
+{
+    if (!style->font || box.w <= 0.0f || clip.x0 >= clip.x1 || clip.y0 >= clip.y1)
+    {
+        return;
+    }
+    f32 lineHeight = style->lineHeight > 0.0f ? style->lineHeight : 1.0f;
+    if (style->size * style->scale * style->font->lineHeight * lineHeight > box.h)
+    {
+        return;
+    }
+
+    TextStyle plain = *style;
+    plain.markup = 0;
+    plain.wrap = 0;
+    uptr length = 0;
+    while (length < string.size && string.data[length] != '\n')
+    {
+        length += 1;
+    }
+    string.size = length;
+    u32 count = txtBuildChars(text, string, &plain);
+    f32 width = 0.0f;
+    u32 end = 0;
+    while (end < count && width + text->chars[end].advance <= box.w)
+    {
+        width += text->chars[end].advance;
+        end += 1;
+    }
+    if (end > 0)
+    {
+        txtLayout(text, list, clip, end, &plain, box);
+    }
+}
+
 f32 txtWidth(TextContext* text, Str32 string, const TextStyle* style)
 {
     if (!style->font)

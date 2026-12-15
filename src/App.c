@@ -205,7 +205,7 @@ static b32 appFileList(UiContext* ui, Str32* target)
         return 0;
     }
     b32 navigate = 0;
-    uiBeginScroll(ui, Str32Lit("Files"), &g_App.files, 0, 0);
+    uiBeginScroll(ui, Str32Lit("Files"), &g_App.files, 0, 0, 6.0f);
     UiList list = uiBeginList(ui, rowCount, APP_ROW_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
