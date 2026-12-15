@@ -201,6 +201,7 @@ static const TestCase g_Tests[] =
     TestEntry(OverlayMarks),
     TestEntry(OverlayTreemap),
     TestEntry(OverlayStackSlotFreed),
+    TestEntry(OverlayWindowScript),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

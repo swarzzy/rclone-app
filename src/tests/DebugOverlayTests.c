@@ -65,10 +65,23 @@ Test(OverlayStatsText)
         .ui = ui,
         .list = list,
     };
-    Str32 text = ovlStatsText(&stack, stats, 60.0);
-    Str32 expected = utf8ToStr32(&stack, Str8Lit("fps 60   frame 16.7 ms\npermanent 5.9 MB / 6.0 MB\nframe 804 B\n"
-        "widgets 105\nvertices 2364   triangles 1180   draw calls 133"));
-    Expect(str32Equals(text, expected));
+    UiContext* panel = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    g_Overlay.frame = stack;
+    uiBegin(panel, &input, &g_TestDrawList);
+    ovlDrawStats(panel, stats, 60.0);
+    uiEnd(panel);
+    const UiWidget* fps = testFind(panel, Str32Lit("FPS"));
+    const UiWidget* frameTime = testFind(panel, Str32Lit("Frame time"));
+    const UiWidget* widgets = testFind(panel, Str32Lit("Widgets"));
+    const UiWidget* frame = uidbgFindWidget(panel, uiHash(Str32Lit("Frame used / committed"), 0));
+    Require(fps && frameTime && widgets && frame);
+    Expect(str32Equals(fps->text, Str32Lit("60")));
+    Expect(str32Equals(frameTime->text, Str32Lit("16.7 ms")));
+    Expect(str32Equals(widgets->text, Str32Lit("105")));
+    Expect(str32Equals(frame->text, Str32Lit("804 B / 0 B")));
+    MemoryStack empty = {0};
+    g_Overlay.frame = empty;
     sysFreePages(stack.memory);
 }
 
@@ -108,16 +121,6 @@ Test(OverlayMarks)
 
 Test(OverlayTreemap)
 {
-    i32 mapCount;
-    ExpectEq(ovlMapHeight(384, 8, 52, &mapCount), 180);
-    ExpectEq(mapCount, 2);
-    ExpectEq(ovlMapHeight(284, 8, 52, &mapCount), 130);
-    ExpectEq(mapCount, 2);
-    ExpectEq(ovlMapHeight(127, 8, 52, &mapCount), 111);
-    ExpectEq(mapCount, 1);
-    ExpectEq(ovlMapHeight(67, 8, 52, &mapCount), 0);
-    ExpectEq(mapCount, 0);
-
     OvlStackMarks marks = {0};
     ovlAddMark(&marks, "Text", "font atlas", 10);
     ovlAddMark(&marks, "UI", "context", 30);
@@ -179,4 +182,66 @@ Test(OverlayStackSlotFreed)
         Expect(!ovlFindMarks(&stacks[i]));
     }
     g_Overlay = saved;
+}
+
+Test(OverlayWindowScript)
+{
+    UiContext* app = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    input.windowWidth = 1280;
+    input.windowHeight = 720;
+    UiScroll files = {0};
+    uiBegin(app, &input, &g_TestDrawList);
+    uiBeginScroll(app, Str32Lit("Files"), &files, 0.0f, 0.0f);
+    uiButton(app, Str32Lit("Open"), 0.0f);
+    uiEndScroll(app);
+    uiEnd(app);
+
+    Require(ovlInit());
+    MemoryStack permanent = {0};
+    permanent.used = Megabytes(4);
+    permanent.committed = Megabytes(4);
+    MemoryStack frame = {0};
+    frame.used = Kilobytes(4);
+    frame.committed = Kilobytes(64);
+    ovlOnMark(&permanent, "Text", "atlas", 0);
+    ovlRecordAppStats(&permanent, &frame, app, &g_TestDrawList);
+    UiContext* overlay = ovlOpenForScript();
+    UiScript* script = testScriptCreate(
+        "expect Stats value 1\nclick Maximize\nwait \"Debug overlay\" value 1\n"
+        "click Maximize\nwait \"Debug overlay\" value 0\n"
+        "drag Resize -48 -42\ndrag \"Title bar\" 90 0\n"
+        "click Memory\nwait Memory value 1\n"
+        "click \"Stack picker\"\nwait \"Stack picker\" flags open\nclick Frame\nwait \"Stack picker\" value 1\n"
+        "click \"Stack picker\"\nclick Permanent\nwait \"Stack picker\" value 0\nclick Treemap\nwait Size present\n"
+        "click UI\nwait UI value 1\nclick \"Tree/Root/Expand\"\nwait Root flags !open\n"
+        "wait \"Tree/Files\" absent\nclick \"Tree/Root/Expand\"\nwait \"Tree/Files\" present\n"
+        "click \"Tree/Files\"\nwait \"Tree/Files\" value 1\nexpect Children text \"2\"\n"
+        "drag \"Hierarchy splitter\" 0 64\n"
+        "click Close\nwait \"Debug overlay\" absent\nkey f1\nwait \"Debug overlay\" present\nexpect UI value 1\n",
+        5.0);
+    Require(script);
+    for (u32 update = 0; update < 300 && uiScriptExitCode(script) < 0; update += 1)
+    {
+        SysInput scripted = input;
+        uiScriptStep(script, overlay, &scripted, (f64)update / 120.0);
+        ovlUpdate(&scripted, 0.0f);
+        ovlBuild();
+    }
+    ExpectEq(uiScriptExitCode(script), 0);
+    if (uiScriptExitCode(script) != 0)
+    {
+        Str8 dump = uiScriptTakeDump(script);
+        printf("%.*s", (i32)dump.size, (const char*)dump.data);
+    }
+    ExpectEq(g_Overlay.window.x, 90);
+    ExpectEq(g_Overlay.window.width, 472);
+    ExpectEq(g_Overlay.window.height, 678);
+    Expect(g_Overlay.splitFraction > 0.52f);
+
+    ovlOnRewind(&permanent, 0);
+    sysFreePages(g_Overlay.frame.memory);
+    sysFreePages(g_Overlay.permanent.memory);
+    OverlayState empty = {0};
+    g_Overlay = empty;
 }

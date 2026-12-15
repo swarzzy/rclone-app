@@ -7,11 +7,13 @@
 #include "App.h"
 #include "DebugOverlay.h"
 #include "Rclone.h"
+#include "ScriptRunner.h"
 
 #include <windows.h>
 #include <shellapi.h>
 #include <limits.h>
 #include <stdarg.h>
+#include <string.h>
 
 #define STB_SPRINTF_IMPLEMENTATION
 #if defined(__clang__)
@@ -62,6 +64,9 @@ typedef struct Win32State
 
 static Win32State g_Win32;
 static SysInput g_Input;
+static ScriptRunner g_OverlayScript;
+static MemoryStack g_OverlayScriptMemory;
+static UiContext* g_OverlayScriptUi;
 
 void* sysReservePages(uptr size)
 {
@@ -597,9 +602,20 @@ static b32 win32RunFrame(b32* rendered)
     }
     while (g_Win32.lag >= UPDATE_STEP)
     {
-        b32 overlayAnimating = ovlUpdate(&g_Input, (f32)UPDATE_STEP);
-        b32 appAnimating = appUpdate(&g_Input, (f32)UPDATE_STEP);
-        g_Win32.animating = appAnimating || overlayAnimating;
+        SysInput appInput = g_Input;
+        b32 scriptRunning = 0;
+        if (g_OverlayScriptUi)
+        {
+            scriptRunning = srunBeginUpdate(&g_OverlayScript, g_OverlayScriptUi, &appInput);
+        }
+        b32 overlayAnimating = ovlUpdate(&appInput, (f32)UPDATE_STEP);
+        b32 appAnimating = appUpdate(&appInput, (f32)UPDATE_STEP);
+        ovlBuild();
+        if (g_OverlayScriptUi)
+        {
+            srunEndUpdate(&g_OverlayScript, &g_OverlayScriptMemory);
+        }
+        g_Win32.animating = appAnimating || overlayAnimating || scriptRunning;
         // NOTE: Edges go to exactly one update. With no update this pass they wait for the next one, so none is lost.
         inpEndUpdate(&g_Input);
         g_Win32.lag -= UPDATE_STEP;
@@ -616,6 +632,10 @@ static b32 win32RunFrame(b32* rendered)
         }
         appRender();
         ovlRender();
+        if (g_OverlayScriptUi)
+        {
+            srunEndRender(&g_OverlayScript, &g_OverlayScriptMemory);
+        }
         if (!rEndFrame())
         {
             // NOTE: The device was lost; the next rBeginFrame rebuilds it, so redraw right away.
@@ -865,10 +885,27 @@ static b32 win32InitApp(void)
         }
         // NOTE: Before appInit, so the overlay sees the app's first marks.
         mmSetScopeHooks(ovlOnMark, ovlOnRewind);
-        ok = ok && appInit(exeDirectory, args, count);
-        if (ok && !ovlInit())
+        Str8 overlayFlag = Str8Lit("--ui-overlay");
+        b32 overlayScript = ok && count && args[0].size == overlayFlag.size &&
+            memcmp(args[0].data, overlayFlag.data, overlayFlag.size) == 0;
+        ok = ok && appInit(exeDirectory, args, overlayScript ? 0 : count);
+        if (ok)
         {
-            LogError("Debug overlay unavailable");
+            if (!ovlInit())
+            {
+                LogError("Debug overlay unavailable");
+                ok = !overlayScript;
+            }
+            else if (overlayScript)
+            {
+                g_OverlayScriptMemory = mmStackReserve(Megabytes(32));
+                ok = g_OverlayScriptMemory.memory != 0;
+                if (ok)
+                {
+                    srunStart(&g_OverlayScript, &g_OverlayScriptMemory, &g_OverlayScriptMemory, args + 1, count - 1);
+                    g_OverlayScriptUi = ovlOpenForScript();
+                }
+            }
         }
     }
     if (wideArgs)

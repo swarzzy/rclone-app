@@ -1,0 +1,55 @@
+# playground.exe --ui-overlay --ui-script src/tests/ui/DebugOverlay.txt --ui-dump build/debug-overlay.txt
+expect "Debug overlay" value 0
+expect Stats value 1
+expect FPS present
+expect "Draw calls" present
+shot build/debug-overlay-stats.png
+
+click Maximize
+wait "Debug overlay" value 1
+dump
+click Maximize
+wait "Debug overlay" value 0
+drag Resize -48 -42
+drag "Title bar" 90 0
+dump
+
+click Memory
+wait Memory value 1
+expect Treemap present
+click "Stack picker"
+wait "Stack picker" flags open
+click Frame
+wait "Stack picker" value 1
+click "Stack picker"
+click Permanent
+wait "Stack picker" value 0
+click Treemap
+wait Size present
+expect "Of stack" present
+shot build/debug-overlay-memory.png
+
+click UI
+wait UI value 1
+expect Root flags open
+click "Tree/Root/Expand"
+wait Root flags !open
+wait "Tree/Toggle" absent
+click "Tree/Root/Expand"
+wait "Tree/Toggle" present
+scroll Tree -13
+wait "Tree/Files" flags !hidden
+click "Tree/Files"
+wait "Tree/Files" value 1
+expect Rect present
+drag "Hierarchy splitter" 0 64
+shot build/debug-overlay-ui.png
+dump
+
+click Close
+wait "Debug overlay" absent
+key f1
+wait "Debug overlay" present
+expect UI value 1
+key f1
+wait "Debug overlay" absent
