@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "Rclone"
+
 #include "Rclone.h"
 #include "Json.h"
 #include "Platform.h"
@@ -96,7 +98,7 @@ static b32 rcSetPaths(MemoryStack* scratch, Str8 exeDirectory)
 b32 rcInit(MemoryStack* scratch, const RcloneLibrary* library, Str8 exeDirectory)
 {
     g_Rclone = *library;
-    MemoryStackMark mark = GetStackMark(scratch);
+    MemoryStackMark mark = mmStackGetMark(scratch);
     b32 ok = rcSetPaths(scratch, exeDirectory);
     if (ok)
     {
@@ -114,6 +116,10 @@ b32 rcInit(MemoryStack* scratch, const RcloneLibrary* library, Str8 exeDirectory
 static void rcCopyOutput(MemoryStack* stack, const char* text, Str8* output)
 {
     uptr size = strlen(text);
+    if (size > Kilobytes(1))
+    {
+        mmStackGetMarkNamed(stack, "reply buffer");
+    }
     output->data = mmStackPush(stack, size);
     output->size = 0;
     if (output->data)
@@ -266,7 +272,7 @@ static b32 rcParseListReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, 
 // succeed, finishes the job with an error.
 static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMark mark, i32 status, Str8 reply, RcloneListJob* job)
 {
-    MemoryStackMark stackMark = GetStackMark(stack);
+    MemoryStackMark stackMark = mmStackGetMarkNamed(stack, "file listing");
     RcloneListJob parsed = *job;
     b32 success = 0;
     b32 ok = rcParseListReply(stack, reply, &parsed, &success);
@@ -296,7 +302,7 @@ static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMar
 
 void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, Str32 remote, RcloneListJob* job)
 {
-    MemoryStackMark mark = GetStackMark(scratch);
+    MemoryStackMark mark = mmStackGetMark(scratch);
     char head[] = "{\"fs\": \"";
     // NOTE: _config holds for this job only. With rclone's 10 retries and 1 minute connect timeout, a wrong or
     // unreachable endpoint shows "Loading..." for minutes (220 s for a refused connection); with these, 7 s.
@@ -329,10 +335,12 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, Str32 remote
 
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
 {
-    MemoryStackMark mark = GetStackMark(scratch);
+    MemoryStackMark mark = mmStackGetMark(scratch);
     char input[64];
     stbsp_snprintf(input, sizeof(input), "{\"jobid\": %lld}", (long long)job->id);
     Str8 reply = {0};
     i32 status = rcCall(scratch, "job/status", input, &reply);
     rcListReply(scratch, stack, mark, status, reply, job);
 }
+
+#undef MM_SCOPE_NAME

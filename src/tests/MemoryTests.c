@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "Memory"
+
 // MemoryStack tests, over buffers on the C stack.
 
 Test(MemoryPushAlignment)
@@ -22,7 +24,7 @@ Test(MemoryZeroStackIsEmpty)
 {
     MemoryStack stack = {0};
     Expect(mmStackPush(&stack, 1) == 0);
-    ExpectEq(GetStackMark(&stack).used, 0);
+    ExpectEq(mmStackGetMark(&stack).used, 0);
 
     // NOTE: A failed page allocation gives the same empty stack.
     MemoryStack failed = mmStackCreate(0, Megabytes(1));
@@ -61,7 +63,7 @@ Test(MemoryRewind)
     MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
 
     mmStackPushAligned(&stack, 10, 1);
-    MemoryStackMark mark = GetStackMark(&stack);
+    MemoryStackMark mark = mmStackGetMark(&stack);
     mmStackPush(&stack, 100);
     mmStackPush(&stack, 50);
 
@@ -76,9 +78,9 @@ Test(MemoryNestedMarks)
     _Alignas(16) u8 buffer[256];
     MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
 
-    MemoryStackMark outer = GetStackMark(&stack);
+    MemoryStackMark outer = mmStackGetMark(&stack);
     mmStackPush(&stack, 32);
-    MemoryStackMark inner = GetStackMark(&stack);
+    MemoryStackMark inner = mmStackGetMark(&stack);
     mmStackPush(&stack, 64);
 
     mmStackRewind(&stack, inner);
@@ -182,17 +184,19 @@ typedef struct MemoryHookCalls
 {
     u32 marks;
     u32 rewinds;
-    const char* scope;
+    const char* subsystem;
+    const char* name;
     uptr used;
 } MemoryHookCalls;
 
 static MemoryHookCalls g_MemoryHookCalls;
 
-static void memoryTestOnMark(const MemoryStack* stack, const char* scope, uptr used)
+static void memoryTestOnMark(const MemoryStack* stack, const char* subsystem, const char* name, uptr used)
 {
     (void)stack;
     g_MemoryHookCalls.marks += 1;
-    g_MemoryHookCalls.scope = scope;
+    g_MemoryHookCalls.subsystem = subsystem;
+    g_MemoryHookCalls.name = name;
     g_MemoryHookCalls.used = used;
 }
 
@@ -210,21 +214,24 @@ Test(MemoryScopeHooks)
     MemoryHookCalls none = {0};
     g_MemoryHookCalls = none;
     // NOTE: No hooks: marks and rewinds work as before.
-    MemoryStackMark mark = GetStackMark(&stack);
+    MemoryStackMark mark = mmStackGetMark(&stack);
     mmStackRewind(&stack, mark);
     ExpectEq(g_MemoryHookCalls.marks, 0);
 
     mmSetScopeHooks(memoryTestOnMark, memoryTestOnRewind);
     mmStackPush(&stack, 32);
-    mark = mmStackGetMark(&stack, "scope");
+    mark = mmStackGetMarkNamed(&stack, "scope");
     ExpectEq(g_MemoryHookCalls.marks, 1);
-    Expect(g_MemoryHookCalls.scope && strcmp(g_MemoryHookCalls.scope, "scope") == 0);
+    Expect(g_MemoryHookCalls.name && strcmp(g_MemoryHookCalls.name, "scope") == 0);
     ExpectEq(g_MemoryHookCalls.used, 32);
     mmStackPush(&stack, 16);
     mmStackRewind(&stack, mark);
     ExpectEq(g_MemoryHookCalls.rewinds, 1);
     ExpectEq(g_MemoryHookCalls.used, 32);
-    GetStackMark(&stack);
-    Expect(strstr(g_MemoryHookCalls.scope, "MemoryTests.c") != 0);
+    mmStackGetMark(&stack);
+    Expect(strcmp(g_MemoryHookCalls.subsystem, "Memory") == 0);
+    Expect(!g_MemoryHookCalls.name);
     mmSetScopeHooks(0, 0);
 }
+
+#undef MM_SCOPE_NAME

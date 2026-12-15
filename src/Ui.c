@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "UI"
+
 #include "UiInternal.h"
 
 #include <string.h>
@@ -52,6 +54,7 @@ static UiRect uiMakeRect(f32 x, f32 y, f32 w, f32 h)
 
 UiContext* uiCreate(MemoryStack* stack, TextContext* text, TextFont* font)
 {
+    mmStackGetMarkNamed(stack, "UI context");
     UiContext* ui = mmStackPush(stack, sizeof(UiContext));
     if (ui)
     {
@@ -1625,3 +1628,5 @@ b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 w
     }
     return edited;
 }
+
+#undef MM_SCOPE_NAME

@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "Platform"
+
 #include "Base.h"
 #include "Platform.h"
 #include "Input.h"
@@ -260,7 +262,7 @@ static b32 win32FromWide(MemoryStack* stack, const wchar_t* wide, int count, Str
 // TODO: Paths over MAX_PATH need a \\?\ prefix or a longPathAware manifest.
 b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data)
 {
-    MemoryStackMark mark = GetStackMark(stack);
+    MemoryStackMark mark = mmStackGetMark(stack);
     wchar_t* widePath = win32ToWide(stack, path, 0);
     if (!widePath)
     {
@@ -281,6 +283,14 @@ b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data)
     {
         Str8 result = {0};
         result.size = (uptr)size.QuadPart;
+        if (result.size > Kilobytes(1))
+        {
+            mmStackGetMarkNamed(stack, "file buffer");
+        }
+        else if (result.size)
+        {
+            mmStackGetMark(stack);
+        }
         result.data = mmStackPushAligned(stack, result.size, 1);
         if (result.size == 0)
         {
@@ -313,7 +323,7 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
     {
         return 0;
     }
-    MemoryStackMark mark = GetStackMark(scratch);
+    MemoryStackMark mark = mmStackGetMark(scratch);
     b32 ok = 0;
     wchar_t* widePath = win32ToWide(scratch, path, 0);
     wchar_t* tempPath = win32ToWide(scratch, path, 4);
@@ -799,7 +809,7 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
 // rclone yet.
 static void win32StartRclone(MemoryStack* stack, Str8 exeDirectory)
 {
-    MemoryStackMark mark = GetStackMark(stack);
+    MemoryStackMark mark = mmStackGetMark(stack);
     const wchar_t* name = L"librclone.dll";
     wchar_t* path = win32ToWide(stack, exeDirectory, (u32)lstrlenW(name));
     HMODULE dll = 0;
@@ -997,3 +1007,5 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         }
     }
 }
+
+#undef MM_SCOPE_NAME

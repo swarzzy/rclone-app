@@ -69,13 +69,13 @@ void mmSetScopeHooks(MemoryMarkHook* onMark, MemoryRewindHook* onRewind)
     g_MemoryOnRewind = onRewind;
 }
 
-MemoryStackMark mmStackGetMark(MemoryStack* stack, const char* scope)
+MemoryStackMark mmStackRecordMark(MemoryStack* stack, const char* subsystem, const char* name)
 {
     MemoryStackMark mark = {0};
     mark.used = stack->used;
     if (g_MemoryOnMark)
     {
-        g_MemoryOnMark(stack, scope, stack->used);
+        g_MemoryOnMark(stack, subsystem, name, mark.used);
     }
     return mark;
 }

@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "UI"
+
 #include "UiScript.h"
 #include "UiInternal.h"
 #include "Input.h" // NOTE: The script fills input the way the platform layer does.
@@ -1136,6 +1138,7 @@ b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input, f64 now)
 
 UiScript* uiScriptCreate(MemoryStack* stack, Str8 file, f64 timeout)
 {
+    mmStackGetMarkNamed(stack, "script context");
     UiScript* script = mmStackPush(stack, sizeof(UiScript));
     if (!script)
     {
@@ -1204,3 +1207,5 @@ i32 uiScriptExitCode(UiScript* script)
 {
     return script->exitCode;
 }
+
+#undef MM_SCOPE_NAME

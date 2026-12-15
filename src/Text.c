@@ -1,11 +1,9 @@
+#define MM_SCOPE_NAME "Text"
+
 #include "Text.h"
 #include "Strings.h"
 
 #include <string.h>
-
-#if defined(MM_SCOPE_NAME)
-#undef MM_SCOPE_NAME
-#define MM_SCOPE_NAME "TextRenderer"
 
 #define TEXT_MAX_FONTS 8
 // NOTE: The glyph cache is a hash table of 2^12 = 4096 slots, open addressing. A key's slot is the top 12 bits of
@@ -23,7 +21,7 @@
 #define TEXT_MAX_TAG_SIZE 400
 
 // NOTE: stb_truetype allocates from the context's scratch stack (fontinfo.userdata), which is rewound after each glyph.
-#define STBTT_malloc(size, user) mmStackPushNamed((MemoryStack*)(user), (size), ("STBTT"))
+#define STBTT_malloc(size, user) mmStackPush((MemoryStack*)(user), (size))
 #define STBTT_free(p, user) ((void)(p), (void)(user))
 #define STBTT_assert(c) Assert(c)
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -125,9 +123,11 @@ struct TextContext
 
 TextContext* txtCreate(MemoryStack* stack)
 {
-    MemoryStackMark mark = mmStackGetMarkNamed(stack, "TextContext");
+    MemoryStackMark mark = mmStackGetMarkNamed(stack, "text context");
     TextContext* text = mmStackPush(stack, sizeof(TextContext));
+    mmStackGetMarkNamed(stack, "font atlas");
     u8* atlas = mmStackPush(stack, TEXT_ATLAS_SIZE * TEXT_ATLAS_SIZE);
+    mmStackGetMarkNamed(stack, "glyph scratch");
     void* scratch = mmStackPush(stack, TEXT_SCRATCH_SIZE);
     if (!text || !atlas || !scratch)
     {
@@ -310,7 +310,7 @@ static b32 txtBakeGlyph(TextContext* text, TextFont* font, u32 codepoint, TextGl
     glyph->index = index;
     glyph->advance = (f32)advance * font->bakeScale;
 
-    MemoryStackMark mark = GetStackMark(&text->scratch);
+    MemoryStackMark mark = mmStackGetMarkNamed(&text->scratch, "glyph scratch");
     int w = 0;
     int h = 0;
     int x0 = 0;

@@ -77,12 +77,12 @@ Test(OverlayMarks)
     MemoryStack stack = {0};
     OvlStackMarks marks = {0};
     // NOTE: One mark per position: a later mark at the same position takes it over.
-    ovlAddMark(&marks, "a.c", 0);
-    ovlAddMark(&marks, "b.c", 10);
-    ovlAddMark(&marks, "c.c", 10);
-    ovlAddMark(&marks, "d.c", 40);
+    ovlAddMark(&marks, "a.c", 0, 0);
+    ovlAddMark(&marks, "b.c", 0, 10);
+    ovlAddMark(&marks, "c.c", 0, 10);
+    ovlAddMark(&marks, "d.c", 0, 40);
     ExpectEq(marks.count, 3);
-    Expect(strcmp(marks.marks[1].scope, "c.c") == 0);
+    Expect(strcmp(marks.marks[1].subsystem, "c.c") == 0);
     // NOTE: A rewind ends the scopes at or past it.
     ovlRewindMarks(&marks, 10);
     ExpectEq(marks.count, 1);
@@ -93,9 +93,9 @@ Test(OverlayMarks)
     OverlayState saved = g_Overlay;
     OverlayState empty = {0};
     g_Overlay = empty;
-    ovlOnMark(&stack, "app.c", 0);
-    ovlOnMark(&g_Overlay.frame, "DebugOverlay.c", 0);
-    ovlOnMark(&g_Overlay.permanent, "DebugOverlay.c", 0);
+    ovlOnMark(&stack, "app.c", 0, 0);
+    ovlOnMark(&g_Overlay.frame, "DebugOverlay.c", 0, 0);
+    ovlOnMark(&g_Overlay.permanent, "DebugOverlay.c", 0, 0);
     OvlStackMarks* found = ovlFindMarks(&stack);
     Require(found);
     ExpectEq(found->count, 1);
@@ -118,51 +118,49 @@ Test(OverlayTreemap)
     ExpectEq(ovlMapHeight(67, 8, 52, &mapCount), 0);
     ExpectEq(mapCount, 0);
 
-    // NOTE: Bytes 0..10 have no mark, a.c holds 10..40 and again 41..60 after a one-byte tiny.c, which is too small to
-    // draw. b.c holds the rest.
     OvlStackMarks marks = {0};
-    ovlAddMark(&marks, "src/a.c", 10);
-    ovlAddMark(&marks, "src\\tiny.c", 40);
-    ovlAddMark(&marks, "a.c", 41);
-    ovlAddMark(&marks, "C:/code/b.c", 60);
+    ovlAddMark(&marks, "Text", "font atlas", 10);
+    ovlAddMark(&marks, "UI", "context", 30);
+    ovlAddMark(&marks, "Text", 0, 50);
+    ovlAddMark(&marks, "Text", "font atlas", 70);
+    ovlAddMark(&marks, "Tiny", 0, 99);
+    ovlAddMark(&marks, "UI", "unused", 100);
     DrawRect bounds =
     {
         .x0 = 10,
         .y0 = 20,
         .x1 = 110,
-        .y1 = 80,
+        .y1 = 120,
     };
     OvlTile tiles[OVL_MAX_MARKS + 1] = {0};
     u32 count = ovlLayout(&marks, 100, bounds, tiles);
-    Require(count == 4);
+    Require(count == 3);
     Expect(strcmp(tiles[0].name, "untracked") == 0);
     ExpectEq(tiles[0].bytes, 10);
-    ExpectEq(tiles[0].rect.x0, 10);
     ExpectEq(tiles[0].rect.x1, 20);
-    Expect(strcmp(tiles[1].name, "a.c") == 0);
-    ExpectEq(tiles[1].bytes, 30);
-    ExpectEq(tiles[1].rect.x1, 50);
-    ExpectEq(tiles[1].rect.y0, 20);
-    ExpectEq(tiles[1].rect.y1, 80);
-    Expect(strcmp(tiles[2].name, "a.c") == 0);
-    ExpectEq(tiles[2].rect.x0, 51);
-    Expect(strcmp(tiles[3].name, "b.c") == 0);
-    ExpectEq(tiles[3].bytes, 40);
-    ExpectEq(tiles[3].rect.x1, 110);
-    // NOTE: Same file, same color.
-    ExpectEq(tiles[1].color, tiles[2].color);
-    Expect(tiles[1].color != tiles[3].color);
+    Expect(strcmp(tiles[1].name, "Text") == 0);
+    ExpectEq(tiles[1].bytes, 69);
+    ExpectEq(tiles[1].rect.x1, 89);
+    Expect(strcmp(tiles[2].name, "UI") == 0);
+    ExpectEq(tiles[2].bytes, 20);
+    ExpectEq(tiles[2].rect.x1, 109);
 
+    OvlTile children[OVL_MAX_MARKS] = {0};
+    DrawRect body = ovlTileFillRect(&tiles[1]);
+    body.y0 += 20;
+    u32 childCount = ovlLayoutScopes(&marks, 100, &tiles[1], body, children);
+    Require(childCount == 2);
+    Expect(strcmp(children[0].name, "font atlas") == 0);
+    ExpectEq(children[0].bytes, 49);
+    Expect(strcmp(children[1].name, "uncategorized") == 0);
+    ExpectEq(children[1].bytes, 20);
     Vector2 mouse =
     {
         .x = 30,
-        .y = 35,
+        .y = 45,
     };
-    Expect(ovlHitTile(tiles, count, mouse) == &tiles[1]);
-    // NOTE: The one-pixel gap after a tile is not part of it.
-    mouse.x = 49;
-    Expect(!ovlHitTile(tiles, count, mouse));
-    mouse.x = 120;
+    Expect(ovlHitTile(children, childCount, mouse) == &children[0]);
+    mouse.x = 88;
     Expect(!ovlHitTile(tiles, count, mouse));
 }
 
@@ -175,7 +173,7 @@ Test(OverlayStackSlotFreed)
     // NOTE: Short-lived stacks rewound to empty give their slot back, so more stacks than slots still get one.
     for (u32 i = 0; i < ArrayCount(stacks); i += 1)
     {
-        ovlOnMark(&stacks[i], "a.c", 0);
+        ovlOnMark(&stacks[i], "a.c", 0, 0);
         Expect(ovlFindMarks(&stacks[i]) != 0);
         ovlOnRewind(&stacks[i], 0);
         Expect(!ovlFindMarks(&stacks[i]));

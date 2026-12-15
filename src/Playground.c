@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "App"
+
 #include "App.h"
 #include "Image.h"
 #include "Ui.h"
@@ -82,7 +84,7 @@ static void appLoadIcons(Str8 exeDirectory)
     static const char* names[AppIcon_Count] = {"folder.png", "file.png", "cloud.png", "arrows.png"};
     for (u32 i = 0; i < AppIcon_Count; i += 1)
     {
-        MemoryStackMark mark = GetStackMark(&g_App.frame);
+        MemoryStackMark mark = mmStackGetMark(&g_App.frame);
         Str8 name =
         {
             .data = (u8*)names[i],
@@ -113,14 +115,14 @@ static void appLoadFonts(Str8 exeDirectory)
     static const char* names[AppFont_Count] = {"Roboto-Medium.ttf", "Neucha-Regular.ttf"};
     for (u32 i = 0; i < AppFont_Count; i += 1)
     {
-        MemoryStackMark mark = GetStackMark(&g_App.frame);
+        MemoryStackMark mark = mmStackGetMark(&g_App.frame);
         Str8 name =
         {
             .data = (u8*)names[i],
             .size = strlen(names[i]),
         };
         Str8 path = str8Concat(&g_App.frame, str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/fonts/")), name);
-        MemoryStackMark fileMark = GetStackMark(&g_App.permanent);
+        MemoryStackMark fileMark = mmStackGetMark(&g_App.permanent);
         Str8 file = {0};
         if (path.data && sysReadFile(&g_App.permanent, path, &file))
         {
@@ -459,3 +461,5 @@ void appRender(void)
     rSubmit(&g_App.list);
     srunEndRender(&g_App.runner, &g_App.frame);
 }
+
+#undef MM_SCOPE_NAME

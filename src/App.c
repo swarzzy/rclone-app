@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "App"
+
 #include "App.h"
 #include "Rclone.h"
 #include "Ui.h"
@@ -86,7 +88,7 @@ b32 appInit(Str8 exeDirectory, Str8* args, u32 argCount)
         return 0;
     }
     srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
-    g_App.listingStart = GetStackMark(&g_App.permanent);
+    g_App.listingStart = mmStackGetMark(&g_App.permanent);
     rcListStart(&g_App.frame, &g_App.permanent, Str8Lit("s3:"), g_App.path, &g_App.job);
     // NOTE: The first poll after one interval: a job that fails at once still shows "Loading..." first.
     g_App.pollWait = APP_POLL_INTERVAL;
@@ -304,3 +306,5 @@ void appRender(void)
     rSubmit(&g_App.list);
     srunEndRender(&g_App.runner, &g_App.frame);
 }
+
+#undef MM_SCOPE_NAME
