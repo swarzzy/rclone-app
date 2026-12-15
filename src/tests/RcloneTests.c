@@ -2,7 +2,7 @@
 
 #include <winhttp.h>
 
-#include "S3Fixture.c"
+#include "S3Seed.c"
 
 static Str8 testExeDirectory(MemoryStack* stack)
 {

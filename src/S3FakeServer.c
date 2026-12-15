@@ -14,7 +14,7 @@
 #include <windows.h>
 #include <winhttp.h>
 
-#include "S3Fixture.c"
+#include "S3Seed.c"
 
 static b32 fakeCall(RcloneLibrary* rclone, const char* method, const char* input)
 {
