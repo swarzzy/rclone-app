@@ -43,19 +43,24 @@ static b32 srunArgIs(Str8 arg, const char* name)
     return arg.size == size && memcmp(arg.data, name, size) == 0;
 }
 
-void srunStart(ScriptRunner* runner, MemoryStack* permanent, MemoryStack* scratch, Str8* args, u32 argCount)
+void srunStart(ScriptRunner* runner, MemoryStack* permanent, MemoryStack* scratch, Str8 exeDirectory, Str8* args, u32 argCount)
 {
     Str8 scriptPath = {0};
     Str8 timeoutArg = {0};
     runner->dumpPath = Str8Lit("ui-dump.txt");
-    for (u32 i = 0; i + 1 < argCount; i += 1)
+    for (u32 i = 0; i < argCount; i += 1)
     {
-        Str8 value = args[i + 1];
+        Str8 value = {0};
+        if (i + 1 < argCount)
+        {
+            value = args[i + 1];
+        }
         if (srunArgIs(args[i], "--ui-script"))
         {
+            runner->isScriptRequested = 1;
             scriptPath = value;
         }
-        else if (srunArgIs(args[i], "--ui-dump"))
+        else if (value.size && srunArgIs(args[i], "--ui-dump"))
         {
             // NOTE: args die after appInit, so keep a copy.
             Str8 none = {0};
@@ -67,8 +72,13 @@ void srunStart(ScriptRunner* runner, MemoryStack* permanent, MemoryStack* scratc
             timeoutArg = value;
         }
     }
+    if (!runner->isScriptRequested)
+    {
+        return;
+    }
     if (!scriptPath.size)
     {
+        srunFail(runner, scratch, "error: missing path after \"%.*s\"\nend fail\n", Str8Lit("--ui-script"));
         return;
     }
 
@@ -94,6 +104,8 @@ void srunStart(ScriptRunner* runner, MemoryStack* permanent, MemoryStack* scratc
         srunFail(runner, scratch, "error: can't read the script \"%.*s\"\nend fail\n", scriptPath);
         return;
     }
+    Str8 empty = {0};
+    runner->exeDirectory = str8Concat(permanent, exeDirectory, empty);
     runner->script = uiScriptCreate(permanent, text, timeout);
     sysSetWindowSize(SRUN_WINDOW_WIDTH, SRUN_WINDOW_HEIGHT);
 }
@@ -115,6 +127,18 @@ void srunEndUpdate(ScriptRunner* runner, MemoryStack* scratch)
     if (!runner->script)
     {
         return;
+    }
+    Str32 fileCheckPath = uiScriptTakeFileCheck(runner->script);
+    if (fileCheckPath.size)
+    {
+        MemoryStackMark mark = mmStackGetMark(scratch);
+        Str8 fileName = utf8FromStr32(scratch, fileCheckPath);
+        Str8 filePath = str8Concat(scratch, runner->exeDirectory, fileName);
+        Str8 bytes = {0};
+        b32 wasRead = runner->exeDirectory.data && fileName.data && filePath.data && sysReadFile(scratch, filePath, &bytes);
+        Str32 contents = utf8ToStr32(scratch, bytes);
+        uiScriptFileChecked(runner->script, wasRead && (!bytes.size || contents.data), contents);
+        mmStackRewind(scratch, mark);
     }
     Str8 dump = uiScriptTakeDump(runner->script);
     if (dump.size)

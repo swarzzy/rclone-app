@@ -1,0 +1,74 @@
+# Real app. Script runs use remotes-test.ini and app-test.ini beside the executable.
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Test connection"
+expect "Remote setup/Test connection" flags !hot,!active
+click "Remote setup/Name"
+type "Primary"
+click "Remote setup/Save"
+expect "Remote setup/Endpoint is required." present
+click "Remote setup/Endpoint"
+type "https://one.example"
+click "Remote setup/Region"
+type "eu-west-1"
+click "Remote setup/Access key ID"
+type "sample-id"
+click "Remote setup/Secret"
+type "sample=key"
+expect "Remote setup/Secret" text "**********"
+click "Remote setup/Show"
+wait "Remote setup/Secret" text "sample=key"
+click "Remote setup/Bucket"
+type "sample-bucket"
+click "Remote setup/Save"
+wait "Remote setup/Endpoint" absent
+expect-file remotes-test.ini "[Primary]\nendpoint=https://one.example\nregion=eu-west-1\naccess_key_id=sample-id\nsecret=sample=key\nbucket=sample-bucket\n"
+expect-file app-test.ini "[app]\nselected=Primary\n"
+
+click "Add remote"
+wait "Remote setup/Name" present
+click "Remote setup/Name"
+type "Scratch"
+click "Remote setup/Cancel"
+wait "Remote setup/Name" absent
+click "Add remote"
+wait "Remote setup/Name" present
+click "Remote setup/Name"
+type "Secondary"
+click "Remote setup/Endpoint"
+type "second.example"
+click "Remote setup/Save"
+wait "Remote setup/Endpoint" absent
+expect-file app-test.ini "[app]\nselected=Secondary\n"
+
+click Remote
+click "Remote/Primary"
+expect-file app-test.ini "[app]\nselected=Primary\n"
+click "Edit remote"
+wait "Remote setup/Endpoint" text "https://one.example"
+expect "Remote setup/Secret" text "**********"
+click "Remote setup/Name"
+key ctrl+a
+type "Renamed"
+click "Remote setup/Save"
+wait "Remote setup/Endpoint" absent
+expect-file app-test.ini "[app]\nselected=Renamed\n"
+expect-file remotes-test.ini "[Renamed]\nendpoint=https://one.example\nregion=eu-west-1\naccess_key_id=sample-id\nsecret=sample=key\nbucket=sample-bucket\n[Secondary]\nendpoint=second.example\nregion=\naccess_key_id=\nsecret=\nbucket=\n"
+
+click "Delete remote"
+expect-file app-test.ini "[app]\nselected=Secondary\n"
+expect-file remotes-test.ini "[Secondary]\nendpoint=second.example\nregion=\naccess_key_id=\nsecret=\nbucket=\n"
+click "Delete remote"
+expect-file app-test.ini "[app]\nselected=\n"
+expect-file remotes-test.ini ""
+
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Endpoint"
+type "unnamed.example"
+click "Remote setup/Save"
+wait "Remote setup/Endpoint" absent
+expect-file app-test.ini "[app]\nselected=Remote 1\n"
+click "Delete remote"
+expect-file remotes-test.ini ""
+expect-file app-test.ini "[app]\nselected=\n"

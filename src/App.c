@@ -2,6 +2,7 @@
 
 #include "App.h"
 #include "FileIndex.h"
+#include "Ini.h"
 #include "Platform.h"
 #include "Ui.h"
 #include "ScriptRunner.h"
@@ -31,6 +32,36 @@
 #define APP_SIZE_WIDTH 80.0f
 #define APP_MODIFIED_WIDTH 130.0f
 
+#define APP_MAX_REMOTES 16
+#define APP_REMOTE_NAME_CAPACITY 64
+#define APP_REMOTE_FIELD_CAPACITY 256
+
+typedef enum AppRemoteField
+{
+    AppRemoteField_Name,
+    AppRemoteField_Endpoint,
+    AppRemoteField_Region,
+    AppRemoteField_AccessKeyId,
+    AppRemoteField_Secret,
+    AppRemoteField_Bucket,
+    AppRemoteField_Count
+} AppRemoteField;
+
+typedef struct AppRemote
+{
+    u32 fields[AppRemoteField_Count][APP_REMOTE_FIELD_CAPACITY];
+    uptr lengths[AppRemoteField_Count];
+} AppRemote;
+
+static const char* const g_RemoteKeys[AppRemoteField_Count] =
+{
+    [AppRemoteField_Endpoint] = "endpoint",
+    [AppRemoteField_Region] = "region",
+    [AppRemoteField_AccessKeyId] = "access_key_id",
+    [AppRemoteField_Secret] = "secret",
+    [AppRemoteField_Bucket] = "bucket",
+};
+
 typedef struct AppState
 {
     // NOTE: permanent lives as long as the app. frame is rewound after every update.
@@ -42,6 +73,22 @@ typedef struct AppState
     DrawList list;
 
     ScriptRunner runner;
+    b32 isScript;
+
+    Str8 remotesPath;
+    Str8 appSettingsPath;
+    b32 canWriteRemotes;
+    b32 canWriteAppSettings;
+    AppRemote remotes[APP_MAX_REMOTES];
+    u32 remoteCount;
+    u32 selectedRemote;
+    AppRemote remoteDraft;
+    u32 editedRemote;
+    UiWindow remoteWindow;
+    UiScroll remoteFormScroll;
+    b32 isRemoteSetupShown;
+    b32 isSecretShown;
+    Str32 remoteError;
 
     RemoteFileSource remoteFileSource;
     FileIndex fileIndex;
@@ -305,7 +352,445 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
     return shouldNavigate;
 }
 
-b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount)
+static Str32 appGetRemoteField(AppRemote* remote, AppRemoteField field)
+{
+    Str32 value = {.data = remote->fields[field], .size = remote->lengths[field]};
+    return value;
+}
+
+static b32 appHasFieldText(Str32 value)
+{
+    for (uptr i = 0; i < value.size; i += 1)
+    {
+        if (value.data[i] > ' ')
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static b32 appIsValidRemoteName(Str32 name)
+{
+    if (!appHasFieldText(name))
+    {
+        return 0;
+    }
+    for (uptr i = 0; i < name.size; i += 1)
+    {
+        if (name.data[i] < ' ' || name.data[i] == '[' || name.data[i] == ']')
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static u32 appFindRemote(Str32 name)
+{
+    for (u32 index = 0; index < g_App.remoteCount; index += 1)
+    {
+        if (str32Equals(name, appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name)))
+        {
+            return index;
+        }
+    }
+    return g_App.remoteCount;
+}
+
+static b32 appReadRemoteField(MemoryStack* scratch, Str8 bytes, uptr capacity, Str32* text)
+{
+    if (!bytes.size)
+    {
+        return 1;
+    }
+    if (bytes.size > capacity * UTF8_MAX_BYTES || memchr(bytes.data, 0, bytes.size) ||
+        memchr(bytes.data, '\r', bytes.size))
+    {
+        return 0;
+    }
+    Str32 decoded = utf8ToStr32(scratch, bytes);
+    if (!decoded.data || decoded.size > capacity)
+    {
+        return 0;
+    }
+    // NOTE: The decoder replaces malformed UTF-8. Never write those replacements back over the source.
+    Str8 encoded = utf8FromStr32(scratch, decoded);
+    if (encoded.size != bytes.size || memcmp(encoded.data, bytes.data, bytes.size) != 0)
+    {
+        return 0;
+    }
+    *text = decoded;
+    return 1;
+}
+
+static void appLoadRemoteSettings(void)
+{
+    MemoryStack* scratch = &g_App.frame;
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    IniReader reader = {0};
+    b32 isMissing;
+    if (sysReadOptionalFile(scratch, g_App.remotesPath, &reader.remaining, &isMissing))
+    {
+        g_App.canWriteRemotes = 1;
+        AppRemote* remote = 0;
+        u32 fieldsSeen = 0;
+        IniEntry entry = {0};
+        while (iniReadNext(&reader, &entry))
+        {
+            MemoryStackMark entryMark = mmStackGetMark(scratch);
+            if (entry.isSection)
+            {
+                remote = 0;
+                fieldsSeen = 0;
+                Str32 name = {0};
+                if (g_App.remoteCount < APP_MAX_REMOTES &&
+                    appReadRemoteField(scratch, entry.value, APP_REMOTE_NAME_CAPACITY, &name) && appIsValidRemoteName(name) &&
+                    appFindRemote(name) == g_App.remoteCount)
+                {
+                    remote = &g_App.remotes[g_App.remoteCount++];
+                    memcpy(remote->fields[AppRemoteField_Name], name.data, name.size * sizeof(u32));
+                    remote->lengths[AppRemoteField_Name] = name.size;
+                }
+                else
+                {
+                    g_App.canWriteRemotes = 0;
+                }
+            }
+            else
+            {
+                u32 field = AppRemoteField_Endpoint;
+                while (field < AppRemoteField_Count && !iniEquals(entry.key, g_RemoteKeys[field]))
+                {
+                    field += 1;
+                }
+                Str32 text = {0};
+                u32 fieldBit = 1u << field;
+                if (remote && field < AppRemoteField_Count && !(fieldsSeen & fieldBit) &&
+                    appReadRemoteField(scratch, entry.value, APP_REMOTE_FIELD_CAPACITY, &text))
+                {
+                    if (text.size)
+                    {
+                        memcpy(remote->fields[field], text.data, text.size * sizeof(u32));
+                    }
+                    remote->lengths[field] = text.size;
+                    fieldsSeen |= fieldBit;
+                }
+                else
+                {
+                    g_App.canWriteRemotes = 0;
+                }
+            }
+            mmStackRewind(scratch, entryMark);
+        }
+        g_App.canWriteRemotes &= !reader.hasInvalidLine;
+    }
+    else
+    {
+        g_App.canWriteRemotes = isMissing;
+    }
+
+    IniReader settingsReader = {0};
+    if (sysReadOptionalFile(scratch, g_App.appSettingsPath, &settingsReader.remaining, &isMissing))
+    {
+        g_App.canWriteAppSettings = 1;
+        IniEntry entry = {0};
+        b32 isAppSection = 0;
+        b32 hasAppSection = 0;
+        b32 hasSelection = 0;
+        while (iniReadNext(&settingsReader, &entry))
+        {
+            if (entry.isSection)
+            {
+                isAppSection = iniEquals(entry.value, "app");
+                g_App.canWriteAppSettings &= isAppSection && !hasAppSection;
+                hasAppSection |= isAppSection;
+            }
+            else
+            {
+                Str32 name = {0};
+                if (isAppSection && !hasSelection && iniEquals(entry.key, "selected") &&
+                    appReadRemoteField(scratch, entry.value, APP_REMOTE_NAME_CAPACITY, &name))
+                {
+                    u32 index = appFindRemote(name);
+                    g_App.selectedRemote = index < g_App.remoteCount ? index : 0;
+                    hasSelection = 1;
+                }
+                else
+                {
+                    g_App.canWriteAppSettings = 0;
+                }
+            }
+        }
+        g_App.canWriteAppSettings &= !settingsReader.hasInvalidLine;
+    }
+    else
+    {
+        g_App.canWriteAppSettings = isMissing;
+    }
+    mmStackRewind(scratch, mark);
+}
+
+// NOTE: Write the proposed list before changing the live list. A null replacement deletes the indexed remote.
+static b32 appWriteRemotes(u32 editedIndex, AppRemote* replacement)
+{
+    if (!g_App.canWriteRemotes)
+    {
+        return 0;
+    }
+    MemoryStack* scratch = &g_App.frame;
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "remote settings output");
+    uptr fieldSize = APP_REMOTE_FIELD_CAPACITY * UTF8_MAX_BYTES + 32;
+    IniWriter writer = {.capacity = APP_MAX_REMOTES * AppRemoteField_Count * fieldSize};
+    writer.buffer = mmStackPush(scratch, writer.capacity);
+    b32 ok = writer.buffer != 0;
+    u32 count = g_App.remoteCount + (editedIndex == g_App.remoteCount);
+    for (u32 index = 0; ok && index < count; index += 1)
+    {
+        AppRemote* remote = index == editedIndex ? replacement : &g_App.remotes[index];
+        if (!remote)
+        {
+            continue;
+        }
+        Str8 name = utf8FromStr32(scratch, appGetRemoteField(remote, AppRemoteField_Name));
+        ok = iniWriteSection(&writer, name);
+        for (u32 field = AppRemoteField_Endpoint; ok && field < AppRemoteField_Count; field += 1)
+        {
+            const char* key = g_RemoteKeys[field];
+            Str8 keyText = {.data = (u8*)key, .size = strlen(key)};
+            Str32 text = appGetRemoteField(remote, field);
+            Str8 value = utf8FromStr32(scratch, text);
+            ok = (!text.size || value.data) && iniWriteValue(&writer, keyText, value);
+        }
+    }
+    Str8 bytes = {.data = writer.buffer, .size = writer.size};
+    ok = ok && sysWriteFile(scratch, g_App.remotesPath, bytes);
+    mmStackRewind(scratch, mark);
+    return ok;
+}
+
+static b32 appWriteSelectedRemote(u32 index)
+{
+    if (!g_App.canWriteAppSettings)
+    {
+        return 0;
+    }
+    MemoryStack* scratch = &g_App.frame;
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    Str32 name = {0};
+    if (index < g_App.remoteCount)
+    {
+        name = appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name);
+    }
+    Str8 value = utf8FromStr32(scratch, name);
+    u8 buffer[APP_REMOTE_NAME_CAPACITY * UTF8_MAX_BYTES + 32];
+    IniWriter writer = {.buffer = buffer, .capacity = sizeof(buffer)};
+    b32 ok = (!name.size || value.data) && iniWriteSection(&writer, Str8Lit("app")) &&
+        iniWriteValue(&writer, Str8Lit("selected"), value);
+    Str8 bytes = {.data = buffer, .size = writer.size};
+    ok = ok && sysWriteFile(scratch, g_App.appSettingsPath, bytes);
+    mmStackRewind(scratch, mark);
+    return ok;
+}
+
+static void appOpenRemoteSetup(u32 index)
+{
+    AppRemote empty = {0};
+    UiWindow window = {.x = 24.0f, .y = 52.0f, .width = 500.0f, .height = 344.0f};
+    UiScroll scroll = {0};
+    Str32 noError = {0};
+    g_App.editedRemote = index;
+    g_App.remoteDraft = index < g_App.remoteCount ? g_App.remotes[index] : empty;
+    g_App.remoteWindow = window;
+    g_App.remoteFormScroll = scroll;
+    g_App.isRemoteSetupShown = 1;
+    g_App.isSecretShown = 0;
+    g_App.remoteError = noError;
+}
+
+static void appSaveRemoteDraft(void)
+{
+    AppRemote* draft = &g_App.remoteDraft;
+    if (!appHasFieldText(appGetRemoteField(draft, AppRemoteField_Endpoint)))
+    {
+        g_App.remoteError = Str32Lit("Endpoint is required.");
+        return;
+    }
+    Str32 name = appGetRemoteField(draft, AppRemoteField_Name);
+    if (!appHasFieldText(name))
+    {
+        // NOTE: At most remoteCount of these names can already be in use.
+        for (u32 suffix = 1; suffix <= g_App.remoteCount + 1; suffix += 1)
+        {
+            char text[32];
+            i32 length = stbsp_snprintf(text, sizeof(text), "Remote %u", suffix);
+            name = appConvertAsciiToStr32(&g_App.frame, text, length);
+            if (name.size && appFindRemote(name) == g_App.remoteCount)
+            {
+                memcpy(draft->fields[AppRemoteField_Name], name.data, name.size * sizeof(u32));
+                draft->lengths[AppRemoteField_Name] = name.size;
+                break;
+            }
+        }
+        name = appGetRemoteField(draft, AppRemoteField_Name);
+    }
+    if (!appIsValidRemoteName(name))
+    {
+        g_App.remoteError = Str32Lit("Use a name without brackets.");
+        return;
+    }
+    u32 index = g_App.editedRemote;
+    u32 existing = appFindRemote(name);
+    if (existing < g_App.remoteCount && existing != index)
+    {
+        g_App.remoteError = Str32Lit("That remote name is already in use.");
+        return;
+    }
+    if (!appWriteRemotes(index, draft))
+    {
+        g_App.remoteError = Str32Lit("Couldn't save remotes.ini.");
+        return;
+    }
+    g_App.remotes[index] = *draft;
+    if (index == g_App.remoteCount)
+    {
+        g_App.remoteCount += 1;
+    }
+    g_App.selectedRemote = index;
+    g_App.isRemoteSetupShown = 0;
+    Str32 noError = {0};
+    g_App.remoteError = appWriteSelectedRemote(index) ? noError : Str32Lit("Couldn't save app.ini.");
+}
+
+static void appDrawRemoteSetup(UiContext* ui)
+{
+    const Str32 labels[AppRemoteField_Count] =
+    {
+        Str32Lit("Name"), Str32Lit("Endpoint"), Str32Lit("Region"), Str32Lit("Access key ID"),
+        Str32Lit("Secret"), Str32Lit("Bucket"),
+    };
+    uiBeginWindow(ui, Str32Lit("Remote setup"), &g_App.remoteWindow, &g_App.isRemoteSetupShown);
+    if (!g_App.isRemoteSetupShown)
+    {
+        Str32 noError = {0};
+        g_App.remoteError = noError;
+        uiEndWindow(ui);
+        return;
+    }
+    uiBeginScroll(ui, Str32Lit("Remote fields"), &g_App.remoteFormScroll, 0, 0, 12.0f);
+    for (u32 field = 0; field < AppRemoteField_Count; field += 1)
+    {
+        b32 isSecret = field == AppRemoteField_Secret;
+        UiTextBuffer buffer =
+        {
+            .data = g_App.remoteDraft.fields[field],
+            .size = g_App.remoteDraft.lengths[field],
+            .capacity = field == AppRemoteField_Name ? APP_REMOTE_NAME_CAPACITY : APP_REMOTE_FIELD_CAPACITY,
+        };
+        uiBeginRow(ui);
+        Str32 caption = appJoinText(&g_App.frame, labels[field], Str32Lit(":"));
+        appDrawRowText(ui, caption, TextAlign_Left, 106.0f);
+        f32 fieldWidth = isSecret ? fMax(uiGetRemainingLayoutWidth(ui) - 74.0f, 1.0f) : 0.0f;
+        u32 flags = isSecret && !g_App.isSecretShown ? UiTextFlag_Password : 0;
+        uiTextField(ui, labels[field], &buffer, flags, fieldWidth, 0);
+        g_App.remoteDraft.lengths[field] = buffer.size;
+        if (isSecret && uiButton(ui, g_App.isSecretShown ? Str32Lit("Hide") : Str32Lit("Show"), 0))
+        {
+            g_App.isSecretShown = !g_App.isSecretShown;
+        }
+        uiEndRow(ui);
+    }
+
+    uiBeginRow(ui);
+    uiDisabledButton(ui, Str32Lit("Test connection"), 130.0f);
+    if (uiButton(ui, Str32Lit("Cancel"), 72.0f))
+    {
+        g_App.isRemoteSetupShown = 0;
+        Str32 noError = {0};
+        g_App.remoteError = noError;
+    }
+    if (uiButton(ui, Str32Lit("Save"), 72.0f))
+    {
+        appSaveRemoteDraft();
+    }
+    uiEndRow(ui);
+    if (g_App.isRemoteSetupShown && g_App.remoteError.size)
+    {
+        appDrawMessage(ui, g_App.remoteError);
+    }
+    uiEndScroll(ui);
+    uiEndWindow(ui);
+}
+
+static void appDrawRemotePicker(UiContext* ui)
+{
+    UiItem items[APP_MAX_REMOTES] = {0};
+    uiBeginRow(ui);
+    if (g_App.remoteCount)
+    {
+        for (u32 index = 0; index < g_App.remoteCount; index += 1)
+        {
+            items[index].label = appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name);
+        }
+        u32 selection = g_App.selectedRemote;
+        if (uiDropdown(ui, Str32Lit("Remote"), items, g_App.remoteCount, &selection, 180.0f))
+        {
+            if (appWriteSelectedRemote(selection))
+            {
+                g_App.selectedRemote = selection;
+                Str32 noError = {0};
+                g_App.remoteError = noError;
+            }
+            else
+            {
+                g_App.remoteError = Str32Lit("Couldn't save app.ini.");
+            }
+        }
+    }
+    else
+    {
+        uiDisabledButton(ui, Str32Lit("No remotes"), 180.0f);
+    }
+    if (g_App.remoteCount == APP_MAX_REMOTES)
+    {
+        uiDisabledButton(ui, Str32Lit("Add remote"), 100.0f);
+    }
+    else if (uiButton(ui, Str32Lit("Add remote"), 100.0f))
+    {
+        appOpenRemoteSetup(g_App.remoteCount);
+    }
+    if (g_App.remoteCount && uiButton(ui, Str32Lit("Edit remote"), 100.0f))
+    {
+        appOpenRemoteSetup(g_App.selectedRemote);
+    }
+    if (g_App.remoteCount && uiButton(ui, Str32Lit("Delete remote"), 108.0f))
+    {
+        u32 index = g_App.selectedRemote;
+        if (appWriteRemotes(index, 0))
+        {
+            g_App.remoteCount -= 1;
+            if (index < g_App.remoteCount)
+            {
+                memmove(&g_App.remotes[index], &g_App.remotes[index + 1],
+                    (g_App.remoteCount - index) * sizeof(AppRemote));
+            }
+            g_App.selectedRemote = 0;
+            Str32 noError = {0};
+            g_App.remoteError = appWriteSelectedRemote(0) ? noError : Str32Lit("Couldn't save app.ini.");
+        }
+        else
+        {
+            g_App.remoteError = Str32Lit("Couldn't save remotes.ini.");
+        }
+    }
+    uiEndRow(ui);
+    if (!g_App.isRemoteSetupShown && g_App.remoteError.size)
+    {
+        appDrawMessage(ui, g_App.remoteError);
+    }
+}
+
+b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount, b32 isOverlayScript)
 {
     // NOTE: Address space only; pages are committed as the stacks grow.
     g_App.permanent = mmStackReserve(Gigabytes(1));
@@ -341,14 +826,24 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     {
         return 0;
     }
-    srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
+    srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, exeDirectory, args, argCount);
     (void)systemInfo; // NOTE: Unused for now.
     MemoryStack remoteStack = mmStackReserve(Megabytes(64));
     if (!remoteStack.memory)
     {
         return 0;
     }
-    const char* configFileName = g_App.runner.script ? "remote-test.conf" : "remote.conf";
+    g_App.isScript = g_App.runner.isScriptRequested || isOverlayScript;
+    Str8 remotesName = g_App.isScript ? Str8Lit("remotes-test.ini") : Str8Lit("remotes.ini");
+    Str8 settingsName = g_App.isScript ? Str8Lit("app-test.ini") : Str8Lit("app.ini");
+    g_App.remotesPath = str8Concat(&g_App.permanent, exeDirectory, remotesName);
+    g_App.appSettingsPath = str8Concat(&g_App.permanent, exeDirectory, settingsName);
+    if (!g_App.remotesPath.data || !g_App.appSettingsPath.data)
+    {
+        return 0;
+    }
+    appLoadRemoteSettings();
+    const char* configFileName = g_App.isScript ? "remote-test.conf" : "remote.conf";
     remoteCreate(&g_App.remoteFileSource, remoteStack, configFileName);
     fiCreate(&g_App.fileIndex, &g_App.remoteFileSource);
     return 1;
@@ -364,10 +859,44 @@ b32 appUpdate(SysInput* input, f32 dt)
     b32 isLoading = fiUpdate(&g_App.fileIndex);
 
     MemoryStackMark frameStart = mmStackGetMarkNamed(&g_App.frame, "file list");
+    if (!g_App.isScript && uiWantsPaste(g_App.ui, &frameInput))
+    {
+        Str8 clipboard = {0};
+        if (sysGetClipboardText(&g_App.frame, &clipboard))
+        {
+            Str32 text = utf8ToStr32(&g_App.frame, clipboard);
+            if (!clipboard.size || text.data)
+            {
+                uiSetClipboard(g_App.ui, text);
+            }
+        }
+    }
     uiBegin(g_App.ui, &frameInput, &g_App.list);
+    b32 wasRemoteSetupShown = g_App.isRemoteSetupShown;
+    // NOTE: Keep drawing the file list behind the setup window, with mouse interaction reserved for the window.
+    Vector2 mouse = frameInput.mouse;
+    f32 wheel = frameInput.wheel;
+    if (wasRemoteSetupShown)
+    {
+        frameInput.mouse.x = -1.0f;
+        frameInput.mouse.y = -1.0f;
+        frameInput.wheel = 0.0f;
+    }
+    appDrawRemotePicker(g_App.ui);
     Str32 targetDirPath = {0};
     b32 shouldNavigate = appDrawFileList(g_App.ui, &targetDirPath);
+    frameInput.mouse = mouse;
+    frameInput.wheel = wheel;
+    if (wasRemoteSetupShown)
+    {
+        appDrawRemoteSetup(g_App.ui);
+    }
     b32 uiChanged = uiEnd(g_App.ui);
+    Str32 copied = uiGetCopiedText(g_App.ui);
+    if (!g_App.isScript && copied.size)
+    {
+        sysSetClipboardText(utf8FromStr32(&g_App.frame, copied));
+    }
 
     if (shouldNavigate)
     {

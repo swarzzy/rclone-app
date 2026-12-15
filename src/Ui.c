@@ -527,11 +527,11 @@ b32 uiEnd(UiContext* ui)
 // Widgets.
 
 // NOTE: icon is 0 for a button without one; an icon that failed to load still gets its placeholder square.
-static b32 uiButtonWithIcon(UiContext* ui, Str32 label, const UiIcon* icon, f32 width)
+static b32 uiButtonWithIcon(UiContext* ui, Str32 label, const UiIcon* icon, f32 width, b32 isEnabled)
 {
     u32 id = uiMakeId(ui, label);
     UiRect r = uiLayoutNext(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
-    b32 hovered = uiHovered(ui, id, r);
+    b32 hovered = isEnabled && uiHovered(ui, id, r);
     if (hovered && uiPressed(ui) && !ui->active)
     {
         uiSetActive(ui, id);
@@ -543,7 +543,7 @@ static b32 uiButtonWithIcon(UiContext* ui, Str32 label, const UiIcon* icon, f32 
     }
 
     b32 hot = uiIsHot(ui, id, hovered);
-    uiDrawRect(ui, r, uiWidgetColor(ui, id, hot));
+    uiDrawRect(ui, r, isEnabled ? uiWidgetColor(ui, id, hot) : UI_COLOR_TRACK);
     f32 pad = UI_SPACING * ui->scale;
     f32 x = r.x + pad;
     if (icon)
@@ -558,12 +558,17 @@ static b32 uiButtonWithIcon(UiContext* ui, Str32 label, const UiIcon* icon, f32 
 
 b32 uiButton(UiContext* ui, Str32 label, f32 width)
 {
-    return uiButtonWithIcon(ui, label, 0, width);
+    return uiButtonWithIcon(ui, label, 0, width, 1);
+}
+
+void uiDisabledButton(UiContext* ui, Str32 label, f32 width)
+{
+    uiButtonWithIcon(ui, label, 0, width, 0);
 }
 
 b32 uiIconButton(UiContext* ui, Str32 label, UiIcon icon, f32 width)
 {
-    return uiButtonWithIcon(ui, label, &icon, width);
+    return uiButtonWithIcon(ui, label, &icon, width, 1);
 }
 
 void uiIcon(UiContext* ui, Str32 label, UiIcon icon)

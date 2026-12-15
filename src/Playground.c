@@ -137,10 +137,11 @@ static void appLoadFonts(Str8 exeDirectory)
     }
 }
 
-b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount)
+b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount, b32 isOverlayScript)
 {
     (void)systemInfo;
     // NOTE: Address space only; pages are committed as the stacks grow.
+    (void)isOverlayScript;
     g_App.permanent = mmStackReserve(Gigabytes(1));
     g_App.frame = mmStackReserve(Gigabytes(1));
     if (!g_App.permanent.memory || !g_App.frame.memory)
@@ -164,7 +165,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         return 0;
     }
     appLoadIcons(exeDirectory);
-    srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
+    srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, exeDirectory, args, argCount);
     g_App.slider = 50.0f;
     g_App.textSize = 15.0f;
     g_App.textLineHeight = 1.0f;

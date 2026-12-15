@@ -52,7 +52,9 @@
 //
 // Use a region for a clipped column or reserve a rectangle for custom drawing and register it for input.
 // Root-level windows provide a title bar with drag, maximize and close controls, and a clipped body with a resize
-// grip. Window buttons use embedded bitmaps. The overlay uses tabs and a top/bottom splitter to organize its views.
+// grip. Window buttons use embedded bitmaps. The app uses this window for remote setup and reserves mouse input for
+// the form while it is open. The overlay uses tabs and a top/bottom splitter to organize its views.
+// uiDisabledButton lays out and draws a button that does not take clicks.
 // uiBeginScroll takes explicit padding in 96-DPI units. Use zero for content flush with the view.
 //
 // INTERACTION
@@ -163,6 +165,7 @@ void uiBeginRow(UiContext* ui);
 void uiEndRow(UiContext* ui);
 
 b32 uiButton(UiContext* ui, Str32 label, f32 width);
+void uiDisabledButton(UiContext* ui, Str32 label, f32 width);
 b32 uiIconButton(UiContext* ui, Str32 label, UiIcon icon, f32 width);
 void uiIcon(UiContext* ui, Str32 label, UiIcon icon);
 // NOTE: Returns 1 when the value changed. Clicking the track jumps there, then drags.

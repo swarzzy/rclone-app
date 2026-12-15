@@ -15,7 +15,18 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 
 UI test channel: `playground.exe --ui-script <file> --ui-dump <file>` runs a script of commands (click, drag, key, expect, wait, shot, ...) against the widgets, writes the widget tree as text, and exits 0 on pass, 1 on a failed check or error, 2 on a bad script or when the run hits `--ui-timeout`. Commands and format are in `src/UiScript.h`; `src/tests/ui/Playground.txt` is the example. `playground.exe` is the UI framework's test screen (every widget, no rclone); `rclone-app.exe` is the real app. Both take the same flags. `src/tests/ui/App.txt` runs the real app. Put `--ui-overlay` first to open the debug overlay and direct the script and dump to its widgets. `src/tests/ui/DebugOverlay.txt` exercises it over the playground.
 
-## Remote
+## Remotes
+
+Use the Remote dropdown to select a saved remote and the Add remote, Edit remote, and Delete remote buttons to manage it.
+Endpoint is required. A blank Name gets a name such as Remote 1. The Secret field starts masked and Show reveals it.
+Test connection is disabled.
+
+The app keeps two UTF-8 INI files beside the exe. `remotes.ini` has one section per remote, with the remote name as the
+section header and the keys `endpoint`, `region`, `access_key_id`, `secret`, and `bucket`. The secret is stored in
+plain text. In `app.ini`, the `[app]` section stores the selected name under `selected`. If that name is missing on
+startup, the app selects the first remote. The app supports up to 16 remotes.
+
+### rclone library config
 
 `rclone-app.exe` starts rclone with `rclone.conf` next to the exe (never the user's own rclone config), with the remote named `s3`. Write the gitignored config by hand:
 
@@ -106,9 +117,11 @@ The script runs on Windows or Linux. It needs `x86_64-w64-mingw32-clang` on PATH
 
 ## Tests
 
-Unit tests cover parsing, strings, memory, remote listings and the file index. UI logic runs headlessly with renderer and platform stubs. Each remote test that writes to disk creates and removes its own directory and config beside the test exe.
+Unit tests cover INI parsing and writing, strings, memory, remote listings and the file index. UI logic runs headlessly with renderer and platform stubs. Each remote test that writes to disk creates and removes its own directory and config beside the test exe.
 
-The build writes `remote-test.conf` and `TestRemote/Files.virtual_dir` beside the executables. FileIndex tests and `rclone-app.exe --ui-script` use that config and leave `remote.conf` alone. The fixture has `fake-bucket/sub/deep`, `many` (300 files) and `huge` (10,050). `src/tests/ui/FileList.txt` checks loading, navigation, sorting, a zero-byte file named `0 B` and the 10,000 cap. With stdout redirected the log shows `clicked fake-bucket/a&b.txt`. Run each app script with `rclone-app.exe --ui-script <path-to-App.txt-or-FileList.txt> --ui-dump <output-file>`.
+The build writes `remote-test.conf` and `TestRemote/Files.virtual_dir` beside the executables. FileIndex tests and `rclone-app.exe --ui-script` use that config and leave `remote.conf` alone. The fixture has `fake-bucket/sub/deep`, `many` (300 files) and `huge` (10,050). `src/tests/ui/FileList.txt` checks loading, navigation, sorting, a zero-byte file named `0 B` and the 10,000 cap. With stdout redirected the log shows `clicked fake-bucket/a&b.txt`. Run app scripts with `rclone-app.exe --ui-script <script> --ui-dump <output-file>`. App scripts use
+`remotes-test.ini` and `app-test.ini` beside the exe. `src/tests/ui/RemoteSetup.txt` starts with an empty remote list,
+exercises the setup and picker, checks both files with `expect-file`, and leaves the list empty.
 
 The librclone test lists an in-process S3 server over loopback with anonymous access and in-memory objects.
 Its [fixture](src/tests/S3Fixture.txt) is in the [fixture format](#fixture-format).

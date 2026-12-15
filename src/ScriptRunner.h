@@ -16,7 +16,9 @@
 typedef struct ScriptRunner
 {
     UiScript* script; // NOTE: 0 without --ui-script.
+    b32 isScriptRequested;
     Str8 dumpPath;
+    Str8 exeDirectory;
     u32 windowWidth; // NOTE: The last update's, for shots.
     u32 windowHeight;
 } ScriptRunner;
@@ -24,7 +26,7 @@ typedef struct ScriptRunner
 // NOTE: --ui-script <file>, --ui-dump <file> (ui-dump.txt by default), --ui-timeout <seconds> (60 by default). With a
 // script the window gets a 1280x720 client area. A bad flag or an unreadable script writes the reason to the dump and
 // quits with 2. Keeps what it needs on permanent; scratch is rewound.
-void srunStart(ScriptRunner* runner, MemoryStack* permanent, MemoryStack* scratch, Str8* args, u32 argCount);
+void srunStart(ScriptRunner* runner, MemoryStack* permanent, MemoryStack* scratch, Str8 exeDirectory, Str8* args, u32 argCount);
 // NOTE: Before uiBegin, on the copy of the input the UI gets: the script lays out at scale 1 and replaces the mouse and
 // keys. Returns 1 while the script runs, so the app keeps updating.
 b32 srunBeginUpdate(ScriptRunner* runner, UiContext* ui, SysInput* input);

@@ -70,6 +70,8 @@ void sysRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, U
 // Reads a whole file into memory pushed on stack. Returns 0 and pushes nothing when the file
 // can't be read or doesn't fit.
 b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data);
+// Reports a missing file separately from a file that cannot be read.
+b32 sysReadOptionalFile(MemoryStack* stack, Str8 path, Str8* data, b32* isMissing);
 // Replaces the whole file. Writes a temporary file next to it and renames it over the old one,
 // so a crash leaves either the old file or the new one, never half of it. scratch is rewound.
 b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data);
