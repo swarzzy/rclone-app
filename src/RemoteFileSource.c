@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "Remote"
+
 // NOTE: windows.h and CRT file calls are a STYLE.md exception for this mock. Both go away with the real remote.
 #include "RemoteFileSource.h"
 #include "Platform.h"
@@ -92,7 +94,12 @@ static void* remoteGrowArray(MemoryStack* stack, void* entries, u32 count, uptr 
         return entries;
     }
     uptr capacity = count ? (uptr)count * 2 : 1;
-    void* grownEntries = mmStackPush(stack, capacity * entrySize);
+    uptr size = capacity * entrySize;
+    if (size > Kilobytes(1))
+    {
+        mmStackGetMarkNamed(stack, "listing entries");
+    }
+    void* grownEntries = mmStackPush(stack, size);
     if (grownEntries && count)
     {
         memcpy(grownEntries, entries, count * entrySize);
@@ -136,7 +143,9 @@ static b32 remoteListFixture(RemoteFileSource* remote, RemoteListing* listing, F
     const char* error = 0;
     while (s3ReadObject(fixture, &object, &error))
     {
-        MemoryStackMark mark = mmStackGetMark(stack);
+        MemoryStackMark mark = object.path.size > Kilobytes(1) / sizeof(u32)
+            ? mmStackGetMarkNamed(stack, "fixture key")
+            : mmStackGetMark(stack);
         Str32 key = utf8ToStr32(stack, object.path);
         if (!key.size)
         {
@@ -330,6 +339,7 @@ void remoteCreate(RemoteFileSource* remote, MemoryStack stack, const char* confi
     RemoteFileSource emptyRemote = {0};
     *remote = emptyRemote;
     remote->stack = stack;
+    mmStackGetMarkNamed(&remote->stack, "remote config");
     remote->config = mmStackPush(&remote->stack, sizeof(*remote->config));
     if (remote->config)
     {
@@ -341,6 +351,7 @@ void remoteCreate(RemoteFileSource* remote, MemoryStack stack, const char* confi
 void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath)
 {
     mmStackRewind(&remote->stack, remote->listingStart);
+    mmStackGetMarkNamed(&remote->stack, "directory listing");
     Str32 dirPathCopy = {0};
     if (dirPath.size && dirPath.size <= remote->stack.size / sizeof(u32))
     {
@@ -381,3 +392,5 @@ RemoteListDirResult remotePollListDir(RemoteFileSource* remote)
     }
     return result;
 }
+
+#undef MM_SCOPE_NAME

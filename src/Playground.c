@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "App"
+
 #include "App.h"
 #include "Image.h"
 #include "Ui.h"
@@ -344,7 +346,7 @@ static void appTextPlayground(UiContext* ui)
     };
     // NOTE: In a scrollview for its background, sized to fit it exactly, so it never scrolls.
     f32 height = 220.0f;
-    uiBeginScroll(ui, Str32Lit("Preview"), &g_App.textPreview, g_App.textWidth, height);
+    uiBeginScroll(ui, Str32Lit("Preview"), &g_App.textPreview, g_App.textWidth, height, 6.0f);
     uiText(ui, sample, &style, 0, height - 12.0f);
     uiEndScroll(ui);
 }
@@ -392,7 +394,7 @@ static void appPlayground(UiContext* ui)
 
     appTextPlayground(ui);
 
-    uiBeginScroll(ui, Str32Lit("Files"), &g_App.files, 0, 0);
+    uiBeginScroll(ui, Str32Lit("Files"), &g_App.files, 0, 0, 6.0f);
     for (u32 i = 0; i < 30; i += 1)
     {
         uiPushIndex(ui, i);
@@ -405,7 +407,7 @@ static void appPlayground(UiContext* ui)
         if (i == 9)
         {
             // NOTE: A nested scrollview, to check clipping and that the wheel goes to the innermost one.
-            uiBeginScroll(ui, Str32Lit("Limits"), &g_App.limits, 0, 140);
+            uiBeginScroll(ui, Str32Lit("Limits"), &g_App.limits, 0, 140, 6.0f);
             for (u32 j = 0; j < ArrayCount(g_App.limitValues); j += 1)
             {
                 uiPushIndex(ui, j);
@@ -450,6 +452,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     }
 
     srunEndUpdate(&g_App.runner, &g_App.frame);
+    sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
     mmStackRewind(&g_App.frame, (MemoryStackMark){0});
     return changed || scriptRunning;
 }
@@ -459,3 +462,5 @@ void appRender(void)
     rSubmit(&g_App.list);
     srunEndRender(&g_App.runner, &g_App.frame);
 }
+
+#undef MM_SCOPE_NAME

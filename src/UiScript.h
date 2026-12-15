@@ -16,7 +16,7 @@
 //     click <target>                       move there, press, release: 3 updates
 //     drag <target> <dx> <dy>              press at the centre, move by dx, dy (96-DPI units) over 8 updates, release
 //     scroll <target> <notches>            wheel over the target; positive scrolls up
-//     key <name>                           press for one update: escape, enter, tab, space, up, down, left, right, home,
+//     key <name>                           press for one update: f1, escape, enter, tab, space, up, down, left, right, home,
 //                                          end, backspace, delete, a..z; with modifiers held: ctrl+a, ctrl+shift+left
 //     type "<text>"                        type the text in one update (at most 64 characters; \n types a newline,
 //                                          which real input sends as the Enter key)
@@ -30,7 +30,7 @@
 //                                          the app must build a new device (DeviceLoss.txt)
 //
 // A check is one of: present, absent, value <number> (compared as the dump prints it), flags <list> (a comma list of
-// flag names that must be set, !name for must be clear: "open,!hot"), text "<text>" (a text field's text). An action
+// flag names that must be set, !name for must be clear: "open,!hot"), text "<text>" (a text field or label/value row). An action
 // takes effect in the frame after it, so check it with wait, or with expect after "frames 1".
 //
 // In a quoted string, \n is a newline and a \ before any other character is that character: \" and \\. type and text
@@ -41,9 +41,9 @@
 //
 //     <id> <parent> <type> "<label>" <x> <y> <w> <h> <flags> <value>
 //
-// with ids in hex, parent the id of the innermost scrollview or dropdown around it (0 at the top level), the rect in
+// with ids in hex, parent the id of the container around it (0 at the top level), the rect in
 // window pixels, and flags a comma list of hot, active, open, hidden, focused, or "-". A label is cut at its first
-// newline. A text field (type "field") has its text in place of the value, quoted with the escapes above; a password
+// newline. A text field or label/value row (types "field" and "value") has its text in place of the value, quoted with the escapes above; a password
 // field's is one star per character.
 //
 // The run stops at the first failure: "fail line <n>: expected <check>, got <what was there>" and the widget's line, or

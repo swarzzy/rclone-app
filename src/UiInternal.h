@@ -12,14 +12,6 @@
 #define UI_MAX_POPUP_LABEL_CHARS 2048
 #define UI_MAX_CLIPBOARD 16384 // NOTE: Characters.
 
-typedef struct UiRect
-{
-    f32 x;
-    f32 y;
-    f32 w;
-    f32 h;
-} UiRect;
-
 typedef enum UiWidgetType
 {
     UiWidgetType_Button,
@@ -32,6 +24,12 @@ typedef enum UiWidgetType
     UiWidgetType_Text,
     UiWidgetType_TextField,
     UiWidgetType_Item,
+    UiWidgetType_Window,
+    UiWidgetType_Tab,
+    UiWidgetType_Splitter,
+    UiWidgetType_TreeRow,
+    UiWidgetType_Surface,
+    UiWidgetType_Value,
     UiWidgetType_Count
 } UiWidgetType;
 
@@ -48,14 +46,14 @@ typedef enum UiWidgetFlag
 typedef struct UiWidget
 {
     u32 id;
-    u32 parent; // NOTE: Id of the innermost scrollview or dropdown around it, 0 at the top level.
+    u32 parent; // NOTE: Id of the innermost widget container, 0 at the top level.
     UiWidgetType type;
     u32 flags;
     Str32 label; // NOTE: Points into the frame's string buffer, so it outlives the caller's string.
     UiRect rect;
     UiRect visible; // NOTE: rect cut by the clip rects around it.
     f32 value; // NOTE: Slider value, scroll offset in pixels, selected dropdown index, icon texture, or text width.
-    Str32 text; // NOTE: A text field's text (stars for a password), in the frame's string buffer.
+    Str32 text; // NOTE: A field's text or a label/value row's value, copied into the frame.
 } UiWidget;
 
 typedef struct UiLayout
@@ -65,6 +63,7 @@ typedef struct UiLayout
     f32 y;
     b32 row;
     f32 rowHeight;
+    u32 savedContainer;
 } UiLayout;
 
 typedef struct UiScrollFrame
@@ -73,6 +72,7 @@ typedef struct UiScrollFrame
     UiScroll* scroll;
     UiRect rect;
     f32 contentTop;
+    f32 padding;
     u32 container; // NOTE: ui->container before this scrollview began, restored at its end.
 } UiScrollFrame;
 
@@ -123,6 +123,7 @@ struct UiContext
 
     u32 active;
     b32 activeSeen;
+    Vector2 dragOffset;
     f32 grab; // NOTE: Where in the scrollbar thumb the drag started.
     u32 wheelTarget; // NOTE: The innermost scrollview under the mouse last frame; it takes the wheel.
     u32 wheelTargetNext;
@@ -135,9 +136,11 @@ struct UiContext
 
     u32 ids[UI_MAX_DEPTH];
     u32 idCount;
-    u32 container; // NOTE: The scrollview or dropdown that new widgets are inside; their parent.
+    u32 container; // NOTE: The parent of new widget records.
     UiLayout layouts[UI_MAX_DEPTH];
     u32 layoutCount;
+    UiRect splitBottom;
+    UiRect windowGrip;
     DrawRect clips[UI_MAX_DEPTH];
     u32 clipCount;
     UiScrollFrame scrolls[UI_MAX_DEPTH];

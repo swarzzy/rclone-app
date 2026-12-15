@@ -63,6 +63,8 @@ f64 sysGetSeconds(void)
 #include "FileIndex.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
+#undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
+#include "DebugOverlay.c"
 
 // NOTE: Rclone.c logs its errors.
 void sysLog(LogLevel level, const char* format, ...)
@@ -90,6 +92,12 @@ void rUpdateTexture(u32 texture)
     (void)texture;
 }
 
+// NOTE: DebugOverlay.c submits its list without a renderer in the tests.
+void rSubmit(const DrawList* list)
+{
+    (void)list;
+}
+
 // Tests.
 enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/BaseTests.c"
@@ -101,6 +109,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/UiTests.c"
 #include "tests/JsonTests.c"
 #include "tests/RcloneTests.c"
+#include "tests/DebugOverlayTests.c"
 #include "tests/RemoteFileSourceTests.c"
 #include "tests/FileIndexTests.c"
 
@@ -120,6 +129,7 @@ static const TestCase g_Tests[] =
     TestEntry(MemoryReserveCommitsOnPush),
     TestEntry(MemoryReserveOddSize),
     TestEntry(MemoryReserveFails),
+    TestEntry(MemoryScopeHooks),
     TestEntry(MemoryBlockCreateIsLazy),
     TestEntry(MemoryBlockZeroIsEmpty),
     TestEntry(MemoryBlockPageLayout),
@@ -138,6 +148,7 @@ static const TestCase g_Tests[] =
     TestEntry(InputCharCodepoints),
     TestEntry(InputCharDropsControlAndBrokenPairs),
     TestEntry(InputCharFullBuffer),
+    TestEntry(InputKeyHelpers),
     TestEntry(Utf8DecodeValid),
     TestEntry(Utf8DecodeBroken),
     TestEntry(Utf8DecodeStaysInside),
@@ -160,6 +171,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiHashKnownValues),
     TestEntry(UiIdsDependOnScope),
     TestEntry(UiLayoutColumnAndRow),
+    TestEntry(UiWindowTabsAndSplit),
     TestEntry(UiLayoutEmptyRowTakesNoSpace),
     TestEntry(UiLayoutScalesWithDpi),
     TestEntry(UiLayoutHeightZeroFillsWindow),
@@ -213,6 +225,16 @@ static const TestCase g_Tests[] =
     TestEntry(RcloneParseListReply),
     TestEntry(S3FixtureBadLines),
     TestEntry(RcloneInit),
+    TestEntry(OverlayFont),
+    TestEntry(OverlayF1Toggles),
+    TestEntry(OverlayStatsText),
+    TestEntry(OverlayMarks),
+    TestEntry(OverlayTreemap),
+    TestEntry(OverlayTileLabelsFit),
+    TestEntry(OverlayTreeRowFits),
+    TestEntry(OverlayWindowButtonBitmaps),
+    TestEntry(OverlayStackSlotFreed),
+    TestEntry(OverlayWindowScript),
     TestEntry(RemoteFileSourceDisk),
     TestEntry(RemoteFileSourceVirtualDir),
     TestEntry(RemoteFileSourceFailures),

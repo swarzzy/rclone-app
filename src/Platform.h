@@ -60,6 +60,13 @@ void sysLog(LogLevel level, const char* format, ...);
 #define LogInfo(...) sysLog(LogLevel_Info, __VA_ARGS__)
 #define LogError(...) sysLog(LogLevel_Error, __VA_ARGS__)
 
+typedef struct UiContext UiContext;
+typedef struct DrawList DrawList;
+
+// NOTE: For the debug overlay: the app reports its stacks, UI and draw list once per update, before it rewinds its
+// frame stack, so the overlay sees the frame stack's scopes still alive at the end of the update.
+void sysRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, UiContext* ui, const DrawList* list);
+
 // Reads a whole file into memory pushed on stack. Returns 0 and pushes nothing when the file
 // can't be read or doesn't fit.
 b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data);
@@ -118,6 +125,7 @@ typedef struct ButtonState
 {
     b32 down;
     u32 pressCount; // NOTE: Includes keyboard auto-repeat.
+    u32 repeatCount; // NOTE: The auto-repeat presses among pressCount.
     u32 releaseCount;
 } ButtonState;
 
@@ -143,4 +151,10 @@ typedef struct SysInput
     u32 text[SYS_INPUT_TEXT_CHARS]; // NOTE: Typed text, UTF-32, control characters removed (they arrive as keys).
     u32 textSize;
 } SysInput;
+
+// NOTE: Keys for app code (Input.c). Down: held now. Pressed: went down this update, auto-repeat not counted, for
+// toggles. Press count: presses this update with auto-repeat, for keys that act again while held (Backspace, arrows).
+b32 sysGetKeyDown(const SysInput* input, Key key);
+b32 sysGetKeyPressed(const SysInput* input, Key key);
+u32 sysGetKeyPressCount(const SysInput* input, Key key);
 

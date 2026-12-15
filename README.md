@@ -8,11 +8,12 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 - **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later.
 - **rclone**: librclone (Go, built as a C shared library), loaded by the platform layer at startup; calls go through rclone's rc API.
 - **Main loop**: game-style update/render loop; when idle it renders only on change and otherwise sleeps.
-- **Memory**: no `malloc`; `VirtualAlloc` pages carved by stacks, arenas and pools.
+- **Debug overlay** toggles with F1. Its movable, resizable window shows frame and render counters, permanent and frame stack treemaps with selectable scopes, and the last app frame?s widget hierarchy. It uses its own UI, draw list and embedded ProggyForever font.
+- **Memory**: no `malloc`; `VirtualAlloc` pages carved by stacks, arenas and pools. Each file sets its subsystem with `MM_SCOPE_NAME`. Use `mmStackGetMark` for small allocations and `mmStackGetMarkNamed` above roughly 1 KB. The platform forwards marks to the debug overlay.
 - **Dependencies**: none outside the repo; third-party source is vendored in `ext/`.
 - **Build**: no third-party build system; a small C# program drives `cl.exe` or llvm-mingw clang.
 
-UI test channel: `playground.exe --ui-script <file> --ui-dump <file>` runs a script of commands (click, drag, key, expect, wait, shot, ...) against the widgets, writes the widget tree as text, and exits 0 on pass, 1 on a failed check or error, 2 on a bad script or when the run hits `--ui-timeout`. Commands and format are in `src/UiScript.h`; `src/tests/ui/Playground.txt` is the example. `playground.exe` is the UI framework's test screen (every widget, no rclone); `rclone-app.exe` is the real app. Both take the same flags; `src/tests/ui/App.txt` runs the real app.
+UI test channel: `playground.exe --ui-script <file> --ui-dump <file>` runs a script of commands (click, drag, key, expect, wait, shot, ...) against the widgets, writes the widget tree as text, and exits 0 on pass, 1 on a failed check or error, 2 on a bad script or when the run hits `--ui-timeout`. Commands and format are in `src/UiScript.h`; `src/tests/ui/Playground.txt` is the example. `playground.exe` is the UI framework's test screen (every widget, no rclone); `rclone-app.exe` is the real app. Both take the same flags. `src/tests/ui/App.txt` runs the real app. Put `--ui-overlay` first to open the debug overlay and direct the script and dump to its widgets. `src/tests/ui/DebugOverlay.txt` exercises it over the playground.
 
 ## Remote
 
@@ -105,9 +106,9 @@ The script runs on Windows or Linux. It needs `x86_64-w64-mingw32-clang` on PATH
 
 ## Tests
 
-Unit tests cover parsing, strings, memory, UI logic, remote listings and the file index. Each remote test that writes to disk creates and removes its own directory and config beside the test exe.
+Unit tests cover parsing, strings, memory, remote listings and the file index. UI logic runs headlessly with renderer and platform stubs. Each remote test that writes to disk creates and removes its own directory and config beside the test exe.
 
-The build writes `remote-test.conf` and `TestRemote/Files.virtual_dir` beside the executables. FileIndex tests and `rclone-app.exe --ui-script` use that config and leave `remote.conf` alone. The fixture has `fake-bucket/sub/deep`, `many` (300 files) and `huge` (10,050). `src/tests/ui/FileList.txt` checks loading, navigation, sorting, a zero-byte file named `0 B` and the 10,000 cap. With stdout redirected the log shows `clicked fake-bucket/a&b.txt`.
+The build writes `remote-test.conf` and `TestRemote/Files.virtual_dir` beside the executables. FileIndex tests and `rclone-app.exe --ui-script` use that config and leave `remote.conf` alone. The fixture has `fake-bucket/sub/deep`, `many` (300 files) and `huge` (10,050). `src/tests/ui/FileList.txt` checks loading, navigation, sorting, a zero-byte file named `0 B` and the 10,000 cap. With stdout redirected the log shows `clicked fake-bucket/a&b.txt`. Run each app script with `rclone-app.exe --ui-script <path-to-App.txt-or-FileList.txt> --ui-dump <output-file>`.
 
 The librclone test lists an in-process S3 server over loopback with anonymous access and in-memory objects.
 Its [fixture](src/tests/S3Fixture.txt) is in the [fixture format](#fixture-format).

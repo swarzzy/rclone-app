@@ -91,3 +91,26 @@ Test(InputCharFullBuffer)
     }
     ExpectEq(in.textSize, ArrayCount(in.text));
 }
+
+Test(InputKeyHelpers)
+{
+    SysInput in = {0};
+    Expect(!sysGetKeyDown(&in, Key_F1));
+    Expect(!sysGetKeyPressed(&in, Key_F1));
+    inpButton(&in.keys[Key_F1], 1);
+    Expect(sysGetKeyDown(&in, Key_F1));
+    Expect(sysGetKeyPressed(&in, Key_F1));
+    ExpectEq(sysGetKeyPressCount(&in, Key_F1), 1);
+    inpEndUpdate(&in);
+    // NOTE: Auto-repeat counts as a press for text editing, not as a new press.
+    inpButton(&in.keys[Key_F1], 1);
+    inpButton(&in.keys[Key_F1], 1);
+    Expect(sysGetKeyDown(&in, Key_F1));
+    Expect(!sysGetKeyPressed(&in, Key_F1));
+    ExpectEq(sysGetKeyPressCount(&in, Key_F1), 2);
+    inpEndUpdate(&in);
+    // NOTE: Released and pressed again between two updates.
+    inpButton(&in.keys[Key_F1], 0);
+    inpButton(&in.keys[Key_F1], 1);
+    Expect(sysGetKeyPressed(&in, Key_F1));
+}

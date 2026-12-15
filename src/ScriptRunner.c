@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "UI"
+
 #include "ScriptRunner.h"
 #include "Image.h"
 #include "Renderer.h"
@@ -130,6 +132,7 @@ void srunEndUpdate(ScriptRunner* runner, MemoryStack* scratch)
 static b32 srunWriteShot(ScriptRunner* runner, MemoryStack* scratch, Str8 path)
 {
     uptr size = (uptr)runner->windowWidth * runner->windowHeight * sizeof(u32);
+    mmStackGetMarkNamed(scratch, "screenshot pixels");
     Image shot =
     {
         .pixels = mmStackPushAligned(scratch, size, _Alignof(u32)),
@@ -158,3 +161,5 @@ void srunEndRender(ScriptRunner* runner, MemoryStack* scratch)
         rLoseDevice();
     }
 }
+
+#undef MM_SCOPE_NAME

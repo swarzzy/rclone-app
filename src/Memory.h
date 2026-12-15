@@ -4,6 +4,7 @@
 // reserved address space and commits pages as pushes reach them, so a stack can reserve far more
 // than it will use. mmStackCreate takes a buffer the caller owns, all usable from the start.
 //
+//     #define MM_SCOPE_NAME "Example"
 //     MemoryStack stack = mmStackReserve(Gigabytes(1));
 //     MemoryStackMark mark = mmStackGetMark(&stack);
 //     u8* text = mmStackPush(&stack, 256);
@@ -12,6 +13,10 @@
 // Scratch memory is a mark and a rewind on a stack that outlives the work, usually the frame stack.
 // Rewind keeps pages committed. Pushed memory is not zeroed. A zeroed MemoryStack has no memory, so
 // every push fails.
+//
+// A mark also starts a scope, with a subsystem and optional name: the bytes pushed after it belong to it until the
+// next mark or a rewind past it. The stack keeps no record of that; g_MemoryScopeHooks lets the platform hand marks and
+// rewinds to the debug overlay, which draws them.
 //
 // Block allocator: each new block reserves and commits one system page on demand. The first
 // 128 bytes are a private header, leaving blockSize bytes for the caller. Free keeps pages
@@ -45,9 +50,25 @@ MemoryStack mmStackReserve(uptr size);
 // Returns 0 when the push does not fit or the OS can't commit the pages.
 void* mmStackPushAligned(MemoryStack* stack, uptr size, uptr alignment);
 void* mmStackPush(MemoryStack* stack, uptr size);
-MemoryStackMark mmStackGetMark(MemoryStack* stack);
+// NOTE: The mark macros require a file-local MM_SCOPE_NAME.
+MemoryStackMark _mmStackGetMark(MemoryStack* stack, const char* subsystem, const char* name);
+#define mmStackGetMark(stack) _mmStackGetMark((stack), MM_SCOPE_NAME, 0)
+#define mmStackGetMarkNamed(stack, name) _mmStackGetMark((stack), MM_SCOPE_NAME, (name))
+
 // A mark already rewound past is a programmer error caught only by Assert.
 void mmStackRewind(MemoryStack* stack, MemoryStackMark mark);
+
+// NOTE: Called on every mark and rewind of any stack. used is the stack's used bytes
+// after the call. 0 for both (the default) calls nothing.
+typedef void MemoryMarkHook(const MemoryStack* stack, const char* subsystem, const char* name, uptr used);
+typedef void MemoryRewindHook(const MemoryStack* stack, uptr used);
+typedef struct MemoryScopeHooks
+{
+    MemoryMarkHook* onMark;
+    MemoryRewindHook* onRewind;
+} MemoryScopeHooks;
+
+extern MemoryScopeHooks g_MemoryScopeHooks;
 
 typedef struct BlockHeader BlockHeader;
 

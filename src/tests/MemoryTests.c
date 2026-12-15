@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "Memory"
+
 // Memory allocator tests, over caller buffers and reserved pages.
 
 #include <setjmp.h>
@@ -178,6 +180,62 @@ Test(MemoryReserveFails)
     MemoryStack failed = mmStackReserve((uptr)1 << 62);
     Expect(failed.memory == 0);
     Expect(mmStackPush(&failed, 1) == 0);
+}
+
+typedef struct MemoryHookCalls
+{
+    u32 marks;
+    u32 rewinds;
+    const char* subsystem;
+    const char* name;
+    uptr used;
+} MemoryHookCalls;
+
+static MemoryHookCalls g_MemoryHookCalls;
+
+static void memoryTestOnMark(const MemoryStack* stack, const char* subsystem, const char* name, uptr used)
+{
+    (void)stack;
+    g_MemoryHookCalls.marks += 1;
+    g_MemoryHookCalls.subsystem = subsystem;
+    g_MemoryHookCalls.name = name;
+    g_MemoryHookCalls.used = used;
+}
+
+static void memoryTestOnRewind(const MemoryStack* stack, uptr used)
+{
+    (void)stack;
+    g_MemoryHookCalls.rewinds += 1;
+    g_MemoryHookCalls.used = used;
+}
+
+Test(MemoryScopeHooks)
+{
+    u8 buffer[256];
+    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
+    MemoryHookCalls none = {0};
+    g_MemoryHookCalls = none;
+    // NOTE: No hooks: marks and rewinds work as before.
+    MemoryStackMark mark = mmStackGetMark(&stack);
+    mmStackRewind(&stack, mark);
+    ExpectEq(g_MemoryHookCalls.marks, 0);
+
+    g_MemoryScopeHooks.onMark = memoryTestOnMark;
+    g_MemoryScopeHooks.onRewind = memoryTestOnRewind;
+    mmStackPush(&stack, 32);
+    mark = mmStackGetMarkNamed(&stack, "scope");
+    ExpectEq(g_MemoryHookCalls.marks, 1);
+    Expect(g_MemoryHookCalls.name && strcmp(g_MemoryHookCalls.name, "scope") == 0);
+    ExpectEq(g_MemoryHookCalls.used, 32);
+    mmStackPush(&stack, 16);
+    mmStackRewind(&stack, mark);
+    ExpectEq(g_MemoryHookCalls.rewinds, 1);
+    ExpectEq(g_MemoryHookCalls.used, 32);
+    mmStackGetMark(&stack);
+    Expect(strcmp(g_MemoryHookCalls.subsystem, "Memory") == 0);
+    Expect(!g_MemoryHookCalls.name);
+    g_MemoryScopeHooks.onMark = 0;
+    g_MemoryScopeHooks.onRewind = 0;
 }
 
 static uptr testPageSize(void)
@@ -457,3 +515,5 @@ Test(MemoryBlockIdsDiffer)
     BlockAllocator second = mmCreateBlockAllocator(pageSize);
     Expect(first.id && second.id && first.id != second.id);
 }
+
+#undef MM_SCOPE_NAME

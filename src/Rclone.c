@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "Rclone"
+
 #include "Rclone.h"
 #include "Json.h"
 #include "Platform.h"
@@ -114,6 +116,10 @@ b32 rcInit(MemoryStack* scratch, const RcloneLibrary* library, Str8 exeDirectory
 static void rcCopyOutput(MemoryStack* stack, const char* text, Str8* output)
 {
     uptr size = strlen(text);
+    if (size > Kilobytes(1))
+    {
+        mmStackGetMarkNamed(stack, "reply buffer");
+    }
     output->data = mmStackPush(stack, size);
     output->size = 0;
     if (output->data)
@@ -266,7 +272,7 @@ static b32 rcParseListReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, 
 // succeed, finishes the job with an error.
 static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMark mark, i32 status, Str8 reply, RcloneListJob* job)
 {
-    MemoryStackMark stackMark = mmStackGetMark(stack);
+    MemoryStackMark stackMark = mmStackGetMarkNamed(stack, "file listing");
     RcloneListJob parsed = *job;
     b32 success = 0;
     b32 ok = rcParseListReply(stack, reply, &parsed, &success);
@@ -336,3 +342,5 @@ void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
     i32 status = rcCall(scratch, "job/status", input, &reply);
     rcListReply(scratch, stack, mark, status, reply, job);
 }
+
+#undef MM_SCOPE_NAME

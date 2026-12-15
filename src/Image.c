@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "Image"
+
 #include "Image.h"
 #include "Platform.h"
 
@@ -71,6 +73,7 @@ b32 imgLoadPng(MemoryStack* stack, MemoryStack* scratch, Str8 path, Image* image
     Str8 file = {0};
     if (sysReadFile(scratch, path, &file) && file.size <= 0x7FFFFFFF)
     {
+        mmStackGetMarkNamed(scratch, "PNG decoding");
         g_ImageScratch = scratch;
         int width = 0;
         int height = 0;
@@ -80,6 +83,7 @@ b32 imgLoadPng(MemoryStack* stack, MemoryStack* scratch, Str8 path, Image* image
         if (decoded)
         {
             uptr size = (uptr)width * (uptr)height * sizeof(u32);
+            mmStackGetMarkNamed(stack, "image pixels");
             u32* pixels = mmStackPushAligned(stack, size, _Alignof(u32));
             if (pixels)
             {
@@ -105,7 +109,7 @@ static void imgPngOut(void* context, void* data, int size)
 
 b32 imgWritePng(MemoryStack* scratch, Str8 path, const Image* image)
 {
-    MemoryStackMark mark = mmStackGetMark(scratch);
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "PNG encoding");
     g_ImageScratch = scratch;
     Str8 png = {0};
     int stride = (int)(image->width * sizeof(u32));
@@ -115,3 +119,5 @@ b32 imgWritePng(MemoryStack* scratch, Str8 path, const Image* image)
     mmStackRewind(scratch, mark);
     return ok;
 }
+
+#undef MM_SCOPE_NAME

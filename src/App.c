@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "App"
+
 #include "App.h"
 #include "FileIndex.h"
 #include "Platform.h"
@@ -47,7 +49,6 @@ typedef struct AppState
 } AppState;
 
 static AppState g_App;
-static const MemoryStackMark g_FrameStart = {0}; // NOTE: The empty stack, to rewind the frame stack to.
 
 static void appDrawRowText(UiContext* ui, Str32 text, TextAlign align, f32 width)
 {
@@ -241,7 +242,7 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
         return 0;
     }
     b32 shouldNavigate = 0;
-    uiBeginScroll(ui, Str32Lit("Files"), &g_App.fileListScroll, 0, 0);
+    uiBeginScroll(ui, Str32Lit("Files"), &g_App.fileListScroll, 0, 0, 6.0f);
     UiList list = uiBeginList(ui, rowCount, APP_ROW_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
@@ -319,6 +320,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         return 0;
     }
     // NOTE: A missing font leaves 0: the app runs, but draws no text.
+    MemoryStackMark frameStart = mmStackGetMark(&g_App.frame);
     Str8 fontPath = str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/fonts/Roboto-Medium.ttf"));
     Str8 fontFile = {0};
     if (fontPath.data && sysReadFile(&g_App.permanent, fontPath, &fontFile))
@@ -333,7 +335,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     {
         LogError("can't load the font Roboto-Medium.ttf");
     }
-    mmStackRewind(&g_App.frame, g_FrameStart);
+    mmStackRewind(&g_App.frame, frameStart);
     g_App.ui = uiCreate(&g_App.permanent, g_App.text, g_App.font);
     if (!g_App.ui)
     {
@@ -361,6 +363,7 @@ b32 appUpdate(SysInput* input, f32 dt)
 
     b32 isLoading = fiUpdate(&g_App.fileIndex);
 
+    MemoryStackMark frameStart = mmStackGetMarkNamed(&g_App.frame, "file list");
     uiBegin(g_App.ui, &frameInput, &g_App.list);
     Str32 targetDirPath = {0};
     b32 shouldNavigate = appDrawFileList(g_App.ui, &targetDirPath);
@@ -374,7 +377,8 @@ b32 appUpdate(SysInput* input, f32 dt)
     }
 
     srunEndUpdate(&g_App.runner, &g_App.frame);
-    mmStackRewind(&g_App.frame, g_FrameStart);
+    sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
+    mmStackRewind(&g_App.frame, frameStart);
     return uiChanged || scriptRunning || shouldNavigate || isLoading;
 }
 
@@ -383,3 +387,5 @@ void appRender(void)
     rSubmit(&g_App.list);
     srunEndRender(&g_App.runner, &g_App.frame);
 }
+
+#undef MM_SCOPE_NAME

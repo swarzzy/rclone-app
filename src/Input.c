@@ -5,6 +5,10 @@ void inpButton(ButtonState* button, b32 down)
     if (down)
     {
         button->pressCount += 1;
+        if (button->down)
+        {
+            button->repeatCount += 1;
+        }
     }
     else if (button->down)
     {
@@ -64,14 +68,31 @@ void inpEndUpdate(SysInput* input)
     for (u32 i = 0; i < ArrayCount(input->keys); i += 1)
     {
         input->keys[i].pressCount = 0;
+        input->keys[i].repeatCount = 0;
         input->keys[i].releaseCount = 0;
     }
     for (u32 i = 0; i < ArrayCount(input->mouseButtons); i += 1)
     {
         input->mouseButtons[i].pressCount = 0;
+        input->mouseButtons[i].repeatCount = 0;
         input->mouseButtons[i].releaseCount = 0;
     }
     input->wheel = 0.0f;
     input->wheelX = 0.0f;
     input->textSize = 0;
+}
+
+b32 sysGetKeyDown(const SysInput* input, Key key)
+{
+    return input->keys[key].down;
+}
+
+b32 sysGetKeyPressed(const SysInput* input, Key key)
+{
+    return input->keys[key].pressCount > input->keys[key].repeatCount;
+}
+
+u32 sysGetKeyPressCount(const SysInput* input, Key key)
+{
+    return input->keys[key].pressCount;
 }
