@@ -53,6 +53,7 @@ typedef struct Win32State
     f64 lastTime;
     f64 lag; // NOTE: Time not yet consumed by fixed-step updates.
     b32 animating;
+    b32 isOverlaySuspended;
     HANDLE timer;
     HANDLE logOutput; // NOTE: Console or redirected stdout; 0 when there is neither.
     b32 logToConsole;
@@ -628,9 +629,17 @@ static b32 win32RunFrame(b32* rendered)
         {
             scriptRunning = srunBeginUpdate(&g_OverlayScript, g_OverlayScriptUi, &appInput);
         }
-        b32 overlayAnimating = ovlUpdate(&appInput, (f32)UPDATE_STEP);
+        g_Win32.isOverlaySuspended = appIsModalOpen();
+        b32 overlayAnimating = 0;
+        if (!g_Win32.isOverlaySuspended)
+        {
+            overlayAnimating = ovlUpdate(&appInput, (f32)UPDATE_STEP);
+        }
         b32 appAnimating = appUpdate(&appInput, (f32)UPDATE_STEP);
-        ovlBuild();
+        if (!g_Win32.isOverlaySuspended)
+        {
+            ovlBuild();
+        }
         if (g_OverlayScriptUi)
         {
             srunEndUpdate(&g_OverlayScript, &g_OverlayScriptMemory);
@@ -651,7 +660,10 @@ static b32 win32RunFrame(b32* rendered)
             return 0;
         }
         appRender();
-        ovlRender();
+        if (!g_Win32.isOverlaySuspended)
+        {
+            ovlRender();
+        }
         if (g_OverlayScriptUi)
         {
             srunEndRender(&g_OverlayScript, &g_OverlayScriptMemory);

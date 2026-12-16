@@ -84,7 +84,6 @@ typedef struct AppState
     u32 selectedRemote;
     AppRemote remoteDraft;
     u32 editedRemote;
-    UiWindow remoteWindow;
     UiScroll remoteFormScroll;
     b32 isRemoteSetupShown;
     b32 isSecretShown;
@@ -596,12 +595,10 @@ static b32 appWriteSelectedRemote(u32 index)
 static void appOpenRemoteSetup(u32 index)
 {
     AppRemote empty = {0};
-    UiWindow window = {.x = 24.0f, .y = 52.0f, .width = 500.0f, .height = 344.0f};
     UiScroll scroll = {0};
     Str32 noError = {0};
     g_App.editedRemote = index;
     g_App.remoteDraft = index < g_App.remoteCount ? g_App.remotes[index] : empty;
-    g_App.remoteWindow = window;
     g_App.remoteFormScroll = scroll;
     g_App.isRemoteSetupShown = 1;
     g_App.isSecretShown = 0;
@@ -662,6 +659,27 @@ static void appSaveRemoteDraft(void)
     g_App.remoteError = appWriteSelectedRemote(index) ? noError : Str32Lit("Couldn't save app.ini.");
 }
 
+static void appDeleteEditedRemote(void)
+{
+    u32 index = g_App.editedRemote;
+    if (!appWriteRemotes(index, 0))
+    {
+        g_App.remoteError = Str32Lit("Couldn't save remotes.ini.");
+        return;
+    }
+
+    g_App.remoteCount -= 1;
+    if (index < g_App.remoteCount)
+    {
+        memmove(&g_App.remotes[index], &g_App.remotes[index + 1],
+            (g_App.remoteCount - index) * sizeof(AppRemote));
+    }
+    g_App.selectedRemote = 0;
+    g_App.isRemoteSetupShown = 0;
+    Str32 noError = {0};
+    g_App.remoteError = appWriteSelectedRemote(0) ? noError : Str32Lit("Couldn't save app.ini.");
+}
+
 static void appDrawRemoteSetup(UiContext* ui)
 {
     const Str32 labels[AppRemoteField_Count] =
@@ -669,14 +687,7 @@ static void appDrawRemoteSetup(UiContext* ui)
         Str32Lit("Name"), Str32Lit("Endpoint"), Str32Lit("Region"), Str32Lit("Access key ID"),
         Str32Lit("Secret"), Str32Lit("Bucket"),
     };
-    uiBeginWindow(ui, Str32Lit("Remote setup"), &g_App.remoteWindow, &g_App.isRemoteSetupShown);
-    if (!g_App.isRemoteSetupShown)
-    {
-        Str32 noError = {0};
-        g_App.remoteError = noError;
-        uiEndWindow(ui);
-        return;
-    }
+    uiBeginModal(ui, Str32Lit("Remote setup"), 500.0f, 344.0f);
     uiBeginScroll(ui, Str32Lit("Remote fields"), &g_App.remoteFormScroll, 0, 0, 12.0f);
     for (u32 field = 0; field < AppRemoteField_Count; field += 1)
     {
@@ -709,9 +720,14 @@ static void appDrawRemoteSetup(UiContext* ui)
         Str32 noError = {0};
         g_App.remoteError = noError;
     }
+    b32 isEditing = g_App.editedRemote < g_App.remoteCount;
     if (uiButton(ui, Str32Lit("Save"), 72.0f))
     {
         appSaveRemoteDraft();
+    }
+    if (isEditing && uiButton(ui, Str32Lit("Delete remote"), 108.0f))
+    {
+        appDeleteEditedRemote();
     }
     uiEndRow(ui);
     if (g_App.isRemoteSetupShown && g_App.remoteError.size)
@@ -719,7 +735,7 @@ static void appDrawRemoteSetup(UiContext* ui)
         appDrawMessage(ui, g_App.remoteError);
     }
     uiEndScroll(ui);
-    uiEndWindow(ui);
+    uiEndModal(ui);
 }
 
 static void appDrawRemotePicker(UiContext* ui)
@@ -762,26 +778,6 @@ static void appDrawRemotePicker(UiContext* ui)
     if (g_App.remoteCount && uiButton(ui, Str32Lit("Edit remote"), 100.0f))
     {
         appOpenRemoteSetup(g_App.selectedRemote);
-    }
-    if (g_App.remoteCount && uiButton(ui, Str32Lit("Delete remote"), 108.0f))
-    {
-        u32 index = g_App.selectedRemote;
-        if (appWriteRemotes(index, 0))
-        {
-            g_App.remoteCount -= 1;
-            if (index < g_App.remoteCount)
-            {
-                memmove(&g_App.remotes[index], &g_App.remotes[index + 1],
-                    (g_App.remoteCount - index) * sizeof(AppRemote));
-            }
-            g_App.selectedRemote = 0;
-            Str32 noError = {0};
-            g_App.remoteError = appWriteSelectedRemote(0) ? noError : Str32Lit("Couldn't save app.ini.");
-        }
-        else
-        {
-            g_App.remoteError = Str32Lit("Couldn't save remotes.ini.");
-        }
     }
     uiEndRow(ui);
     if (!g_App.isRemoteSetupShown && g_App.remoteError.size)
@@ -849,6 +845,11 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     return 1;
 }
 
+b32 appIsModalOpen(void)
+{
+    return g_App.isRemoteSetupShown;
+}
+
 b32 appUpdate(SysInput* input, f32 dt)
 {
     (void)dt;
@@ -871,22 +872,18 @@ b32 appUpdate(SysInput* input, f32 dt)
             }
         }
     }
-    uiBegin(g_App.ui, &frameInput, &g_App.list);
     b32 wasRemoteSetupShown = g_App.isRemoteSetupShown;
-    // NOTE: Keep drawing the file list behind the setup window, with mouse interaction reserved for the window.
-    Vector2 mouse = frameInput.mouse;
-    f32 wheel = frameInput.wheel;
     if (wasRemoteSetupShown)
     {
-        frameInput.mouse.x = -1.0f;
-        frameInput.mouse.y = -1.0f;
-        frameInput.wheel = 0.0f;
+        uiBeginModalFrame(g_App.ui, &frameInput, &g_App.list);
+    }
+    else
+    {
+        uiBegin(g_App.ui, &frameInput, &g_App.list);
     }
     appDrawRemotePicker(g_App.ui);
     Str32 targetDirPath = {0};
     b32 shouldNavigate = appDrawFileList(g_App.ui, &targetDirPath);
-    frameInput.mouse = mouse;
-    frameInput.wheel = wheel;
     if (wasRemoteSetupShown)
     {
         appDrawRemoteSetup(g_App.ui);

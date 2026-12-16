@@ -421,6 +421,11 @@ static void appPlayground(UiContext* ui)
     uiEndScroll(ui);
 }
 
+b32 appIsModalOpen(void)
+{
+    return 0;
+}
+
 b32 appUpdate(SysInput* input, f32 dt)
 {
     (void)dt;

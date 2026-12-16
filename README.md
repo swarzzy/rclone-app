@@ -17,7 +17,9 @@ UI test channel: `playground.exe --ui-script <file> --ui-dump <file>` runs a scr
 
 ## Remotes
 
-Use the Remote dropdown to select a saved remote and the Add remote, Edit remote, and Delete remote buttons to manage it.
+Use the Remote dropdown to select a saved remote. Add remote and Edit remote open a centered modal panel that dims
+the app and blocks background input. Delete remote is available inside Edit remote. The debug overlay is suspended
+while the panel is open.
 Endpoint is required. A blank Name gets a name such as Remote 1. The Secret field starts masked and Show reveals it.
 Test connection is disabled.
 
@@ -121,7 +123,10 @@ Unit tests cover INI parsing and writing, strings, memory, remote listings and t
 
 The build writes `remote-test.conf` and `TestRemote/Files.virtual_dir` beside the executables. FileIndex tests and `rclone-app.exe --ui-script` use that config and leave `remote.conf` alone. The fixture has `fake-bucket/sub/deep`, `many` (300 files) and `huge` (10,050). `src/tests/ui/FileList.txt` checks loading, navigation, sorting, a zero-byte file named `0 B` and the 10,000 cap. With stdout redirected the log shows `clicked fake-bucket/a&b.txt`. Run app scripts with `rclone-app.exe --ui-script <script> --ui-dump <output-file>`. App scripts use
 `remotes-test.ini` and `app-test.ini` beside the exe. `src/tests/ui/RemoteSetup.txt` starts with an empty remote list,
-exercises the setup and picker, checks both files with `expect-file`, and leaves the list empty.
+adds, edits, selects and deletes remotes, checks both files with `expect-file`, and leaves the list empty.
+
+Run UI scripts from the repository root with the executable and flags in each script's header. Screenshot paths
+such as `build/debug-overlay-stats.png` are relative to the working directory.
 
 The librclone test lists an in-process S3 server over loopback with anonymous access and in-memory objects.
 Its [fixture](src/tests/S3Fixture.txt) is in the [fixture format](#fixture-format).

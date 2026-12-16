@@ -346,6 +346,42 @@ Test(UiButtonClickInOneUpdate)
     ExpectEq(ui->active, 0);
 }
 
+Test(UiModalBlocksBackgroundInput)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    input.mouse = MakeVector2(20.0f, 20.0f);
+    inpButton(&input.mouseButtons[MouseButton_Left], 1);
+    inpButton(&input.mouseButtons[MouseButton_Left], 0);
+
+    uiBeginModalFrame(ui, &input, &g_TestDrawList);
+    Expect(!uiButton(ui, Str32Lit("Background"), 100));
+    uiBeginModal(ui, Str32Lit("Modal"), 300, 200);
+    Expect(!uiButton(ui, Str32Lit("Confirm"), 100));
+    uiEndModal(ui);
+    uiEnd(ui);
+
+    const UiWidget* background = &ui->last->widgets[0];
+    const UiWidget* modal = &ui->last->widgets[1];
+    const UiWidget* confirm = &ui->last->widgets[2];
+    Expect(!(background->flags & (UiWidgetFlag_Hot | UiWidgetFlag_Active)));
+    ExpectEq(modal->type, UiWidgetType_Modal);
+    ExpectEq(modal->rect.x, 250);
+    ExpectEq(modal->rect.y, 200);
+    ExpectEq(confirm->parent, modal->id);
+
+    inpEndUpdate(&input);
+    input.mouse = MakeVector2(confirm->rect.x + 5.0f, confirm->rect.y + 5.0f);
+    inpButton(&input.mouseButtons[MouseButton_Left], 1);
+    inpButton(&input.mouseButtons[MouseButton_Left], 0);
+    uiBeginModalFrame(ui, &input, &g_TestDrawList);
+    Expect(!uiButton(ui, Str32Lit("Background"), 100));
+    uiBeginModal(ui, Str32Lit("Modal"), 300, 200);
+    Expect(uiButton(ui, Str32Lit("Confirm"), 100));
+    uiEndModal(ui);
+    uiEnd(ui);
+}
+
 Test(UiParentIsContainer)
 {
     UiContext* ui = testUiReset();

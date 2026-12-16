@@ -1,6 +1,15 @@
 # Real app. Script runs use remotes-test.ini and app-test.ini beside the executable.
 click "Add remote"
 wait "Remote setup/Endpoint" present
+click "Add remote"
+expect "Add remote" flags !hot,!active
+wait #f7252e61 present
+click #f7252e61
+expect .. absent
+expect "Remote setup/Title bar" absent
+expect "Remote setup/Resize" absent
+expect "Remote setup/Maximize" absent
+expect "Remote setup/Delete remote" absent
 click "Remote setup/Test connection"
 expect "Remote setup/Test connection" flags !hot,!active
 click "Remote setup/Name"
@@ -55,10 +64,18 @@ wait "Remote setup/Endpoint" absent
 expect-file app-test.ini "[app]\nselected=Renamed\n"
 expect-file remotes-test.ini "[Renamed]\nendpoint=https://one.example\nregion=eu-west-1\naccess_key_id=sample-id\nsecret=sample=key\nbucket=sample-bucket\n[Secondary]\nendpoint=second.example\nregion=\naccess_key_id=\nsecret=\nbucket=\n"
 
-click "Delete remote"
+expect "Delete remote" absent
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "Remote setup/Endpoint" absent
 expect-file app-test.ini "[app]\nselected=Secondary\n"
 expect-file remotes-test.ini "[Secondary]\nendpoint=second.example\nregion=\naccess_key_id=\nsecret=\nbucket=\n"
-click "Delete remote"
+expect "Delete remote" absent
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "Remote setup/Endpoint" absent
 expect-file app-test.ini "[app]\nselected=\n"
 expect-file remotes-test.ini ""
 
@@ -69,6 +86,10 @@ type "unnamed.example"
 click "Remote setup/Save"
 wait "Remote setup/Endpoint" absent
 expect-file app-test.ini "[app]\nselected=Remote 1\n"
-click "Delete remote"
+expect "Delete remote" absent
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "Remote setup/Endpoint" absent
 expect-file remotes-test.ini ""
 expect-file app-test.ini "[app]\nselected=\n"

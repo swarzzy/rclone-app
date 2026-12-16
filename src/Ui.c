@@ -26,6 +26,7 @@
 #define UI_COLOR_HANDLE_HOT DrawColor(240, 242, 248, 255)
 #define UI_COLOR_TEXT DrawColor(225, 227, 232, 255)
 #define UI_COLOR_POPUP DrawColor(36, 37, 42, 255)
+#define UI_COLOR_MODAL_BACKDROP DrawColor(0, 0, 0, 160)
 #define UI_COLOR_NO_ICON DrawColor(120, 90, 160, 255)
 #define UI_COLOR_FIELD DrawColor(30, 31, 35, 255)
 #define UI_COLOR_SELECTION DrawColor(48, 90, 160, 255)
@@ -408,8 +409,18 @@ void uiEndRow(UiContext* ui)
     uiLayoutNext(ui, fMax(usedWidth, 1.0f), row.rowHeight);
 }
 
-void uiBegin(UiContext* ui, SysInput* input, DrawList* list)
+static void uiBeginFrame(UiContext* ui, SysInput* input, DrawList* list)
 {
+    b32 isModalFrame = ui->modalInput != 0;
+    if (ui->wasModalFrame != isModalFrame)
+    {
+        ui->active = 0;
+        ui->field.id = 0;
+        ui->popup.owner = 0;
+        ui->wheelTarget = 0;
+    }
+    ui->wasModalFrame = isModalFrame;
+
     if (!ui->current)
     {
         ui->current = &ui->frames[0];
@@ -453,6 +464,23 @@ void uiBegin(UiContext* ui, SysInput* input, DrawList* list)
     UiRect area = uiMakeRect(padding, padding, areaW, areaH);
     ui->layoutCount = 0;
     uiPushLayout(ui, area, 0);
+}
+
+void uiBegin(UiContext* ui, SysInput* input, DrawList* list)
+{
+    ui->modalInput = 0;
+    uiBeginFrame(ui, input, list);
+}
+
+void uiBeginModalFrame(UiContext* ui, SysInput* input, DrawList* list)
+{
+    ui->modalInput = input;
+    ui->backgroundInput.windowWidth = input->windowWidth;
+    ui->backgroundInput.windowHeight = input->windowHeight;
+    ui->backgroundInput.dpiScale = input->dpiScale;
+    ui->backgroundInput.mouse.x = -1.0f;
+    ui->backgroundInput.mouse.y = -1.0f;
+    uiBeginFrame(ui, &ui->backgroundInput, list);
 }
 
 static void uiDrawPopup(UiContext* ui)
@@ -507,7 +535,8 @@ b32 uiEnd(UiContext* ui)
         ui->changed = 1;
     }
     // NOTE: Active ends with the mouse button, or when its widget stopped being drawn.
-    if (ui->active && (!ui->activeSeen || !ui->input->mouseButtons[MouseButton_Left].down))
+    SysInput* input = ui->modalInput ? ui->modalInput : ui->input;
+    if (ui->active && (!ui->activeSeen || !input->mouseButtons[MouseButton_Left].down))
     {
         ui->active = 0;
         ui->changed = 1;
@@ -516,6 +545,7 @@ b32 uiEnd(UiContext* ui)
     {
         ui->wheelTarget = ui->wheelTargetNext;
     }
+    ui->modalInput = 0;
 
     UiFrameWidgets* finished = ui->current;
     ui->current = ui->last;
@@ -1113,6 +1143,18 @@ static b32 uiDrawWindowButton(UiContext* ui, Str32 label, UiRect rect, u32* text
     return clicked;
 }
 
+static UiRect uiDrawPanel(UiContext* ui, u32 id, UiWidgetType type, Str32 title, UiRect rect, f32 value)
+{
+    uiAddFrameWidget(ui, id, type, title, rect, 0, value);
+    uiPushRawId(ui, id);
+    ui->container = id;
+    uiDrawRect(ui, rect, UI_COLOR_POPUP);
+    f32 titleHeight = fMin(UI_WINDOW_TITLE_BAR_HEIGHT * ui->scale, rect.h);
+    UiRect bar = uiMakeRect(rect.x, rect.y, rect.w, titleHeight);
+    uiDrawRect(ui, bar, UI_COLOR_TRACK);
+    return bar;
+}
+
 void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
 {
     u32 id = uiMakeId(ui, title);
@@ -1148,13 +1190,8 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
         rect = uiWindowRect(ui, window);
     }
 
-    uiAddFrameWidget(ui, id, UiWidgetType_Window, title, rect, 0, window->maximized ? 1.0f : 0.0f);
-    uiPushRawId(ui, id);
-    ui->container = id;
-    uiDrawRect(ui, rect, UI_COLOR_POPUP);
-
-    UiRect bar = uiMakeRect(rect.x, rect.y, rect.w, titleHeight);
-    uiDrawRect(ui, bar, UI_COLOR_TRACK);
+    UiRect bar = uiDrawPanel(ui, id, UiWidgetType_Window, title, rect, window->maximized ? 1.0f : 0.0f);
+    titleHeight = bar.h;
     buttonSize = fMin(buttonSize, rect.w * 0.5f);
     f32 controls = rect.x + rect.w - 2.0f * buttonSize;
     if (!window->maximized)
@@ -1206,6 +1243,36 @@ void uiEndWindow(UiContext* ui)
     }
     ui->container = 0;
     uiPopId(ui);
+}
+
+void uiBeginModal(UiContext* ui, Str32 title, f32 width, f32 height)
+{
+    Assert(ui->input == &ui->backgroundInput && ui->modalInput && ui->layoutCount == 1 && ui->idCount == 0);
+    ui->input = ui->modalInput;
+
+    f32 windowWidth = (f32)ui->input->windowWidth;
+    f32 windowHeight = (f32)ui->input->windowHeight;
+    UiRect backdrop = uiMakeRect(0.0f, 0.0f, windowWidth, windowHeight);
+    uiDrawRect(ui, backdrop, UI_COLOR_MODAL_BACKDROP);
+
+    f32 panelWidth = fMin(width * ui->scale, windowWidth);
+    f32 panelHeight = fMin(height * ui->scale, windowHeight);
+    UiRect panel = uiMakeRect((windowWidth - panelWidth) * 0.5f, (windowHeight - panelHeight) * 0.5f,
+        panelWidth, panelHeight);
+    u32 id = uiMakeId(ui, title);
+    UiRect bar = uiDrawPanel(ui, id, UiWidgetType_Modal, title, panel, 0.0f);
+    uiDrawLabel(ui, title, bar.x + UI_PADDING * ui->scale, bar.x + bar.w, bar);
+
+    UiRect body = uiMakeRect(panel.x, panel.y + bar.h, panel.w, panel.h - bar.h);
+    uiOpenRegion(ui, body, 0.0f);
+}
+
+void uiEndModal(UiContext* ui)
+{
+    uiEndRegion(ui);
+    ui->container = 0;
+    uiPopId(ui);
+    ui->input = &ui->backgroundInput;
 }
 
 void uiTabs(UiContext* ui, const Str32* labels, u32 count, u32* selected)

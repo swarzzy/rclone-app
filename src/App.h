@@ -9,5 +9,6 @@
 b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount, b32 isOverlayScript);
 // NOTE: Runs at a fixed step. Returns nonzero while the app needs ticks and redraws (an animation, a running job).
 b32 appUpdate(SysInput* input, f32 dt);
+b32 appIsModalOpen(void);
 // NOTE: Submits the draw list the last update built. Call between rBeginFrame and rEndFrame.
 void appRender(void);
