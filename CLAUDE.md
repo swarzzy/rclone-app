@@ -13,7 +13,8 @@ Waiting for Codex: run it in the foreground with stdin closed (`< /dev/null`, or
 1. [docs/agent-lessons.md](docs/agent-lessons.md): past mistakes. Don't repeat them.
 2. [README.md](README.md): architecture, build, tests, UI test channel.
 3. [STYLE.md](STYLE.md): code style. Follow it.
-4. Before UI work: the comment at the top of `src/Ui.h`. Before debugging: the tips in [docs/DebuggerLog.md](docs/DebuggerLog.md).
+4. [docs/agent-env.md](docs/agent-env.md): working with the owner, the VM, Codex quirks, backlog, test bucket. [docs/product.md](docs/product.md): product vision and decisions.
+5. Before UI work: the comment at the top of `src/Ui.h`. Before debugging: the tips in [docs/DebuggerLog.md](docs/DebuggerLog.md).
 
 ## 2. How to work
 
