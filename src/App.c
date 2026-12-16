@@ -427,10 +427,10 @@ static void appLoadRemoteSettings(void)
 {
     MemoryStack* scratch = &g_App.frame;
     MemoryStackMark mark = mmStackGetMark(scratch);
-    IniReader reader = {0};
-    b32 isMissing;
-    if (sysReadOptionalFile(scratch, g_App.remotesPath, &reader.remaining, &isMissing))
+    SysReadFileResult remotesFile = sysReadFile(scratch, g_App.remotesPath);
+    if (remotesFile.wasRead)
     {
+        IniReader reader = {.remaining = remotesFile.data};
         g_App.canWriteRemotes = 1;
         AppRemote* remote = 0;
         u32 fieldsSeen = 0;
@@ -447,7 +447,8 @@ static void appLoadRemoteSettings(void)
                     appReadRemoteField(scratch, entry.value, APP_REMOTE_NAME_CAPACITY, &name) && appIsValidRemoteName(name) &&
                     appFindRemote(name) == g_App.remoteCount)
                 {
-                    remote = &g_App.remotes[g_App.remoteCount++];
+                    remote = &g_App.remotes[g_App.remoteCount];
+                    g_App.remoteCount += 1;
                     memcpy(remote->fields[AppRemoteField_Name], name.data, name.size * sizeof(u32));
                     remote->lengths[AppRemoteField_Name] = name.size;
                 }
@@ -486,12 +487,15 @@ static void appLoadRemoteSettings(void)
     }
     else
     {
-        g_App.canWriteRemotes = isMissing;
+        g_App.canWriteRemotes = remotesFile.isMissing;
     }
 
-    IniReader settingsReader = {0};
-    if (sysReadOptionalFile(scratch, g_App.appSettingsPath, &settingsReader.remaining, &isMissing))
+    mmStackRewind(scratch, mark);
+    mark = mmStackGetMark(scratch);
+    SysReadFileResult settingsFile = sysReadFile(scratch, g_App.appSettingsPath);
+    if (settingsFile.wasRead)
     {
+        IniReader settingsReader = {.remaining = settingsFile.data};
         g_App.canWriteAppSettings = 1;
         IniEntry entry = {0};
         b32 isAppSection = 0;
@@ -525,7 +529,7 @@ static void appLoadRemoteSettings(void)
     }
     else
     {
-        g_App.canWriteAppSettings = isMissing;
+        g_App.canWriteAppSettings = settingsFile.isMissing;
     }
     mmStackRewind(scratch, mark);
 }
@@ -595,11 +599,11 @@ static b32 appWriteSelectedRemote(u32 index)
 static void appOpenRemoteSetup(u32 index)
 {
     AppRemote empty = {0};
-    UiScroll scroll = {0};
+    UiScroll topScroll = {0};
     Str32 noError = {0};
     g_App.editedRemote = index;
     g_App.remoteDraft = index < g_App.remoteCount ? g_App.remotes[index] : empty;
-    g_App.remoteFormScroll = scroll;
+    g_App.remoteFormScroll = topScroll;
     g_App.isRemoteSetupShown = 1;
     g_App.isSecretShown = 0;
     g_App.remoteError = noError;
@@ -619,9 +623,9 @@ static void appSaveRemoteDraft(void)
         // NOTE: At most remoteCount of these names can already be in use.
         for (u32 suffix = 1; suffix <= g_App.remoteCount + 1; suffix += 1)
         {
-            char text[32];
-            i32 length = stbsp_snprintf(text, sizeof(text), "Remote %u", suffix);
-            name = appConvertAsciiToStr32(&g_App.frame, text, length);
+            char nameBuffer[32];
+            i32 nameLength = stbsp_snprintf(nameBuffer, sizeof(nameBuffer), "Remote %u", suffix);
+            name = appConvertAsciiToStr32(&g_App.frame, nameBuffer, nameLength);
             if (name.size && appFindRemote(name) == g_App.remoteCount)
             {
                 memcpy(draft->fields[AppRemoteField_Name], name.data, name.size * sizeof(u32));
@@ -637,8 +641,8 @@ static void appSaveRemoteDraft(void)
         return;
     }
     u32 index = g_App.editedRemote;
-    u32 existing = appFindRemote(name);
-    if (existing < g_App.remoteCount && existing != index)
+    u32 existingIndex = appFindRemote(name);
+    if (existingIndex < g_App.remoteCount && existingIndex != index)
     {
         g_App.remoteError = Str32Lit("That remote name is already in use.");
         return;
@@ -803,10 +807,13 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     // NOTE: A missing font leaves 0: the app runs, but draws no text.
     MemoryStackMark frameStart = mmStackGetMark(&g_App.frame);
     Str8 fontPath = str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/fonts/Roboto-Medium.ttf"));
-    Str8 fontFile = {0};
-    if (fontPath.data && sysReadFile(&g_App.permanent, fontPath, &fontFile))
+    if (fontPath.data)
     {
-        g_App.font = txtAddFont(g_App.text, fontFile);
+        SysReadFileResult fontFile = sysReadFile(&g_App.permanent, fontPath);
+        if (fontFile.wasRead)
+        {
+            g_App.font = txtAddFont(g_App.text, fontFile.data);
+        }
     }
     if (g_App.font)
     {

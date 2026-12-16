@@ -23,14 +23,14 @@ b32 iniReadNext(IniReader* reader, IniEntry* entry)
     {
         Str8 line = reader->remaining;
         u8* newline = memchr(line.data, '\n', line.size);
-        uptr consumed = line.size;
+        uptr consumedSize = line.size;
         if (newline)
         {
             line.size = (uptr)(newline - line.data);
-            consumed = line.size + 1;
+            consumedSize = line.size + 1;
         }
-        reader->remaining.data += consumed;
-        reader->remaining.size -= consumed;
+        reader->remaining.data += consumedSize;
+        reader->remaining.size -= consumedSize;
         if (line.size && line.data[line.size - 1] == '\r')
         {
             line.size -= 1;

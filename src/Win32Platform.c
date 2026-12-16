@@ -267,65 +267,50 @@ static b32 win32FromWide(MemoryStack* stack, const wchar_t* wide, int count, Str
 }
 
 // TODO: Paths over MAX_PATH need a \\?\ prefix or a longPathAware manifest.
-b32 sysReadOptionalFile(MemoryStack* stack, Str8 path, Str8* data, b32* isMissing)
+SysReadFileResult sysReadFile(MemoryStack* stack, Str8 path)
 {
-    *isMissing = 0;
+    SysReadFileResult result = {0};
     MemoryStackMark mark = mmStackGetMark(stack);
     wchar_t* widePath = win32ToWide(stack, path, 0);
     if (!widePath)
     {
-        return 0;
+        return result;
     }
+
     // NOTE: Share everything, so a file another process is writing (an rclone log) can still be read.
     HANDLE file = CreateFileW(widePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE)
     {
-        *isMissing = GetLastError() == ERROR_FILE_NOT_FOUND;
+        DWORD error = GetLastError();
+        result.isMissing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
     }
     mmStackRewind(stack, mark);
     if (file == INVALID_HANDLE_VALUE)
     {
-        return 0;
+        return result;
     }
 
-    b32 ok = 0;
     LARGE_INTEGER size;
-    if (GetFileSizeEx(file, &size) && size.QuadPart <= 0xFFFFFFFF)
+    if (GetFileSizeEx(file, &size) && size.QuadPart >= 0 && size.QuadPart <= 0xFFFFFFFF)
     {
-        Str8 result = {0};
-        result.size = (uptr)size.QuadPart;
+        uptr fileSize = (uptr)size.QuadPart;
         mmStackGetMarkNamed(stack, "file buffer");
-        result.data = mmStackPushAligned(stack, result.size, 1);
-        if (result.size == 0)
+        u8* data = mmStackPushAligned(stack, fileSize, 1);
+        DWORD bytesRead = 0;
+        if (!fileSize || (data && ReadFile(file, data, (DWORD)fileSize, &bytesRead, NULL) && bytesRead == fileSize))
         {
-            ok = 1;
-        }
-        else if (result.data)
-        {
-            DWORD bytesRead = 0;
-            if (ReadFile(file, result.data, (DWORD)result.size, &bytesRead, NULL) && bytesRead == result.size)
-            {
-                ok = 1;
-            }
-        }
-        if (ok)
-        {
-            *data = result;
+            result.data.data = data;
+            result.data.size = fileSize;
+            result.wasRead = 1;
         }
     }
     CloseHandle(file);
-    if (!ok)
+    if (!result.wasRead)
     {
         mmStackRewind(stack, mark);
     }
-    return ok;
-}
-
-b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data)
-{
-    b32 isMissing;
-    return sysReadOptionalFile(stack, path, data, &isMissing);
+    return result;
 }
 
 b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)

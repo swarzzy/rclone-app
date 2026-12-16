@@ -90,7 +90,7 @@ struct UiScript
     Vector2 dragStep;
     ButtonState left;
     f32 wheel;
-    b32 fileCheckPending;
+    b32 isFileCheckPending;
     Str32 shotPath; // NOTE: Set by shot until the caller takes it.
     b32 shotPending; // NOTE: Set by shot until the caller says it's written.
     b32 loseDevice; // NOTE: Set by lose-device until the caller takes it; the command waits until then.
@@ -1075,7 +1075,7 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
         {
             if (step == 0)
             {
-                script->fileCheckPending = 1;
+                script->isFileCheckPending = 1;
                 return UiStepResult_Busy;
             }
             return UiStepResult_Done;
@@ -1217,10 +1217,10 @@ void uiScriptShotDone(UiScript* script, b32 ok)
 Str32 uiScriptTakeFileCheck(UiScript* script)
 {
     Str32 path = {0};
-    if (script->fileCheckPending)
+    if (script->isFileCheckPending)
     {
         path = script->commands[script->index].target;
-        script->fileCheckPending = 0;
+        script->isFileCheckPending = 0;
     }
     return path;
 }

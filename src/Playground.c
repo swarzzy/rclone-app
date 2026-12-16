@@ -123,10 +123,13 @@ static void appLoadFonts(Str8 exeDirectory)
         };
         Str8 path = str8Concat(&g_App.frame, str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/fonts/")), name);
         MemoryStackMark fileMark = mmStackGetMark(&g_App.permanent);
-        Str8 file = {0};
-        if (path.data && sysReadFile(&g_App.permanent, path, &file))
+        if (path.data)
         {
-            g_App.fonts[i] = txtAddFont(g_App.text, file);
+            SysReadFileResult file = sysReadFile(&g_App.permanent, path);
+            if (file.wasRead)
+            {
+                g_App.fonts[i] = txtAddFont(g_App.text, file.data);
+            }
         }
         if (!g_App.fonts[i])
         {

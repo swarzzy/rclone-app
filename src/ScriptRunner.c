@@ -98,15 +98,20 @@ void srunStart(ScriptRunner* runner, MemoryStack* permanent, MemoryStack* scratc
             return;
         }
     }
-    Str8 text = {0};
-    if (!sysReadFile(permanent, scriptPath, &text))
+    SysReadFileResult scriptFile = sysReadFile(permanent, scriptPath);
+    if (!scriptFile.wasRead)
     {
         srunFail(runner, scratch, "error: can't read the script \"%.*s\"\nend fail\n", scriptPath);
         return;
     }
     Str8 empty = {0};
     runner->exeDirectory = str8Concat(permanent, exeDirectory, empty);
-    runner->script = uiScriptCreate(permanent, text, timeout);
+    runner->script = uiScriptCreate(permanent, scriptFile.data, timeout);
+    if (!runner->exeDirectory.data || !runner->script)
+    {
+        srunFail(runner, scratch, "error: can't initialize the script \"%.*s\"\nend fail\n", scriptPath);
+        return;
+    }
     sysSetWindowSize(SRUN_WINDOW_WIDTH, SRUN_WINDOW_HEIGHT);
 }
 
@@ -134,10 +139,13 @@ void srunEndUpdate(ScriptRunner* runner, MemoryStack* scratch)
         MemoryStackMark mark = mmStackGetMark(scratch);
         Str8 fileName = utf8FromStr32(scratch, fileCheckPath);
         Str8 filePath = str8Concat(scratch, runner->exeDirectory, fileName);
-        Str8 bytes = {0};
-        b32 wasRead = runner->exeDirectory.data && fileName.data && filePath.data && sysReadFile(scratch, filePath, &bytes);
-        Str32 contents = utf8ToStr32(scratch, bytes);
-        uiScriptFileChecked(runner->script, wasRead && (!bytes.size || contents.data), contents);
+        SysReadFileResult file = {0};
+        if (runner->exeDirectory.data && fileName.data && filePath.data)
+        {
+            file = sysReadFile(scratch, filePath);
+        }
+        Str32 contents = utf8ToStr32(scratch, file.data);
+        uiScriptFileChecked(runner->script, file.wasRead && (!file.data.size || contents.data), contents);
         mmStackRewind(scratch, mark);
     }
     Str8 dump = uiScriptTakeDump(runner->script);
