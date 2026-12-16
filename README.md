@@ -8,7 +8,7 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 - **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later.
 - **rclone**: librclone (Go, built as a C shared library), loaded by the platform layer at startup; calls go through rclone's rc API.
 - **Main loop**: game-style update/render loop; when idle it renders only on change and otherwise sleeps.
-- **Debug overlay** toggles with F1. Its movable, resizable window shows frame and render counters, permanent and frame stack treemaps with selectable scopes, and the last app frame?s widget hierarchy. It uses its own UI, draw list and embedded ProggyForever font.
+- **Debug overlay** toggles with F1. Its movable, resizable window shows frame and render counters, permanent and frame stack treemaps with selectable scopes, and the last app frame's widget hierarchy. It uses its own UI, draw list and embedded ProggyForever font.
 - **Memory**: no `malloc`; `VirtualAlloc` pages carved by stacks, arenas and pools. Each file sets its subsystem with `MM_SCOPE_NAME`. Use `mmStackGetMark` for small allocations and `mmStackGetMarkNamed` above roughly 1 KB. The platform forwards marks to the debug overlay.
 - **Dependencies**: none outside the repo; third-party source is vendored in `ext/`.
 - **Build**: no third-party build system; a small C# program drives `cl.exe` or llvm-mingw clang.
@@ -138,7 +138,7 @@ FAIL BaseArrayCount C:\code\rclone-app\src\tests/BaseTests.c(6): ArrayCount(a) =
 2 passed, 1 failed
 ```
 
-`rclone-app-tests.exe <filter>` runs the tests whose name contains the filter.
+`rclone-app-tests.exe <filter>` runs the tests whose name contains the filter. Never use a function pointer as a test's identity: release links with `/OPT:REF`, which folds identical functions to one address.
 
 To add tests:
 
