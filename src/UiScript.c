@@ -40,6 +40,7 @@ typedef enum UiCommandType
     UiCommandType_Expect,
     UiCommandType_Wait,
     UiCommandType_Shot,
+    UiCommandType_ExpectFile,
     UiCommandType_LoseDevice,
     UiCommandType_Count
 } UiCommandType;
@@ -89,6 +90,7 @@ struct UiScript
     Vector2 dragStep;
     ButtonState left;
     f32 wheel;
+    b32 isFileCheckPending;
     Str32 shotPath; // NOTE: Set by shot until the caller takes it.
     b32 shotPending; // NOTE: Set by shot until the caller says it's written.
     b32 loseDevice; // NOTE: Set by lose-device until the caller takes it; the command waits until then.
@@ -492,6 +494,7 @@ static b32 uiScriptParseLine(Str32 line, UiCommand* command)
         {.name = "dump", .type = UiCommandType_Dump, .minArgs = 0, .maxArgs = 0},
         {.name = "expect", .type = UiCommandType_Expect, .minArgs = 2, .maxArgs = 3},
         {.name = "wait", .type = UiCommandType_Wait, .minArgs = 2, .maxArgs = 4},
+        {.name = "expect-file", .type = UiCommandType_ExpectFile, .minArgs = 2, .maxArgs = 2},
         {.name = "shot", .type = UiCommandType_Shot, .minArgs = 1, .maxArgs = 1},
         {.name = "lose-device", .type = UiCommandType_LoseDevice, .minArgs = 0, .maxArgs = 0},
     };
@@ -547,6 +550,12 @@ static b32 uiScriptParseLine(Str32 line, UiCommand* command)
             case UiCommandType_Wait:
             {
                 return uiScriptParseCheck(args, argCount, command);
+            }
+            case UiCommandType_ExpectFile:
+            {
+                command->target = args[0];
+                command->expected = args[1];
+                return command->target.size != 0;
             }
             case UiCommandType_Shot:
             {
@@ -1062,6 +1071,15 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
             }
             return script->shotPending ? UiStepResult_Busy : UiStepResult_Done;
         }
+        case UiCommandType_ExpectFile:
+        {
+            if (step == 0)
+            {
+                script->isFileCheckPending = 1;
+                return UiStepResult_Busy;
+            }
+            return UiStepResult_Done;
+        }
         case UiCommandType_LoseDevice:
         {
             // NOTE: Several updates can run before a frame is drawn, so wait until the caller has drawn one and lost the
@@ -1192,6 +1210,29 @@ void uiScriptShotDone(UiScript* script, b32 ok)
         uiScriptPrint(script, "error line %u: can't write the shot \"", command->line);
         uiScriptPrintStr32(script, command->target);
         uiScriptPrint(script, "\"\n");
+        uiScriptEnd(script, 1);
+    }
+}
+
+Str32 uiScriptTakeFileCheck(UiScript* script)
+{
+    Str32 path = {0};
+    if (script->isFileCheckPending)
+    {
+        path = script->commands[script->index].target;
+        script->isFileCheckPending = 0;
+    }
+    return path;
+}
+
+void uiScriptFileChecked(UiScript* script, b32 wasRead, Str32 contents)
+{
+    UiCommand* command = &script->commands[script->index];
+    if (!wasRead || !uiScriptTextEq(command->expected, contents))
+    {
+        uiScriptPrint(script, "fail line %u: %s ", command->line, wasRead ? "unexpected contents of" : "can't read");
+        uiScriptPrintStr32(script, command->target);
+        uiScriptPrint(script, "\n");
         uiScriptEnd(script, 1);
     }
 }

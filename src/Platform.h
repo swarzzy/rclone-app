@@ -67,9 +67,15 @@ typedef struct DrawList DrawList;
 // frame stack, so the overlay sees the frame stack's scopes still alive at the end of the update.
 void sysRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, UiContext* ui, const DrawList* list);
 
-// Reads a whole file into memory pushed on stack. Returns 0 and pushes nothing when the file
-// can't be read or doesn't fit.
-b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data);
+typedef struct SysReadFileResult
+{
+    Str8 data;
+    b32 wasRead;
+    b32 isMissing;
+} SysReadFileResult;
+
+// Reads a whole file onto the stack. On failure, pushes nothing and reports whether the file is missing.
+SysReadFileResult sysReadFile(MemoryStack* stack, Str8 path);
 // Replaces the whole file. Writes a temporary file next to it and renames it over the old one,
 // so a crash leaves either the old file or the new one, never half of it. scratch is rewound.
 b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data);

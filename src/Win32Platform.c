@@ -53,6 +53,7 @@ typedef struct Win32State
     f64 lastTime;
     f64 lag; // NOTE: Time not yet consumed by fixed-step updates.
     b32 animating;
+    b32 isOverlaySuspended;
     HANDLE timer;
     HANDLE logOutput; // NOTE: Console or redirected stdout; 0 when there is neither.
     b32 logToConsole;
@@ -266,54 +267,50 @@ static b32 win32FromWide(MemoryStack* stack, const wchar_t* wide, int count, Str
 }
 
 // TODO: Paths over MAX_PATH need a \\?\ prefix or a longPathAware manifest.
-b32 sysReadFile(MemoryStack* stack, Str8 path, Str8* data)
+SysReadFileResult sysReadFile(MemoryStack* stack, Str8 path)
 {
+    SysReadFileResult result = {0};
     MemoryStackMark mark = mmStackGetMark(stack);
     wchar_t* widePath = win32ToWide(stack, path, 0);
     if (!widePath)
     {
-        return 0;
+        return result;
     }
+
     // NOTE: Share everything, so a file another process is writing (an rclone log) can still be read.
     HANDLE file = CreateFileW(widePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        DWORD error = GetLastError();
+        result.isMissing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    }
     mmStackRewind(stack, mark);
     if (file == INVALID_HANDLE_VALUE)
     {
-        return 0;
+        return result;
     }
 
-    b32 ok = 0;
     LARGE_INTEGER size;
-    if (GetFileSizeEx(file, &size) && size.QuadPart <= 0xFFFFFFFF)
+    if (GetFileSizeEx(file, &size) && size.QuadPart >= 0 && size.QuadPart <= 0xFFFFFFFF)
     {
-        Str8 result = {0};
-        result.size = (uptr)size.QuadPart;
+        uptr fileSize = (uptr)size.QuadPart;
         mmStackGetMarkNamed(stack, "file buffer");
-        result.data = mmStackPushAligned(stack, result.size, 1);
-        if (result.size == 0)
+        u8* data = mmStackPushAligned(stack, fileSize, 1);
+        DWORD bytesRead = 0;
+        if (!fileSize || (data && ReadFile(file, data, (DWORD)fileSize, &bytesRead, NULL) && bytesRead == fileSize))
         {
-            ok = 1;
-        }
-        else if (result.data)
-        {
-            DWORD bytesRead = 0;
-            if (ReadFile(file, result.data, (DWORD)result.size, &bytesRead, NULL) && bytesRead == result.size)
-            {
-                ok = 1;
-            }
-        }
-        if (ok)
-        {
-            *data = result;
+            result.data.data = data;
+            result.data.size = fileSize;
+            result.wasRead = 1;
         }
     }
     CloseHandle(file);
-    if (!ok)
+    if (!result.wasRead)
     {
         mmStackRewind(stack, mark);
     }
-    return ok;
+    return result;
 }
 
 b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
@@ -324,12 +321,20 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
     }
     MemoryStackMark mark = mmStackGetMark(scratch);
     b32 ok = 0;
+    static volatile LONG64 g_TempFileSequence;
+    char suffix[40];
+    i32 suffixSize = stbsp_snprintf(suffix, sizeof(suffix), ".%08x-%016llx.tmp",
+        (u32)GetCurrentProcessId(), (unsigned long long)InterlockedIncrement64(&g_TempFileSequence));
     wchar_t* widePath = win32ToWide(scratch, path, 0);
-    wchar_t* tempPath = win32ToWide(scratch, path, 4);
+    wchar_t* tempPath = win32ToWide(scratch, path, (u32)suffixSize);
     if (widePath && tempPath)
     {
-        lstrcatW(tempPath, L".tmp");
-        HANDLE file = CreateFileW(tempPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        wchar_t* wideSuffix = tempPath + lstrlenW(tempPath);
+        for (i32 index = 0; index <= suffixSize; index += 1)
+        {
+            wideSuffix[index] = (wchar_t)suffix[index];
+        }
+        HANDLE file = CreateFileW(tempPath, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
         if (file != INVALID_HANDLE_VALUE)
         {
             b32 written = 1;
@@ -609,9 +614,17 @@ static b32 win32RunFrame(b32* rendered)
         {
             scriptRunning = srunBeginUpdate(&g_OverlayScript, g_OverlayScriptUi, &appInput);
         }
-        b32 overlayAnimating = ovlUpdate(&appInput, (f32)UPDATE_STEP);
+        g_Win32.isOverlaySuspended = appIsModalOpen();
+        b32 overlayAnimating = 0;
+        if (!g_Win32.isOverlaySuspended)
+        {
+            overlayAnimating = ovlUpdate(&appInput, (f32)UPDATE_STEP);
+        }
         b32 appAnimating = appUpdate(&appInput, (f32)UPDATE_STEP);
-        ovlBuild();
+        if (!g_Win32.isOverlaySuspended)
+        {
+            ovlBuild();
+        }
         if (g_OverlayScriptUi)
         {
             srunEndUpdate(&g_OverlayScript, &g_OverlayScriptMemory);
@@ -632,7 +645,10 @@ static b32 win32RunFrame(b32* rendered)
             return 0;
         }
         appRender();
-        ovlRender();
+        if (!g_Win32.isOverlaySuspended)
+        {
+            ovlRender();
+        }
         if (g_OverlayScriptUi)
         {
             srunEndRender(&g_OverlayScript, &g_OverlayScriptMemory);
@@ -891,7 +907,7 @@ static b32 win32InitApp(void)
         Str8 overlayFlag = Str8Lit("--ui-overlay");
         b32 overlayScript = ok && count && args[0].size == overlayFlag.size &&
             memcmp(args[0].data, overlayFlag.data, overlayFlag.size) == 0;
-        ok = ok && appInit(&g_SystemInfo, exeDirectory, args, overlayScript ? 0 : count);
+        ok = ok && appInit(&g_SystemInfo, exeDirectory, args, overlayScript ? 0 : count, overlayScript);
         if (ok)
         {
             if (!ovlInit())
@@ -905,7 +921,7 @@ static b32 win32InitApp(void)
                 ok = g_OverlayScriptMemory.memory != 0;
                 if (ok)
                 {
-                    srunStart(&g_OverlayScript, &g_OverlayScriptMemory, &g_OverlayScriptMemory, args + 1, count - 1);
+                    srunStart(&g_OverlayScript, &g_OverlayScriptMemory, &g_OverlayScriptMemory, exeDirectory, args + 1, count - 1);
                     g_OverlayScriptUi = ovlOpenForUiScript();
                 }
             }

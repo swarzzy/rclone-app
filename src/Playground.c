@@ -123,10 +123,13 @@ static void appLoadFonts(Str8 exeDirectory)
         };
         Str8 path = str8Concat(&g_App.frame, str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/fonts/")), name);
         MemoryStackMark fileMark = mmStackGetMark(&g_App.permanent);
-        Str8 file = {0};
-        if (path.data && sysReadFile(&g_App.permanent, path, &file))
+        if (path.data)
         {
-            g_App.fonts[i] = txtAddFont(g_App.text, file);
+            SysReadFileResult file = sysReadFile(&g_App.permanent, path);
+            if (file.wasRead)
+            {
+                g_App.fonts[i] = txtAddFont(g_App.text, file.data);
+            }
         }
         if (!g_App.fonts[i])
         {
@@ -137,10 +140,11 @@ static void appLoadFonts(Str8 exeDirectory)
     }
 }
 
-b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount)
+b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount, b32 isOverlayScript)
 {
     (void)systemInfo;
     // NOTE: Address space only; pages are committed as the stacks grow.
+    (void)isOverlayScript;
     g_App.permanent = mmStackReserve(Gigabytes(1));
     g_App.frame = mmStackReserve(Gigabytes(1));
     if (!g_App.permanent.memory || !g_App.frame.memory)
@@ -164,7 +168,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         return 0;
     }
     appLoadIcons(exeDirectory);
-    srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, args, argCount);
+    srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, exeDirectory, args, argCount);
     g_App.slider = 50.0f;
     g_App.textSize = 15.0f;
     g_App.textLineHeight = 1.0f;
@@ -418,6 +422,11 @@ static void appPlayground(UiContext* ui)
         }
     }
     uiEndScroll(ui);
+}
+
+b32 appIsModalOpen(void)
+{
+    return 0;
 }
 
 b32 appUpdate(SysInput* input, f32 dt)

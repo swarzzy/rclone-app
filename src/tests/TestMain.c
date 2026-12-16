@@ -58,6 +58,7 @@ f64 sysGetSeconds(void)
 #include "Ui.c"
 #include "UiDebug.c"
 #include "Json.c"
+#include "Ini.c"
 #include "Rclone.c"
 #include "RemoteFileSource.c"
 #include "FileIndex.c"
@@ -108,6 +109,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/TextTests.c"
 #include "tests/UiTests.c"
 #include "tests/JsonTests.c"
+#include "tests/IniTests.c"
 #include "tests/RcloneTests.c"
 #include "tests/DebugOverlayTests.c"
 #include "tests/RemoteFileSourceTests.c"
@@ -182,6 +184,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiScrollClipsAndMeasures),
     TestEntry(UiListMakesOnlyRowsInView),
     TestEntry(UiButtonClickInOneUpdate),
+    TestEntry(UiModalBlocksBackgroundInput),
     TestEntry(UiParentIsContainer),
     TestEntry(UiScriptParse),
     TestEntry(UiScriptDrivesWidgets),
@@ -202,6 +205,8 @@ static const TestCase g_Tests[] =
     TestEntry(UiTextFieldHitTest),
     TestEntry(UiTextFieldScrollsToCaret),
     TestEntry(UiScriptTextCommands),
+    TestEntry(IniRoundTrip),
+    TestEntry(IniReadAndRejectInvalidWrites),
     TestEntry(JsonPeekAcceptExpect),
     TestEntry(JsonFailureStopsIteration),
     TestEntry(JsonEmptyContainers),

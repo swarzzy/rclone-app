@@ -25,6 +25,7 @@ typedef enum UiWidgetType
     UiWidgetType_TextField,
     UiWidgetType_Item,
     UiWidgetType_Window,
+    UiWidgetType_Modal,
     UiWidgetType_Tab,
     UiWidgetType_Splitter,
     UiWidgetType_TreeRow,
@@ -114,6 +115,9 @@ typedef struct UiFocusedField
 struct UiContext
 {
     SysInput* input;
+    SysInput* modalInput;
+    SysInput backgroundInput;
+    b32 wasModalFrame;
     DrawList* list;
     TextContext* text; // NOTE: 0 draws no text.
     TextFont* font; // NOTE: For widget labels; 0 draws none.

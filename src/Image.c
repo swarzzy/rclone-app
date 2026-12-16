@@ -70,8 +70,9 @@ b32 imgLoadPng(MemoryStack* stack, MemoryStack* scratch, Str8 path, Image* image
     Assert(stack != scratch);
     MemoryStackMark scratchMark = mmStackGetMark(scratch);
     b32 ok = 0;
-    Str8 file = {0};
-    if (sysReadFile(scratch, path, &file) && file.size <= 0x7FFFFFFF)
+    SysReadFileResult read = sysReadFile(scratch, path);
+    Str8 file = read.data;
+    if (read.wasRead && file.size <= 0x7FFFFFFF)
     {
         mmStackGetMarkNamed(scratch, "PNG decoding");
         g_ImageScratch = scratch;

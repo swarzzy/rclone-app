@@ -53,6 +53,10 @@
 // Use a region for a clipped column or reserve a rectangle for custom drawing and register it for input.
 // Root-level windows provide a title bar with drag, maximize and close controls, and a clipped body with a resize
 // grip. Window buttons use embedded bitmaps. The overlay uses tabs and a top/bottom splitter to organize its views.
+// For a modal, begin with uiBeginModalFrame and draw the background with input reserved for the modal. Draw the
+// modal last with uiBeginModal/uiEndModal. It dims the backdrop and centers a fixed-size panel that fits the client
+// area, with a title and a clipped body. A modal has its own widget type and ID scope.
+// uiDisabledButton lays out and draws a button that does not take clicks.
 // uiBeginScroll takes explicit padding in 96-DPI units. Use zero for content flush with the view.
 //
 // INTERACTION
@@ -153,6 +157,8 @@ typedef struct UiContext UiContext;
 UiContext* uiCreate(MemoryStack* stack, TextContext* text, TextFont* font);
 
 void uiBegin(UiContext* ui, SysInput* input, DrawList* list);
+// NOTE: Begin a frame with input reserved for the modal. Draw the background, then pair uiBeginModal with uiEndModal.
+void uiBeginModalFrame(UiContext* ui, SysInput* input, DrawList* list);
 // NOTE: Returns ui->changed: run one more update so what the widgets changed gets drawn.
 b32 uiEnd(UiContext* ui);
 
@@ -163,6 +169,7 @@ void uiBeginRow(UiContext* ui);
 void uiEndRow(UiContext* ui);
 
 b32 uiButton(UiContext* ui, Str32 label, f32 width);
+void uiDisabledButton(UiContext* ui, Str32 label, f32 width);
 b32 uiIconButton(UiContext* ui, Str32 label, UiIcon icon, f32 width);
 void uiIcon(UiContext* ui, Str32 label, UiIcon icon);
 // NOTE: Returns 1 when the value changed. Clicking the track jumps there, then drags.
@@ -226,6 +233,10 @@ typedef struct UiWindow
 void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown);
 // NOTE: Ends the window body layout and clip and finishes drawing the window.
 void uiEndWindow(UiContext* ui);
+
+// NOTE: Draw a dim backdrop and a centered panel sized in 96-DPI units, limited to the client area.
+void uiBeginModal(UiContext* ui, Str32 title, f32 width, f32 height);
+void uiEndModal(UiContext* ui);
 
 // NOTE: Draw a full-width strip of equal-width tabs. Pass a nonempty label array and a caller-owned selected index.
 void uiTabs(UiContext* ui, const Str32* labels, u32 count, u32* selected);
