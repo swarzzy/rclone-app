@@ -56,7 +56,7 @@ typedef uintptr_t uptr;
 ```
 
 - Use these typedefs everywhere. `int`, `size_t`, `DWORD` and friends appear only at CRT and Win32 call sites.
-- Sizes, byte counts and offsets are `uptr`.
+- Sizes, byte counts and offsets are `uptr`. Write sizes as `Kilobytes(n)` or `Megabytes(n)`, not shifts.
 - `b32` is true when nonzero; never compare it with `== 1`.
 - `Assert` is for programmer errors only. Anything from outside (rclone exit codes and output, files, the network, user input) is checked and shown in the UI, never asserted.
 - A function that can fail returns `b32` and fills out-params, or returns a small result struct with an error `Str8`. No error-code enums unless the caller actually branches on them.
