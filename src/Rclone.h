@@ -40,7 +40,17 @@ typedef struct RcloneFile
     Str32 name;
     b32 isDir;
     i64 size; // NOTE: Bytes, as rclone reports them.
+    i64 modifiedTime; // NOTE: Unix time, seconds; for S3, the object's LastModified.
 } RcloneFile;
+
+// NOTE: An S3 remote's settings. Empty keys list anonymously.
+typedef struct RcloneS3Remote
+{
+    Str32 endpoint;
+    Str32 region;
+    Str32 accessKeyId;
+    Str32 secretAccessKey;
+} RcloneS3Remote;
 
 // NOTE: An operations/list run as an rclone background job (rc "_async"), polled with job/status. Zeroed is not started.
 typedef struct RcloneListJob
@@ -52,10 +62,11 @@ typedef struct RcloneListJob
     u32 fileCount;
 } RcloneListJob;
 
-// Lists one level at remote, a path from the fs root (empty lists the root; for "s3:" that means buckets).
-// Skips mod times, which cost a request per S3 object. A failed start finishes the job with an error on stack.
-// The reply goes on scratch, which is rewound.
-void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, Str32 remote, RcloneListJob* job);
+// Lists one level of s3 at remote, "bucket/path" (empty lists the buckets). A failed start finishes the job with an
+// error on stack. The reply goes on scratch, which is rewound.
+void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);
 // Asks rclone how the job is doing, while !job->finished. Once it finished, its files or error are pushed on stack.
 // rclone forgets a finished job after a minute, so poll more often than that.
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job);
+// Stops a running job. rclone drops its result.
+void rcJobStop(MemoryStack* scratch, i64 jobId);

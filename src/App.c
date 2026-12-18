@@ -2,6 +2,7 @@
 
 #include "App.h"
 #include "FileIndex.h"
+#include "Image.h"
 #include "Ini.h"
 #include "Platform.h"
 #include "Ui.h"
@@ -25,12 +26,16 @@
 #pragma warning(pop)
 #endif
 
-// NOTE: The real app browses the remote through the file index, on a mocked RemoteFileSource for now. The UI
-// framework's test screen lives in Playground.c.
+// NOTE: The real app browses the selected remote through the file index. The UI framework's test screen lives in
+// Playground.c.
 
 #define APP_ROW_HEIGHT 20.0f
-#define APP_SIZE_WIDTH 80.0f
-#define APP_MODIFIED_WIDTH 130.0f
+#define APP_ICON_SIZE 20.0f
+#define APP_MODIFIED_WIDTH 150.0f
+#define APP_TYPE_WIDTH 120.0f
+#define APP_SIZE_WIDTH 90.0f
+#define APP_TEXT_COLOR DrawColor(225, 227, 232, 255)
+#define APP_ERROR_COLOR DrawColor(224, 163, 90, 255)
 
 #define APP_MAX_REMOTES 16
 #define APP_REMOTE_NAME_CAPACITY 64
@@ -92,17 +97,19 @@ typedef struct AppState
     RemoteFileSource remoteFileSource;
     FileIndex fileIndex;
     UiScroll fileListScroll;
+    UiIcon folderIcon;
+    UiIcon fileIcon;
 } AppState;
 
 static AppState g_App;
 
-static void appDrawRowText(UiContext* ui, Str32 text, TextAlign align, f32 width)
+static void appDrawRowText(UiContext* ui, Str32 text, TextAlign align, f32 width, u32 color)
 {
     TextStyle style =
     {
         .font = g_App.font,
         .size = 14.0f,
-        .color = DrawColor(225, 227, 232, 255),
+        .color = color,
         .align = align,
         .valign = TextVAlign_Center,
     };
@@ -110,13 +117,13 @@ static void appDrawRowText(UiContext* ui, Str32 text, TextAlign align, f32 width
 }
 
 // NOTE: A status or an error, wrapped to the window's width.
-static void appDrawMessage(UiContext* ui, Str32 text)
+static void appDrawMessage(UiContext* ui, Str32 text, u32 color)
 {
     TextStyle style =
     {
         .font = g_App.font,
         .size = 14.0f,
-        .color = DrawColor(225, 227, 232, 255),
+        .color = color,
         .wrap = 1,
     };
     uiText(ui, text, &style, 0, 0);
@@ -226,29 +233,70 @@ static Str32 appFormatModifiedTime(i64 unixTime)
     return appConvertAsciiToStr32(&g_App.frame, text, length);
 }
 
-// NOTE: A click on the column the list is sorted by flips the order; on another one sorts by it, ascending.
-static void appDrawSortHeader(UiContext* ui)
+// NOTE: "JPG File" for "a.jpg", as Explorer's Type column shows it; "File" with no extension.
+static Str32 appGetFileType(Str32 name)
+{
+    uptr dotIndex = name.size;
+    while (dotIndex && name.data[dotIndex - 1] != '.')
+    {
+        dotIndex -= 1;
+    }
+    if (dotIndex <= 1 || dotIndex == name.size)
+    {
+        return Str32Lit("File");
+    }
+    Str32 extension = {.data = name.data + dotIndex, .size = name.size - dotIndex};
+    Str32 type = appJoinText(&g_App.frame, extension, Str32Lit(" File"));
+    for (uptr i = 0; i < extension.size && type.data; i += 1)
+    {
+        if (type.data[i] >= 'a' && type.data[i] <= 'z')
+        {
+            type.data[i] -= 'a' - 'A';
+        }
+    }
+    return type;
+}
+
+// NOTE: The column the list is sorted by gets an arrow.
+static Str32 appGetSortLabel(Str32 label, FileIndexSortKey sortKey)
 {
     FileIndex* index = &g_App.fileIndex;
-    static const char* sortKeyNames[FileIndexSortKey_Count] = {"name", "size", "modified"};
-    char text[64];
-    i32 length = stbsp_snprintf(text, sizeof(text), "Sorted by %s, %s", sortKeyNames[index->sortKey],
-        index->isSortDescending ? "descending" : "ascending");
-    appDrawMessage(ui, appConvertAsciiToStr32(&g_App.frame, text, length));
+    if (index->sortKey != sortKey)
+    {
+        return label;
+    }
+    // NOTE: " " and U+25BC or U+25B2, the down and up triangles.
+    static u32 arrowText[2] = {' ', 0};
+    arrowText[1] = index->isSortDescending ? 0x25BC : 0x25B2;
+    Str32 arrow = {.data = arrowText, .size = ArrayCount(arrowText)};
+    return appJoinText(&g_App.frame, label, arrow);
+}
 
+// NOTE: The name column takes what the fixed columns leave.
+static f32 appGetNameWidth(UiContext* ui)
+{
+    f32 fixedWidth = APP_MODIFIED_WIDTH + APP_TYPE_WIDTH + APP_SIZE_WIDTH + 3.0f * UI_SPACING;
+    return fMax(uiGetRemainingLayoutWidth(ui) - fixedWidth, 1.0f);
+}
+
+// NOTE: A click on the column the list is sorted by flips the order; on another one sorts by it, ascending.
+static void appDrawColumnHeader(UiContext* ui)
+{
+    FileIndex* index = &g_App.fileIndex;
     FileIndexSortKey clickedSortKey = FileIndexSortKey_Count;
     uiBeginRow(ui);
-    if (uiButton(ui, Str32Lit("Size"), APP_SIZE_WIDTH))
+    if (uiButton(ui, appGetSortLabel(Str32Lit("Name"), FileIndexSortKey_Name), appGetNameWidth(ui)))
     {
-        clickedSortKey = FileIndexSortKey_Size;
+        clickedSortKey = FileIndexSortKey_Name;
     }
-    if (uiButton(ui, Str32Lit("Modified"), APP_MODIFIED_WIDTH))
+    if (uiButton(ui, appGetSortLabel(Str32Lit("Date modified"), FileIndexSortKey_Modified), APP_MODIFIED_WIDTH))
     {
         clickedSortKey = FileIndexSortKey_Modified;
     }
-    if (uiButton(ui, Str32Lit("Name"), 0))
+    appDrawRowText(ui, Str32Lit("Type"), TextAlign_Left, APP_TYPE_WIDTH, APP_TEXT_COLOR);
+    if (uiButton(ui, appGetSortLabel(Str32Lit("Size"), FileIndexSortKey_Size), APP_SIZE_WIDTH))
     {
-        clickedSortKey = FileIndexSortKey_Name;
+        clickedSortKey = FileIndexSortKey_Size;
     }
     uiEndRow(ui);
     if (clickedSortKey != FileIndexSortKey_Count)
@@ -258,37 +306,19 @@ static void appDrawSortHeader(UiContext* ui)
     }
 }
 
-static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
+// NOTE: One cell of a row. Each cell has its own id scope, since a name can match another cell's text.
+static void appDrawCell(UiContext* ui, u32 column, Str32 text, TextAlign align, f32 width)
+{
+    uiPushIndex(ui, column);
+    appDrawRowText(ui, text, align, width, APP_TEXT_COLOR);
+    uiPopId(ui);
+}
+
+static void appDrawFileRows(UiContext* ui, Str32* targetDirPath, b32* shouldNavigate)
 {
     FileIndex* index = &g_App.fileIndex;
-    appDrawMessage(ui, appJoinText(&g_App.frame, Str32Lit("s3:"), index->dirPath));
-    appDrawSortHeader(ui);
-    // NOTE: One status line, always there, so the rows don't move when it changes and a click aims where they were.
-    Str32 status = {0};
-    if (index->isLoading)
-    {
-        status = Str32Lit("Loading...");
-    }
-    else if (index->entryCount < index->dirEntryCount)
-    {
-        char text[64];
-        i32 length = stbsp_snprintf(text, sizeof(text), "Showing %u of %u entries", index->entryCount, index->dirEntryCount);
-        status = appConvertAsciiToStr32(&g_App.frame, text, length);
-    }
-    else if (!index->entryCount)
-    {
-        status = Str32Lit("No files");
-    }
-    appDrawRowText(ui, status, TextAlign_Left, 0);
-
-    u32 parentRowCount = index->dirPath.size != 0;
+    u32 parentRowCount = index->dirPath.size > index->rootPathLength;
     u32 rowCount = index->entryCount + parentRowCount;
-    if (!rowCount)
-    {
-        return 0;
-    }
-    b32 shouldNavigate = 0;
-    uiBeginScroll(ui, Str32Lit("Files"), &g_App.fileListScroll, 0, 0, 6.0f);
     UiList list = uiBeginList(ui, rowCount, APP_ROW_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
@@ -296,59 +326,107 @@ static b32 appDrawFileList(UiContext* ui, Str32* targetDirPath)
         b32 isParentRow = i < parentRowCount;
         FileIndexEntry* entry = isParentRow ? 0 : &index->entries[i - parentRowCount];
         Str32 entryPath = entry ? fiGetEntryPath(index, entry) : Str32Lit("");
-        Str32 label = Str32Lit("..");
-        if (entry && entry->isDir)
-        {
-            label = appJoinText(&g_App.frame, appGetLastPathPart(entryPath), Str32Lit("/"));
-        }
-        else if (entry)
-        {
-            label = appGetLastPathPart(entryPath);
-        }
+        Str32 name = entry ? appGetLastPathPart(entryPath) : Str32Lit("..");
         uiPushIndex(ui, i);
-        if (uiBeginItem(ui, label, APP_ROW_HEIGHT))
+        if (uiBeginItem(ui, name, APP_ROW_HEIGHT))
         {
             if (isParentRow)
             {
                 *targetDirPath = str32GetParentPath(index->dirPath);
-                shouldNavigate = 1;
+                *shouldNavigate = 1;
             }
             else if (entry->isDir)
             {
                 *targetDirPath = entryPath;
-                shouldNavigate = 1;
+                *shouldNavigate = 1;
             }
             else
             {
                 LogInfo("clicked %s", utf8Text(entryPath).data);
             }
         }
-        if (entry && !entry->isDir)
+        b32 isFile = entry && !entry->isDir;
+        uiIcon(ui, Str32Lit("Icon"), isFile ? g_App.fileIcon : g_App.folderIcon);
+        appDrawCell(ui, 0, name, TextAlign_Left, fMax(appGetNameWidth(ui), 1.0f));
+        appDrawCell(ui, 1, isFile ? appFormatModifiedTime(entry->modifiedTime) : Str32Lit(""), TextAlign_Left, APP_MODIFIED_WIDTH);
+        Str32 type = Str32Lit("");
+        if (entry)
         {
-            appDrawRowText(ui, appFormatSize(entry->size), TextAlign_Right, APP_SIZE_WIDTH);
-            appDrawRowText(ui, appFormatModifiedTime(entry->modifiedTime), TextAlign_Right, APP_MODIFIED_WIDTH);
+            type = isFile ? appGetFileType(name) : Str32Lit("File folder");
         }
-        else if (entry)
-        {
-            // NOTE: Two cells, as a file row has, so the names line up; their labels differ, so their ids do.
-            appDrawRowText(ui, Str32Lit("Folder"), TextAlign_Right, APP_SIZE_WIDTH);
-            appDrawRowText(ui, Str32Lit(""), TextAlign_Right, APP_MODIFIED_WIDTH);
-        }
-        else
-        {
-            appDrawRowText(ui, Str32Lit(""), TextAlign_Right, APP_SIZE_WIDTH);
-            appDrawRowText(ui, Str32Lit(" "), TextAlign_Right, APP_MODIFIED_WIDTH);
-        }
-        // NOTE: A name can match the size or modified time in the same row.
-        uiPushIndex(ui, FileIndexSortKey_Name);
-        appDrawRowText(ui, label, TextAlign_Left, 0);
-        uiPopId(ui);
+        appDrawCell(ui, 2, type, TextAlign_Left, APP_TYPE_WIDTH);
+        appDrawCell(ui, 3, isFile ? appFormatSize(entry->size) : Str32Lit(""), TextAlign_Right, APP_SIZE_WIDTH);
         uiEndItem(ui);
         uiPopId(ui);
     }
     uiEndList(ui, list);
+}
+
+// NOTE: Explorer-style: the path, column headers, the rows, and a status line at the bottom. A failed listing shows
+// its error in place of the rows; ".." still works, as it does while a listing loads.
+static void appDrawFileList(UiContext* ui, Str32* targetDirPath, b32* shouldNavigate, b32* shouldEditRemote)
+{
+    FileIndex* index = &g_App.fileIndex;
+    uiBeginRow(ui);
+    if (uiButton(ui, Str32Lit("Refresh"), 80.0f))
+    {
+        *targetDirPath = index->dirPath;
+        *shouldNavigate = 1;
+    }
+    uiEndRow(ui);
+    Str32 path = appJoinText(&g_App.frame, Str32Lit("s3:"), index->dirPath);
+    if (index->dirPath.size)
+    {
+        path = appJoinText(&g_App.frame, path, Str32Lit("/"));
+    }
+    appDrawMessage(ui, path, APP_TEXT_COLOR);
+    appDrawColumnHeader(ui);
+
+    f32 statusHeight = APP_ROW_HEIGHT + UI_SPACING;
+    f32 listHeight = fMax(uiGetRemainingLayoutHeight(ui) - statusHeight, APP_ROW_HEIGHT);
+    uiBeginScroll(ui, Str32Lit("Files"), &g_App.fileListScroll, 0, listHeight, 6.0f);
+    appDrawFileRows(ui, targetDirPath, shouldNavigate);
+    if (index->error.size)
+    {
+        appDrawMessage(ui, appJoinText(&g_App.frame, Str32Lit("Couldn't list "), path), APP_ERROR_COLOR);
+        appDrawMessage(ui, index->error, APP_TEXT_COLOR);
+        uiBeginRow(ui);
+        if (uiButton(ui, Str32Lit("Retry"), 80.0f))
+        {
+            *targetDirPath = index->dirPath;
+            *shouldNavigate = 1;
+        }
+        if (uiButton(ui, Str32Lit("Edit remote"), 100.0f))
+        {
+            *shouldEditRemote = 1;
+        }
+        uiEndRow(ui);
+    }
     uiEndScroll(ui);
-    return shouldNavigate;
+
+    Str32 status = {0};
+    u32 statusColor = APP_TEXT_COLOR;
+    char text[64];
+    if (index->isLoading)
+    {
+        status = Str32Lit("Loading...");
+    }
+    else if (index->error.size)
+    {
+        status = Str32Lit("Listing failed");
+        statusColor = APP_ERROR_COLOR;
+    }
+    else if (index->entryCount < index->dirEntryCount)
+    {
+        i32 length = stbsp_snprintf(text, sizeof(text), "Showing %u of %u entries", index->entryCount, index->dirEntryCount);
+        status = appConvertAsciiToStr32(&g_App.frame, text, length);
+    }
+    else
+    {
+        i32 length = stbsp_snprintf(text, sizeof(text), index->entryCount == 1 ? "%u entry" : "%u entries", index->entryCount);
+        status = appConvertAsciiToStr32(&g_App.frame, text, length);
+    }
+    appDrawRowText(ui, status, TextAlign_Left, 0, statusColor);
 }
 
 static Str32 appGetRemoteField(AppRemote* remote, AppRemoteField field)
@@ -596,6 +674,27 @@ static b32 appWriteSelectedRemote(u32 index)
     return ok;
 }
 
+// NOTE: Lists the selected remote from its root: its bucket, or the bucket list when it has none.
+static void appOpenSelectedRemote(void)
+{
+    if (!g_App.remoteCount)
+    {
+        return;
+    }
+    AppRemote* remote = &g_App.remotes[g_App.selectedRemote];
+    RemoteConnection connection =
+    {
+        .endpoint = appGetRemoteField(remote, AppRemoteField_Endpoint),
+        .region = appGetRemoteField(remote, AppRemoteField_Region),
+        .accessKeyId = appGetRemoteField(remote, AppRemoteField_AccessKeyId),
+        .secret = appGetRemoteField(remote, AppRemoteField_Secret),
+    };
+    remoteSetConnection(&g_App.remoteFileSource, &connection);
+    fiOpenRoot(&g_App.fileIndex, appGetRemoteField(remote, AppRemoteField_Bucket));
+    UiScroll topScroll = {0};
+    g_App.fileListScroll = topScroll;
+}
+
 static void appOpenRemoteSetup(u32 index)
 {
     AppRemote empty = {0};
@@ -661,6 +760,7 @@ static void appSaveRemoteDraft(void)
     g_App.isRemoteSetupShown = 0;
     Str32 noError = {0};
     g_App.remoteError = appWriteSelectedRemote(index) ? noError : Str32Lit("Couldn't save app.ini.");
+    appOpenSelectedRemote();
 }
 
 static void appDeleteEditedRemote(void)
@@ -682,6 +782,7 @@ static void appDeleteEditedRemote(void)
     g_App.isRemoteSetupShown = 0;
     Str32 noError = {0};
     g_App.remoteError = appWriteSelectedRemote(0) ? noError : Str32Lit("Couldn't save app.ini.");
+    appOpenSelectedRemote();
 }
 
 static void appDrawRemoteSetup(UiContext* ui)
@@ -704,7 +805,7 @@ static void appDrawRemoteSetup(UiContext* ui)
         };
         uiBeginRow(ui);
         Str32 caption = appJoinText(&g_App.frame, labels[field], Str32Lit(":"));
-        appDrawRowText(ui, caption, TextAlign_Left, 106.0f);
+        appDrawRowText(ui, caption, TextAlign_Left, 106.0f, APP_TEXT_COLOR);
         f32 fieldWidth = isSecret ? fMax(uiGetRemainingLayoutWidth(ui) - 74.0f, 1.0f) : 0.0f;
         u32 flags = isSecret && !g_App.isSecretShown ? UiTextFlag_Password : 0;
         uiTextField(ui, labels[field], &buffer, flags, fieldWidth, 0);
@@ -736,7 +837,7 @@ static void appDrawRemoteSetup(UiContext* ui)
     uiEndRow(ui);
     if (g_App.isRemoteSetupShown && g_App.remoteError.size)
     {
-        appDrawMessage(ui, g_App.remoteError);
+        appDrawMessage(ui, g_App.remoteError, APP_ERROR_COLOR);
     }
     uiEndScroll(ui);
     uiEndModal(ui);
@@ -746,6 +847,7 @@ static void appDrawRemotePicker(UiContext* ui)
 {
     UiItem items[APP_MAX_REMOTES] = {0};
     uiBeginRow(ui);
+    appDrawRowText(ui, Str32Lit("Remote"), TextAlign_Left, 56.0f, APP_TEXT_COLOR);
     if (g_App.remoteCount)
     {
         for (u32 index = 0; index < g_App.remoteCount; index += 1)
@@ -760,6 +862,7 @@ static void appDrawRemotePicker(UiContext* ui)
                 g_App.selectedRemote = selection;
                 Str32 noError = {0};
                 g_App.remoteError = noError;
+                appOpenSelectedRemote();
             }
             else
             {
@@ -786,8 +889,29 @@ static void appDrawRemotePicker(UiContext* ui)
     uiEndRow(ui);
     if (!g_App.isRemoteSetupShown && g_App.remoteError.size)
     {
-        appDrawMessage(ui, g_App.remoteError);
+        appDrawMessage(ui, g_App.remoteError, APP_ERROR_COLOR);
     }
+}
+
+// NOTE: A missing or broken icon keeps texture 0 with a size, and the UI draws a placeholder square for it.
+static UiIcon appLoadIcon(Str8 exeDirectory, Str8 name)
+{
+    UiIcon icon =
+    {
+        .width = (u32)APP_ICON_SIZE,
+        .height = (u32)APP_ICON_SIZE,
+    };
+    MemoryStackMark mark = mmStackGetMark(&g_App.frame);
+    Str8 path = str8Concat(&g_App.frame, str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/icons/")), name);
+    Image image = {0};
+    if (path.data && imgLoadPng(&g_App.permanent, &g_App.frame, path, &image))
+    {
+        icon.texture = rCreateTexture(image.pixels, image.width, image.height, RenderFormat_Rgba8);
+        icon.width = image.width;
+        icon.height = image.height;
+    }
+    mmStackRewind(&g_App.frame, mark);
+    return icon;
 }
 
 b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount, b32 isOverlayScript)
@@ -846,9 +970,11 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         return 0;
     }
     appLoadRemoteSettings();
-    const char* configFileName = g_App.isScript ? "remote-test.conf" : "remote.conf";
-    remoteCreate(&g_App.remoteFileSource, remoteStack, configFileName);
+    g_App.folderIcon = appLoadIcon(exeDirectory, Str8Lit("folder.png"));
+    g_App.fileIcon = appLoadIcon(exeDirectory, Str8Lit("file.png"));
+    remoteCreate(&g_App.remoteFileSource, remoteStack, &g_App.frame);
     fiCreate(&g_App.fileIndex, &g_App.remoteFileSource);
+    appOpenSelectedRemote();
     return 1;
 }
 
@@ -890,7 +1016,12 @@ b32 appUpdate(SysInput* input, f32 dt)
     }
     appDrawRemotePicker(g_App.ui);
     Str32 targetDirPath = {0};
-    b32 shouldNavigate = appDrawFileList(g_App.ui, &targetDirPath);
+    b32 shouldNavigate = 0;
+    b32 shouldEditRemote = 0;
+    if (g_App.remoteCount)
+    {
+        appDrawFileList(g_App.ui, &targetDirPath, &shouldNavigate, &shouldEditRemote);
+    }
     if (wasRemoteSetupShown)
     {
         appDrawRemoteSetup(g_App.ui);
@@ -908,11 +1039,15 @@ b32 appUpdate(SysInput* input, f32 dt)
         UiScroll topScroll = {0};
         g_App.fileListScroll = topScroll;
     }
+    if (shouldEditRemote)
+    {
+        appOpenRemoteSetup(g_App.selectedRemote);
+    }
 
     srunEndUpdate(&g_App.runner, &g_App.frame);
     sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
     mmStackRewind(&g_App.frame, frameStart);
-    return uiChanged || scriptRunning || shouldNavigate || isLoading;
+    return uiChanged || scriptRunning || shouldNavigate || shouldEditRemote || isLoading;
 }
 
 void appRender(void)

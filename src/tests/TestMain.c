@@ -12,6 +12,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include <windows.h>
 
@@ -276,15 +277,14 @@ static const TestCase g_Tests[] =
     TestEntry(OverlayStackSlotFreed),
     TestEntry(OverlayWindowScript),
     TestEntry(OverlayTextures),
-    TestEntry(RemoteFileSourceDisk),
-    TestEntry(RemoteFileSourceVirtualDir),
-    TestEntry(RemoteFileSourceFailures),
-    TestEntry(RemoteFileSourceReusesCallerStack),
-    TestEntry(RemoteFileSourceListsAfterDelay),
-    TestEntry(RemoteFileSourceNewFetchReplacesOld),
+    TestEntry(RemoteFileSourceLists),
+    TestEntry(RemoteFileSourceListsBuckets),
+    TestEntry(RemoteFileSourceListError),
     TestEntry(RemoteFileSourceCancel),
     TestEntry(FileIndexLoadsFromRemote),
+    TestEntry(FileIndexOpensBucketRoot),
     TestEntry(FileIndexLeavingDirCancelsFetch),
+    TestEntry(FileIndexKeepsError),
     TestEntry(FileIndexSorts),
     TestEntry(FileIndexKeepsWhatFits),
     TestEntry(FileIndexKeepsPathsThatFit),

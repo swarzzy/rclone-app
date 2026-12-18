@@ -114,6 +114,8 @@
 #include "Renderer.h"
 #include "Text.h"
 
+#define UI_SPACING 6.0f // NOTE: 96-DPI units between widgets in a row or column.
+
 // NOTE: A texture from rCreateTexture and its size in pixels at 96 DPI. A zeroed icon is "no icon".
 typedef struct UiIcon
 {
@@ -247,6 +249,8 @@ void uiTabs(UiContext* ui, const Str32* labels, u32 count, u32* selected);
 UiRect uiReserveLayoutRect(UiContext* ui, f32 width, f32 height);
 // NOTE: Read available row or column width in 96-DPI units without advancing the layout.
 f32 uiGetRemainingLayoutWidth(UiContext* ui);
+// NOTE: Read the height left in a column with a height (the window's) in 96-DPI units, without advancing the layout.
+f32 uiGetRemainingLayoutHeight(UiContext* ui);
 // NOTE: Reserve a rectangle, clip to it, and start a column inset by padding on all sides in 96-DPI units.
 void uiBeginRegion(UiContext* ui, f32 width, f32 height, f32 padding);
 // NOTE: End the current region and resume the parent layout after the reserved rectangle.
