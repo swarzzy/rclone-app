@@ -2,7 +2,7 @@
 
 rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 
-Roles: Claude is the main developer. Codex is the helper, mostly for validation. Claude saves tokens: it hands testing and validation (marked **Codex** below) to Codex with a prompt from [docs/codex-prompts.md](docs/codex-prompts.md). Codex: do the task you were given and report results; don't delegate.
+Roles: Claude is the main developer. Codex is the helper, mostly for validation. Claude plans and writes the code itself, but always remembers token-heavy work can go to Codex, and Codex can be consulted. Claude saves tokens: it hands testing and validation (marked **Codex** below) to Codex with a prompt from [docs/codex-prompts.md](docs/codex-prompts.md). Codex: do the task you were given and report results; don't delegate.
 
 Running Codex (VM): in its own worktree of the branch (`git worktree add --detach ../<name> <branch>`), run `codex exec -m gpt-6.2-sol -s workspace-write --ephemeral --add-dir <main-checkout>/.git -o out.txt "<prompt>"`. Without `--add-dir`, git fails inside its sandbox. Exit 0 = done, `out.txt` holds its report. Non-zero exit (limit or any error): Claude does that step itself, no retry.
 
