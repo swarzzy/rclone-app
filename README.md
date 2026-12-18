@@ -5,10 +5,10 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 ## Architecture
 
 - **UI**: custom immediate mode, in the spirit of Dear ImGui. Documented at the top of `src/Ui.h`.
-- **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later.
+- **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later. The renderer copies every texture's pixels into its own blocks (`TextureStore.c`, shared by the backend and the tests), so callers free theirs right after `rCreateTexture` and a lost device is rebuilt from the copy.
 - **rclone**: librclone (Go, built as a C shared library), loaded by the platform layer at startup; calls go through rclone's rc API.
 - **Main loop**: game-style update/render loop; when idle it renders only on change and otherwise sleeps.
-- **Debug overlay** toggles with F1. Its movable, resizable window shows frame and render counters, permanent and frame stack treemaps with selectable scopes, and the last app frame's widget hierarchy. It uses its own UI, draw list and embedded ProggyForever font.
+- **Debug overlay** toggles with F1. Its movable, resizable window shows frame and render counters, permanent and frame stack treemaps with selectable scopes, the last app frame's widget hierarchy, and every live texture with a preview. It uses its own UI, draw list and embedded ProggyForever font.
 - **Memory**: no `malloc`; `VirtualAlloc` pages carved by stacks, arenas and pools. Each file sets its subsystem with `MM_SCOPE_NAME`. Use `mmStackGetMark` for small allocations and `mmStackGetMarkNamed` above roughly 1 KB. The platform forwards marks to the debug overlay.
 - **Dependencies**: none outside the repo; third-party source is vendored in `ext/`.
 - **Build**: no third-party build system; a small C# program drives `cl.exe` or llvm-mingw clang.
@@ -119,7 +119,7 @@ The script runs on Windows or Linux. It needs `x86_64-w64-mingw32-clang` on PATH
 
 ## Tests
 
-Unit tests cover INI parsing and writing, strings, memory, remote listings and the file index. UI logic runs headlessly with renderer and platform stubs. Each remote test that writes to disk creates and removes its own directory and config beside the test exe.
+Unit tests cover INI parsing and writing, strings, memory, the texture store, remote listings and the file index. UI logic runs headlessly with renderer and platform stubs; the renderer stub keeps textures in the real texture store, emptied before each test. Each remote test that writes to disk creates and removes its own directory and config beside the test exe.
 
 The build writes `remote-test.conf` and `TestRemote/Files.virtual_dir` beside the executables. FileIndex tests and `rclone-app.exe --ui-script` use that config and leave `remote.conf` alone. The fixture has `fake-bucket/sub/deep`, `many` (300 files) and `huge` (10,050). `src/tests/ui/FileList.txt` checks loading, navigation, sorting, a zero-byte file named `0 B` and the 10,000 cap. With stdout redirected the log shows `clicked fake-bucket/a&b.txt`. Run app scripts with `rclone-app.exe --ui-script <script> --ui-dump <output-file>`. App scripts use
 `remotes-test.ini` and `app-test.ini` beside the exe. `src/tests/ui/RemoteSetup.txt` starts with an empty remote list,

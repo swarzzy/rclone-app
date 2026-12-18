@@ -106,8 +106,9 @@ struct TextContext
     TextFont fonts[TEXT_MAX_FONTS];
     u32 fontCount;
 
+    // NOTE: The atlas, TEXT_ATLAS_SIZE squared, R8, its pixels kept by the renderer. Glyphs are packed in shelves: rows as
+    // tall as their tallest glyph.
     u32 texture;
-    u8* atlas; // NOTE: TEXT_ATLAS_SIZE squared, R8. Glyphs are packed in shelves: rows as tall as their tallest glyph.
     i32 shelfX;
     i32 shelfY;
     i32 shelfHeight;
@@ -125,20 +126,21 @@ TextContext* txtCreate(MemoryStack* stack)
 {
     MemoryStackMark mark = mmStackGetMarkNamed(stack, "text context");
     TextContext* text = mmStackPush(stack, sizeof(TextContext));
-    mmStackGetMarkNamed(stack, "font atlas");
-    u8* atlas = mmStackPush(stack, TEXT_ATLAS_SIZE * TEXT_ATLAS_SIZE);
     mmStackGetMarkNamed(stack, "glyph scratch");
     void* scratch = mmStackPush(stack, TEXT_SCRATCH_SIZE);
-    if (!text || !atlas || !scratch)
+    u32 texture = RENDER_WHITE_TEXTURE;
+    if (text && scratch)
+    {
+        texture = rCreateTexture("font atlas", 0, TEXT_ATLAS_SIZE, TEXT_ATLAS_SIZE, RenderFormat_R8);
+    }
+    if (texture == RENDER_WHITE_TEXTURE)
     {
         mmStackRewind(stack, mark);
         return 0;
     }
     memset(text, 0, sizeof(TextContext));
-    memset(atlas, 0, TEXT_ATLAS_SIZE * TEXT_ATLAS_SIZE);
-    text->atlas = atlas;
+    text->texture = texture;
     text->scratch = mmStackCreate(scratch, TEXT_SCRATCH_SIZE);
-    text->texture = rCreateTexture(atlas, TEXT_ATLAS_SIZE, TEXT_ATLAS_SIZE, RenderFormat_R8);
     return text;
 }
 
@@ -177,7 +179,10 @@ void txtBeginFrame(TextContext* text)
         return;
     }
     memset(text->cache, 0, sizeof(text->cache));
-    memset(text->atlas, 0, TEXT_ATLAS_SIZE * TEXT_ATLAS_SIZE);
+    for (u32 y = 0; y < TEXT_ATLAS_SIZE; y += 1)
+    {
+        memset(rGetTextureRow(text->texture, y), 0, TEXT_ATLAS_SIZE);
+    }
     text->cacheCount = 0;
     text->shelfX = 0;
     text->shelfY = 0;
@@ -334,7 +339,7 @@ static b32 txtBakeGlyph(TextContext* text, TextFont* font, u32 codepoint, TextGl
     {
         for (i32 y = 0; y < h; y += 1)
         {
-            u8* row = text->atlas + (uptr)(text->shelfY + y) * TEXT_ATLAS_SIZE + (uptr)text->shelfX;
+            u8* row = rGetTextureRow(text->texture, (u32)(text->shelfY + y)) + text->shelfX;
             memcpy(row, sdf + y * w, (uptr)w);
         }
         glyph->x0 = x0;

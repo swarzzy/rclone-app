@@ -18,9 +18,10 @@
 // next mark or a rewind past it. The stack keeps no record of that; g_MemoryScopeHooks lets the platform hand marks and
 // rewinds to the debug overlay, which draws them.
 //
-// Block allocator: each new block reserves and commits one system page on demand. The first
-// 128 bytes are a private header, leaving blockSize bytes for the caller. Free keeps pages
-// committed for LIFO reuse. Purge releases the free list. The count includes live and free pages.
+// Block allocator: each new block reserves and commits allocationSize bytes on demand. allocationSize must always be a
+// multiple of the system page size (mmCreateBlockAllocator asserts it), so no block shares a page. The first 128 bytes
+// are a private header, leaving blockSize bytes for the caller. Free keeps blocks committed for LIFO reuse. Purge
+// releases the free list. The count includes live and free blocks.
 // Reused blocks retain their contents. A zeroed BlockAllocator is empty and allocations fail.
 // The header tracks whether the block is in use. Freeing a block of another allocator or a free
 // block asserts in debug and does nothing in release.
@@ -74,14 +75,14 @@ typedef struct BlockHeader BlockHeader;
 
 typedef struct BlockAllocator
 {
-    uptr pageSize;
-    uptr blockSize; // NOTE: Bytes the caller gets: pageSize minus the header.
+    uptr allocationSize; // NOTE: Bytes reserved and committed per block, header included.
+    uptr blockSize; // NOTE: Bytes the caller gets: allocationSize minus the header.
     uptr id;
     uptr blockCount;
     BlockHeader* freeList;
 } BlockAllocator;
 
-BlockAllocator mmCreateBlockAllocator(uptr pageSize);
+BlockAllocator mmCreateBlockAllocator(uptr allocationSize, uptr systemPageSize);
 void* mmBlockAlloc(BlockAllocator* blocks);
 void mmBlockFree(BlockAllocator* blocks, void* block);
 void mmBlocksPurge(BlockAllocator* blocks);

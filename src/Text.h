@@ -86,7 +86,7 @@ typedef struct TextBox
 
 typedef struct TextContext TextContext;
 
-// NOTE: Creates the atlas texture, so call it after rInit. 0 when the stack is full.
+// NOTE: Creates the atlas texture, so call it after rInit. 0 when the stack is full or the atlas can't be created.
 TextContext* txtCreate(MemoryStack* stack);
 // NOTE: Returns 0 when the bytes aren't a font stb_truetype reads, or 8 fonts are added already.
 TextFont* txtAddFont(TextContext* text, Str8 file);

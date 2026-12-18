@@ -52,7 +52,8 @@
 //
 // Use a region for a clipped column or reserve a rectangle for custom drawing and register it for input.
 // Root-level windows provide a title bar with drag, maximize and close controls, and a clipped body with a resize
-// grip. Window buttons use embedded bitmaps. The overlay uses tabs and a top/bottom splitter to organize its views.
+// grip. Window buttons use embedded bitmaps. The overlay uses tabs and a top/bottom splitter to organize its views; its
+// Textures tab lists every live texture (uiBeginList of tree rows) and draws the selected one over a checkerboard.
 // For a modal, begin with uiBeginModalFrame and draw the background with input reserved for the modal. Draw the
 // modal last with uiBeginModal/uiEndModal. It dims the backdrop and centers a fixed-size panel that fits the client
 // area, with a title and a clipped body. A modal has its own widget type and ID scope.

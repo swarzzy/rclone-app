@@ -51,6 +51,7 @@ f64 sysGetSeconds(void)
 
 // Code under test.
 #include "Memory.c"
+#include "TextureStore.c"
 #include "Input.c"
 #include "Utf8.c"
 #include "Strings.c"
@@ -78,19 +79,33 @@ void sysLog(LogLevel level, const char* format, ...)
     printf("\n");
 }
 
-// NOTE: Text.c creates and updates its atlas texture; the tests have no renderer.
-u32 rCreateTexture(const void* pixels, u32 width, u32 height, RenderFormat format)
+// NOTE: The tests have no GPU: textures live only in the renderer's store, emptied before each test.
+static BlockAllocator g_TestTextureBlocks;
+
+u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format)
 {
-    (void)pixels;
-    (void)width;
-    (void)height;
-    (void)format;
-    return 1;
+    return texCreate(&g_RenderTextures, name, pixels, width, height, format);
+}
+
+void rDestroyTexture(u32 texture)
+{
+    texDestroy(&g_RenderTextures, texture);
 }
 
 void rUpdateTexture(u32 texture)
 {
     (void)texture;
+}
+
+static void testDestroyTextures(void)
+{
+    for (u32 texture = RENDER_WHITE_TEXTURE + 1; texture < g_RenderTextures.slotCount; texture += 1)
+    {
+        if (g_RenderTextures.slots[texture].isLive)
+        {
+            texDestroy(&g_RenderTextures, texture);
+        }
+    }
 }
 
 // NOTE: DebugOverlay.c submits its list without a renderer in the tests.
@@ -103,6 +118,7 @@ void rSubmit(const DrawList* list)
 enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/BaseTests.c"
 #include "tests/MemoryTests.c"
+#include "tests/TextureStoreTests.c"
 #include "tests/InputTests.c"
 #include "tests/Utf8Tests.c"
 #include "tests/StringsTests.c"
@@ -143,6 +159,14 @@ static const TestCase g_Tests[] =
     TestEntry(MemoryBlockReserveFails),
     TestEntry(MemoryBlockCommitFails),
     TestEntry(MemoryBlockIdsDiffer),
+    TestEntry(MemoryBlockSizeIsPageMultiple),
+    TestEntry(TextureStoreWhite),
+    TestEntry(TextureStoreCopiesPixels),
+    TestEntry(TextureStoreRowsStayInBlocks),
+    TestEntry(TextureStoreDestroyFreesBlocks),
+    TestEntry(TextureStoreGrowAtlas),
+    TestEntry(TextureStoreRowTooWide),
+    TestEntry(TextureStoreSlotsRunOut),
     TestEntry(InputPressAndReleaseInOneUpdate),
     TestEntry(InputRepeatAndStrayRelease),
     TestEntry(InputEndUpdateKeepsHeldState),
@@ -240,6 +264,7 @@ static const TestCase g_Tests[] =
     TestEntry(OverlayWindowButtonBitmaps),
     TestEntry(OverlayStackSlotFreed),
     TestEntry(OverlayWindowScript),
+    TestEntry(OverlayTextures),
     TestEntry(RemoteFileSourceDisk),
     TestEntry(RemoteFileSourceVirtualDir),
     TestEntry(RemoteFileSourceFailures),
@@ -302,6 +327,15 @@ int main(int argc, char** argv)
         }
     }
 
+    SYSTEM_INFO systemInfo = {0};
+    GetSystemInfo(&systemInfo);
+    g_TestTextureBlocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, systemInfo.dwPageSize);
+    if (!texInit(&g_RenderTextures, &g_TestTextureBlocks))
+    {
+        printf("FAIL can't create the white texture\n");
+        return 1;
+    }
+
     const char* filter = argc > 1 ? argv[1] : "";
     i32 passed = 0;
     i32 failed = 0;
@@ -316,6 +350,7 @@ int main(int argc, char** argv)
 
         g_Run.testName = test->name;
         g_Run.failedChecks = 0;
+        testDestroyTextures();
         test->proc();
 
         if (g_Run.failedChecks)

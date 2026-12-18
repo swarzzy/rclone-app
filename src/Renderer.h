@@ -2,6 +2,7 @@
 
 #include "Base.h"
 #include "Maths.h"
+#include "Memory.h"
 
 // NOTE: Render API. App code fills a DrawList, the backend draws it. One backend per build, picked by the build program.
 
@@ -11,6 +12,10 @@
 #define RENDER_MAX_TEXTURES 64
 // NOTE: Texture 0 is a built-in white pixel, so untextured shapes use it with any UV.
 #define RENDER_WHITE_TEXTURE 0
+// NOTE: The renderer keeps every texture's pixels in blocks of this allocation size (minus the allocator's header and a
+// link to the next block). A row never crosses blocks: 4 KB blocks would waste half of each on 2048-byte atlas rows and
+// hold no RGBA row wider than 992 pixels; 64 KB ones hold rows up to 16350 RGBA pixels.
+#define RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE Kilobytes(64)
 
 // NOTE: Byte order R, G, B, A in memory, which the backend reads as R8G8B8A8_UNORM.
 #define DrawColor(r, g, b, a) ((u32)(r) | ((u32)(g) << 8) | ((u32)(b) << 16) | ((u32)(a) << 24))
@@ -37,6 +42,21 @@ typedef enum RenderFormat
     RenderFormat_R8, // NOTE: One byte per pixel.
     RenderFormat_Count
 } RenderFormat;
+
+static inline u32 rGetFormatPixelSize(RenderFormat format)
+{
+    return format == RenderFormat_R8 ? 1 : 4;
+}
+
+// NOTE: What the texture viewer shows of a texture.
+typedef struct RenderTextureInfo
+{
+    const char* name;
+    u32 width;
+    u32 height;
+    RenderFormat format;
+    u32 blockCount;
+} RenderTextureInfo;
 
 // NOTE: The pixel shader a command draws with.
 typedef enum DrawShader
@@ -69,8 +89,9 @@ typedef struct DrawList
     DrawCommand commands[DRAW_MAX_COMMANDS];
 } DrawList;
 
-// NOTE: window is the platform's window handle (an HWND on Windows). Returns 0 when no device could be created.
-b32 rInit(void* window);
+// NOTE: window is the platform's window handle (an HWND on Windows). textureBlocks holds the CPU copy of every texture;
+// its blocks are RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE. Returns 0 when no device could be created.
+b32 rInit(void* window, BlockAllocator* textureBlocks);
 // NOTE: Resizes the back buffer when the size changed, then clears it. Rebuilds the device first if it was lost;
 // returns 0 only when that fails, and then nothing can be drawn.
 // NOTE: Blocks until the display can take a new frame (at most one frame is in flight). Call it once before reading
@@ -86,12 +107,21 @@ b32 rEndFrame(void);
 // NOTE: Test hook (UI script lose-device): from now on Present fails with DEVICE_REMOVED, as when the GPU drops, so the
 // renderer finds the loss itself in rEndFrame and the next rBeginFrame builds a new device.
 void rLoseDevice(void);
-// NOTE: pixels are width * height pixels of the format. The renderer keeps the pointer and uploads again after a device
-// loss, so pixels must live as long as the renderer. Returns 0 (the white texture) when all RENDER_MAX_TEXTURES slots
-// are taken.
-u32 rCreateTexture(const void* pixels, u32 width, u32 height, RenderFormat format);
-// NOTE: Uploads the texture's pixels again, after the caller changed them.
+// NOTE: Copies pixels, width * height pixels of the format, into the renderer's own blocks, which it uploads again after
+// a device loss; pixels 0 gives zeros. name is a static string, for the texture viewer. Returns 0 (the white texture)
+// when all RENDER_MAX_TEXTURES slots are taken, a row doesn't fit in a block, or the blocks run out.
+u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format);
+// NOTE: Frees the texture's blocks and GPU texture; the next rCreateTexture reuses its slot. To grow a texture, destroy it
+// and create a bigger one. Destroying the white texture is a programmer error.
+void rDestroyTexture(u32 texture);
+// NOTE: Row y of the renderer's copy, width pixels of the texture's format. Call rUpdateTexture after changing rows.
+u8* rGetTextureRow(u32 texture, u32 y);
+// NOTE: Uploads the texture's pixels again, after the caller changed its rows.
 void rUpdateTexture(u32 texture);
+// NOTE: Slots used so far, live or destroyed: textures are [0, count).
+u32 rGetTextureCount(void);
+// NOTE: 0 for a destroyed or unused slot.
+const RenderTextureInfo* rGetTexture(u32 texture);
 
 static inline void rListReset(DrawList* list, DrawRect clip)
 {
