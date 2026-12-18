@@ -373,15 +373,15 @@ Test(OverlayTextures)
     Expect(str32Equals(size->text, Str32Lit("2048 x 2048")));
     Expect(str32Equals(format->text, Str32Lit("R8")));
     Expect(str32Equals(blocks->text, Str32Lit("67")));
-    u32 previewCommands = 0;
+    u32 previewCommandCount = 0;
     for (u32 index = 0; index < g_TestDrawList.commandCount; index += 1)
     {
         if (g_TestDrawList.commands[index].texture == atlas && g_TestDrawList.commands[index].indexCount == 6)
         {
-            previewCommands += 1;
+            previewCommandCount += 1;
         }
     }
-    ExpectEq(previewCommands, 1);
+    ExpectEq(previewCommandCount, 1);
 
     rDestroyTexture(atlas);
     testDrawTexturesTab(panel);

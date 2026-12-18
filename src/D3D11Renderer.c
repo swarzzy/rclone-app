@@ -505,6 +505,10 @@ void rSubmit(const DrawList* list)
 
 u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format)
 {
+    if (width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+    {
+        return RENDER_WHITE_TEXTURE;
+    }
     u32 texture = texCreate(&g_RenderTextures, name, pixels, width, height, format);
     // NOTE: A failure here is a lost device; the rebuild in rBeginFrame creates every texture again.
     if (texture != RENDER_WHITE_TEXTURE && !g_D3D11.lost && !d3d11CreateTexture(texture))

@@ -37,6 +37,8 @@
 // NOTE: The texture list starts with this share of the splitter height, the preview below it.
 #define OVL_TEXTURE_LIST_FRACTION 0.4f
 #define OVL_CHECKER_CELL_SIZE 8.0f
+// NOTE: Cells grow past OVL_CHECKER_CELL_SIZE so a maximized window's checkerboard stays a small part of the draw list.
+#define OVL_MAX_CHECKER_CELLS_PER_SIDE 48
 // NOTE: Keep the treemap at the same share of the window as it has at the default width.
 #define OVL_MAP_WIDTH_RATIO (270.0f / OVL_WINDOW_WIDTH)
 // NOTE: Show only the largest scopes in the detail column.
@@ -1170,7 +1172,9 @@ static void ovlDrawTexturePreview(UiContext* ui, u32 texture, const RenderTextur
         return;
     }
 
-    i32 cellSize = iMax(1, (i32)(OVL_CHECKER_CELL_SIZE * ui->scale));
+    i32 longestSide = iMax(areaRect.x1 - areaRect.x0, areaRect.y1 - areaRect.y0);
+    i32 smallestCellSize = (longestSide + OVL_MAX_CHECKER_CELLS_PER_SIDE - 1) / OVL_MAX_CHECKER_CELLS_PER_SIDE;
+    i32 cellSize = iMax(iMax(1, smallestCellSize), (i32)(OVL_CHECKER_CELL_SIZE * ui->scale));
     for (i32 cellY = areaRect.y0; cellY < areaRect.y1; cellY += cellSize)
     {
         for (i32 cellX = areaRect.x0; cellX < areaRect.x1; cellX += cellSize)
@@ -1189,8 +1193,9 @@ static void ovlDrawTexturePreview(UiContext* ui, u32 texture, const RenderTextur
     }
 
     f32 fitScale = fMin(area.w / (f32)info->width, area.h / (f32)info->height);
-    f32 imageWidth = fFloor((f32)info->width * fitScale);
-    f32 imageHeight = fFloor((f32)info->height * fitScale);
+    // NOTE: At least a pixel, so a 2048 x 1 texture stays visible.
+    f32 imageWidth = fMax(1.0f, fFloor((f32)info->width * fitScale));
+    f32 imageHeight = fMax(1.0f, fFloor((f32)info->height * fitScale));
     f32 imageX = fFloor(area.x + (area.w - imageWidth) * 0.5f);
     f32 imageY = fFloor(area.y + (area.h - imageHeight) * 0.5f);
     DrawRect image =

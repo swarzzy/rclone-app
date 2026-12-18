@@ -43,7 +43,7 @@ typedef enum RenderFormat
     RenderFormat_Count
 } RenderFormat;
 
-static inline u32 rGetFormatPixelSize(RenderFormat format)
+static inline uptr rGetFormatPixelSize(RenderFormat format)
 {
     return format == RenderFormat_R8 ? 1 : 4;
 }
@@ -109,10 +109,11 @@ b32 rEndFrame(void);
 void rLoseDevice(void);
 // NOTE: Copies pixels, width * height pixels of the format, into the renderer's own blocks, which it uploads again after
 // a device loss; pixels 0 gives zeros. name is a static string, for the texture viewer. Returns 0 (the white texture)
-// when all RENDER_MAX_TEXTURES slots are taken, a row doesn't fit in a block, or the blocks run out.
+// when all RENDER_MAX_TEXTURES slots are taken, a side is longer than the GPU takes, a row doesn't fit in a block, or the
+// blocks run out.
 u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format);
-// NOTE: Frees the texture's blocks and GPU texture; the next rCreateTexture reuses its slot. To grow a texture, destroy it
-// and create a bigger one. Destroying the white texture is a programmer error.
+// NOTE: Frees the texture's blocks and GPU texture; a later rCreateTexture may reuse its slot, so use the id it returns.
+// To grow a texture, destroy it and create a bigger one. Destroying the white texture is a programmer error.
 void rDestroyTexture(u32 texture);
 // NOTE: Row y of the renderer's copy, width pixels of the texture's format. Call rUpdateTexture after changing rows.
 u8* rGetTextureRow(u32 texture, u32 y);

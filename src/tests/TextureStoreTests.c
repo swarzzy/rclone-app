@@ -2,7 +2,7 @@
 
 static TextureStore g_TestStore;
 
-static BlockAllocator testTextureStoreInit(void)
+static BlockAllocator testInitTextureStore(void)
 {
     BlockAllocator blocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, testPageSize());
     TextureStore empty = {0};
@@ -11,7 +11,7 @@ static BlockAllocator testTextureStoreInit(void)
 }
 
 // NOTE: Frees every texture, the white one too, then the allocator's pages.
-static void testTextureStoreFree(BlockAllocator* blocks)
+static void testFreeTextureStore(BlockAllocator* blocks)
 {
     for (u32 texture = 0; texture < g_TestStore.slotCount; texture += 1)
     {
@@ -21,13 +21,13 @@ static void testTextureStoreFree(BlockAllocator* blocks)
     ExpectEq(blocks->blockCount, 0);
 }
 
-static u8 testTexturePixel(u32 x, u32 y)
+static u8 testGetTexturePixel(u32 x, u32 y)
 {
     return (u8)(x * 7 + y * 13);
 }
 
 // NOTE: Every row lies inside one block's rows and reads back what was created.
-static void testExpectTextureRows(u32 texture)
+static void testExpectTextureRowsInBlocks(u32 texture)
 {
     TextureSlot* slot = &g_TestStore.slots[texture];
     uptr blockRowsSize = g_TestStore.blocks->blockSize - sizeof(TextureBlock);
@@ -47,7 +47,7 @@ static void testExpectTextureRows(u32 texture)
         ExpectEq(rowOffset, (uptr)rowInBlock * slot->rowSize);
         for (u32 x = 0; x < slot->info.width; x += 1)
         {
-            Require(row[x] == testTexturePixel(x, y));
+            Require(row[x] == testGetTexturePixel(x, y));
         }
         rowInBlock += 1;
     }
@@ -56,19 +56,19 @@ static void testExpectTextureRows(u32 texture)
 
 Test(TextureStoreWhite)
 {
-    BlockAllocator blocks = testTextureStoreInit();
+    BlockAllocator blocks = testInitTextureStore();
     Require(texInit(&g_TestStore, &blocks));
     ExpectEq(g_TestStore.slotCount, 1);
     TextureSlot* white = &g_TestStore.slots[RENDER_WHITE_TEXTURE];
     Expect(white->isLive && strcmp(white->info.name, "white") == 0);
     ExpectEq(white->info.blockCount, 1);
     ExpectEq(*(u32*)texGetRow(&g_TestStore, RENDER_WHITE_TEXTURE, 0), 0xFFFFFFFF);
-    testTextureStoreFree(&blocks);
+    testFreeTextureStore(&blocks);
 }
 
 Test(TextureStoreCopiesPixels)
 {
-    BlockAllocator blocks = testTextureStoreInit();
+    BlockAllocator blocks = testInitTextureStore();
     Require(texInit(&g_TestStore, &blocks));
     u32 pixels[16 * 16] = {0};
     for (u32 i = 0; i < ArrayCount(pixels); i += 1)
@@ -87,12 +87,12 @@ Test(TextureStoreCopiesPixels)
     Require(texture != RENDER_WHITE_TEXTURE);
     row = (const u32*)texGetRow(&g_TestStore, texture, 5);
     ExpectEq(row[3], 0);
-    testTextureStoreFree(&blocks);
+    testFreeTextureStore(&blocks);
 }
 
 Test(TextureStoreRowsStayInBlocks)
 {
-    BlockAllocator blocks = testTextureStoreInit();
+    BlockAllocator blocks = testInitTextureStore();
     Require(texInit(&g_TestStore, &blocks));
     static u8 pixels[2048 * 2048];
     u32 sizes[] = {1, 16, 2048};
@@ -104,20 +104,20 @@ Test(TextureStoreRowsStayInBlocks)
         {
             for (u32 x = 0; x < size; x += 1)
             {
-                pixels[y * size + x] = testTexturePixel(x, y);
+                pixels[y * size + x] = testGetTexturePixel(x, y);
             }
         }
         u32 texture = texCreate(&g_TestStore, "r8", pixels, size, size, RenderFormat_R8);
         Require(texture != RENDER_WHITE_TEXTURE);
         ExpectEq(g_TestStore.slots[texture].info.blockCount, expectedBlockCounts[i]);
-        testExpectTextureRows(texture);
+        testExpectTextureRowsInBlocks(texture);
     }
-    testTextureStoreFree(&blocks);
+    testFreeTextureStore(&blocks);
 }
 
 Test(TextureStoreDestroyFreesBlocks)
 {
-    BlockAllocator blocks = testTextureStoreInit();
+    BlockAllocator blocks = testInitTextureStore();
     Require(texInit(&g_TestStore, &blocks));
     u32 first = texCreate(&g_TestStore, "first", 0, 1024, 100, RenderFormat_Rgba8);
     u32 second = texCreate(&g_TestStore, "second", 0, 16, 16, RenderFormat_Rgba8);
@@ -140,12 +140,12 @@ Test(TextureStoreDestroyFreesBlocks)
     ExpectEq(reused, first);
     ExpectEq(blocks.blockCount, blockCount);
     Expect(!blocks.freeList);
-    testTextureStoreFree(&blocks);
+    testFreeTextureStore(&blocks);
 }
 
 Test(TextureStoreGrowAtlas)
 {
-    BlockAllocator blocks = testTextureStoreInit();
+    BlockAllocator blocks = testInitTextureStore();
     Require(texInit(&g_TestStore, &blocks));
     u32 atlas = texCreate(&g_TestStore, "font atlas", 0, 1024, 1024, RenderFormat_R8);
     Require(atlas != RENDER_WHITE_TEXTURE);
@@ -157,12 +157,12 @@ Test(TextureStoreGrowAtlas)
     ExpectEq(g_TestStore.slots[bigger].info.blockCount, 67);
     ExpectEq(blocks.blockCount, 1 + 67);
     ExpectEq(texGetRow(&g_TestStore, bigger, 2047)[2047], 0);
-    testTextureStoreFree(&blocks);
+    testFreeTextureStore(&blocks);
 }
 
 Test(TextureStoreRowTooWide)
 {
-    BlockAllocator blocks = testTextureStoreInit();
+    BlockAllocator blocks = testInitTextureStore();
     Require(texInit(&g_TestStore, &blocks));
     u32 widest = (u32)((blocks.blockSize - sizeof(TextureBlock)) / sizeof(u32));
     ExpectEq(widest, 16350);
@@ -172,12 +172,12 @@ Test(TextureStoreRowTooWide)
     Require(texture != RENDER_WHITE_TEXTURE);
     ExpectEq(g_TestStore.slots[texture].rowsPerBlock, 1);
     ExpectEq(g_TestStore.slots[texture].info.blockCount, 2);
-    testTextureStoreFree(&blocks);
+    testFreeTextureStore(&blocks);
 }
 
 Test(TextureStoreSlotsRunOut)
 {
-    BlockAllocator blocks = testTextureStoreInit();
+    BlockAllocator blocks = testInitTextureStore();
     Require(texInit(&g_TestStore, &blocks));
     for (u32 texture = 1; texture < RENDER_MAX_TEXTURES; texture += 1)
     {
@@ -185,5 +185,5 @@ Test(TextureStoreSlotsRunOut)
     }
     ExpectEq(texCreate(&g_TestStore, "pixel", 0, 1, 1, RenderFormat_R8), RENDER_WHITE_TEXTURE);
     ExpectEq(g_TestStore.slotCount, RENDER_MAX_TEXTURES);
-    testTextureStoreFree(&blocks);
+    testFreeTextureStore(&blocks);
 }

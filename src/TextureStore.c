@@ -65,7 +65,8 @@ static b32 texFillSlot(TextureStore* store, u32 texture, const char* name, const
     };
     TextureBlock** link = &slot.firstBlock;
     const u8* source = pixels;
-    for (u32 firstRow = 0; firstRow < height; firstRow += slot.rowsPerBlock)
+    u32 firstRow = 0;
+    while (firstRow < height)
     {
         TextureBlock* block = mmBlockAlloc(store->blocks);
         if (!block)
@@ -78,7 +79,8 @@ static b32 texFillSlot(TextureStore* store, u32 texture, const char* name, const
         link = &block->nextBlock;
         slot.info.blockCount += 1;
 
-        uptr blockPixelsSize = texGetBlockRowCount(&slot, firstRow) * rowSize;
+        u32 rowCount = texGetBlockRowCount(&slot, firstRow);
+        uptr blockPixelsSize = rowCount * rowSize;
         if (source)
         {
             memcpy(texGetBlockRows(block), source + firstRow * rowSize, blockPixelsSize);
@@ -87,6 +89,7 @@ static b32 texFillSlot(TextureStore* store, u32 texture, const char* name, const
         {
             memset(texGetBlockRows(block), 0, blockPixelsSize);
         }
+        firstRow += rowCount;
     }
     store->slots[texture] = slot;
     return 1;
@@ -133,8 +136,8 @@ void texDestroy(TextureStore* store, u32 texture)
 
 u8* texGetRow(TextureStore* store, u32 texture, u32 y)
 {
+    Assert(texture < store->slotCount && store->slots[texture].isLive && y < store->slots[texture].info.height);
     TextureSlot* slot = &store->slots[texture];
-    Assert(texture < store->slotCount && slot->isLive && y < slot->info.height);
     TextureBlock* block = slot->firstBlock;
     for (u32 blockIndex = y / slot->rowsPerBlock; blockIndex > 0; blockIndex -= 1)
     {
