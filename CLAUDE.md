@@ -4,7 +4,7 @@ rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 
 Roles: Claude is the main developer. Codex is the helper, mostly for validation. Claude plans and writes the code itself, but always remembers token-heavy work can go to Codex, and Codex can be consulted. Claude saves tokens: it hands testing and validation (marked **Codex** below) to Codex with a prompt from [docs/codex-prompts.md](docs/codex-prompts.md). Codex: do the task you were given and report results; don't delegate.
 
-Running Codex (VM): in its own worktree of the branch (`git worktree add --detach ../<name> <branch>`), run `codex exec -m gpt-6.2-sol -s workspace-write --ephemeral --add-dir <main-checkout>/.git -o out.txt "<prompt>"`. Without `--add-dir`, git fails inside its sandbox. Exit 0 = done, `out.txt` holds its report. Non-zero exit (limit or any error): Claude does that step itself, no retry.
+Running Codex (VM): in its own worktree of the branch (`git worktree add --detach ../<name> <branch>`), run `codex exec -m gpt-6.3-astra -c model_reasoning_effort=low -s workspace-write --ephemeral --add-dir <main-checkout>/.git -o out.txt "<prompt>"`. Without `--add-dir`, git fails inside its sandbox. Exit 0 = done, `out.txt` holds its report. Non-zero exit (limit or any error): Claude does that step itself, no retry.
 
 Waiting for Codex: run it in the foreground with stdin closed (`< /dev/null`, or it can hang on input) and a 10-minute tool timeout. Never end the turn while it runs: the completion wake may never come. A longer run: start it in the background, then keep the turn alive with a foreground wait (Monitor, or a check every ~60 s) until `out.txt` exists or the process exits.
 
