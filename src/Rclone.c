@@ -454,9 +454,9 @@ static void rcSplitLocalPath(Str32 localPath, Str32* folder, Str32* name)
     name->size = localPath.size - nameStartIndex;
 }
 
-// NOTE: Rewinds scratch; an error stays on stack. A reply that isn't 200, or a finished job that didn't succeed,
-// finishes the job with an error.
-static void rcCopyReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMark mark, i32 status, Str8 reply, RcloneCopyJob* job)
+// NOTE: An error stays on stack. A reply that isn't 200, or a finished job that didn't succeed, finishes the job with
+// an error.
+static void rcCopyReply(MemoryStack* stack, i32 status, Str8 reply, RcloneCopyJob* job)
 {
     MemoryStackMark stackMark = mmStackGetMark(stack);
     RcloneListJob parsed = {.id = job->id};
@@ -481,7 +481,6 @@ static void rcCopyReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMar
             job->error = Str32Lit("rclone: the copy failed with no error message");
         }
     }
-    mmStackRewind(scratch, mark);
 }
 
 static void rcCopyFileStart(MemoryStack* scratch, MemoryStack* stack, const char* const* parts, const Str32* values, u32 valueCount, RcloneCopyJob* job)
@@ -499,7 +498,8 @@ static void rcCopyFileStart(MemoryStack* scratch, MemoryStack* stack, const char
     }
     Str8 reply = {0};
     i32 status = rcCall(scratch, "operations/copyfile", input, &reply);
-    rcCopyReply(scratch, stack, mark, status, reply, job);
+    rcCopyReply(stack, status, reply, job);
+    mmStackRewind(scratch, mark);
 }
 
 void rcDownloadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remotePath, Str32 localPath, RcloneCopyJob* job)
@@ -549,7 +549,7 @@ void rcCopyPoll(MemoryStack* scratch, MemoryStack* stack, RcloneCopyJob* job)
     stbsp_snprintf(input, sizeof(input), "{\"jobid\": %lld}", (long long)job->id);
     Str8 reply = {0};
     i32 status = rcCall(scratch, "job/status", input, &reply);
-    rcCopyReply(scratch, stack, mark, status, reply, job);
+    rcCopyReply(stack, status, reply, job);
 
     // NOTE: An rc job counts its bytes in its own stats group, "job/<id>". rclone keeps a group until it is deleted.
     stbsp_snprintf(input, sizeof(input), "{\"group\": \"job/%lld\"}", (long long)job->id);

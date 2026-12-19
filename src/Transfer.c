@@ -226,14 +226,13 @@ b32 xferAdd(TransferQueue* queue, TransferDirection direction, Str32 remotePath,
     return xferAppend(queue, &queue->pending, values, remotePath, localPath, noError);
 }
 
-// NOTE: A finished job moves its transfer to done or failed. rclone's error is on scratch.second, above errorMark.
-static void xferFinishJobCall(TransferQueue* queue, ActiveTransfer* active, MemoryStackMark errorMark, RcloneCopyJob* job)
+// NOTE: A finished job moves its transfer to done or failed, with rclone's error copied into the entry.
+static void xferFinishJobCall(TransferQueue* queue, ActiveTransfer* active, RcloneCopyJob* job)
 {
     if (!job->finished)
     {
         active->jobId = job->id;
         active->bytesDone = job->bytesDone < active->size ? job->bytesDone : active->size;
-        mmStackRewind(queue->scratch.second, errorMark);
         return;
     }
     b32 hasFailed = job->error.size != 0;
@@ -250,7 +249,6 @@ static void xferFinishJobCall(TransferQueue* queue, ActiveTransfer* active, Memo
     queue->hasUploadSucceeded |= !hasFailed && active->direction == TransferDirection_Upload;
     active->isUsed = 0;
     queue->runningCount -= 1;
-    mmStackRewind(queue->scratch.second, errorMark);
 }
 
 // NOTE: xferRemove frees front blocks with no live entry, so the first block holds one.
@@ -304,7 +302,8 @@ static void xferStartNext(TransferQueue* queue, const RemoteConnection* connecti
     {
         rcUploadStart(queue->scratch.first, queue->scratch.second, &s3, localPath, remotePath, &job);
     }
-    xferFinishJobCall(queue, active, errorMark, &job);
+    xferFinishJobCall(queue, active, &job);
+    mmStackRewind(queue->scratch.second, errorMark);
 }
 
 TransferUpdateResult xferUpdate(TransferQueue* queue, const RemoteConnection* connection, f64 now)
@@ -321,7 +320,8 @@ TransferUpdateResult xferUpdate(TransferQueue* queue, const RemoteConnection* co
                 RcloneCopyJob job = {.id = active->jobId};
                 MemoryStackMark errorMark = mmStackGetMark(queue->scratch.second);
                 rcCopyPoll(queue->scratch.first, queue->scratch.second, &job);
-                xferFinishJobCall(queue, active, errorMark, &job);
+                xferFinishJobCall(queue, active, &job);
+                mmStackRewind(queue->scratch.second, errorMark);
             }
         }
     }
