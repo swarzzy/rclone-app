@@ -83,6 +83,11 @@ b32 sysCommitPages(void* memory, uptr size)
     return VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
 }
 
+void sysDecommitPages(void* memory, uptr size)
+{
+    VirtualFree(memory, size, MEM_DECOMMIT);
+}
+
 void sysFreePages(void* memory)
 {
     VirtualFree(memory, 0, MEM_RELEASE);
@@ -1110,15 +1115,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     SetWindowPos(window, NULL, 0, 0, windowWidth, windowHeight, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     LogInfo("DPI %u, scale %.2f", dpi, g_Input.dpiScale);
 
-    g_TextureBlocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, g_SystemInfo.pageSize);
+    g_TextureBlocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, Gigabytes(128), g_SystemInfo.pageSize);
     if (!rInit(window, &g_TextureBlocks))
     {
         LogError("No Direct3D 11 device");
         MessageBoxW(window, L"Could not create a Direct3D 11 device, not even the WARP software renderer.", APP_NAME_W, MB_ICONERROR);
+        mmReleaseBlockAllocator(&g_TextureBlocks);
         return 1;
     }
     if (!win32InitApp())
     {
+        mmReleaseBlockAllocator(&g_TextureBlocks);
         return 1;
     }
     ShowWindow(window, showCmd);
@@ -1138,6 +1145,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         {
             if (message.message == WM_QUIT)
             {
+                mmReleaseBlockAllocator(&g_TextureBlocks);
                 return (int)message.wParam;
             }
             TranslateMessage(&message);
@@ -1147,6 +1155,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
         b32 rendered;
         if (!win32RunFrame(&rendered))
         {
+            mmReleaseBlockAllocator(&g_TextureBlocks);
             return 1;
         }
         if (rendered)

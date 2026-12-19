@@ -11,6 +11,7 @@
 void* sysReservePages(uptr size);
 // Backs reserved pages with zeroed, read-write memory. Returns 0 when the OS is out of memory.
 b32 sysCommitPages(void* memory, uptr size);
+void sysDecommitPages(void* memory, uptr size);
 // Takes a pointer sysReservePages returned.
 void sysFreePages(void* memory);
 

@@ -17,7 +17,7 @@
 #include <windows.h>
 
 // NOTE: Copies of the Win32Platform.c page functions, which Memory.c calls; the tests leave that file out.
-static b32 g_TestFailPageReserve;
+static uptr g_TestFailPageReserveCall;
 static b32 g_TestFailPageCommit;
 static uptr g_TestPageReserveCalls;
 static void* g_TestLastPageReserve;
@@ -25,17 +25,22 @@ static void* g_TestLastPageReserve;
 void* sysReservePages(uptr size)
 {
     g_TestPageReserveCalls += 1;
-    g_TestLastPageReserve = 0;
-    if (!g_TestFailPageReserve)
+    if (g_TestPageReserveCalls == g_TestFailPageReserveCall)
     {
-        g_TestLastPageReserve = VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
+        return 0;
     }
+    g_TestLastPageReserve = VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
     return g_TestLastPageReserve;
 }
 
 b32 sysCommitPages(void* memory, uptr size)
 {
     return !g_TestFailPageCommit && VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
+}
+
+void sysDecommitPages(void* memory, uptr size)
+{
+    VirtualFree(memory, size, MEM_DECOMMIT);
 }
 
 void sysFreePages(void* memory)
@@ -52,6 +57,7 @@ f64 sysGetSeconds(void)
 
 // Code under test.
 #include "Memory.c"
+#include "BlockList.c"
 #include "TextureStore.c"
 #include "Input.c"
 #include "Utf8.c"
@@ -131,6 +137,7 @@ void rSubmit(const DrawList* list)
 enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/BaseTests.c"
 #include "tests/MemoryTests.c"
+#include "tests/BlockListTests.c"
 #include "tests/TextureStoreTests.c"
 #include "tests/InputTests.c"
 #include "tests/Utf8Tests.c"
@@ -172,7 +179,11 @@ static const TestCase g_Tests[] =
     TestEntry(MemoryBlockManyIndependentPages),
     TestEntry(MemoryBlockReserveFails),
     TestEntry(MemoryBlockCommitFails),
-    TestEntry(MemoryBlockIdsDiffer),
+    TestEntry(MemoryBlockLimit),
+    TestEntry(BlockListLayout),
+    TestEntry(BlockListAddressBoundary),
+    TestEntry(BlockListEdits),
+    TestEntry(BlockListGrowth),
     TestEntry(MemoryBlockSizeIsPageMultiple),
     TestEntry(TextureStoreWhite),
     TestEntry(TextureStoreCopiesPixels),
@@ -348,7 +359,7 @@ int main(int argc, char** argv)
 
     SYSTEM_INFO systemInfo = {0};
     GetSystemInfo(&systemInfo);
-    g_TestTextureBlocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, systemInfo.dwPageSize);
+    g_TestTextureBlocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, Megabytes(128), systemInfo.dwPageSize);
     if (!texInit(&g_TestTextureStore, &g_TestTextureBlocks))
     {
         printf("FAIL can't create the white texture\n");
@@ -383,6 +394,7 @@ int main(int argc, char** argv)
         }
     }
 
+    mmReleaseBlockAllocator(&g_TestTextureBlocks);
     if (passed + failed == 0)
     {
         printf("No test matches \"%s\"\n", filter);
