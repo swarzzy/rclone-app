@@ -2,7 +2,7 @@
 
 rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 
-Rules for every agent. One agent per thread, Claude or Codex, picked by the owner; it does the whole task itself: code, builds, tests, review, debugger. "Owner" is the person who runs the project.
+Rules for every agent. One agent per thread, Claude or Codex, picked by the owner; it does the whole task itself: worktree and branch, code, builds, tests, review, debugger, PR and its review comments. "Owner" is the person who runs the project.
 
 **You are Codex:** first read [docs/agent-env.md](docs/agent-env.md), "If you are Codex". It says how your thread differs.
 

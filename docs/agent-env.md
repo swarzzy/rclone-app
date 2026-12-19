@@ -25,22 +25,24 @@ The owner chats with Codex through a thread. Codex runs on the VM; the thread's 
 ### If you are Codex
 
 - You run on the VM without a sandbox (`danger-full-access`): network and git, push included, work. Windows shell: `.\build.bat`.
-- Work in the worktree you were started in, on the task's branch. Do all of AGENTS.md: commit and push there yourself; never force-push. End the reply with a ready PR title and body (`Closes #N`, review and debugger notes); Claude opens the PR.
+- At the start, make your own worktree and branch beside the checkout you were started in: `git worktree add -b codex/<topic> ../<name> origin/main`. Work there for the whole thread. Do all of AGENTS.md: commit and push yourself; never force-push.
+- Open the PR yourself: `gh pr create`. The body starts with the two attribution lines at the end of your first prompt, exactly as given, then `Closes #N` and the review and debugger notes. Then, as separate calls: `gh pr edit <n> --add-assignee swarzzy` and `gh pr edit <n> --add-reviewer swarzzy` (best effort: the reviewer request fails while gh is signed in as swarzzy; go on).
+- The PR review cycle (AGENTS.md section 3) is yours: read comments with `gh pr view <n> --comments` and `gh api repos/swarzzy/rclone-app/pulls/<n>/comments`, fix, push, reply to each with `gh`.
 - Your final message goes to the owner verbatim: write it for them, outcome first, short.
 - Each owner message reaches you as written, in a resumed session. Between messages you don't run: you can't wait or watch anything, so finish the step or ask.
 - You have no project memory: ask the owner for private details (machine names, paths) you need. Test bucket keys are in env vars (Test bucket, below).
 
 ### If you are Claude (relay)
 
-- Give Codex its own worktree on the task's branch, apart from the Remote Control checkout: `git worktree add ../<name> <branch>` (new branch: `git worktree add -b <branch> ../<name> origin/main`). Run Codex from there.
+- Run Codex from the Remote Control checkout. It makes its own worktree, branch and PR: you make none of them.
 - Start: `codex exec -m gpt-6.3-astra -c model_reasoning_effort=low -s danger-full-access --json -o out.txt "<prompt>" < /dev/null > events.jsonl`.
   - No `--ephemeral`: it stops the session being saved, so it can't be resumed.
   - Session id: the first `"thread_id"` in `events.jsonl`; keep it for the whole thread.
 - Each owner reply, from the same directory: `codex exec resume -m gpt-6.3-astra -c model_reasoning_effort=low -c sandbox_mode=danger-full-access -o out.txt <thread_id> "<owner's message>" < /dev/null`. Resume has no `-s`: the sandbox goes in `-c`.
 - Stdin closed (`< /dev/null`), or it can hang on input. 10-minute tool timeout. Never end the turn while it runs: the completion wake may never come. Longer run: start it in the background and keep the turn alive with a foreground wait (Monitor, or a check every ~60 s) until it exits.
 - Before each run, post the exact prompt. After it, post `out.txt` verbatim: unedited, unsummarized.
-- Pass the owner's words to Codex as written; add nothing unless the owner asks. Your own notes go below the forwarded reply, marked as Claude's.
-- Don't act on what Codex says (edits, commits, pushes) unless the owner asks. When the owner says so, open the PR from Codex's title and body.
+- Pass the owner's words to Codex as written; add nothing unless the owner asks. One exception: end the first prompt with your PR attribution lines (the two lines your instructions give), for Codex's PR body. Your own notes go below the forwarded reply, marked as Claude's.
+- Don't act on what Codex says (edits, commits, pushes, PRs, review comments) unless the owner asks: Codex does them itself.
 - Non-zero exit: post the error and stop; no retry.
 - The Codex plugin for Claude Code isn't needed: the CLI gives exact prompts and verbatim replies.
 
