@@ -12,9 +12,9 @@
 #define RENDER_MAX_TEXTURES 64
 // NOTE: Texture 0 is a built-in white pixel, so untextured shapes use it with any UV.
 #define RENDER_WHITE_TEXTURE 0
-// NOTE: The renderer keeps every texture's pixels in blocks of this allocation size (minus the allocator's header and a
+// NOTE: The renderer keeps every texture's pixels in blocks of this allocation size (minus a
 // link to the next block). A row never crosses blocks: 4 KB blocks would waste half of each on 2048-byte atlas rows and
-// hold no RGBA row wider than 992 pixels; 64 KB ones hold rows up to 16350 RGBA pixels.
+// hold no RGBA row wider than 1022 pixels. 64 KB ones hold rows up to 16382 RGBA pixels.
 #define RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE Kilobytes(64)
 
 // NOTE: Byte order R, G, B, A in memory, which the backend reads as R8G8B8A8_UNORM.
@@ -55,7 +55,7 @@ typedef struct RenderTextureInfo
     u32 height;
     RenderFormat format;
     u32 blockCount;
-    uptr allocatedSize; // NOTE: Bytes the texture's blocks take, unused space and headers included.
+    uptr allocatedSize; // NOTE: Bytes the texture's blocks take, unused space and links included.
 } RenderTextureInfo;
 
 // NOTE: The pixel shader a command draws with.

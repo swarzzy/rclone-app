@@ -4,7 +4,7 @@ static TextureStore g_TestStore;
 
 static BlockAllocator testInitTextureStore(void)
 {
-    BlockAllocator blocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, testPageSize());
+    BlockAllocator blocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, Megabytes(128), testPageSize());
     TextureStore empty = {0};
     g_TestStore = empty;
     return blocks;
@@ -19,6 +19,7 @@ static void testFreeTextureStore(BlockAllocator* blocks)
     }
     mmBlocksPurge(blocks);
     ExpectEq(blocks->blockCount, 0);
+    mmReleaseBlockAllocator(blocks);
 }
 
 static u8 testGetTexturePixel(u32 x, u32 y)
@@ -130,7 +131,7 @@ Test(TextureStoreDestroyFreesBlocks)
     Expect(!g_TestStore.slots[first].isLive);
     ExpectEq(g_TestStore.slotCount, 3);
     u32 freeCount = 0;
-    for (BlockHeader* header = blocks.freeList; header; header = header->next)
+    for (BlockHeader* header = blocks.freeList; header; header = header->nextFreeBlock)
     {
         freeCount += 1;
     }
@@ -166,7 +167,7 @@ Test(TextureStoreRowTooWide)
     BlockAllocator blocks = testInitTextureStore();
     Require(texInit(&g_TestStore, &blocks));
     u32 widest = (u32)((blocks.blockSize - sizeof(TextureBlock)) / sizeof(u32));
-    ExpectEq(widest, 16350);
+    ExpectEq(widest, 16382);
     ExpectEq(texCreate(&g_TestStore, "too wide", 0, widest + 1, 2, RenderFormat_Rgba8), RENDER_WHITE_TEXTURE);
     ExpectEq(blocks.blockCount, 1);
     u32 texture = texCreate(&g_TestStore, "widest", 0, widest, 2, RenderFormat_Rgba8);
