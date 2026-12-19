@@ -113,6 +113,21 @@ Test(FileIndexLeavingDirCancelsFetch)
     testFreeFileIndex();
 }
 
+Test(FileIndexCloseStopsFetch)
+{
+    testCreateFileIndex();
+    FileIndex* index = &g_TestFileIndex;
+    g_RcloneStub.unfinishedPollCount = 1;
+    fiOpenRoot(index, Str32Lit("fake-bucket"));
+    i64 jobId = g_RcloneStub.runningJobId;
+    fiClose(index);
+    ExpectEq(g_RcloneStub.stoppedJobId, jobId);
+    Expect(!fiUpdate(index));
+    ExpectEq(index->entryCount, 0);
+    ExpectEq(index->dirPath.size, 0);
+    testFreeFileIndex();
+}
+
 Test(FileIndexKeepsError)
 {
     testCreateFileIndex();

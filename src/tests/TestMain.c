@@ -284,6 +284,7 @@ static const TestCase g_Tests[] =
     TestEntry(FileIndexLoadsFromRemote),
     TestEntry(FileIndexOpensBucketRoot),
     TestEntry(FileIndexLeavingDirCancelsFetch),
+    TestEntry(FileIndexCloseStopsFetch),
     TestEntry(FileIndexKeepsError),
     TestEntry(FileIndexSorts),
     TestEntry(FileIndexKeepsWhatFits),

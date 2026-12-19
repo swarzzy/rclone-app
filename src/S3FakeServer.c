@@ -30,8 +30,8 @@ static b32 fakeCall(RcloneLibrary* rclone, const char* method, const char* input
     return ok;
 }
 
-static DWORD g_RelayDelayMs;
-static unsigned long g_ServePort;
+static u32 g_RelayDelayMs;
+static u32 g_ServePort;
 
 typedef struct FakeRelay
 {
@@ -58,6 +58,9 @@ static DWORD WINAPI fakeRelay(void* parameter)
             int size = send(relay->to, buffer + sentSize, receivedSize - sentSize, 0);
             if (size <= 0)
             {
+                // NOTE: Unblocks the other direction's recv, so its thread ends too.
+                shutdown(relay->from, SD_BOTH);
+                shutdown(relay->to, SD_BOTH);
                 return 0;
             }
             sentSize += size;
@@ -72,12 +75,25 @@ static DWORD WINAPI fakeRelayConnection(void* parameter)
 {
     SOCKET client = (SOCKET)parameter;
     SOCKET server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((u16)g_ServePort)};
+    struct sockaddr_in address =
+    {
+        .sin_family = AF_INET,
+        .sin_port = htons((u16)g_ServePort),
+    };
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (server != INVALID_SOCKET && connect(server, (struct sockaddr*)&address, sizeof(address)) == 0)
     {
-        FakeRelay requests = {.from = client, .to = server, .isDelayed = 1};
-        FakeRelay replies = {.from = server, .to = client};
+        FakeRelay requests =
+        {
+            .from = client,
+            .to = server,
+            .isDelayed = 1,
+        };
+        FakeRelay replies =
+        {
+            .from = server,
+            .to = client,
+        };
         HANDLE replyThread = CreateThread(0, 0, fakeRelay, &replies, 0, 0);
         if (replyThread)
         {
@@ -94,18 +110,29 @@ static DWORD WINAPI fakeRelayConnection(void* parameter)
     return 0;
 }
 
-static void fakeRunRelay(unsigned long port)
+// NOTE: Returns INVALID_SOCKET when the port can't be listened on.
+static SOCKET fakeListen(u32 port)
 {
     WSADATA data;
     SOCKET listener = WSAStartup(MAKEWORD(2, 2), &data) == 0 ? socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) : INVALID_SOCKET;
-    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((u16)port)};
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (listener == INVALID_SOCKET || bind(listener, (struct sockaddr*)&address, sizeof(address)) != 0 ||
-        listen(listener, SOMAXCONN) != 0)
+    struct sockaddr_in address =
     {
-        printf("Can't listen on 127.0.0.1:%lu\n", port);
-        return;
+        .sin_family = AF_INET,
+        .sin_port = htons((u16)port),
+    };
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (listener != INVALID_SOCKET && (bind(listener, (struct sockaddr*)&address, sizeof(address)) != 0 ||
+        listen(listener, SOMAXCONN) != 0))
+    {
+        closesocket(listener);
+        listener = INVALID_SOCKET;
     }
+    return listener;
+}
+
+// NOTE: Never returns.
+static void fakeRunRelay(SOCKET listener)
+{
     for (;;)
     {
         SOCKET client = accept(listener, 0, 0);
@@ -128,12 +155,15 @@ static void fakeRunRelay(unsigned long port)
 int main(int argCount, char** args)
 {
     char* end = 0;
-    unsigned long port = argCount == 3 || argCount == 4 ? strtoul(args[2], &end, 10) : 0;
-    b32 isValid = port != 0 && port <= 65535 && !*end;
+    unsigned long portArgument = argCount == 3 || argCount == 4 ? strtoul(args[2], &end, 10) : 0;
+    b32 isValid = portArgument != 0 && portArgument <= 65535 && !*end;
+    u32 port = (u32)portArgument;
     if (isValid && argCount == 4)
     {
-        g_RelayDelayMs = strtoul(args[3], &end, 10);
-        isValid = !*end && args[3][0];
+        // NOTE: At most a minute: strtoul wraps a negative value into a huge one.
+        unsigned long delayArgument = strtoul(args[3], &end, 10);
+        isValid = !*end && args[3][0] >= '0' && args[3][0] <= '9' && delayArgument <= 60000;
+        g_RelayDelayMs = (u32)delayArgument;
     }
     if (!isValid)
     {
@@ -171,11 +201,11 @@ int main(int argCount, char** args)
     g_ServePort = g_RelayDelayMs ? 0 : port;
     char start[160];
     snprintf(start, sizeof(start),
-        "{\"type\": \"s3\", \"fs\": \":memory:\", \"addr\": \"127.0.0.1:%lu\", \"auth_key\": \"\", \"vfs_cache_mode\": \"off\"}",
+        "{\"type\": \"s3\", \"fs\": \":memory:\", \"addr\": \"127.0.0.1:%u\", \"auth_key\": \"\", \"vfs_cache_mode\": \"off\"}",
         g_ServePort);
     RcloneRpcResult started = rclone.rpc("serve/start", start);
     const char* addressText = started.output ? strstr(started.output, "\"addr\": \"127.0.0.1:") : 0;
-    if (started.status != 200 || !addressText || sscanf(addressText, "\"addr\": \"127.0.0.1:%lu", &g_ServePort) != 1)
+    if (started.status != 200 || !addressText || sscanf(addressText, "\"addr\": \"127.0.0.1:%u", &g_ServePort) != 1)
     {
         printf("rclone serve/start failed: %s\n", started.output);
         return 1;
@@ -186,7 +216,7 @@ int main(int argCount, char** args)
     HINTERNET connection = session ? WinHttpConnect(session, L"127.0.0.1", (INTERNET_PORT)g_ServePort, 0) : 0;
     if (!connection)
     {
-        printf("Can't connect to 127.0.0.1:%lu\n", g_ServePort);
+        printf("Can't connect to 127.0.0.1:%u\n", g_ServePort);
         return 1;
     }
     S3FixtureObject object = {0};
@@ -205,13 +235,19 @@ int main(int argCount, char** args)
     WinHttpCloseHandle(session);
     fclose(fixture);
 
-    printf("Serving %u objects from %s at http://127.0.0.1:%lu, %lu ms delay. Ctrl+C stops.\n", count, args[1], port,
+    // NOTE: Listens before saying Serving, so whoever waits for it can connect at once.
+    SOCKET listener = g_RelayDelayMs ? fakeListen(port) : INVALID_SOCKET;
+    if (g_RelayDelayMs && listener == INVALID_SOCKET)
+    {
+        printf("Can't listen on 127.0.0.1:%u\n", port);
+        return 1;
+    }
+    printf("Serving %u objects from %s at http://127.0.0.1:%u, %u ms delay. Ctrl+C stops.\n", count, args[1], port,
         g_RelayDelayMs);
     fflush(stdout);
     if (g_RelayDelayMs)
     {
-        fakeRunRelay(port);
-        return 1;
+        fakeRunRelay(listener);
     }
     Sleep(INFINITE);
     return 0;

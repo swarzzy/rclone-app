@@ -132,6 +132,19 @@ void fiOpenRoot(FileIndex* index, Str32 rootPath)
     index->rootPathLength = (u32)index->dirPath.size;
 }
 
+void fiClose(FileIndex* index)
+{
+    remoteCancelListDir(index->remote);
+    index->dirPath.size = 0;
+    index->rootPathLength = 0;
+    index->pathTextUsedLength = 0;
+    index->entryCount = 0;
+    index->dirEntryCount = 0;
+    index->isLoading = 0;
+    Str32 noError = {0};
+    index->error = noError;
+}
+
 Str32 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry)
 {
     Str32 path = {0};

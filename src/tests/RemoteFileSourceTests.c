@@ -67,8 +67,7 @@ static char* testStubPrintf(const char* format, ...)
 
 // NOTE: One listing entry, for a key in the remote's directory, or deeper: then its first directory, once in a row.
 // isDirPass picks which of the two this pass prints.
-static void testStubPrintEntry(const char* key, i64 size, b32 isDirPass, b32* isFirst, const char** lastDir,
-    uptr* lastDirSize)
+static void testStubPrintEntry(const char* key, i64 size, b32 isDirPass, b32* isFirst, const char** lastDir, uptr* lastDirSize)
 {
     const char* remote = g_RcloneStub.remote;
     uptr remoteSize = strlen(remote);

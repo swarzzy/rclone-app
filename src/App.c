@@ -245,7 +245,11 @@ static Str32 appGetFileType(Str32 name)
     {
         return Str32Lit("File");
     }
-    Str32 extension = {.data = name.data + dotIndex, .size = name.size - dotIndex};
+    Str32 extension =
+    {
+        .data = name.data + dotIndex,
+        .size = name.size - dotIndex,
+    };
     Str32 type = appJoinText(&g_App.frame, extension, Str32Lit(" File"));
     for (uptr i = 0; i < extension.size && type.data; i += 1)
     {
@@ -673,6 +677,7 @@ static void appOpenSelectedRemote(void)
 {
     if (!g_App.remoteCount)
     {
+        fiClose(&g_App.fileIndex);
         return;
     }
     AppRemote* remote = &g_App.remotes[g_App.selectedRemote];

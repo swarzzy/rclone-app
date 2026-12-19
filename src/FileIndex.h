@@ -59,6 +59,8 @@ typedef struct FileIndex
 
 void fiCreate(FileIndex* index, RemoteFileSource* remote);
 void fiOpenRoot(FileIndex* index, Str32 rootPath);
+// Stops the listing and empties the index: no remote to list.
+void fiClose(FileIndex* index);
 // dirPath may point into the index (an entry's path, or a part of dirPath). Logs and keeps the open directory when the
 // path doesn't fit in pathText.
 void fiOpenDir(FileIndex* index, Str32 dirPath);

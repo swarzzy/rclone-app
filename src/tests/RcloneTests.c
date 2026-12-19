@@ -194,7 +194,15 @@ static void testListS3(MemoryStack* stack, MemoryStack* scratch, FILE* fixture, 
 
     char endpoint[64];
     i32 length = stbsp_snprintf(endpoint, sizeof(endpoint), "http://127.0.0.1:%u", port);
-    RcloneS3Remote s3 = {.endpoint = utf8ToStr32(stack, (Str8){.data = (u8*)endpoint, .size = (uptr)length})};
+    Str8 endpointText =
+    {
+        .data = (u8*)endpoint,
+        .size = (uptr)length,
+    };
+    RcloneS3Remote s3 =
+    {
+        .endpoint = utf8ToStr32(stack, endpointText),
+    };
     RcloneS3Remote* fs = &s3;
     Require(count == 16);
     RcloneListJob root = testListRemote(stack, scratch, fs, Str32Lit(""));
@@ -327,7 +335,11 @@ Test(RcloneInit)
     fclose(fixture);
 
     // NOTE: A secret without a key fails in rclone before any request.
-    RcloneS3Remote halfKey = {.endpoint = Str32Lit("http://127.0.0.1:1"), .secretAccessKey = Str32Lit("secret")};
+    RcloneS3Remote halfKey =
+    {
+        .endpoint = Str32Lit("http://127.0.0.1:1"),
+        .secretAccessKey = Str32Lit("secret"),
+    };
     RcloneListJob job = {0};
     rcListStart(&scratch, &stack, &halfKey, Str32Lit(""), &job);
     for (u32 i = 0; i < 500 && !job.finished; i += 1)
