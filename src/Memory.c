@@ -95,13 +95,23 @@ struct BlockHeader
 
 BlockAllocator mmCreateBlockAllocator(uptr allocationSize, uptr maxSize, uptr systemPageSize)
 {
-    b32 valid = allocationSize && !(allocationSize & (allocationSize - 1)) &&
-                 systemPageSize && allocationSize % systemPageSize == 0 &&
-                 maxSize && maxSize % allocationSize == 0;
-    Assert(valid);
     BlockAllocator blocks = {0};
-    if (!valid)
+    // NOTE: A power of two lets a shift convert byte offsets to block indices.
+    if (!allocationSize || (allocationSize & (allocationSize - 1)))
     {
+        InvalidPath;
+        return blocks;
+    }
+    // NOTE: Decommitting one block must never touch a neighbor's pages.
+    if (!systemPageSize || allocationSize % systemPageSize)
+    {
+        InvalidPath;
+        return blocks;
+    }
+    // NOTE: The reservation must hold a whole number of blocks, at least one.
+    if (!maxSize || maxSize % allocationSize)
+    {
+        InvalidPath;
         return blocks;
     }
 
@@ -118,6 +128,7 @@ BlockAllocator mmCreateBlockAllocator(uptr allocationSize, uptr maxSize, uptr sy
     }
     blocks.base = base;
     blocks.blockSize = allocationSize;
+    // NOTE: Count halvings to find the shift where 1 << blockShift equals blockSize.
     while (allocationSize > 1)
     {
         blocks.blockShift += 1;
@@ -128,6 +139,7 @@ BlockAllocator mmCreateBlockAllocator(uptr allocationSize, uptr maxSize, uptr sy
 
 static u8* mmGetBlockAddress(BlockAllocator* blocks, BlockHeader* header)
 {
+    // NOTE: Header i describes block i. Pointer subtraction counts headers, then the shift gives bytes.
     uptr index = header - (BlockHeader*)blocks->headers.memory;
     return blocks->base + (index << blocks->blockShift);
 }

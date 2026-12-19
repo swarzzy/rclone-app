@@ -25,7 +25,13 @@ BlockList blCreate(BlockAllocator* blocks, uptr elementSize, uptr elementAlignme
     Assert(elementSize && elementSize <= blocks->blockSize);
     Assert(elementAlignment && !(elementAlignment & (elementAlignment - 1)));
     Assert(elementAlignment <= blocks->blockSize && (uptr)blocks->base % elementAlignment == 0);
+
+    // NOTE: Round up to a multiple of the alignment so every slot starts aligned.
     list.stride = (elementSize + elementAlignment - 1) & ~(elementAlignment - 1);
+
+    // NOTE: Floor log2 keeps the largest power of two that fits in each block.
+    // The low dataShift bits select an element, the next addressShift bits its data block.
+    // The remaining bits index top. Any unused tail of a block stays empty.
     list.dataShift = blGetShift(blocks->blockSize / list.stride);
     list.addressShift = blGetShift(blocks->blockSize / sizeof(void*));
     list.dataMask = ((u64)1 << list.dataShift) - 1;
@@ -42,6 +48,8 @@ void* blGet(BlockList* list, u64 index)
     return data + (index & list->dataMask) * list->stride;
 }
 
+// Keep the first dataBlockCount blocks. A failed growth rolls back to the old allocation,
+// which can include empty blocks kept by blClear.
 static void blReleaseAfter(BlockList* list, u64 dataBlockCount)
 {
     while (list->dataBlockCount > dataBlockCount)
@@ -53,6 +61,7 @@ static void blReleaseAfter(BlockList* list, u64 dataBlockCount)
         u8** address = list->top[topIndex];
         mmBlockFree(list->blocks, address[slot]);
         address[slot] = 0;
+        // NOTE: We free from the end, so removing slot zero empties this address block.
         if (!slot)
         {
             mmBlockFree(list->blocks, address);
@@ -95,7 +104,7 @@ void blAddMany(BlockList* list, u64 count)
                 blReleaseAfter(list, previousBlockCount);
                 return;
             }
-            memset(address, 0, list->blocks->blockSize);
+            // NOTE: Only slots below dataBlockCount are read. Each is written as its block is added.
             list->top[topIndex] = address;
         }
         list->top[topIndex][block & list->addressMask] = data;
@@ -107,8 +116,19 @@ void blAddMany(BlockList* list, u64 count)
 void* blAppend(BlockList* list)
 {
     u64 index = list->count;
-    blAddMany(list, 1);
-    return index < list->count ? blGet(list, index) : 0;
+    if ((index >> list->dataShift) < list->dataBlockCount)
+    {
+        list->count += 1;
+    }
+    else
+    {
+        blAddMany(list, 1);
+        if (list->count == index)
+        {
+            return 0;
+        }
+    }
+    return blGet(list, index);
 }
 
 void* blInsertShift(BlockList* list, u64 index)

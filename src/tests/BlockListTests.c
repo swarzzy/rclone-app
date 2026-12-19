@@ -109,7 +109,16 @@ Test(BlockListGrowth)
 
     blocks = mmCreateBlockAllocator(pageSize, 4 * pageSize, pageSize);
     list = blCreate(&blocks, pageSize, 8);
+    // NOTE: Reuse dirty memory for the address block. Only the first pointer is needed.
+    u8* address = mmBlockAlloc(&blocks);
+    void* data = mmBlockAlloc(&blocks);
+    Require(address && data);
+    memset(address, 0xAB, pageSize);
+    mmBlockFree(&blocks, address);
+    mmBlockFree(&blocks, data);
     blAddMany(&list, 1);
+    Require((u8*)list.top[0] == address);
+    ExpectEq(address[pageSize - 1], 0xAB);
     Require(list.count == 1);
     u8* first = blGet(&list, 0);
     *first = 42;
