@@ -251,6 +251,8 @@ namespace RcloneApp
             task.ExternalLibs.Add("d3d11.lib");
             task.ExternalLibs.Add("dxgi.lib");
             task.ExternalLibs.Add("dxguid.lib");
+            task.ExternalLibs.Add("ole32.lib");
+            task.ExternalLibs.Add("uuid.lib");
 
             task.Sources.Add("src/Win32Platform.c");
             task.Sources.Add("src/DebugOverlay.c");
@@ -270,6 +272,7 @@ namespace RcloneApp
             task.Sources.Add("src/Rclone.c");
             task.Sources.Add("src/RemoteFileSource.c");
             task.Sources.Add("src/FileIndex.c");
+            task.Sources.Add("src/Transfer.c");
             task.Sources.Add("src/D3D11Renderer.c");
             task.Sources.Add("src/TextureStore.c");
 
