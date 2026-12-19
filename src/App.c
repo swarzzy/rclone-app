@@ -89,6 +89,8 @@ typedef struct AppState
     // NOTE: permanent lives as long as the app. frame is rewound after every update.
     MemoryStack permanent;
     MemoryStack frame;
+    // NOTE: General-purpose 64 KB blocks that live as long as the app.
+    BlockAllocator blocks;
     TextContext* text;
     TextFont* font;
     UiContext* ui;
@@ -1422,10 +1424,11 @@ static UiIcon appLoadIcon(Str8 exeDirectory, Str8 name)
 
 b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount, b32 isOverlayScript)
 {
-    // NOTE: Address space only; pages are committed as the stacks grow.
+    // NOTE: Address space only; pages are committed as the stacks grow and blocks are allocated.
     g_App.permanent = mmStackReserve(Gigabytes(1));
     g_App.frame = mmStackReserve(Gigabytes(1));
-    if (!g_App.permanent.memory || !g_App.frame.memory)
+    g_App.blocks = mmCreateBlockAllocator(Kilobytes(64), Gigabytes(1), systemInfo->pageSize);
+    if (!g_App.permanent.memory || !g_App.frame.memory || !g_App.blocks.base)
     {
         return 0;
     }
