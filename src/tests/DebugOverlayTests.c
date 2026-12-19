@@ -373,6 +373,9 @@ Test(OverlayTextures)
     Expect(str32Equals(size->text, Str32Lit("2048 x 2048")));
     Expect(str32Equals(format->text, Str32Lit("R8")));
     Expect(str32Equals(blocks->text, Str32Lit("67")));
+    const UiWidget* allocated = testFind(panel, Str32Lit("Allocated"));
+    Require(allocated);
+    Expect(str32Equals(allocated->text, Str32Lit("4.2 MB")));
     u32 previewCommandCount = 0;
     for (u32 index = 0; index < g_TestDrawList.commandCount; index += 1)
     {

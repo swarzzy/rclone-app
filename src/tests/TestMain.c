@@ -81,15 +81,16 @@ void sysLog(LogLevel level, const char* format, ...)
 
 // NOTE: The tests have no GPU: textures live only in the renderer's store, emptied before each test.
 static BlockAllocator g_TestTextureBlocks;
+static TextureStore g_TestTextureStore;
 
 u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format)
 {
-    return texCreate(&g_RenderTextures, name, pixels, width, height, format);
+    return texCreate(&g_TestTextureStore, name, pixels, width, height, format);
 }
 
 void rDestroyTexture(u32 texture)
 {
-    texDestroy(&g_RenderTextures, texture);
+    texDestroy(&g_TestTextureStore, texture);
 }
 
 void rUpdateTexture(u32 texture)
@@ -97,13 +98,23 @@ void rUpdateTexture(u32 texture)
     (void)texture;
 }
 
+u8* rGetTextureRow(u32 texture, u32 y)
+{
+    return texGetRow(&g_TestTextureStore, texture, y);
+}
+
+const RenderTextureInfo* rGetTexture(u32 texture)
+{
+    return texGetInfo(&g_TestTextureStore, texture);
+}
+
 static void testDestroyTextures(void)
 {
-    for (u32 texture = RENDER_WHITE_TEXTURE + 1; texture < g_RenderTextures.slotCount; texture += 1)
+    for (u32 texture = RENDER_WHITE_TEXTURE + 1; texture < g_TestTextureStore.slotCount; texture += 1)
     {
-        if (g_RenderTextures.slots[texture].isLive)
+        if (g_TestTextureStore.slots[texture].isLive)
         {
-            texDestroy(&g_RenderTextures, texture);
+            texDestroy(&g_TestTextureStore, texture);
         }
     }
 }
@@ -330,7 +341,7 @@ int main(int argc, char** argv)
     SYSTEM_INFO systemInfo = {0};
     GetSystemInfo(&systemInfo);
     g_TestTextureBlocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, systemInfo.dwPageSize);
-    if (!texInit(&g_RenderTextures, &g_TestTextureBlocks))
+    if (!texInit(&g_TestTextureStore, &g_TestTextureBlocks))
     {
         printf("FAIL can't create the white texture\n");
         return 1;

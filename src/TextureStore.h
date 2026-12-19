@@ -34,9 +34,6 @@ typedef struct TextureStore
     TextureSlot slots[RENDER_MAX_TEXTURES];
 } TextureStore;
 
-// NOTE: The renderer's store, behind rGetTextureCount, rGetTexture and rGetTextureRow.
-extern TextureStore g_RenderTextures;
-
 // NOTE: Takes the blocks and creates the white texture in slot 0. Returns 0 when its block can't be allocated.
 b32 texInit(TextureStore* store, BlockAllocator* blocks);
 // NOTE: Takes the lowest free slot above the white texture. Returns 0 (the white texture) when no slot is free, a row is
@@ -44,6 +41,8 @@ b32 texInit(TextureStore* store, BlockAllocator* blocks);
 u32 texCreate(TextureStore* store, const char* name, const void* pixels, u32 width, u32 height, RenderFormat format);
 void texDestroy(TextureStore* store, u32 texture);
 u8* texGetRow(TextureStore* store, u32 texture, u32 y);
+// NOTE: 0 for a destroyed or unused slot.
+const RenderTextureInfo* texGetInfo(TextureStore* store, u32 texture);
 u8* texGetBlockRows(TextureBlock* block);
 // NOTE: Rows in the block that starts at row firstRow: rowsPerBlock, or fewer in the last block.
 u32 texGetBlockRowCount(const TextureSlot* slot, u32 firstRow);

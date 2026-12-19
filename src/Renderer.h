@@ -48,7 +48,6 @@ static inline uptr rGetFormatPixelSize(RenderFormat format)
     return format == RenderFormat_R8 ? 1 : 4;
 }
 
-// NOTE: What the texture viewer shows of a texture.
 typedef struct RenderTextureInfo
 {
     const char* name;
@@ -56,6 +55,7 @@ typedef struct RenderTextureInfo
     u32 height;
     RenderFormat format;
     u32 blockCount;
+    uptr allocatedSize; // NOTE: Bytes the texture's blocks take, unused space and headers included.
 } RenderTextureInfo;
 
 // NOTE: The pixel shader a command draws with.
@@ -108,7 +108,7 @@ b32 rEndFrame(void);
 // renderer finds the loss itself in rEndFrame and the next rBeginFrame builds a new device.
 void rLoseDevice(void);
 // NOTE: Copies pixels, width * height pixels of the format, into the renderer's own blocks, which it uploads again after
-// a device loss; pixels 0 gives zeros. name is a static string, for the texture viewer. Returns 0 (the white texture)
+// a device loss; pixels 0 gives zeros. name is a static string, kept with the texture. Returns 0 (the white texture)
 // when all RENDER_MAX_TEXTURES slots are taken, a side is longer than the GPU takes, a row doesn't fit in a block, or the
 // blocks run out.
 u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format);
@@ -119,9 +119,7 @@ void rDestroyTexture(u32 texture);
 u8* rGetTextureRow(u32 texture, u32 y);
 // NOTE: Uploads the texture's pixels again, after the caller changed its rows.
 void rUpdateTexture(u32 texture);
-// NOTE: Slots used so far, live or destroyed: textures are [0, count).
-u32 rGetTextureCount(void);
-// NOTE: 0 for a destroyed or unused slot.
+// NOTE: Textures are slots [0, RENDER_MAX_TEXTURES); 0 for a destroyed or unused slot.
 const RenderTextureInfo* rGetTexture(u32 texture);
 
 static inline void rListReset(DrawList* list, DrawRect clip)

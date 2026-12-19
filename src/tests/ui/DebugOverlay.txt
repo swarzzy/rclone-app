@@ -55,6 +55,7 @@ wait "Texture list/font atlas" value 1
 expect Size text "2048 x 2048"
 expect Format text "R8"
 expect Blocks text "67"
+expect Allocated text "4.2 MB"
 shot build/debug-overlay-textures.png
 dump
 

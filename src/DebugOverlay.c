@@ -1215,8 +1215,7 @@ static void ovlDrawTextures(UiContext* ui)
     u32 liveCount = 0;
     uptr totalSize = 0;
     u32 totalBlockCount = 0;
-    u32 slotCount = rGetTextureCount();
-    for (u32 texture = 0; texture < slotCount; texture += 1)
+    for (u32 texture = 0; texture < RENDER_MAX_TEXTURES; texture += 1)
     {
         const RenderTextureInfo* info = rGetTexture(texture);
         if (info)
@@ -1268,6 +1267,7 @@ static void ovlDrawTextures(UiContext* ui)
             uiLabelValue(ui, Str32Lit("Size"), ovlFormat("%u x %u", info->width, info->height));
             uiLabelValue(ui, Str32Lit("Format"), ovlAsciiText(&g_Overlay.frame, ovlGetFormatName(info->format)));
             uiLabelValue(ui, Str32Lit("Bytes"), ovlSize(ovlGetTextureSize(info)));
+            uiLabelValue(ui, Str32Lit("Allocated"), ovlSize(info->allocatedSize));
             uiLabelValue(ui, Str32Lit("Blocks"), ovlFormat("%u", info->blockCount));
             ovlDrawTexturePreview(ui, g_Overlay.selectedTexture, info);
         }

@@ -44,6 +44,8 @@ typedef struct D3D11State
 } D3D11State;
 
 static D3D11State g_D3D11;
+// NOTE: Outside g_D3D11, which a device rebuild clears: the rebuild uploads every texture again from here.
+static TextureStore g_TextureStore;
 
 static b32 d3d11TryCreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverType)
 {
@@ -230,7 +232,7 @@ static b32 d3d11CreatePipeline(void)
 // NOTE: One copy per block of the store: its rows are one contiguous run.
 static void d3d11UploadTexture(u32 texture)
 {
-    TextureSlot* slot = &g_RenderTextures.slots[texture];
+    TextureSlot* slot = &g_TextureStore.slots[texture];
     ID3D11Resource* resource = NULL;
     ID3D11ShaderResourceView_GetResource(g_D3D11.textures[texture], &resource);
     u32 firstRow = 0;
@@ -254,7 +256,7 @@ static void d3d11UploadTexture(u32 texture)
 
 static b32 d3d11CreateTexture(u32 texture)
 {
-    const RenderTextureInfo* info = &g_RenderTextures.slots[texture].info;
+    const RenderTextureInfo* info = &g_TextureStore.slots[texture].info;
     D3D11_TEXTURE2D_DESC desc = {0};
     desc.Width = info->width;
     desc.Height = info->height;
@@ -300,9 +302,9 @@ static b32 d3d11Create(void)
     {
         return 0;
     }
-    for (u32 texture = 0; texture < g_RenderTextures.slotCount; texture += 1)
+    for (u32 texture = 0; texture < g_TextureStore.slotCount; texture += 1)
     {
-        if (g_RenderTextures.slots[texture].isLive && !d3d11CreateTexture(texture))
+        if (g_TextureStore.slots[texture].isLive && !d3d11CreateTexture(texture))
         {
             return 0;
         }
@@ -356,7 +358,7 @@ static void d3d11Release(void)
 
 b32 rInit(void* window, BlockAllocator* textureBlocks)
 {
-    if (!texInit(&g_RenderTextures, textureBlocks))
+    if (!texInit(&g_TextureStore, textureBlocks))
     {
         return 0;
     }
@@ -509,7 +511,7 @@ u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, 
     {
         return RENDER_WHITE_TEXTURE;
     }
-    u32 texture = texCreate(&g_RenderTextures, name, pixels, width, height, format);
+    u32 texture = texCreate(&g_TextureStore, name, pixels, width, height, format);
     // NOTE: A failure here is a lost device; the rebuild in rBeginFrame creates every texture again.
     if (texture != RENDER_WHITE_TEXTURE && !g_D3D11.lost && !d3d11CreateTexture(texture))
     {
@@ -527,7 +529,17 @@ void rDestroyTexture(u32 texture)
         ID3D11ShaderResourceView_Release(g_D3D11.textures[texture]);
         g_D3D11.textures[texture] = NULL;
     }
-    texDestroy(&g_RenderTextures, texture);
+    texDestroy(&g_TextureStore, texture);
+}
+
+u8* rGetTextureRow(u32 texture, u32 y)
+{
+    return texGetRow(&g_TextureStore, texture, y);
+}
+
+const RenderTextureInfo* rGetTexture(u32 texture)
+{
+    return texGetInfo(&g_TextureStore, texture);
 }
 
 void rLoseDevice(void)

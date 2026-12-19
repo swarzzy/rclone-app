@@ -2,8 +2,6 @@
 
 #include <string.h>
 
-TextureStore g_RenderTextures;
-
 u8* texGetBlockRows(TextureBlock* block)
 {
     return (u8*)(block + 1);
@@ -33,17 +31,20 @@ static void texFreeBlocks(TextureStore* store, TextureBlock* firstBlock)
 static b32 texFillSlot(TextureStore* store, u32 texture, const char* name, const void* pixels, u32 width, u32 height, RenderFormat format)
 {
     Assert(width > 0 && height > 0 && format < RenderFormat_Count);
+
     // NOTE: A zeroed allocator has no blocks.
     if (store->blocks->blockSize <= sizeof(TextureBlock))
     {
         return 0;
     }
+
     uptr rowSize = (uptr)width * rGetFormatPixelSize(format);
     uptr blockRowsSize = store->blocks->blockSize - sizeof(TextureBlock);
     if (rowSize > blockRowsSize)
     {
         return 0;
     }
+
     uptr rowsPerBlock = blockRowsSize / rowSize;
     if (rowsPerBlock > height)
     {
@@ -78,6 +79,7 @@ static b32 texFillSlot(TextureStore* store, u32 texture, const char* name, const
         *link = block;
         link = &block->nextBlock;
         slot.info.blockCount += 1;
+        slot.info.allocatedSize += store->blocks->allocationSize;
 
         u32 rowCount = texGetBlockRowCount(&slot, firstRow);
         uptr blockPixelsSize = rowCount * rowSize;
@@ -146,21 +148,11 @@ u8* texGetRow(TextureStore* store, u32 texture, u32 y)
     return texGetBlockRows(block) + (uptr)(y % slot->rowsPerBlock) * slot->rowSize;
 }
 
-u8* rGetTextureRow(u32 texture, u32 y)
+const RenderTextureInfo* texGetInfo(TextureStore* store, u32 texture)
 {
-    return texGetRow(&g_RenderTextures, texture, y);
-}
-
-u32 rGetTextureCount(void)
-{
-    return g_RenderTextures.slotCount;
-}
-
-const RenderTextureInfo* rGetTexture(u32 texture)
-{
-    if (texture >= g_RenderTextures.slotCount || !g_RenderTextures.slots[texture].isLive)
+    if (texture >= store->slotCount || !store->slots[texture].isLive)
     {
         return 0;
     }
-    return &g_RenderTextures.slots[texture].info;
+    return &store->slots[texture].info;
 }

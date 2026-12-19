@@ -110,6 +110,7 @@ Test(TextureStoreRowsStayInBlocks)
         u32 texture = texCreate(&g_TestStore, "r8", pixels, size, size, RenderFormat_R8);
         Require(texture != RENDER_WHITE_TEXTURE);
         ExpectEq(g_TestStore.slots[texture].info.blockCount, expectedBlockCounts[i]);
+        ExpectEq(g_TestStore.slots[texture].info.allocatedSize, expectedBlockCounts[i] * RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE);
         testExpectTextureRowsInBlocks(texture);
     }
     testFreeTextureStore(&blocks);
