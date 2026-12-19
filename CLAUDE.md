@@ -19,6 +19,7 @@ Who works: each thread is run by one agent, Claude or Codex, picked by the owner
 - Simplicity, control, deep understanding. Ignore dogma (Clean Code, SOLID); write like a 30-year C programmer who dislikes OOP.
 - A solution that needs lots of edge-case logic is the wrong one; find another. Do fewer things, reliably.
 - Only code the user asked for and that is used. No helpers, options or API "for later".
+- Design unclear: ask the owner before building.
 - rclone asks: don't trust them blindly. First check the ask is possible and sensible, and look for a better approach.
 - Every token matters: keep answers, docs and log lines short. Never in names: identifiers are full and clear (STYLE.md, Naming).
 
@@ -33,8 +34,8 @@ Who works: each thread is run by one agent, Claude or Codex, picked by the owner
 7. **Debugger, only where tests can't see the state:** platform and input, GPU, timing and threads, build config; also when a test passes suspiciously or a bug can't be explained. Step the new code once on the debug build with cdb, walking the paths no test covers.
 8. **PR.** `Closes #N` for its issue. Say briefly what the review found and fixed, and the debugger outcome if it ran.
 
-In the PR's review cycle: no new review; step through again only after a major change.
+In the PR's review cycle: no new review; step through again only after a major change. Before saying a PR is ready, read every review comment and address each one.
 
 ## 4. When the user says you got something wrong
 
-Append one line to [docs/agent-lessons.md](docs/agent-lessons.md): date, what was wrong, what to do instead.
+Any correction from the owner counts: in chat, a PR review comment, or a changed decision. In the same turn, before fixing it, append one line to [docs/agent-lessons.md](docs/agent-lessons.md): date, what was wrong, what to do instead. Commit it with the fix, in the same PR. Before every PR or "ready": was I corrected during this task? Then the line is there.
