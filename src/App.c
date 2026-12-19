@@ -1462,7 +1462,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     g_App.permanent = mmStackReserve(Gigabytes(1));
     g_App.frame = mmStackReserve(Gigabytes(1));
     g_App.secondFrame = mmStackReserve(Gigabytes(1));
-    g_App.blocks = mmCreateBlockAllocator(Kilobytes(64), Gigabytes(1), systemInfo->pageSize);
+    g_App.blocks = mmCreateBlockAllocator(Kilobytes(64), Gigabytes(128), systemInfo->pageSize);
     if (!g_App.permanent.memory || !g_App.frame.memory || !g_App.secondFrame.memory || !g_App.blocks.base)
     {
         return 0;
@@ -1558,6 +1558,10 @@ b32 appUpdate(SysInput* input, f32 dt)
         connection = appGetSelectedConnection();
     }
     TransferUpdateResult transferResult = xferUpdate(&g_App.transferQueue, &connection, sysGetSeconds());
+    if (transferResult.didRunOutOfBlocks)
+    {
+        g_App.transferError = Str32Lit("Out of memory: every transfer stopped.");
+    }
     // NOTE: The folder the uploads went into shows them; a listing of another folder is left alone.
     if (transferResult.didUploadsFinish && g_App.fileIndex.dirPath.size && !isLoading)
     {

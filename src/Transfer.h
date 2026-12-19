@@ -79,6 +79,7 @@ typedef struct TransferQueue
     Scratch scratch; // NOTE: rclone calls use first; rclone's error waits on second until it is copied into an entry.
     f64 lastPollTime; // NOTE: Seconds.
     b32 hasUploadSucceeded; // NOTE: An upload ended done since didUploadsFinish was last reported.
+    b32 hasRunOutOfBlocks; // NOTE: Everything stopped since didRunOutOfBlocks was last reported.
     u32 runningCount;
     TransferChain pending;
     TransferChain failed;
@@ -90,6 +91,7 @@ typedef struct TransferUpdateResult
 {
     b32 isActive; // NOTE: A transfer is pending or running: keep updating.
     b32 didUploadsFinish; // NOTE: 1 on the first update no upload is pending or running, when one ended done since.
+    b32 didRunOutOfBlocks; // NOTE: A transfer found no block to move into: every job stopped, every row cleared.
 } TransferUpdateResult;
 
 // NOTE: One row of the transfers list. The texts point into the queue: valid until the queue changes.

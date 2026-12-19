@@ -279,3 +279,30 @@ Test(TransferQueueRejectsTooLongPaths)
     xferClearFinished(queue);
     testFreeTransfers();
 }
+
+// NOTE: A transfer with no block to move into stops every job and clears every row.
+Test(TransferQueueStopsAllWithNoBlockLeft)
+{
+    TransferQueue* queue = testCreateTransfers();
+    mmReleaseBlockAllocator(&g_TestTransfers.blocks);
+    g_TestTransfers.blocks = mmCreateBlockAllocator(XFER_BLOCK_SIZE, XFER_BLOCK_SIZE, testPageSize());
+    g_RcloneStub.copyUnfinishedPollCount = 1;
+    // NOTE: Over half a block each: one entry per block, and the one block goes back as a transfer starts.
+    Expect(xferAdd(queue, TransferDirection_Download, testLongPath(9000, 1), Str32Lit("C:\\a"), 10));
+    testUpdateTransfers(1.0);
+    Expect(xferAdd(queue, TransferDirection_Download, testLongPath(9000, 2), Str32Lit("C:\\b"), 10));
+    testUpdateTransfers(1.25);
+    ExpectEq(queue->runningCount, 2);
+    Expect(xferAdd(queue, TransferDirection_Download, testLongPath(9000, 3), Str32Lit("C:\\c"), 10));
+    Expect(!xferAdd(queue, TransferDirection_Download, testLongPath(9000, 4), Str32Lit("C:\\d"), 10));
+
+    // NOTE: The first job ends done, with the block held by the pending one.
+    TransferUpdateResult result = testUpdateTransfers(1.5);
+    Expect(result.didRunOutOfBlocks && !result.isActive);
+    ExpectEq(xferGetRowCount(queue), 0);
+    ExpectEq(g_RcloneStub.runningCopyCount, 0);
+    ExpectEq(queue->pending.blockCount + queue->failed.blockCount + queue->done.blockCount, 0);
+    result = testUpdateTransfers(1.75);
+    Expect(!result.didRunOutOfBlocks);
+    testFreeTransfers();
+}

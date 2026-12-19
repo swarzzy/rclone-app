@@ -332,9 +332,9 @@ static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b
     return !json.failed && jsonPeek(&json) == 0;
 }
 
-// NOTE: Rewinds scratch; the files or error stay on stack. A reply that isn't 200, or a finished job that didn't
-// succeed, finishes the job with an error.
-static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMark mark, i32 status, Str8 reply, RcloneListJob* job)
+// NOTE: The files or error stay on stack. A reply that isn't 200, or a finished job that didn't succeed, finishes the
+// job with an error.
+static void rcListReply(MemoryStack* stack, i32 status, Str8 reply, RcloneListJob* job)
 {
     MemoryStackMark stackMark = mmStackGetMarkNamed(stack, "file listing");
     RcloneListJob parsed = *job;
@@ -361,7 +361,6 @@ static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMar
         job->files = 0;
         job->fileCount = 0;
     }
-    mmStackRewind(scratch, mark);
 }
 
 // NOTE: The rc input parts[0] values[0] parts[1] ... values[valueCount - 1] parts[valueCount], each value converted to
@@ -426,7 +425,8 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote*
     }
     Str8 reply = {0};
     i32 status = rcCall(scratch, "operations/list", input, &reply);
-    rcListReply(scratch, stack, mark, status, reply, job);
+    rcListReply(stack, status, reply, job);
+    mmStackRewind(scratch, mark);
 }
 
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
@@ -436,7 +436,8 @@ void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
     stbsp_snprintf(input, sizeof(input), "{\"jobid\": %lld}", (long long)job->id);
     Str8 reply = {0};
     i32 status = rcCall(scratch, "job/status", input, &reply);
-    rcListReply(scratch, stack, mark, status, reply, job);
+    rcListReply(stack, status, reply, job);
+    mmStackRewind(scratch, mark);
 }
 
 // NOTE: Splits C:\dir\name at its last separator: rclone's local fs is the folder, the name its remote. A folder keeps

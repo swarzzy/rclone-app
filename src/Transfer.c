@@ -27,8 +27,6 @@ typedef struct TransferBlock
     uptr liveCount; // NOTE: Entries that aren't holes.
 } TransferBlock;
 
-#define XFER_BLOCK_HEADER_SIZE sizeof(TransferBlock)
-
 static u32* xferGetEntryText(TransferEntry* entry)
 {
     return (u32*)(entry + 1);
@@ -48,8 +46,13 @@ static TransferBlock* xferPushBlock(TransferQueue* queue, TransferChain* chain)
     {
         return 0;
     }
-    TransferBlock empty = {.usedSize = XFER_BLOCK_HEADER_SIZE};
+
+    TransferBlock empty =
+    {
+        .usedSize = sizeof(TransferBlock),
+    };
     *block = empty;
+
     if (chain->lastBlock)
     {
         ((TransferBlock*)chain->lastBlock)->nextBlock = (u8*)block;
@@ -97,6 +100,7 @@ static TransferEntry* xferPushEntry(TransferQueue* queue, TransferChain* chain, 
             return 0;
         }
     }
+
     TransferEntry* entry = (TransferEntry*)((u8*)block + block->usedSize);
     block->usedSize += entrySize;
     block->liveCount += 1;
@@ -109,6 +113,7 @@ static void xferPopEntry(TransferQueue* queue, TransferChain* chain, u8* block, 
     Assert(!entry->isRemoved);
     entry->isRemoved = 1;
     ((TransferBlock*)block)->liveCount -= 1;
+
     while (chain->firstBlock && !((TransferBlock*)chain->firstBlock)->liveCount)
     {
         xferPopBlock(queue, chain);
@@ -125,9 +130,10 @@ static TransferEntry* xferNextEntry(u8** block, uptr* offset)
         if (*offset >= header->usedSize)
         {
             *block = header->nextBlock;
-            *offset = XFER_BLOCK_HEADER_SIZE;
+            *offset = sizeof(TransferBlock);
             continue;
         }
+
         TransferEntry* entry = (TransferEntry*)(*block + *offset);
         *offset += entry->entrySize;
         if (!entry->isRemoved)
@@ -147,6 +153,7 @@ static b32 xferAppend(TransferQueue* queue, TransferChain* chain, TransferEntry 
     {
         errorLength = XFER_MAX_TEXT_LENGTH - remotePath.size - localPath.size;
     }
+
     uptr textLength = remotePath.size + localPath.size + errorLength;
     uptr entrySize = AlignTo(sizeof(TransferEntry) + textLength * sizeof(u32), u64);
     TransferEntry* entry = xferPushEntry(queue, chain, entrySize);
@@ -154,12 +161,14 @@ static b32 xferAppend(TransferQueue* queue, TransferChain* chain, TransferEntry 
     {
         return 0;
     }
+
     *entry = values;
     entry->entrySize = entrySize;
     entry->isRemoved = 0;
     entry->remotePathLength = (u32)remotePath.size;
     entry->localPathLength = (u32)localPath.size;
     entry->errorLength = (u32)errorLength;
+
     u32* text = xferGetEntryText(entry);
     // NOTE: An empty text may have no data, and memcpy wants a valid pointer even for 0 bytes.
     if (remotePath.size)
@@ -174,6 +183,7 @@ static b32 xferAppend(TransferQueue* queue, TransferChain* chain, TransferEntry 
     {
         memcpy(text + remotePath.size + localPath.size, error.data, errorLength * sizeof(u32));
     }
+
     chain->entryCount += 1;
     chain->uploadCount += values.direction == TransferDirection_Upload;
     chain->size += values.size;
@@ -192,32 +202,72 @@ static void xferRemove(TransferQueue* queue, TransferChain* chain, u8* block, Tr
 
 static Str32 xferGetRemotePath(TransferEntry* entry)
 {
-    Str32 path = {xferGetEntryText(entry), entry->remotePathLength};
+    Str32 path =
+    {
+        .data = xferGetEntryText(entry),
+        .size = entry->remotePathLength,
+    };
     return path;
 }
 
 static Str32 xferGetLocalPath(TransferEntry* entry)
 {
-    Str32 path = {xferGetEntryText(entry) + entry->remotePathLength, entry->localPathLength};
+    Str32 path =
+    {
+        .data = xferGetEntryText(entry) + entry->remotePathLength,
+        .size = entry->localPathLength,
+    };
     return path;
 }
 
 static Str32 xferGetError(TransferEntry* entry)
 {
-    Str32 error = {xferGetEntryText(entry) + entry->remotePathLength + entry->localPathLength, entry->errorLength};
+    Str32 error =
+    {
+        .data = xferGetEntryText(entry) + entry->remotePathLength + entry->localPathLength,
+        .size = entry->errorLength,
+    };
     return error;
 }
 
 static Str32 xferGetActiveRemotePath(ActiveTransfer* active)
 {
-    Str32 path = {active->text, active->remotePathLength};
+    Str32 path =
+    {
+        .data = active->text,
+        .size = active->remotePathLength,
+    };
     return path;
 }
 
 static Str32 xferGetActiveLocalPath(ActiveTransfer* active)
 {
-    Str32 path = {active->text + active->remotePathLength, active->localPathLength};
+    Str32 path =
+    {
+        .data = active->text + active->remotePathLength,
+        .size = active->localPathLength,
+    };
     return path;
+}
+
+// NOTE: No block left to keep a transfer in: rare enough that stopping everything beats losing single transfers.
+static void xferStopAll(TransferQueue* queue)
+{
+    for (u32 i = 0; i < XFER_MAX_RUNNING_COUNT; i += 1)
+    {
+        ActiveTransfer* active = &queue->active[i];
+        if (active->isUsed)
+        {
+            rcJobStop(queue->scratch.first, active->jobId);
+            active->isUsed = 0;
+        }
+    }
+    queue->runningCount = 0;
+
+    xferFreeChain(queue, &queue->pending);
+    xferFreeChain(queue, &queue->failed);
+    xferFreeChain(queue, &queue->done);
+    queue->hasRunOutOfBlocks = 1;
 }
 
 void xferCreate(TransferQueue* queue, BlockAllocator* blocks, Scratch scratch)
@@ -227,7 +277,9 @@ void xferCreate(TransferQueue* queue, BlockAllocator* blocks, Scratch scratch)
     queue->scratch = scratch;
     queue->lastPollTime = 0.0;
     queue->hasUploadSucceeded = 0;
+    queue->hasRunOutOfBlocks = 0;
     queue->runningCount = 0;
+
     xferCreateChain(&queue->pending);
     xferCreateChain(&queue->failed);
     xferCreateChain(&queue->done);
@@ -243,6 +295,7 @@ b32 xferAdd(TransferQueue* queue, TransferDirection direction, Str32 remotePath,
     {
         return 0;
     }
+
     TransferEntry values =
     {
         .direction = direction,
@@ -262,6 +315,7 @@ static void xferFinishJobCall(TransferQueue* queue, ActiveTransfer* active, Rclo
         active->bytesDone = job->bytesDone < active->size ? job->bytesDone : active->size;
         return;
     }
+
     b32 hasFailed = job->error.size != 0;
     TransferEntry values =
     {
@@ -270,18 +324,24 @@ static void xferFinishJobCall(TransferQueue* queue, ActiveTransfer* active, Rclo
         .size = active->size,
         .bytesDone = hasFailed ? active->bytesDone : active->size,
     };
-    // NOTE: With no block left the transfer is dropped from the list; the copy itself already ended.
-    xferAppend(queue, hasFailed ? &queue->failed : &queue->done, values, xferGetActiveRemotePath(active),
-        xferGetActiveLocalPath(active), job->error);
-    queue->hasUploadSucceeded |= !hasFailed && active->direction == TransferDirection_Upload;
+    TransferChain* chain = hasFailed ? &queue->failed : &queue->done;
+    Str32 remotePath = xferGetActiveRemotePath(active);
+    Str32 localPath = xferGetActiveLocalPath(active);
     active->isUsed = 0;
     queue->runningCount -= 1;
+    if (!xferAppend(queue, chain, values, remotePath, localPath, job->error))
+    {
+        xferStopAll(queue);
+        return;
+    }
+
+    queue->hasUploadSucceeded |= !hasFailed && values.direction == TransferDirection_Upload;
 }
 
 static TransferEntry* xferGetPendingHead(TransferQueue* queue)
 {
     u8* block = queue->pending.firstBlock;
-    uptr offset = XFER_BLOCK_HEADER_SIZE;
+    uptr offset = sizeof(TransferBlock);
     return xferNextEntry(&block, &offset);
 }
 
@@ -294,6 +354,7 @@ static void xferStartNext(TransferQueue* queue, const RemoteConnection* connecti
         active = queue->active[i].isUsed ? 0 : &queue->active[i];
     }
     Assert(active);
+
     TransferEntry* entry = xferGetPendingHead(queue);
     active->isUsed = 1;
     active->direction = entry->direction;
@@ -340,7 +401,10 @@ TransferUpdateResult xferUpdate(TransferQueue* queue, const RemoteConnection* co
             ActiveTransfer* active = &queue->active[i];
             if (active->isUsed)
             {
-                RcloneCopyJob job = {.id = active->jobId};
+                RcloneCopyJob job =
+                {
+                    .id = active->jobId,
+                };
                 MemoryStackMark errorMark = mmStackGetMark(queue->scratch.second);
                 rcCopyPoll(queue->scratch.first, queue->scratch.second, &job);
                 xferFinishJobCall(queue, active, &job);
@@ -348,10 +412,12 @@ TransferUpdateResult xferUpdate(TransferQueue* queue, const RemoteConnection* co
             }
         }
     }
+
     while (queue->runningCount < XFER_MAX_RUNNING_COUNT && queue->pending.entryCount)
     {
         xferStartNext(queue, connection);
     }
+
     b32 isUploadActive = queue->pending.uploadCount != 0;
     for (u32 i = 0; i < XFER_MAX_RUNNING_COUNT; i += 1)
     {
@@ -360,6 +426,8 @@ TransferUpdateResult xferUpdate(TransferQueue* queue, const RemoteConnection* co
     result.isActive = queue->runningCount || queue->pending.entryCount;
     result.didUploadsFinish = queue->hasUploadSucceeded && !isUploadActive;
     queue->hasUploadSucceeded &= isUploadActive;
+    result.didRunOutOfBlocks = queue->hasRunOutOfBlocks;
+    queue->hasRunOutOfBlocks = 0;
     return result;
 }
 
@@ -394,7 +462,7 @@ TransferRowIterator xferBeginRows(TransferQueue* queue, u32 firstRow)
     {
         .queue = queue,
         .block = queue->pending.firstBlock,
-        .offset = XFER_BLOCK_HEADER_SIZE,
+        .offset = sizeof(TransferBlock),
     };
     u32 rowsLeft = firstRow;
     if (rowsLeft < queue->runningCount)
@@ -423,11 +491,13 @@ TransferRowIterator xferBeginRows(TransferQueue* queue, u32 firstRow)
         chain = xferGetRowChain(queue, rows.chainIndex);
         rows.block = chain->firstBlock;
     }
+
     while (rowsLeft >= ((TransferBlock*)rows.block)->liveCount)
     {
         rowsLeft -= (u32)((TransferBlock*)rows.block)->liveCount;
         rows.block = ((TransferBlock*)rows.block)->nextBlock;
     }
+
     for (; rowsLeft; rowsLeft -= 1)
     {
         xferNextEntry(&rows.block, &rows.offset);
@@ -457,6 +527,7 @@ b32 xferNextRow(TransferRowIterator* rows, TransferRow* row)
             return 1;
         }
     }
+
     while (rows->chainIndex < 3)
     {
         TransferEntry* entry = xferNextEntry(&rows->block, &rows->offset);
@@ -475,11 +546,12 @@ b32 xferNextRow(TransferRowIterator* rows, TransferRow* row)
             row->rowId = (u32)((uptr)entry >> 2);
             return 1;
         }
+
         rows->chainIndex += 1;
         if (rows->chainIndex < 3)
         {
             rows->block = xferGetRowChain(rows->queue, rows->chainIndex)->firstBlock;
-            rows->offset = XFER_BLOCK_HEADER_SIZE;
+            rows->offset = sizeof(TransferBlock);
         }
     }
     return 0;
@@ -499,17 +571,24 @@ void xferCancel(TransferQueue* queue, const TransferRow* row)
     {
         ActiveTransfer* active = &queue->active[row->activeIndex];
         rcJobStop(queue->scratch.first, active->jobId);
-        xferAppend(queue, &queue->failed, values, row->remotePath, row->localPath, noError);
+        b32 isAppended = xferAppend(queue, &queue->failed, values, row->remotePath, row->localPath, noError);
         active->isUsed = 0;
         queue->runningCount -= 1;
+        if (!isAppended)
+        {
+            xferStopAll(queue);
+        }
     }
     else if (row->state == TransferState_Queued)
     {
-        // NOTE: Appended first: the row's texts are in the pending entry, which may go with its block. With no block
-        // left for failed it stays pending.
+        // NOTE: Appended first: the row's texts are in the pending entry, which may go with its block.
         if (xferAppend(queue, &queue->failed, values, row->remotePath, row->localPath, noError))
         {
             xferRemove(queue, &queue->pending, row->block, row->entry);
+        }
+        else
+        {
+            xferStopAll(queue);
         }
     }
 }
@@ -534,6 +613,8 @@ void xferCancelAll(TransferQueue* queue)
             xferCancel(queue, &row);
         }
     }
+
+    // NOTE: Each cancel takes the head away, or stops everything when no block is left.
     while (queue->pending.entryCount)
     {
         TransferEntry* entry = xferGetPendingHead(queue);
@@ -547,12 +628,7 @@ void xferCancelAll(TransferQueue* queue)
             .block = queue->pending.firstBlock,
             .entry = entry,
         };
-        u32 pendingCount = queue->pending.entryCount;
         xferCancel(queue, &row);
-        if (queue->pending.entryCount == pendingCount)
-        {
-            break; // NOTE: No block left for failed.
-        }
     }
 }
 
@@ -562,6 +638,7 @@ void xferRetry(TransferQueue* queue, const TransferRow* row)
     {
         return;
     }
+
     TransferEntry values =
     {
         .direction = row->direction,
