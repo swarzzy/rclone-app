@@ -448,6 +448,12 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
 
 // NOTE: Explorer-style: the path, column headers, the rows, and a status line at the bottom. A failed listing shows
 // its error in place of the rows; ".." still works, as it does while a listing loads.
+// NOTE: Every transfer runs on the selected remote: it stays fixed while one is pending or running.
+static b32 appAreTransfersActive(void)
+{
+    return g_App.transferQueue.runningCount || g_App.transferQueue.pending.entryCount;
+}
+
 static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetDirPath, b32* shouldNavigate, b32* shouldEditRemote,
     b32* shouldUpload, b32* shouldDownload)
 {
@@ -503,7 +509,11 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
             *targetDirPath = index->dirPath;
             *shouldNavigate = 1;
         }
-        if (uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH))
+        if (appAreTransfersActive())
+        {
+            uiDisabledButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH);
+        }
+        else if (uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH))
         {
             *shouldEditRemote = 1;
         }
@@ -802,9 +812,11 @@ static RemoteConnection appGetSelectedConnection(void)
 }
 
 // NOTE: Lists the selected remote from its root: its bucket, or the bucket list when it has none.
+// NOTE: Finished transfers belong to the remote that was open, like a restart would forget them.
 static void appOpenSelectedRemote(void)
 {
     g_App.selectionAnchor = APP_NO_SELECTION_ANCHOR;
+    xferClearFinished(&g_App.transferQueue);
     if (!g_App.remoteCount)
     {
         fiClose(&g_App.fileIndex);
@@ -902,7 +914,6 @@ static void appContinuePendingTransfers(void)
         g_App.promptedTransferIndex += 1;
     }
     g_App.isOverwritePromptShown = 0;
-    RemoteConnection connection = appGetSelectedConnection();
     b32 isAnyQueued = 0;
     for (u32 i = 0; i < g_App.pendingTransferCount; i += 1)
     {
@@ -911,7 +922,7 @@ static void appContinuePendingTransfers(void)
         {
             continue;
         }
-        if (xferAdd(&g_App.transferQueue, &connection, pending->direction, pending->remotePath, pending->localPath, pending->size))
+        if (xferAdd(&g_App.transferQueue, pending->direction, pending->remotePath, pending->localPath, pending->size))
         {
             isAnyQueued = 1;
         }
@@ -925,7 +936,7 @@ static void appContinuePendingTransfers(void)
     if (isAnyQueued && g_App.pendingDirMarkerPath.size)
     {
         if (!sysWriteFile(frame, g_App.dirMarkerPath, noBytes) ||
-            !xferAdd(&g_App.transferQueue, &connection, TransferDirection_Upload, g_App.pendingDirMarkerPath,
+            !xferAdd(&g_App.transferQueue, TransferDirection_Upload, g_App.pendingDirMarkerPath,
                 utf8ToStr32(frame, g_App.dirMarkerPath), 0))
         {
             g_App.transferError = Str32Lit("Couldn't queue the folder's .dir.");
@@ -1098,20 +1109,17 @@ static f32 appGetTransferFraction(uptr bytesDone, uptr size)
 static void appDrawTransfersBar(UiContext* ui)
 {
     TransferQueue* queue = &g_App.transferQueue;
-    u32 runningCount = 0;
-    u32 queuedCount = 0;
     uptr bytesDone = 0;
     uptr size = 0;
-    for (u32 i = 0; i < queue->transferCount; i += 1)
+    TransferRowIterator rows = xferBeginRows(queue, 0);
+    TransferRow row;
+    while (xferNextRow(&rows, &row))
     {
-        Transfer* transfer = &queue->transfers[i];
-        runningCount += transfer->state == TransferState_Running;
-        queuedCount += transfer->state == TransferState_Queued;
-        bytesDone += transfer->bytesDone;
-        size += transfer->size;
+        bytesDone += row.bytesDone;
+        size += row.size;
     }
     char text[64];
-    i32 length = stbsp_snprintf(text, sizeof(text), "%u running, %u queued", runningCount, queuedCount);
+    i32 length = stbsp_snprintf(text, sizeof(text), "%u running, %u queued", queue->runningCount, queue->pending.entryCount);
     uiBeginRow(ui);
     appDrawRowText(ui, appConvertAsciiToStr32(&g_App.frame, text, length), TextAlign_Left, 150.0f, APP_BUTTON_HEIGHT, APP_TEXT_COLOR);
     appDrawRowText(ui, appFormatTransferBytes(bytesDone, size), TextAlign_Left, 150.0f, APP_BUTTON_HEIGHT, APP_TEXT_COLOR);
@@ -1145,14 +1153,22 @@ static void appDrawTransfers(UiContext* ui)
     f32 listHeight = fMax(uiGetRemainingLayoutHeight(ui) - 2.0f * 12.0f - footerHeight, APP_BUTTON_HEIGHT);
     uiBeginScroll(ui, Str32Lit("Transfers body"), &g_App.transfersBodyScroll, 0, 0, 12.0f);
     uiBeginScroll(ui, Str32Lit("Transfer list"), &g_App.transferListScroll, 0, listHeight, 0.0f);
-    if (!queue->transferCount)
+    u32 rowCount = xferGetRowCount(queue);
+    if (!rowCount)
     {
         appDrawMessage(ui, Str32Lit("No transfers."), APP_TEXT_COLOR);
     }
-    UiList list = uiBeginList(ui, queue->transferCount, APP_BUTTON_HEIGHT);
-    for (u32 i = list.first; i < list.end; i += 1)
+    // NOTE: The queue can't change while its rows are walked: a pressed button acts after the loop.
+    TransferRow canceledRow = {0};
+    TransferRow retriedRow = {0};
+    b32 isCancelPressed = 0;
+    b32 isRetryPressed = 0;
+    UiList list = uiBeginList(ui, rowCount, APP_BUTTON_HEIGHT);
+    TransferRowIterator rows = xferBeginRows(queue, list.first);
+    TransferRow row;
+    for (u32 i = list.first; i < list.end && xferNextRow(&rows, &row); i += 1)
     {
-        Transfer* transfer = &queue->transfers[i];
+        TransferRow* transfer = &row;
         b32 isDownload = transfer->direction == TransferDirection_Download;
         b32 hasFailed = transfer->state == TransferState_Failed;
         uiPushIndex(ui, i);
@@ -1171,17 +1187,27 @@ static void appDrawTransfers(UiContext* ui)
         {
             if (uiButton(ui, Str32Lit("Cancel"), 60.0f))
             {
-                xferCancel(queue, i);
+                canceledRow = row;
+                isCancelPressed = 1;
             }
         }
         else if (transfer->state != TransferState_Done && uiButton(ui, Str32Lit("Retry"), 60.0f))
         {
-            xferRetry(queue, i);
+            retriedRow = row;
+            isRetryPressed = 1;
         }
         uiEndRow(ui);
         uiPopId(ui);
     }
     uiEndList(ui, list);
+    if (isCancelPressed)
+    {
+        xferCancel(queue, &canceledRow);
+    }
+    if (isRetryPressed)
+    {
+        xferRetry(queue, &retriedRow);
+    }
     uiEndScroll(ui);
     uiBeginRow(ui);
     if (uiButton(ui, Str32Lit("Clear finished"), 120.0f))
@@ -1354,8 +1380,13 @@ static void appDrawRemoteSetup(UiContext* ui)
 static void appDrawRemotePicker(UiContext* ui)
 {
     UiItem items[APP_MAX_REMOTES] = {0};
+    b32 areTransfersActive = appAreTransfersActive();
     uiBeginRow(ui);
-    if (g_App.remoteCount)
+    if (g_App.remoteCount && areTransfersActive)
+    {
+        uiDisabledButton(ui, appGetRemoteField(&g_App.remotes[g_App.selectedRemote], AppRemoteField_Name), 180.0f);
+    }
+    else if (g_App.remoteCount)
     {
         for (u32 index = 0; index < g_App.remoteCount; index += 1)
         {
@@ -1381,7 +1412,7 @@ static void appDrawRemotePicker(UiContext* ui)
     {
         uiDisabledButton(ui, Str32Lit("No remotes"), 180.0f);
     }
-    if (g_App.remoteCount == APP_MAX_REMOTES)
+    if (g_App.remoteCount == APP_MAX_REMOTES || areTransfersActive)
     {
         uiDisabledButton(ui, Str32Lit("Add remote"), APP_WIDE_BUTTON_WIDTH);
     }
@@ -1389,7 +1420,11 @@ static void appDrawRemotePicker(UiContext* ui)
     {
         appOpenRemoteSetup(g_App.remoteCount);
     }
-    if (g_App.remoteCount && uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH))
+    if (g_App.remoteCount && areTransfersActive)
+    {
+        uiDisabledButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH);
+    }
+    else if (g_App.remoteCount && uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH))
     {
         appOpenRemoteSetup(g_App.selectedRemote);
     }
@@ -1481,15 +1516,14 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     appLoadRemoteSettings();
     g_App.folderIcon = appLoadIcon(exeDirectory, Str8Lit("folder.png"));
     g_App.fileIcon = appLoadIcon(exeDirectory, Str8Lit("file.png"));
-    MemoryStack transferTextStack = mmStackReserve(Megabytes(64));
     g_App.pendingStack = mmStackReserve(Megabytes(64));
     g_App.dirMarkerPath = str8Concat(&g_App.permanent, exeDirectory, Str8Lit("dir-marker"));
-    if (!transferTextStack.memory || !g_App.pendingStack.memory || !g_App.dirMarkerPath.data)
+    if (!g_App.pendingStack.memory || !g_App.dirMarkerPath.data)
     {
         return 0;
     }
     g_App.pendingStart = mmStackGetMarkNamed(&g_App.pendingStack, "pending transfers");
-    xferCreate(&g_App.transferQueue, transferTextStack, &g_App.frame);
+    xferCreate(&g_App.transferQueue, &g_App.blocks, &g_App.frame);
     remoteCreate(&g_App.remoteFileSource, remoteStack, &g_App.frame);
     fiCreate(&g_App.fileIndex, &g_App.remoteFileSource);
     appOpenSelectedRemote();
@@ -1511,7 +1545,13 @@ b32 appUpdate(SysInput* input, f32 dt)
     b32 isLoading = fiUpdate(&g_App.fileIndex);
 
     MemoryStackMark frameStart = mmStackGetMarkNamed(&g_App.frame, "file list");
-    TransferUpdateResult transferResult = xferUpdate(&g_App.transferQueue, sysGetSeconds());
+    // NOTE: The remote can't change while a transfer is pending or running (appAreTransfersActive).
+    RemoteConnection connection = {0};
+    if (g_App.remoteCount)
+    {
+        connection = appGetSelectedConnection();
+    }
+    TransferUpdateResult transferResult = xferUpdate(&g_App.transferQueue, &connection, sysGetSeconds());
     // NOTE: The folder the uploads went into shows them; a listing of another folder is left alone.
     if (transferResult.didUploadsFinish && g_App.fileIndex.dirPath.size && !isLoading)
     {

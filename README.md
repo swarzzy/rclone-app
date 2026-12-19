@@ -72,7 +72,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | --- | --- | --- |
 | `App.txt` | `rclone-app.exe` | no remotes: only the remote picker, no file list |
 | `FileList.txt` | `rclone-app.exe` on the fake server (below) | adds its remote; browsing, `..` while loading, sorting, the 10,000 cap, switching remote, a failed listing; ends with no remotes |
-| `Transfers.txt` | `rclone-app.exe` on the fake server (below) | upload with a missing `.dir`, download back with `expect-file`, overwrite prompt (skip, overwrite, apply to remaining), 12 files with a cancel and retry; ends with no remotes |
+| `Transfers.txt` | `rclone-app.exe` on the fake server (below) | upload with a missing `.dir`, download back with `expect-file`, overwrite prompt (skip, overwrite, apply to remaining), 12 files with a cancel and retry, remote locked while they run; ends with no remotes |
 | `RemoteSetup.txt` | `rclone-app.exe` | from an empty remote list: add, edit, select, delete; both INI files via `expect-file`; ends empty |
 | `Playground.txt` | `playground.exe` | every playground widget |
 | `Text.txt` | `playground.exe` | text alignment, line height, letter spacing, box width, markup |
@@ -106,7 +106,9 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - Upload...: the files picked in the Open dialog go into the open folder, plus a `.dir` when the folder has none (from the zero-byte `dir-marker` written beside the exe). The folder is listed again when the uploads end. Disabled while listing, on a failed listing, at the bucket list and in a listing cut at the 10,000 cap.
 - An existing target (a local file, or a name in the open folder's listing) asks Overwrite / Skip / Cancel all first, with "Apply to remaining" when more exist; nothing starts until every one is answered.
 - The [transfer queue](src/Transfer.h) runs each file as its own rclone `operations/copyfile` job (`_async`), at most 4 at a time, polling `job/status` and the job's `core/stats` bytes every 0.2 s.
-- Bottom bar: running and queued counts, bytes of every listed transfer, Transfers... button. The Transfers window lists each file with target, progress, bytes and state (queued, running, done, failed with rclone's error, canceled), Cancel or Retry, Clear finished and Cancel all.
+- Queue memory: pending transfers wait in a FIFO in 64 KB blocks from the app's block allocator, the 4 running ones in fixed slots, failed and done ones in their own block chains; a transfer is copied as it moves. Pending blocks go back as transfers start; Clear finished frees the failed and done ones. Both paths together must fit a block (about 16K characters).
+- Every job uses the selected remote, so the remote picker, Add remote and Edit remote are disabled while a transfer is pending or running; switching or editing a remote clears finished transfers.
+- Bottom bar: running and queued counts, bytes of every listed transfer, Transfers... button. The Transfers window lists running, then queued, then failed, then done transfers, each with target, progress, bytes and state (queued, running, done, failed with rclone's error, canceled), Cancel or Retry, Clear finished and Cancel all.
 - Not yet: folder transfers, drag and drop.
 
 ### Fake S3 server
