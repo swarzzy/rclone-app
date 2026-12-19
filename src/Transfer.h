@@ -8,8 +8,9 @@
 //     TransferUpdateResult result = xferUpdate(&queue, &connection, sysGetSeconds());   // starts and polls the jobs
 //     TransferRowIterator rows = xferBeginRows(&queue, firstRow);
 //     TransferRow row;
-//     while (xferNextRow(&rows, &row)) { ... }
-//     xferCancel(&queue, &row);   xferRetry(&queue, &row);   xferClearFinished(&queue);
+//     TransferRow pressedRow;
+//     while (xferNextRow(&rows, &row)) { ... pressedRow = row; }   // the last call clears row
+//     xferCancel(&queue, &pressedRow);   xferRetry(&queue, &pressedRow);   xferClearFinished(&queue);
 //
 // A transfer lives in one of four collections and moves between them by copy:
 // - Pending: a FIFO in a chain of blocks. A transfer starts from its head; a block goes back to the allocator once
@@ -27,6 +28,7 @@
 #define XFER_MAX_RUNNING_COUNT 4
 #define XFER_POLL_INTERVAL 0.2 // NOTE: Seconds between polls of the running jobs.
 #define XFER_BLOCK_SIZE Kilobytes(64) // NOTE: The block allocator's block size.
+#define XFER_ROW_CHAIN_COUNT 3 // NOTE: Chains the rows walk after the slots: pending, failed, done.
 // NOTE: Characters of an entry's texts (both paths and the error): what fits in a block after its headers.
 #define XFER_MAX_TEXT_LENGTH ((XFER_BLOCK_SIZE - 128) / sizeof(u32))
 
@@ -70,6 +72,7 @@ typedef struct ActiveTransfer
     i64 jobId;
     u32 remotePathLength;
     u32 localPathLength;
+    u32 transferId;
     u32 text[XFER_MAX_TEXT_LENGTH]; // NOTE: The remote path, then the local path.
 } ActiveTransfer;
 
@@ -81,6 +84,7 @@ typedef struct TransferQueue
     b32 hasUploadSucceeded; // NOTE: An upload ended done since didUploadsFinish was last reported.
     b32 hasRunOutOfBlocks; // NOTE: Everything stopped since didRunOutOfBlocks was last reported.
     u32 runningCount;
+    u32 nextTransferId;
     TransferChain pending;
     TransferChain failed;
     TransferChain done;
@@ -105,7 +109,7 @@ typedef struct TransferRow
     uptr size;
     uptr bytesDone;
     u32 activeIndex; // NOTE: Its slot while running.
-    u32 rowId; // NOTE: Stays with the transfer while it stays in its collection: an id for its row's widgets.
+    u32 transferId; // NOTE: Given when added, kept through every move: an id for its row's widgets.
     u8* block; // NOTE: Otherwise its entry's block,
     TransferEntry* entry; // NOTE: and its entry.
 } TransferRow;
@@ -114,7 +118,7 @@ typedef struct TransferRowIterator
 {
     TransferQueue* queue;
     u32 activeIndex;
-    u32 chainIndex; // NOTE: 0 pending, 1 failed, 2 done.
+    u32 chainIndex; // NOTE: Of XFER_ROW_CHAIN_COUNT: 0 pending, 1 failed, 2 done.
     u8* block;
     uptr offset; // NOTE: Bytes into block.
 } TransferRowIterator;

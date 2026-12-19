@@ -1167,7 +1167,7 @@ static void appDrawTransfers(UiContext* ui)
         b32 isDownload = transfer->direction == TransferDirection_Download;
         b32 hasFailed = transfer->state == TransferState_Failed;
         // NOTE: A row index would move to another transfer as transfers finish, between press and release.
-        uiPushIndex(ui, row.rowId);
+        uiPushIndex(ui, row.transferId);
         uiBeginRow(ui);
         appDrawCell(ui, 0, isDownload ? Str32Lit("Down") : Str32Lit("Up"), TextAlign_Left, 40.0f, APP_BUTTON_HEIGHT);
         appDrawCell(ui, 1, appGetLastPathPart(transfer->remotePath), TextAlign_Left, 150.0f, APP_BUTTON_HEIGHT);

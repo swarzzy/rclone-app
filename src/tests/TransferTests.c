@@ -70,7 +70,7 @@ static TransferRow testGetTransferRow(TransferQueue* queue, u32 index)
 }
 
 // NOTE: A path of length characters, ending in its digit so rows can be told apart.
-static Str32 testLongPath(uptr length, u32 digit)
+static Str32 testMakeLongPath(uptr length, u32 digit)
 {
     for (uptr i = 0; i < length; i += 1)
     {
@@ -224,7 +224,7 @@ Test(TransferQueueFreesPendingBlocks)
     g_RcloneStub.copyUnfinishedPollCount = 5;
     for (u32 i = 0; i < 6; i += 1)
     {
-        Expect(xferAdd(queue, TransferDirection_Download, testLongPath(8000, i), Str32Lit("C:\\dl\\a.txt"), 10));
+        Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(8000, i), Str32Lit("C:\\dl\\a.txt"), 10));
     }
     ExpectEq(queue->pending.blockCount, 3);
     testUpdateTransfers(1.0);
@@ -266,9 +266,9 @@ Test(TransferQueueFreesPendingBlocks)
 Test(TransferQueueRejectsTooLongPaths)
 {
     TransferQueue* queue = testCreateTransfers();
-    Expect(!xferAdd(queue, TransferDirection_Download, testLongPath(XFER_MAX_TEXT_LENGTH - 3, 1), Str32Lit("C:\\a"), 10));
+    Expect(!xferAdd(queue, TransferDirection_Download, testMakeLongPath(XFER_MAX_TEXT_LENGTH - 3, 1), Str32Lit("C:\\a"), 10));
     ExpectEq(xferGetRowCount(queue), 0);
-    Expect(xferAdd(queue, TransferDirection_Download, testLongPath(XFER_MAX_TEXT_LENGTH - 4, 1), Str32Lit("C:\\a"), 10));
+    Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(XFER_MAX_TEXT_LENGTH - 4, 1), Str32Lit("C:\\a"), 10));
     g_RcloneStub.copyUnfinishedPollCount = 0;
     g_RcloneStub.copyError = "AccessDenied: Access Denied";
     testUpdateTransfers(1.0);
@@ -288,13 +288,13 @@ Test(TransferQueueStopsAllWithNoBlockLeft)
     g_TestTransfers.blocks = mmCreateBlockAllocator(XFER_BLOCK_SIZE, XFER_BLOCK_SIZE, testPageSize());
     g_RcloneStub.copyUnfinishedPollCount = 1;
     // NOTE: Over half a block each: one entry per block, and the one block goes back as a transfer starts.
-    Expect(xferAdd(queue, TransferDirection_Download, testLongPath(9000, 1), Str32Lit("C:\\a"), 10));
+    Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(9000, 1), Str32Lit("C:\\a"), 10));
     testUpdateTransfers(1.0);
-    Expect(xferAdd(queue, TransferDirection_Download, testLongPath(9000, 2), Str32Lit("C:\\b"), 10));
+    Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(9000, 2), Str32Lit("C:\\b"), 10));
     testUpdateTransfers(1.25);
     ExpectEq(queue->runningCount, 2);
-    Expect(xferAdd(queue, TransferDirection_Download, testLongPath(9000, 3), Str32Lit("C:\\c"), 10));
-    Expect(!xferAdd(queue, TransferDirection_Download, testLongPath(9000, 4), Str32Lit("C:\\d"), 10));
+    Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(9000, 3), Str32Lit("C:\\c"), 10));
+    Expect(!xferAdd(queue, TransferDirection_Download, testMakeLongPath(9000, 4), Str32Lit("C:\\d"), 10));
 
     // NOTE: The first job ends done, with the block held by the pending one.
     TransferUpdateResult result = testUpdateTransfers(1.5);
