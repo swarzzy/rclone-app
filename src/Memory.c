@@ -86,83 +86,121 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
     }
 }
 
-#define MM_BLOCK_HEADER_SIZE 128
-
 struct BlockHeader
 {
-    uptr allocatorId;
-    BlockHeader* next;
+    BlockHeader* nextFreeBlock;
     b32 inUse;
+    b32 isCommitted;
 };
 
-_Static_assert(sizeof(BlockHeader) <= MM_BLOCK_HEADER_SIZE, "block header fits");
-
-static uptr g_BlockAllocatorId;
-
-BlockAllocator mmCreateBlockAllocator(uptr allocationSize, uptr systemPageSize)
+BlockAllocator mmCreateBlockAllocator(uptr allocationSize, uptr maxSize, uptr systemPageSize)
 {
-    Assert(allocationSize > MM_BLOCK_HEADER_SIZE);
-    Assert(systemPageSize != 0 && allocationSize % systemPageSize == 0);
+    b32 valid = allocationSize && !(allocationSize & (allocationSize - 1)) &&
+                 systemPageSize && allocationSize % systemPageSize == 0 &&
+                 maxSize && maxSize % allocationSize == 0;
+    Assert(valid);
     BlockAllocator blocks = {0};
-    blocks.allocationSize = allocationSize;
-    blocks.blockSize = allocationSize - MM_BLOCK_HEADER_SIZE;
-    blocks.id = ++g_BlockAllocatorId;
+    if (!valid)
+    {
+        return blocks;
+    }
+
+    u8* base = sysReservePages(maxSize);
+    if (!base)
+    {
+        return blocks;
+    }
+    blocks.headers = mmStackReserve(maxSize / allocationSize * sizeof(BlockHeader));
+    if (!blocks.headers.memory)
+    {
+        sysFreePages(base);
+        return blocks;
+    }
+    blocks.base = base;
+    blocks.blockSize = allocationSize;
+    while (allocationSize > 1)
+    {
+        blocks.blockShift += 1;
+        allocationSize >>= 1;
+    }
     return blocks;
+}
+
+static u8* mmGetBlockAddress(BlockAllocator* blocks, BlockHeader* header)
+{
+    uptr index = header - (BlockHeader*)blocks->headers.memory;
+    return blocks->base + (index << blocks->blockShift);
 }
 
 void* mmBlockAlloc(BlockAllocator* blocks)
 {
-    BlockHeader* header = blocks->freeList;
-    if (header)
+    if (!blocks->freeList)
     {
-        blocks->freeList = header->next;
-    }
-    else
-    {
-        if (!blocks->allocationSize)
-        {
-            return 0;
-        }
-        header = sysReservePages(blocks->allocationSize);
+        BlockHeader* header = mmStackPushAligned(&blocks->headers, sizeof(BlockHeader), _Alignof(BlockHeader));
         if (!header)
         {
             return 0;
         }
-        if (!sysCommitPages(header, blocks->allocationSize))
+        // NOTE: Fresh headers are zeroed by the OS. Keep the slot even if commit fails.
+        blocks->freeList = header;
+    }
+
+    BlockHeader* header = blocks->freeList;
+    u8* block = mmGetBlockAddress(blocks, header);
+    if (!header->isCommitted)
+    {
+        if (!sysCommitPages(block, blocks->blockSize))
         {
-            sysFreePages(header);
             return 0;
         }
-        header->allocatorId = blocks->id;
+        header->isCommitted = 1;
         blocks->blockCount += 1;
     }
+    blocks->freeList = header->nextFreeBlock;
     header->inUse = 1;
-    return (u8*)header + MM_BLOCK_HEADER_SIZE;
+    return block;
 }
 
 void mmBlockFree(BlockAllocator* blocks, void* block)
 {
-    Assert(block);
-    BlockHeader* header = (BlockHeader*)((u8*)block - MM_BLOCK_HEADER_SIZE);
-    Assert(header->allocatorId == blocks->id);
+    uptr offset = (uptr)block - (uptr)blocks->base;
+    uptr index = offset >> blocks->blockShift;
+    if (index >= blocks->headers.used / sizeof(BlockHeader) || (offset & (blocks->blockSize - 1)))
+    {
+        InvalidPath;
+        return;
+    }
+    BlockHeader* header = (BlockHeader*)blocks->headers.memory + index;
     Assert(header->inUse);
-    // NOTE: Release ignores a block of another allocator or one already freed.
-    if (header->allocatorId != blocks->id || !header->inUse)
+    if (!header->inUse)
     {
         return;
     }
     header->inUse = 0;
-    header->next = blocks->freeList;
+    header->nextFreeBlock = blocks->freeList;
     blocks->freeList = header;
 }
 
 void mmBlocksPurge(BlockAllocator* blocks)
 {
-    while (blocks->freeList)
+    for (BlockHeader* header = blocks->freeList; header; header = header->nextFreeBlock)
     {
-        BlockHeader* header = blocks->freeList;
-        blocks->freeList = header->next;
-        sysFreePages(header);
-        blocks->blockCount -= 1;
+        if (header->isCommitted)
+        {
+            sysDecommitPages(mmGetBlockAddress(blocks, header), blocks->blockSize);
+            header->isCommitted = 0;
+            blocks->blockCount -= 1;
+        }
+    }
+}
+
+void mmReleaseBlockAllocator(BlockAllocator* blocks)
+{
+    if (blocks->base)
+    {
+        sysFreePages(blocks->base);
+        sysFreePages(blocks->headers.memory);
+        BlockAllocator empty = {0};
+        *blocks = empty;
     }
 }

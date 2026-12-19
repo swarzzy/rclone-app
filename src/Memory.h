@@ -18,13 +18,12 @@
 // next mark or a rewind past it. The stack keeps no record of that; g_MemoryScopeHooks lets the platform hand marks and
 // rewinds to the debug overlay, which draws them.
 //
-// Block allocator: each new block reserves and commits allocationSize bytes on demand. allocationSize must always be a
-// multiple of the system page size (mmCreateBlockAllocator asserts it), so no block shares a page. The first 128 bytes
-// are a private header, leaving blockSize bytes for the caller. Free keeps blocks committed for LIFO reuse. Purge
-// releases the free list. The count includes live and free blocks.
-// Reused blocks retain their contents. A zeroed BlockAllocator is empty and allocations fail.
-// The header tracks whether the block is in use. Freeing a block of another allocator or a free
-// block asserts in debug and does nothing in release.
+// Block allocator: reserves maxSize and a separate header stack. Each block gives the caller
+// allocationSize bytes (a power of two and a multiple of the page size). Both commit on demand.
+// Free keeps contents for LIFO reuse. Purge decommits free blocks but keeps their slots.
+// blockCount counts committed blocks. Release frees both ranges, including live blocks.
+// A failed reservation leaves a zeroed allocator. Allocation returns 0 on failure or exhaustion.
+// Invalid frees assert in debug and are ignored in release.
 
 #include "Base.h"
 
@@ -75,14 +74,16 @@ typedef struct BlockHeader BlockHeader;
 
 typedef struct BlockAllocator
 {
-    uptr allocationSize; // NOTE: Bytes reserved and committed per block, header included.
-    uptr blockSize; // NOTE: Bytes the caller gets: allocationSize minus the header.
-    uptr id;
+    u8* base;
+    MemoryStack headers;
+    uptr blockSize;
+    uptr blockShift;
     uptr blockCount;
     BlockHeader* freeList;
 } BlockAllocator;
 
-BlockAllocator mmCreateBlockAllocator(uptr allocationSize, uptr systemPageSize);
+BlockAllocator mmCreateBlockAllocator(uptr allocationSize, uptr maxSize, uptr systemPageSize);
 void* mmBlockAlloc(BlockAllocator* blocks);
 void mmBlockFree(BlockAllocator* blocks, void* block);
 void mmBlocksPurge(BlockAllocator* blocks);
+void mmReleaseBlockAllocator(BlockAllocator* blocks);

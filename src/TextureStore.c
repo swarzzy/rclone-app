@@ -79,7 +79,7 @@ static b32 texFillSlot(TextureStore* store, u32 texture, const char* name, const
         *link = block;
         link = &block->nextBlock;
         slot.info.blockCount += 1;
-        slot.info.allocatedSize += store->blocks->allocationSize;
+        slot.info.allocatedSize += store->blocks->blockSize;
 
         u32 rowCount = texGetBlockRowCount(&slot, firstRow);
         uptr blockPixelsSize = rowCount * rowSize;
