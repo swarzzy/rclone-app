@@ -42,6 +42,7 @@ typedef enum UiCommandType
     UiCommandType_Shot,
     UiCommandType_ExpectFile,
     UiCommandType_LoseDevice,
+    UiCommandType_Dialog,
     UiCommandType_Count
 } UiCommandType;
 
@@ -66,7 +67,7 @@ typedef struct UiCommand
     f32 x; // NOTE: drag dx, scroll notches, expected value.
     f32 y;
     Key key;
-    u32 modifiers; // NOTE: Bit 1 << key for each modifier key held with key.
+    u32 modifiers; // NOTE: Bit 1 << key for each modifier key held with key, or with a click.
     u32 count;
     UiCheck check;
     Str32 field; // NOTE: The check's field and value as written, for the failure message.
@@ -94,6 +95,8 @@ struct UiScript
     Str32 shotPath; // NOTE: Set by shot until the caller takes it.
     b32 shotPending; // NOTE: Set by shot until the caller says it's written.
     b32 loseDevice; // NOTE: Set by lose-device until the caller takes it; the command waits until then.
+    b32 hasDialogAnswer; // NOTE: Set by dialog until the caller takes dialogAnswer.
+    Str32 dialogAnswer; // NOTE: As written in the script, escapes not undone.
     b32 dumpChanged; // NOTE: Set by every print, cleared by uiScriptTakeDump.
     u8 dump[UI_SCRIPT_DUMP_BYTES];
     uptr dumpSize;
@@ -219,6 +222,51 @@ static Key uiScriptKey(Str32 name)
     return Key_None;
 }
 
+static Key uiScriptGetModifierKey(Str32 name)
+{
+    if (uiStrEq(name, "ctrl"))
+    {
+        return Key_Ctrl;
+    }
+    if (uiStrEq(name, "shift"))
+    {
+        return Key_Shift;
+    }
+    if (uiStrEq(name, "alt"))
+    {
+        return Key_Alt;
+    }
+    return Key_None;
+}
+
+// NOTE: A click's modifiers joined with +: "ctrl+shift".
+static b32 uiScriptParseModifiers(Str32 token, UiCommand* command)
+{
+    while (token.size)
+    {
+        uptr plus = 0;
+        while (plus < token.size && token.data[plus] != '+')
+        {
+            plus += 1;
+        }
+        Str32 name =
+        {
+            .data = token.data,
+            .size = plus,
+        };
+        Key modifier = uiScriptGetModifierKey(name);
+        if (modifier == Key_None)
+        {
+            return 0;
+        }
+        command->modifiers |= 1u << modifier;
+        uptr used = plus < token.size ? plus + 1 : plus;
+        token.data += used;
+        token.size -= used;
+    }
+    return command->modifiers != 0;
+}
+
 // NOTE: A key name, after modifiers joined to it with +: "ctrl+shift+left".
 static b32 uiScriptParseKey(Str32 token, UiCommand* command)
 {
@@ -238,19 +286,7 @@ static b32 uiScriptParseKey(Str32 token, UiCommand* command)
             .data = token.data,
             .size = plus,
         };
-        Key modifier = Key_None;
-        if (uiStrEq(name, "ctrl"))
-        {
-            modifier = Key_Ctrl;
-        }
-        else if (uiStrEq(name, "shift"))
-        {
-            modifier = Key_Shift;
-        }
-        else if (uiStrEq(name, "alt"))
-        {
-            modifier = Key_Alt;
-        }
+        Key modifier = uiScriptGetModifierKey(name);
         if (modifier == Key_None)
         {
             return 0;
@@ -261,6 +297,19 @@ static b32 uiScriptParseKey(Str32 token, UiCommand* command)
     }
     command->key = uiScriptKey(token);
     return command->key != Key_None;
+}
+
+static void uiScriptHoldModifiers(UiCommand* command, SysInput* input)
+{
+    // NOTE: input is the caller's per-update copy, so the keys are up again in the next update's copy.
+    static const Key modifiers[] = {Key_Shift, Key_Ctrl, Key_Alt};
+    for (u32 i = 0; i < ArrayCount(modifiers); i += 1)
+    {
+        if (command->modifiers & (1u << modifiers[i]))
+        {
+            inpButton(&input->keys[modifiers[i]], 1);
+        }
+    }
 }
 
 // NOTE: Takes the next character of a quoted string as written in a script: \n is a newline, a \ before anything else
@@ -485,7 +534,7 @@ static b32 uiScriptParseLine(Str32 line, UiCommand* command)
 
     static const struct { const char* name; UiCommandType type; u32 minArgs; u32 maxArgs; } commands[] =
     {
-        {.name = "click", .type = UiCommandType_Click, .minArgs = 1, .maxArgs = 1},
+        {.name = "click", .type = UiCommandType_Click, .minArgs = 1, .maxArgs = 2},
         {.name = "drag", .type = UiCommandType_Drag, .minArgs = 3, .maxArgs = 3},
         {.name = "scroll", .type = UiCommandType_Scroll, .minArgs = 2, .maxArgs = 2},
         {.name = "key", .type = UiCommandType_Key, .minArgs = 1, .maxArgs = 1},
@@ -497,6 +546,7 @@ static b32 uiScriptParseLine(Str32 line, UiCommand* command)
         {.name = "expect-file", .type = UiCommandType_ExpectFile, .minArgs = 2, .maxArgs = 2},
         {.name = "shot", .type = UiCommandType_Shot, .minArgs = 1, .maxArgs = 1},
         {.name = "lose-device", .type = UiCommandType_LoseDevice, .minArgs = 0, .maxArgs = 0},
+        {.name = "dialog", .type = UiCommandType_Dialog, .minArgs = 1, .maxArgs = 1},
     };
     for (u32 i = 0; i < ArrayCount(commands); i += 1)
     {
@@ -513,7 +563,7 @@ static b32 uiScriptParseLine(Str32 line, UiCommand* command)
         {
             case UiCommandType_Click:
             {
-                return uiScriptParseTarget(args[0], command);
+                return uiScriptParseTarget(args[0], command) && (argCount == 1 || uiScriptParseModifiers(args[1], command));
             }
             case UiCommandType_Drag:
             {
@@ -558,6 +608,7 @@ static b32 uiScriptParseLine(Str32 line, UiCommand* command)
                 return command->target.size != 0;
             }
             case UiCommandType_Shot:
+            case UiCommandType_Dialog:
             {
                 command->target = args[0];
                 return 1;
@@ -957,6 +1008,7 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
             {
                 return uiScriptAim(script, ui, command) ? UiStepResult_Busy : UiStepResult_Instant;
             }
+            uiScriptHoldModifiers(command, input);
             inpButton(&script->left, step == 1);
             return step == 1 ? UiStepResult_Busy : UiStepResult_Done;
         }
@@ -991,15 +1043,7 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
         }
         case UiCommandType_Key:
         {
-            // NOTE: input is the caller's per-update copy, so the key is up again in the next update's copy.
-            static const Key modifiers[] = {Key_Shift, Key_Ctrl, Key_Alt};
-            for (u32 i = 0; i < ArrayCount(modifiers); i += 1)
-            {
-                if (command->modifiers & (1u << modifiers[i]))
-                {
-                    inpButton(&input->keys[modifiers[i]], 1);
-                }
-            }
+            uiScriptHoldModifiers(command, input);
             inpButton(&input->keys[command->key], 1);
             return UiStepResult_Done;
         }
@@ -1079,6 +1123,12 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
                 return UiStepResult_Busy;
             }
             return UiStepResult_Done;
+        }
+        case UiCommandType_Dialog:
+        {
+            script->dialogAnswer = command->target;
+            script->hasDialogAnswer = 1;
+            return UiStepResult_Instant;
         }
         case UiCommandType_LoseDevice:
         {
@@ -1235,6 +1285,29 @@ void uiScriptFileChecked(UiScript* script, b32 wasRead, Str32 contents)
         uiScriptPrint(script, "\n");
         uiScriptEnd(script, 1);
     }
+}
+
+b32 uiScriptTakeDialogAnswer(UiScript* script, MemoryStack* stack, Str32* answer)
+{
+    if (!script->hasDialogAnswer)
+    {
+        return 0;
+    }
+    script->hasDialogAnswer = 0;
+    Str32 raw = script->dialogAnswer;
+    Str32 empty = {0};
+    *answer = empty;
+    answer->data = mmStackPushAligned(stack, raw.size * sizeof(u32), _Alignof(u32));
+    if (raw.size && !answer->data)
+    {
+        return 0;
+    }
+    while (raw.size)
+    {
+        answer->data[answer->size] = uiScriptUnescape(&raw);
+        answer->size += 1;
+    }
+    return 1;
 }
 
 b32 uiScriptTakeDeviceLoss(UiScript* script)

@@ -81,6 +81,23 @@ SysReadFileResult sysReadFile(MemoryStack* stack, Str8 path);
 // so a crash leaves either the old file or the new one, never half of it. scratch is rewound.
 b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data);
 
+typedef struct SysFileInfo
+{
+    b32 doesExist; // NOTE: A file is there; a folder isn't one.
+    uptr size; // NOTE: Bytes.
+} SysFileInfo;
+
+// scratch is rewound.
+SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path);
+
+// Native file dialogs over the app's window. Each blocks until it closes and returns 0 when the user cancels. The paths
+// are absolute; they and some scratch space go on stack.
+// NOTE: The save dialog doesn't ask about an existing file: the caller does.
+b32 sysShowSaveDialog(MemoryStack* stack, Str8 fileName, Str8* path);
+// NOTE: One or more files.
+b32 sysShowOpenFilesDialog(MemoryStack* stack, Str8** paths, u32* pathCount);
+b32 sysShowFolderDialog(MemoryStack* stack, Str8* path);
+
 // Returns 0 when the clipboard is busy or holds no text. Empty text is an empty string.
 b32 sysGetClipboardText(MemoryStack* stack, Str8* text);
 b32 sysSetClipboardText(Str8 text);

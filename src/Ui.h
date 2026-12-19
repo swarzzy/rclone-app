@@ -57,6 +57,8 @@
 //   modal last with uiBeginModal/uiEndModal: it dims the backdrop and centers a fixed-size panel that fits the client
 //   area, with a title and a clipped body. A modal has its own widget type and ID scope.
 // - uiDisabledButton lays out and draws a button that takes no clicks.
+// - uiCheckbox toggles a caller-owned b32. uiProgressBar draws a thin bar centered in a widget-high slot, so it lines
+//   up with buttons and text of that height in a row. Dump values: 0/1 and the fraction.
 // - uiBeginScroll takes explicit padding in 96-DPI units; 0 for content flush with the view.
 // - The debug overlay organizes its views with tabs and a top/bottom splitter. Its Textures tab lists every live
 //   texture (uiBeginList of tree rows) and draws the selected one over a checkerboard.
@@ -73,7 +75,10 @@
 // overflow UI_MAX_WIDGETS, so uiBeginList says which rows of one height are in view; the app makes only those, and
 // uiBeginList/uiEndList move the layout past the rest. Rows out of view are not widgets and not in the dump.
 // A row the user clicks is an item: uiBeginItem takes a full-width row, highlights it under the mouse and returns the
-// click; the widgets until uiEndItem lay out left to right over it, their ids under the item's.
+// click; the widgets until uiEndItem lay out left to right over it, their ids under the item's. The caller keeps the
+// selection and passes it in: a selected item is drawn highlighted and dumps value 1.
+// Every widget in a list row must be the row's height: uiBeginList assumes one height. The app's Transfers window uses
+// widget-high rows (text, bar, Cancel or Retry).
 //
 // DROPDOWN POPUP
 // Only one dropdown list can be open. uiDropdown copies its items; uiEnd draws the list last, on top of everything and
@@ -179,6 +184,10 @@ b32 uiIconButton(UiContext* ui, Str32 label, UiIcon icon, f32 width);
 void uiIcon(UiContext* ui, Str32 label, UiIcon icon);
 // NOTE: Returns 1 when the value changed. Clicking the track jumps there, then drags.
 b32 uiSlider(UiContext* ui, Str32 label, f32* value, f32 min, f32 max, f32 width);
+// NOTE: A box and its label; a click toggles isChecked and returns 1.
+b32 uiCheckbox(UiContext* ui, Str32 label, b32* isChecked, f32 width);
+// NOTE: A thin bar filled to fraction (0 to 1), centered in a slot one widget high.
+void uiProgressBar(UiContext* ui, Str32 label, f32 fraction, f32 width);
 // NOTE: Returns 1 when the user picked a different item.
 b32 uiDropdown(UiContext* ui, Str32 label, const UiItem* items, u32 itemCount, u32* selected, f32 width);
 // NOTE: The text is also the label. Width 0 fills the row or column; height 0 fits the text. The UI sets style.scale.
@@ -202,8 +211,9 @@ UiList uiBeginList(UiContext* ui, u32 rowCount, f32 rowHeight);
 void uiEndList(UiContext* ui, UiList list);
 // NOTE: A clickable list row, height in 96-DPI units, full width: it highlights under the mouse and returns 1 when
 // clicked. The widgets between uiBeginItem and uiEndItem lay out left to right inside it, drawn over its highlight.
-// NOTE: The item takes the press first, so only non-interactive widgets (text, icons) go inside.
-b32 uiBeginItem(UiContext* ui, Str32 label, f32 height);
+// NOTE: The item takes the press first, so only non-interactive widgets (text, icons) go inside. A selected item is
+// drawn highlighted.
+b32 uiBeginItem(UiContext* ui, Str32 label, f32 height, b32 isSelected);
 void uiEndItem(UiContext* ui);
 // NOTE: Returns 1 when the text changed. Height 0 is one widget high. The label is the id, not drawn.
 b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 width, f32 height);

@@ -70,6 +70,7 @@ f64 sysGetSeconds(void)
 #include "Rclone.c"
 #include "RemoteFileSource.c"
 #include "FileIndex.c"
+#include "Transfer.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
 #undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
@@ -149,6 +150,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/DebugOverlayTests.c"
 #include "tests/RemoteFileSourceTests.c"
 #include "tests/FileIndexTests.c"
+#include "tests/TransferTests.c"
 
 static const TestCase g_Tests[] =
 {
@@ -231,6 +233,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiScrollClipsAndMeasures),
     TestEntry(UiListMakesOnlyRowsInView),
     TestEntry(UiButtonClickInOneUpdate),
+    TestEntry(UiCheckboxAndProgressBar),
     TestEntry(UiModalBlocksBackgroundInput),
     TestEntry(UiParentIsContainer),
     TestEntry(UiScriptParse),
@@ -301,6 +304,12 @@ static const TestCase g_Tests[] =
     TestEntry(FileIndexSorts),
     TestEntry(FileIndexKeepsWhatFits),
     TestEntry(FileIndexKeepsPathsThatFit),
+    TestEntry(TransferQueueRunsFourAtATime),
+    TestEntry(TransferQueueCancelErrorRetry),
+    TestEntry(TransferQueueReportsUploadsWhenLastIsCanceled),
+    TestEntry(TransferQueueFreesPendingBlocks),
+    TestEntry(TransferQueueRejectsTooLongPaths),
+    TestEntry(TransferQueueStopsAllWithNoBlockLeft),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

@@ -140,6 +140,14 @@ namespace RcloneApp
                 fixture.WriteLine("9 other-bucket/other.txt");
             }
 
+            // NOTE: src/tests/ui/Transfers.txt copies files to and from this one; drop/ has no ".dir".
+            using (var fixture = File.CreateText(Path.Combine(outputBuildDirectory, "TransferFixture.txt")))
+            {
+                fixture.WriteLine("3 count=12 transfer-bucket/batch/file{n}.txt");
+                fixture.WriteLine("0 transfer-bucket/batch/.dir");
+                fixture.WriteLine("5 transfer-bucket/drop/old.txt");
+            }
+
             if (!tests)
             {
                 // NOTE: The playground loads its icons and fonts from assets/ next to the exe.
@@ -251,6 +259,8 @@ namespace RcloneApp
             task.ExternalLibs.Add("d3d11.lib");
             task.ExternalLibs.Add("dxgi.lib");
             task.ExternalLibs.Add("dxguid.lib");
+            task.ExternalLibs.Add("ole32.lib");
+            task.ExternalLibs.Add("uuid.lib");
 
             task.Sources.Add("src/Win32Platform.c");
             task.Sources.Add("src/DebugOverlay.c");
@@ -271,6 +281,7 @@ namespace RcloneApp
             task.Sources.Add("src/Rclone.c");
             task.Sources.Add("src/RemoteFileSource.c");
             task.Sources.Add("src/FileIndex.c");
+            task.Sources.Add("src/Transfer.c");
             task.Sources.Add("src/D3D11Renderer.c");
             task.Sources.Add("src/TextureStore.c");
 

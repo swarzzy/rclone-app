@@ -9,8 +9,10 @@
 #include "Rclone.h"
 #include "ScriptRunner.h"
 
+#define COBJMACROS // NOTE: C calls to COM interfaces: IFileDialog_Show(dialog, ...) for dialog->lpVtbl->Show(dialog, ...).
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <string.h>
@@ -366,6 +368,116 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
         }
     }
     mmStackRewind(scratch, mark);
+    return ok;
+}
+
+SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path)
+{
+    SysFileInfo info = {0};
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    wchar_t* widePath = win32ToWide(scratch, path, 0);
+    WIN32_FILE_ATTRIBUTE_DATA attributes = {0};
+    if (widePath && GetFileAttributesExW(widePath, GetFileExInfoStandard, &attributes) &&
+        !(attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        info.doesExist = 1;
+        info.size = ((uptr)attributes.nFileSizeHigh << 32) | attributes.nFileSizeLow;
+    }
+    mmStackRewind(scratch, mark);
+    return info;
+}
+
+static b32 win32GetShellItemPath(MemoryStack* stack, IShellItem* item, Str8* path)
+{
+    wchar_t* widePath = 0;
+    b32 ok = SUCCEEDED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &widePath)) &&
+        win32FromWide(stack, widePath, lstrlenW(widePath), path);
+    CoTaskMemFree(widePath);
+    return ok;
+}
+
+b32 sysShowSaveDialog(MemoryStack* stack, Str8 fileName, Str8* path)
+{
+    IFileSaveDialog* dialog = 0;
+    if (FAILED(CoCreateInstance(&CLSID_FileSaveDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileSaveDialog, (void**)&dialog)))
+    {
+        return 0;
+    }
+    wchar_t* wideName = win32ToWide(stack, fileName, 0);
+    if (wideName)
+    {
+        IFileSaveDialog_SetFileName(dialog, wideName);
+    }
+    FILEOPENDIALOGOPTIONS options = 0;
+    b32 ok = 0;
+    IShellItem* item = 0;
+    // NOTE: No "replace it?" here: the app asks about an existing file itself, as for every transfer.
+    if (SUCCEEDED(IFileSaveDialog_GetOptions(dialog, &options)) &&
+        SUCCEEDED(IFileSaveDialog_SetOptions(dialog, (options | FOS_FORCEFILESYSTEM) & ~FOS_OVERWRITEPROMPT)) &&
+        SUCCEEDED(IFileSaveDialog_Show(dialog, g_Win32.window)) && SUCCEEDED(IFileSaveDialog_GetResult(dialog, &item)))
+    {
+        ok = win32GetShellItemPath(stack, item, path);
+        IShellItem_Release(item);
+    }
+    IFileSaveDialog_Release(dialog);
+    return ok;
+}
+
+b32 sysShowOpenFilesDialog(MemoryStack* stack, Str8** paths, u32* pathCount)
+{
+    IFileOpenDialog* dialog = 0;
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void**)&dialog)))
+    {
+        return 0;
+    }
+    FILEOPENDIALOGOPTIONS options = 0;
+    b32 ok = 0;
+    IShellItemArray* items = 0;
+    DWORD itemCount = 0;
+    if (SUCCEEDED(IFileOpenDialog_GetOptions(dialog, &options)) &&
+        SUCCEEDED(IFileOpenDialog_SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST)) &&
+        SUCCEEDED(IFileOpenDialog_Show(dialog, g_Win32.window)) && SUCCEEDED(IFileOpenDialog_GetResults(dialog, &items)))
+    {
+        if (SUCCEEDED(IShellItemArray_GetCount(items, &itemCount)))
+        {
+            *paths = mmStackPushAligned(stack, itemCount * sizeof(Str8), _Alignof(Str8));
+            ok = *paths != 0;
+        }
+        for (DWORD i = 0; ok && i < itemCount; i += 1)
+        {
+            IShellItem* item = 0;
+            ok = SUCCEEDED(IShellItemArray_GetItemAt(items, i, &item));
+            if (ok)
+            {
+                ok = win32GetShellItemPath(stack, item, &(*paths)[i]);
+                IShellItem_Release(item);
+            }
+        }
+        IShellItemArray_Release(items);
+    }
+    *pathCount = ok ? (u32)itemCount : 0;
+    IFileOpenDialog_Release(dialog);
+    return ok;
+}
+
+b32 sysShowFolderDialog(MemoryStack* stack, Str8* path)
+{
+    IFileOpenDialog* dialog = 0;
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void**)&dialog)))
+    {
+        return 0;
+    }
+    FILEOPENDIALOGOPTIONS options = 0;
+    b32 ok = 0;
+    IShellItem* item = 0;
+    if (SUCCEEDED(IFileOpenDialog_GetOptions(dialog, &options)) &&
+        SUCCEEDED(IFileOpenDialog_SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS)) &&
+        SUCCEEDED(IFileOpenDialog_Show(dialog, g_Win32.window)) && SUCCEEDED(IFileOpenDialog_GetResult(dialog, &item)))
+    {
+        ok = win32GetShellItemPath(stack, item, path);
+        IShellItem_Release(item);
+    }
+    IFileOpenDialog_Release(dialog);
     return ok;
 }
 
@@ -952,6 +1064,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     g_Win32.startSeconds = sysGetSeconds();
     win32InitLog();
     LogInfo("%s %s", APP_NAME, APP_VERSION);
+
+    // NOTE: The file dialogs are COM objects, which need a single-threaded apartment on this, the window's, thread.
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
     // NOTE: Before any window exists. Without it Windows bitmap-stretches the window on high-DPI monitors and text blurs.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

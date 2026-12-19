@@ -13,6 +13,16 @@ static RcloneLibrary g_Rclone;
 
 // NOTE: The most bytes rcJsonEscape writes for one input byte: a control character becomes \u00XX.
 #define RC_JSON_ESCAPED_MAX 6
+#define RC_MAX_INPUT_VALUE_COUNT 8
+
+// NOTE: An S3 fs as a JSON object of backend options, its values between these parts: endpoint, region, access key
+// id, secret.
+#define RC_S3_FS_START "{\"type\": \"s3\", \"provider\": \"Other\", \"env_auth\": \"false\", \"endpoint\": \""
+#define RC_S3_FS_REGION "\", \"region\": \""
+#define RC_S3_FS_ACCESS_KEY_ID "\", \"access_key_id\": \""
+#define RC_S3_FS_SECRET_ACCESS_KEY "\", \"secret_access_key\": \""
+// NOTE: _config for a job: fewer retries and a shorter connect timeout than rclone's (rcListStart says why).
+#define RC_RETRY_CONFIG "\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\""
 
 static char* rcJsonEscape(char* at, const u8* s, uptr size)
 {
@@ -266,9 +276,9 @@ static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob*
     job->fileCount = count;
 }
 
-// NOTE: Reads an operations/list start reply ({"jobid": N}), a job/status reply, or an rc error ({"error": ...}) into
-// job. Returns 0 on bad JSON.
-static b32 rcParseListReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b32* success)
+// NOTE: Reads a job's start reply ({"jobid": N}), a job/status reply, or an rc error ({"error": ...}) into job; a
+// listing's files from output.list. Returns 0 on bad JSON.
+static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b32* success)
 {
     JsonReader json =
     {
@@ -322,14 +332,14 @@ static b32 rcParseListReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, 
     return !json.failed && jsonPeek(&json) == 0;
 }
 
-// NOTE: Rewinds scratch; the files or error stay on stack. A reply that isn't 200, or a finished job that didn't
-// succeed, finishes the job with an error.
-static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMark mark, i32 status, Str8 reply, RcloneListJob* job)
+// NOTE: The files or error stay on stack. A reply that isn't 200, or a finished job that didn't succeed, finishes the
+// job with an error.
+static void rcListReply(MemoryStack* stack, i32 status, Str8 reply, RcloneListJob* job)
 {
     MemoryStackMark stackMark = mmStackGetMarkNamed(stack, "file listing");
     RcloneListJob parsed = *job;
     b32 success = 0;
-    b32 ok = rcParseListReply(stack, reply, &parsed, &success);
+    b32 ok = rcParseJobReply(stack, reply, &parsed, &success);
     if (status == 200 && ok && !(parsed.finished && !success))
     {
         *job = parsed;
@@ -351,7 +361,39 @@ static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMar
         job->files = 0;
         job->fileCount = 0;
     }
-    mmStackRewind(scratch, mark);
+}
+
+// NOTE: The rc input parts[0] values[0] parts[1] ... values[valueCount - 1] parts[valueCount], each value converted to
+// UTF-8 and JSON-escaped, on scratch with a terminator. 0 when scratch is full.
+static char* rcBuildInput(MemoryStack* scratch, const char* const* parts, const Str32* values, u32 valueCount)
+{
+    Str8 valuesUtf8[RC_MAX_INPUT_VALUE_COUNT];
+    Assert(valueCount <= ArrayCount(valuesUtf8));
+    uptr inputSize = strlen(parts[valueCount]) + 1;
+    for (u32 i = 0; i < valueCount; i += 1)
+    {
+        valuesUtf8[i] = utf8FromStr32(scratch, values[i]);
+        if (values[i].size && !valuesUtf8[i].size)
+        {
+            return 0;
+        }
+        inputSize += strlen(parts[i]) + RC_JSON_ESCAPED_MAX * valuesUtf8[i].size;
+    }
+    char* input = mmStackPush(scratch, inputSize);
+    if (!input)
+    {
+        return 0;
+    }
+    char* at = input;
+    for (u32 i = 0; i < valueCount; i += 1)
+    {
+        uptr partSize = strlen(parts[i]);
+        memcpy(at, parts[i], partSize);
+        at += partSize;
+        at = rcJsonEscape(at, valuesUtf8[i].data, valuesUtf8[i].size);
+    }
+    strcpy(at, parts[valueCount]);
+    return input;
 }
 
 void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
@@ -363,46 +405,28 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote*
     // wrong or unreachable endpoint shows "Loading..." for minutes (220 s for a refused connection); with these, 7 s.
     static const char* const PARTS[] =
     {
-        "{\"fs\": {\"type\": \"s3\", \"provider\": \"Other\", \"env_auth\": \"false\", \"endpoint\": \"",
-        "\", \"region\": \"",
-        "\", \"access_key_id\": \"",
-        "\", \"secret_access_key\": \"",
+        "{\"fs\": " RC_S3_FS_START,
+        RC_S3_FS_REGION,
+        RC_S3_FS_ACCESS_KEY_ID,
+        RC_S3_FS_SECRET_ACCESS_KEY,
         "\"}, \"remote\": \"",
-        "\", \"opt\": {\"noMimeType\": true}, \"_async\": true, \"_config\": {\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\", \"UseServerModTime\": true}}",
+        "\", \"opt\": {\"noMimeType\": true}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG ", \"UseServerModTime\": true}}",
     };
     Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
-    Str8 valuesUtf8[ArrayCount(values)];
-    uptr inputSize = 1;
-    b32 isConverted = 1;
-    for (u32 i = 0; i < ArrayCount(values); i += 1)
-    {
-        valuesUtf8[i] = utf8FromStr32(scratch, values[i]);
-        isConverted = isConverted && (!values[i].size || valuesUtf8[i].size);
-        inputSize += strlen(PARTS[i]) + RC_JSON_ESCAPED_MAX * valuesUtf8[i].size;
-    }
-    inputSize += strlen(PARTS[ArrayCount(values)]);
-    char* input = mmStackPush(scratch, inputSize);
+    char* input = rcBuildInput(scratch, PARTS, values, ArrayCount(values));
     RcloneListJob none = {0};
     *job = none;
-    if (!input || !isConverted)
+    if (!input)
     {
         job->finished = 1;
         job->error = Str32Lit("rclone: out of memory");
         mmStackRewind(scratch, mark);
         return;
     }
-    char* at = input;
-    for (u32 i = 0; i < ArrayCount(values); i += 1)
-    {
-        uptr partSize = strlen(PARTS[i]);
-        memcpy(at, PARTS[i], partSize);
-        at += partSize;
-        at = rcJsonEscape(at, valuesUtf8[i].data, valuesUtf8[i].size);
-    }
-    strcpy(at, PARTS[ArrayCount(values)]);
     Str8 reply = {0};
     i32 status = rcCall(scratch, "operations/list", input, &reply);
-    rcListReply(scratch, stack, mark, status, reply, job);
+    rcListReply(stack, status, reply, job);
+    mmStackRewind(scratch, mark);
 }
 
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
@@ -412,7 +436,152 @@ void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
     stbsp_snprintf(input, sizeof(input), "{\"jobid\": %lld}", (long long)job->id);
     Str8 reply = {0};
     i32 status = rcCall(scratch, "job/status", input, &reply);
-    rcListReply(scratch, stack, mark, status, reply, job);
+    rcListReply(stack, status, reply, job);
+    mmStackRewind(scratch, mark);
+}
+
+// NOTE: Splits C:\dir\name at its last separator: rclone's local fs is the folder, the name its remote. A folder keeps
+// its trailing separator, so C:\ stays a drive root.
+static void rcSplitLocalPath(Str32 localPath, Str32* folder, Str32* name)
+{
+    uptr nameStartIndex = localPath.size;
+    while (nameStartIndex && localPath.data[nameStartIndex - 1] != '\\' && localPath.data[nameStartIndex - 1] != '/')
+    {
+        nameStartIndex -= 1;
+    }
+    folder->data = localPath.data;
+    folder->size = nameStartIndex;
+    name->data = localPath.data + nameStartIndex;
+    name->size = localPath.size - nameStartIndex;
+}
+
+// NOTE: An error stays on stack. A reply that isn't 200, or a finished job that didn't succeed, finishes the job with
+// an error.
+static void rcCopyReply(MemoryStack* stack, i32 status, Str8 reply, RcloneCopyJob* job)
+{
+    MemoryStackMark stackMark = mmStackGetMark(stack);
+    RcloneListJob parsed = {.id = job->id};
+    b32 success = 0;
+    b32 ok = rcParseJobReply(stack, reply, &parsed, &success);
+    job->id = parsed.id;
+    if (status == 200 && ok && !(parsed.finished && !success))
+    {
+        job->finished = parsed.finished;
+    }
+    else
+    {
+        job->finished = 1;
+        job->error = parsed.error;
+        if (!ok)
+        {
+            mmStackRewind(stack, stackMark);
+            job->error = Str32Lit("rclone: can't read its reply");
+        }
+        else if (!job->error.size)
+        {
+            job->error = Str32Lit("rclone: the copy failed with no error message");
+        }
+    }
+}
+
+static void rcCopyFileStart(MemoryStack* scratch, MemoryStack* stack, const char* const* parts, const Str32* values, u32 valueCount, RcloneCopyJob* job)
+{
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    RcloneCopyJob none = {0};
+    *job = none;
+    char* input = rcBuildInput(scratch, parts, values, valueCount);
+    if (!input)
+    {
+        job->finished = 1;
+        job->error = Str32Lit("rclone: out of memory");
+        mmStackRewind(scratch, mark);
+        return;
+    }
+    Str8 reply = {0};
+    i32 status = rcCall(scratch, "operations/copyfile", input, &reply);
+    rcCopyReply(stack, status, reply, job);
+    mmStackRewind(scratch, mark);
+}
+
+void rcDownloadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remotePath, Str32 localPath, RcloneCopyJob* job)
+{
+    static const char* const PARTS[] =
+    {
+        "{\"srcFs\": " RC_S3_FS_START,
+        RC_S3_FS_REGION,
+        RC_S3_FS_ACCESS_KEY_ID,
+        RC_S3_FS_SECRET_ACCESS_KEY,
+        "\"}, \"srcRemote\": \"",
+        "\", \"dstFs\": \"",
+        "\", \"dstRemote\": \"",
+        "\", \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}",
+    };
+    Str32 localFolder = {0};
+    Str32 localName = {0};
+    rcSplitLocalPath(localPath, &localFolder, &localName);
+    Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remotePath, localFolder, localName};
+    rcCopyFileStart(scratch, stack, PARTS, values, ArrayCount(values), job);
+}
+
+void rcUploadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 localPath, Str32 remotePath, RcloneCopyJob* job)
+{
+    static const char* const PARTS[] =
+    {
+        "{\"srcFs\": \"",
+        "\", \"srcRemote\": \"",
+        "\", \"dstFs\": " RC_S3_FS_START,
+        RC_S3_FS_REGION,
+        RC_S3_FS_ACCESS_KEY_ID,
+        RC_S3_FS_SECRET_ACCESS_KEY,
+        "\"}, \"dstRemote\": \"",
+        "\", \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}",
+    };
+    Str32 localFolder = {0};
+    Str32 localName = {0};
+    rcSplitLocalPath(localPath, &localFolder, &localName);
+    Str32 values[] = {localFolder, localName, s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remotePath};
+    rcCopyFileStart(scratch, stack, PARTS, values, ArrayCount(values), job);
+}
+
+void rcCopyPoll(MemoryStack* scratch, MemoryStack* stack, RcloneCopyJob* job)
+{
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    char input[64];
+    stbsp_snprintf(input, sizeof(input), "{\"jobid\": %lld}", (long long)job->id);
+    Str8 reply = {0};
+    i32 status = rcCall(scratch, "job/status", input, &reply);
+    rcCopyReply(stack, status, reply, job);
+
+    // NOTE: An rc job counts its bytes in its own stats group, "job/<id>". rclone keeps a group until it is deleted.
+    stbsp_snprintf(input, sizeof(input), "{\"group\": \"job/%lld\"}", (long long)job->id);
+    if (job->finished)
+    {
+        rcCall(scratch, "core/stats-delete", input, &reply);
+        mmStackRewind(scratch, mark);
+        return;
+    }
+    if (rcCall(scratch, "core/stats", input, &reply) == 200)
+    {
+        JsonReader json =
+        {
+            .at = reply.data,
+            .end = reply.data + reply.size,
+        };
+        Str8 key = {0};
+        while (jsonNextMember(&json, &key))
+        {
+            if (jsonKeyIs(key, "bytes"))
+            {
+                i64 bytes = jsonInteger(&json);
+                job->bytesDone = bytes > 0 ? (uptr)bytes : 0;
+            }
+            else
+            {
+                jsonSkipValue(&json);
+            }
+        }
+    }
+    mmStackRewind(scratch, mark);
 }
 
 void rcJobStop(MemoryStack* scratch, i64 jobId)

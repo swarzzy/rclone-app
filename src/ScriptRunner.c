@@ -160,6 +160,48 @@ void srunEndUpdate(ScriptRunner* runner, MemoryStack* scratch)
     }
 }
 
+b32 srunTakeDialogPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, u32* pathCount)
+{
+    Str32 answer = {0};
+    if (!runner->script || !uiScriptTakeDialogAnswer(runner->script, stack, &answer) || !answer.size)
+    {
+        return 0;
+    }
+    u32 lineCount = 1;
+    for (uptr i = 0; i < answer.size; i += 1)
+    {
+        lineCount += answer.data[i] == '\n';
+    }
+    *paths = mmStackPushAligned(stack, lineCount * sizeof(Str8), _Alignof(Str8));
+    if (!*paths)
+    {
+        return 0;
+    }
+    uptr lineStart = 0;
+    for (u32 lineIndex = 0; lineIndex < lineCount; lineIndex += 1)
+    {
+        uptr lineEnd = lineStart;
+        while (lineEnd < answer.size && answer.data[lineEnd] != '\n')
+        {
+            lineEnd += 1;
+        }
+        Str32 line =
+        {
+            .data = answer.data + lineStart,
+            .size = lineEnd - lineStart,
+        };
+        Str8 name = utf8FromStr32(stack, line);
+        (*paths)[lineIndex] = str8Concat(stack, runner->exeDirectory, name);
+        if ((line.size && !name.data) || !(*paths)[lineIndex].data)
+        {
+            return 0;
+        }
+        lineStart = lineEnd + 1;
+    }
+    *pathCount = lineCount;
+    return 1;
+}
+
 // NOTE: Writes the back buffer, which holds the frame just submitted, to a PNG.
 static b32 srunWriteShot(ScriptRunner* runner, MemoryStack* scratch, Str8 path)
 {

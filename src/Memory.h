@@ -38,6 +38,13 @@ typedef struct MemoryStack
     uptr used;
 } MemoryStack;
 
+// Two scratch stacks: a function can leave its result on one while the calls it makes use the other as scratch.
+typedef struct Scratch
+{
+    MemoryStack* first;
+    MemoryStack* second;
+} Scratch;
+
 // A position in a stack. The zero mark is the empty stack.
 typedef struct MemoryStackMark
 {

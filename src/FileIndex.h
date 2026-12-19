@@ -38,6 +38,7 @@ typedef struct FileIndexEntry
     i64 modifiedTime; // NOTE: Unix time, seconds; 0 for a directory.
     u32 pathLength; // NOTE: Characters. The full path.
     b32 isDir;
+    b32 isSelected; // NOTE: The UI's selection; sorting keeps it.
 } FileIndexEntry;
 
 typedef struct FileIndex
@@ -47,6 +48,7 @@ typedef struct FileIndex
     u32 rootPathLength; // NOTE: Characters. The root is the start of dirPath: the browser goes no higher.
     b32 isLoading;
     Str32 error; // NOTE: The failed listing's error text, else empty.
+    b32 hasDirMarker; // NOTE: The loaded directory holds its hidden ".dir".
     FileIndexSortKey sortKey;
     b32 isSortDescending;
     u32 dirEntryCount; // NOTE: Entries the directory has; can exceed entryCount.

@@ -68,5 +68,22 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote*
 // Asks rclone how the job is doing, while !job->finished. Once it finished, its files or error are pushed on stack.
 // rclone forgets a finished job after a minute, so poll more often than that.
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job);
+// NOTE: An operations/copyfile run as an rclone background job (rc "_async"), polled with job/status and core/stats.
+// Zeroed is not started.
+typedef struct RcloneCopyJob
+{
+    i64 id;
+    b32 finished;
+    Str32 error; // NOTE: When it failed: rclone's error text.
+    uptr bytesDone; // NOTE: Bytes copied so far, while it runs.
+} RcloneCopyJob;
+
+// Copies one file from s3 "bucket/path" to localPath, an absolute path, replacing a file there; rclone makes missing
+// folders. A failed start finishes the job with an error on stack. The reply goes on scratch, which is rewound.
+void rcDownloadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remotePath, Str32 localPath, RcloneCopyJob* job);
+// The other way: localPath to s3 "bucket/path", replacing an object there.
+void rcUploadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 localPath, Str32 remotePath, RcloneCopyJob* job);
+// Asks rclone how the job is doing, while !job->finished; an error goes on stack. Poll more often than once a minute.
+void rcCopyPoll(MemoryStack* scratch, MemoryStack* stack, RcloneCopyJob* job);
 // Stops a running job. rclone drops its result.
 void rcJobStop(MemoryStack* scratch, i64 jobId);
