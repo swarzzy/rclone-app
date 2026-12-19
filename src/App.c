@@ -1171,7 +1171,8 @@ static void appDrawTransfers(UiContext* ui)
         TransferRow* transfer = &row;
         b32 isDownload = transfer->direction == TransferDirection_Download;
         b32 hasFailed = transfer->state == TransferState_Failed;
-        uiPushIndex(ui, i);
+        // NOTE: A row index would move to another transfer as transfers finish, between press and release.
+        uiPushIndex(ui, row.rowId);
         uiBeginRow(ui);
         appDrawCell(ui, 0, isDownload ? Str32Lit("Down") : Str32Lit("Up"), TextAlign_Left, 40.0f, APP_BUTTON_HEIGHT);
         appDrawCell(ui, 1, appGetLastPathPart(transfer->remotePath), TextAlign_Left, 150.0f, APP_BUTTON_HEIGHT);
@@ -1384,7 +1385,10 @@ static void appDrawRemotePicker(UiContext* ui)
     uiBeginRow(ui);
     if (g_App.remoteCount && areTransfersActive)
     {
+        // NOTE: Its own id scope: a remote may be named like a button beside it.
+        uiPushIndex(ui, 0);
         uiDisabledButton(ui, appGetRemoteField(&g_App.remotes[g_App.selectedRemote], AppRemoteField_Name), 180.0f);
+        uiPopId(ui);
     }
     else if (g_App.remoteCount)
     {

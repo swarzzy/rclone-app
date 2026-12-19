@@ -5,15 +5,29 @@
 
 #include <string.h>
 
+// NOTE: A chain entry: this header, then the remote path, the local path and the error, as u32 characters.
+struct TransferEntry
+{
+    uptr entrySize; // NOTE: Bytes, header and texts, rounded up to 8.
+    TransferDirection direction;
+    TransferState state;
+    b32 isRemoved; // NOTE: A hole: the transfer moved to another collection.
+    u32 errorLength;
+    uptr size; // NOTE: Bytes to copy, as known when added.
+    uptr bytesDone; // NOTE: When it failed or was canceled.
+    u32 remotePathLength;
+    u32 localPathLength;
+};
+
 // NOTE: The start of every chain block. Entries follow, 8-byte aligned.
 typedef struct TransferBlock
 {
     u8* nextBlock;
-    u32 usedSize; // NOTE: Bytes, this header included.
-    u32 liveCount; // NOTE: Entries that aren't holes.
+    uptr usedSize; // NOTE: Bytes, this header included.
+    uptr liveCount; // NOTE: Entries that aren't holes.
 } TransferBlock;
 
-#define XFER_BLOCK_HEADER_SIZE ((u32)sizeof(TransferBlock))
+#define XFER_BLOCK_HEADER_SIZE sizeof(TransferBlock)
 
 static u32* xferGetEntryText(TransferEntry* entry)
 {
@@ -48,7 +62,7 @@ static b32 xferAppend(TransferQueue* queue, TransferChain* chain, TransferEntry 
         errorLength = XFER_MAX_TEXT_LENGTH - remotePath.size - localPath.size;
     }
     uptr textLength = remotePath.size + localPath.size + errorLength;
-    u32 entrySize = (u32)((sizeof(TransferEntry) + textLength * sizeof(u32) + 7) & ~(uptr)7);
+    uptr entrySize = AlignTo(sizeof(TransferEntry) + textLength * sizeof(u32), u64);
 
     TransferBlock* lastBlock = (TransferBlock*)chain->lastBlock;
     if (!lastBlock || lastBlock->usedSize + entrySize > XFER_BLOCK_SIZE)
@@ -81,9 +95,19 @@ static b32 xferAppend(TransferQueue* queue, TransferChain* chain, TransferEntry 
     entry->localPathLength = (u32)localPath.size;
     entry->errorLength = (u32)errorLength;
     u32* text = xferGetEntryText(entry);
-    memcpy(text, remotePath.data, remotePath.size * sizeof(u32));
-    memcpy(text + remotePath.size, localPath.data, localPath.size * sizeof(u32));
-    memcpy(text + remotePath.size + localPath.size, error.data, errorLength * sizeof(u32));
+    // NOTE: An empty text may have no data, and memcpy wants a valid pointer even for 0 bytes.
+    if (remotePath.size)
+    {
+        memcpy(text, remotePath.data, remotePath.size * sizeof(u32));
+    }
+    if (localPath.size)
+    {
+        memcpy(text + remotePath.size, localPath.data, localPath.size * sizeof(u32));
+    }
+    if (errorLength)
+    {
+        memcpy(text + remotePath.size + localPath.size, error.data, errorLength * sizeof(u32));
+    }
     lastBlock->usedSize += entrySize;
     lastBlock->liveCount += 1;
     chain->entryCount += 1;
@@ -179,11 +203,12 @@ b32 xferAdd(TransferQueue* queue, TransferDirection direction, Str32 remotePath,
 // NOTE: A finished job moves its transfer to done or failed; rclone's error is on errorStack until then.
 static void xferFinishJobCall(TransferQueue* queue, ActiveTransfer* active, RcloneCopyJob* job)
 {
+    MemoryStackMark noMark = {0};
     if (!job->finished)
     {
         active->jobId = job->id;
         active->bytesDone = job->bytesDone < active->size ? job->bytesDone : active->size;
-        mmStackRewind(&queue->errorStack, (MemoryStackMark){0});
+        mmStackRewind(&queue->errorStack, noMark);
         return;
     }
     b32 hasFailed = job->error.size != 0;
@@ -200,7 +225,7 @@ static void xferFinishJobCall(TransferQueue* queue, ActiveTransfer* active, Rclo
     queue->hasUploadSucceeded |= !hasFailed && active->direction == TransferDirection_Upload;
     active->isUsed = 0;
     queue->runningCount -= 1;
-    mmStackRewind(&queue->errorStack, (MemoryStackMark){0});
+    mmStackRewind(&queue->errorStack, noMark);
 }
 
 // NOTE: xferRemove frees front blocks with no live entry, so the first block holds one.
@@ -332,6 +357,7 @@ b32 xferNextRow(TransferRowIterator* rows, TransferRow* row)
             row->size = active->size;
             row->bytesDone = active->bytesDone;
             row->activeIndex = activeIndex;
+            row->rowId = (u32)active->jobId * 2 + 1;
             return 1;
         }
     }
@@ -369,6 +395,8 @@ b32 xferNextRow(TransferRowIterator* rows, TransferRow* row)
         row->bytesDone = entry->bytesDone;
         row->block = rows->block;
         row->entry = entry;
+        // NOTE: Even: entries are 8-byte aligned, so it never matches a running row's odd id.
+        row->rowId = (u32)((uptr)entry >> 2);
         return 1;
     }
     return 0;
@@ -394,9 +422,12 @@ void xferCancel(TransferQueue* queue, const TransferRow* row)
     }
     else if (row->state == TransferState_Queued)
     {
-        // NOTE: Appended first: the row's texts are in the pending entry, which may go with its block.
-        xferAppend(queue, &queue->failed, values, row->remotePath, row->localPath, noError);
-        xferRemove(queue, &queue->pending, row->block, row->entry);
+        // NOTE: Appended first: the row's texts are in the pending entry, which may go with its block. With no block
+        // left for failed it stays pending.
+        if (xferAppend(queue, &queue->failed, values, row->remotePath, row->localPath, noError))
+        {
+            xferRemove(queue, &queue->pending, row->block, row->entry);
+        }
     }
 }
 
@@ -433,7 +464,12 @@ void xferCancelAll(TransferQueue* queue)
             .block = queue->pending.firstBlock,
             .entry = entry,
         };
+        u32 pendingCount = queue->pending.entryCount;
         xferCancel(queue, &row);
+        if (queue->pending.entryCount == pendingCount)
+        {
+            break; // NOTE: No block left for failed.
+        }
     }
 }
 

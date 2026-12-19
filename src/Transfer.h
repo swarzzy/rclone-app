@@ -47,20 +47,7 @@ typedef enum TransferState
     TransferState_Count
 } TransferState;
 
-// NOTE: A chain entry: this header, then the remote path, the local path and the error, as u32 characters.
-typedef struct TransferEntry
-{
-    u32 entrySize; // NOTE: Bytes, header and texts, rounded up to 8.
-    TransferDirection direction;
-    TransferState state;
-    b32 isRemoved; // NOTE: A hole: the transfer moved to another collection.
-    uptr size; // NOTE: Bytes to copy, as known when added.
-    uptr bytesDone; // NOTE: When it failed or was canceled.
-    u32 remotePathLength;
-    u32 localPathLength;
-    u32 errorLength;
-    u32 padding;
-} TransferEntry;
+typedef struct TransferEntry TransferEntry;
 
 // NOTE: A list of entries in blocks.
 typedef struct TransferChain
@@ -96,7 +83,8 @@ typedef struct TransferQueue
     TransferChain failed;
     TransferChain done;
     ActiveTransfer active[XFER_MAX_RUNNING_COUNT];
-    u8 errorBuffer[XFER_MAX_TEXT_LENGTH * sizeof(u32)];
+    // NOTE: JSON parsing reserves 4 bytes per byte of the reply's error before it is cut to fit an entry.
+    u8 errorBuffer[4 * XFER_BLOCK_SIZE];
 } TransferQueue;
 
 typedef struct TransferUpdateResult
@@ -116,6 +104,7 @@ typedef struct TransferRow
     uptr size;
     uptr bytesDone;
     u32 activeIndex; // NOTE: Its slot while running.
+    u32 rowId; // NOTE: Stays with the transfer while it stays in its collection: an id for its row's widgets.
     u8* block; // NOTE: Otherwise its entry's block,
     TransferEntry* entry; // NOTE: and its entry.
 } TransferRow;
@@ -126,7 +115,7 @@ typedef struct TransferRowIterator
     u32 activeIndex;
     u32 chainIndex; // NOTE: 0 pending, 1 failed, 2 done.
     u8* block;
-    u32 offset; // NOTE: Bytes into block.
+    uptr offset; // NOTE: Bytes into block.
 } TransferRowIterator;
 
 // blocks hands out XFER_BLOCK_SIZE blocks; scratch outlives the queue.
