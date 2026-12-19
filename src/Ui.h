@@ -184,6 +184,10 @@ b32 uiIconButton(UiContext* ui, Str32 label, UiIcon icon, f32 width);
 void uiIcon(UiContext* ui, Str32 label, UiIcon icon);
 // NOTE: Returns 1 when the value changed. Clicking the track jumps there, then drags.
 b32 uiSlider(UiContext* ui, Str32 label, f32* value, f32 min, f32 max, f32 width);
+// NOTE: A box and its label; a click toggles isChecked and returns 1.
+b32 uiCheckbox(UiContext* ui, Str32 label, b32* isChecked, f32 width);
+// NOTE: A thin bar filled to fraction (0 to 1), centered in a slot one widget high.
+void uiProgressBar(UiContext* ui, Str32 label, f32 fraction, f32 width);
 // NOTE: Returns 1 when the user picked a different item.
 b32 uiDropdown(UiContext* ui, Str32 label, const UiItem* items, u32 itemCount, u32* selected, f32 width);
 // NOTE: The text is also the label. Width 0 fills the row or column; height 0 fits the text. The UI sets style.scale.
@@ -207,8 +211,9 @@ UiList uiBeginList(UiContext* ui, u32 rowCount, f32 rowHeight);
 void uiEndList(UiContext* ui, UiList list);
 // NOTE: A clickable list row, height in 96-DPI units, full width: it highlights under the mouse and returns 1 when
 // clicked. The widgets between uiBeginItem and uiEndItem lay out left to right inside it, drawn over its highlight.
-// NOTE: The item takes the press first, so only non-interactive widgets (text, icons) go inside.
-b32 uiBeginItem(UiContext* ui, Str32 label, f32 height);
+// NOTE: The item takes the press first, so only non-interactive widgets (text, icons) go inside. A selected item is
+// drawn highlighted.
+b32 uiBeginItem(UiContext* ui, Str32 label, f32 height, b32 isSelected);
 void uiEndItem(UiContext* ui);
 // NOTE: Returns 1 when the text changed. Height 0 is one widget high. The label is the id, not drawn.
 b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 width, f32 height);
