@@ -40,16 +40,79 @@ static void xferCreateChain(TransferChain* chain)
     *chain = empty;
 }
 
+// NOTE: Links a fresh block at the end of the chain. 0 when the allocator has none left.
+static TransferBlock* xferPushBlock(TransferQueue* queue, TransferChain* chain)
+{
+    TransferBlock* block = mmBlockAlloc(queue->blocks);
+    if (!block)
+    {
+        return 0;
+    }
+    TransferBlock empty = {.usedSize = XFER_BLOCK_HEADER_SIZE};
+    *block = empty;
+    if (chain->lastBlock)
+    {
+        ((TransferBlock*)chain->lastBlock)->nextBlock = (u8*)block;
+    }
+    else
+    {
+        chain->firstBlock = (u8*)block;
+    }
+    chain->lastBlock = (u8*)block;
+    chain->blockCount += 1;
+    return block;
+}
+
+// NOTE: Gives the chain's first block back to the allocator.
+static void xferPopBlock(TransferQueue* queue, TransferChain* chain)
+{
+    u8* nextBlock = ((TransferBlock*)chain->firstBlock)->nextBlock;
+    mmBlockFree(queue->blocks, chain->firstBlock);
+    chain->blockCount -= 1;
+    chain->firstBlock = nextBlock;
+    if (!chain->firstBlock)
+    {
+        chain->lastBlock = 0;
+    }
+}
+
 static void xferFreeChain(TransferQueue* queue, TransferChain* chain)
 {
-    u8* block = chain->firstBlock;
-    while (block)
+    while (chain->firstBlock)
     {
-        u8* nextBlock = ((TransferBlock*)block)->nextBlock;
-        mmBlockFree(queue->blocks, block);
-        block = nextBlock;
+        xferPopBlock(queue, chain);
     }
     xferCreateChain(chain);
+}
+
+// NOTE: entrySize bytes at the end of the last block, or of a new one when they don't fit. 0 when no block is left.
+static TransferEntry* xferPushEntry(TransferQueue* queue, TransferChain* chain, uptr entrySize)
+{
+    TransferBlock* block = (TransferBlock*)chain->lastBlock;
+    if (!block || block->usedSize + entrySize > XFER_BLOCK_SIZE)
+    {
+        block = xferPushBlock(queue, chain);
+        if (!block)
+        {
+            return 0;
+        }
+    }
+    TransferEntry* entry = (TransferEntry*)((u8*)block + block->usedSize);
+    block->usedSize += entrySize;
+    block->liveCount += 1;
+    return entry;
+}
+
+// NOTE: Leaves a hole; blocks at the front with no live entry go back to the allocator.
+static void xferPopEntry(TransferQueue* queue, TransferChain* chain, u8* block, TransferEntry* entry)
+{
+    Assert(!entry->isRemoved);
+    entry->isRemoved = 1;
+    ((TransferBlock*)block)->liveCount -= 1;
+    while (chain->firstBlock && !((TransferBlock*)chain->firstBlock)->liveCount)
+    {
+        xferPopBlock(queue, chain);
+    }
 }
 
 // NOTE: An error that doesn't fit beside the paths is cut. 0 when no block is left.
@@ -63,31 +126,11 @@ static b32 xferAppend(TransferQueue* queue, TransferChain* chain, TransferEntry 
     }
     uptr textLength = remotePath.size + localPath.size + errorLength;
     uptr entrySize = AlignTo(sizeof(TransferEntry) + textLength * sizeof(u32), u64);
-
-    TransferBlock* lastBlock = (TransferBlock*)chain->lastBlock;
-    if (!lastBlock || lastBlock->usedSize + entrySize > XFER_BLOCK_SIZE)
+    TransferEntry* entry = xferPushEntry(queue, chain, entrySize);
+    if (!entry)
     {
-        TransferBlock* block = mmBlockAlloc(queue->blocks);
-        if (!block)
-        {
-            return 0;
-        }
-        TransferBlock empty = {.usedSize = XFER_BLOCK_HEADER_SIZE};
-        *block = empty;
-        if (lastBlock)
-        {
-            lastBlock->nextBlock = (u8*)block;
-        }
-        else
-        {
-            chain->firstBlock = (u8*)block;
-        }
-        chain->lastBlock = (u8*)block;
-        chain->blockCount += 1;
-        lastBlock = block;
+        return 0;
     }
-
-    TransferEntry* entry = (TransferEntry*)((u8*)lastBlock + lastBlock->usedSize);
     *entry = values;
     entry->entrySize = entrySize;
     entry->isRemoved = 0;
@@ -108,32 +151,16 @@ static b32 xferAppend(TransferQueue* queue, TransferChain* chain, TransferEntry 
     {
         memcpy(text + remotePath.size + localPath.size, error.data, errorLength * sizeof(u32));
     }
-    lastBlock->usedSize += entrySize;
-    lastBlock->liveCount += 1;
     chain->entryCount += 1;
     chain->uploadCount += values.direction == TransferDirection_Upload;
     return 1;
 }
 
-// NOTE: Leaves a hole; blocks at the front with no live entry go back to the allocator.
 static void xferRemove(TransferQueue* queue, TransferChain* chain, u8* block, TransferEntry* entry)
 {
-    Assert(!entry->isRemoved);
-    entry->isRemoved = 1;
-    ((TransferBlock*)block)->liveCount -= 1;
     chain->entryCount -= 1;
     chain->uploadCount -= entry->direction == TransferDirection_Upload;
-    while (chain->firstBlock && !((TransferBlock*)chain->firstBlock)->liveCount)
-    {
-        u8* nextBlock = ((TransferBlock*)chain->firstBlock)->nextBlock;
-        mmBlockFree(queue->blocks, chain->firstBlock);
-        chain->blockCount -= 1;
-        chain->firstBlock = nextBlock;
-    }
-    if (!chain->firstBlock)
-    {
-        chain->lastBlock = 0;
-    }
+    xferPopEntry(queue, chain, block, entry);
 }
 
 static Str32 xferGetRemotePath(TransferEntry* entry)
