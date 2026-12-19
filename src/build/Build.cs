@@ -114,10 +114,8 @@ namespace RcloneApp
             // NOTE: Built by librclone/BuildRclone.cs and committed (Git LFS). The app and the tests load it from next to the exe.
             File.Copy("librclone/librclone.dll", Path.Combine(outputBuildDirectory, "librclone.dll"), true);
 
-            // NOTE: FileIndex tests and --ui-script share a remote, independent of remote.conf.
-            File.WriteAllText(Path.Combine(outputBuildDirectory, "remote-test.conf"), "TestRemote\n");
-            var testRoot = Directory.CreateDirectory(Path.Combine(outputBuildDirectory, "TestRemote"));
-            using (var fixture = File.CreateText(Path.Combine(testRoot.FullName, "Files.virtual_dir")))
+            // NOTE: The app's UI scripts list this fixture through s3-fake-server (README.md, Tests).
+            using (var fixture = File.CreateText(Path.Combine(outputBuildDirectory, "UiFixture.txt")))
             {
                 fixture.WriteLine("5 fake-bucket/a&b.txt");
                 fixture.WriteLine("2000 fake-bucket/B.txt");
@@ -137,6 +135,9 @@ namespace RcloneApp
                 fixture.WriteLine("40 fake-bucket/sub/café.bin");
                 fixture.WriteLine("7 fake-bucket/sub/deep/x.txt");
                 fixture.WriteLine("0 fake-bucket/sub/deep/0 B");
+                fixture.WriteLine("0 fake-bucket/sub/.dir");
+                fixture.WriteLine("0 fake-bucket/empty-folder/.dir");
+                fixture.WriteLine("9 other-bucket/other.txt");
             }
 
             if (!tests)
@@ -293,6 +294,7 @@ namespace RcloneApp
             task.OutputType = OutputType.Executable;
             task.ResultName = FakeServerName;
             task.ExternalLibs.Add("winhttp.lib");
+            task.ExternalLibs.Add("ws2_32.lib");
 
             AddCommonDefines(task, buildMode);
             task.IncludeDirectories.Add("src");

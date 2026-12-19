@@ -73,9 +73,9 @@
 // those, and uiBeginList/uiEndList move the layout past the rest. Rows out of view are not widgets, not in the dump.
 // A row the user clicks is an item: uiBeginItem takes a full-width row, highlights it under the mouse and returns the
 // click; the widgets until uiEndItem lay out left to right over it, their ids under the item's.
-// The app's file list keeps its status row at a fixed height while a directory loads. List item IDs include the
-// row index, so a sort can change a file's widget ID. FileList.txt uses those IDs to check row order. The name
-// cell has its own ID scope because a file can be named after its size or modified time.
+// The app's file list sizes its scrollview with uiGetRemainingLayoutHeight, leaving one row for the status line below
+// it. List item IDs include the row index, so a sort can change a file's widget ID. FileList.txt uses those IDs to
+// check row order. Each cell of a row has its own ID scope because a file can be named after its size or type.
 //
 // DROPDOWN POPUP
 // Only one dropdown list can be open. uiDropdown copies its items, and uiEnd draws the list last, on top of
@@ -113,6 +113,8 @@
 #include "Platform.h"
 #include "Renderer.h"
 #include "Text.h"
+
+#define UI_SPACING 6.0f // NOTE: 96-DPI units between widgets in a row or column.
 
 // NOTE: A texture from rCreateTexture and its size in pixels at 96 DPI. A zeroed icon is "no icon".
 typedef struct UiIcon
@@ -247,6 +249,8 @@ void uiTabs(UiContext* ui, const Str32* labels, u32 count, u32* selected);
 UiRect uiReserveLayoutRect(UiContext* ui, f32 width, f32 height);
 // NOTE: Read available row or column width in 96-DPI units without advancing the layout.
 f32 uiGetRemainingLayoutWidth(UiContext* ui);
+// NOTE: Read the height left in a column with a height (the window's) in 96-DPI units, without advancing the layout.
+f32 uiGetRemainingLayoutHeight(UiContext* ui);
 // NOTE: Reserve a rectangle, clip to it, and start a column inset by padding on all sides in 96-DPI units.
 void uiBeginRegion(UiContext* ui, f32 width, f32 height, f32 padding);
 // NOTE: End the current region and resume the parent layout after the reserved rectangle.

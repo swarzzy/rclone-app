@@ -1,314 +1,376 @@
-// Remote file source tests (RemoteFileSource.c, mocked).
+// Remote file source tests (RemoteFileSource.c), on the rclone stub below.
 
-// NOTE: Each test has its own root and config beside the test exe.
+#define MM_SCOPE_NAME "RcloneStub"
+
+// rclone stub (#57): an RcloneLibrary whose RcloneRPC answers the rc calls the app makes, in rclone's reply shapes,
+// from a list of objects. Each test calls testUseRcloneStub, which resets it and makes it rclone for the process.
+// Listings run as jobs: job/status says "not finished" unfinishedPollCount times, then gives the listing, or error.
+
+#define TEST_STUB_MODIFIED_TIME 1765000000 // NOTE: 2025-12-06 05:46:40 UTC.
+#define TEST_STUB_HUGE_COUNT 10050
+
+typedef struct TestStubObject
+{
+    const char* key; // NOTE: "bucket/path", UTF-8.
+    i64 size;
+} TestStubObject;
+
+static const TestStubObject g_TestStubObjects[] =
+{
+    {"fake-bucket/.dir", 0},
+    {"fake-bucket/a&b.txt", 5},
+    {"fake-bucket/B.txt", 2000},
+    {"fake-bucket/empty.txt", 0},
+    {"fake-bucket/many/file1.txt", 3},
+    {"fake-bucket/many/file2.txt", 4},
+    {"fake-bucket/sub/.dir", 0},
+    {"fake-bucket/sub/café.bin", 40},
+    {"fake-bucket/sub/deep/x.txt", 7},
+    {"other-bucket/other.txt", 9},
+};
+
+static struct
+{
+    u32 unfinishedPollCount;
+    const char* error;
+    i64 lastJobId;
+    i64 runningJobId;
+    u32 pollsLeft;
+    i64 stoppedJobId;
+    char remote[256]; // NOTE: The running listing's path, UTF-8.
+    char lastListInput[1024];
+    MemoryStack replyStack;
+} g_RcloneStub;
+
+static void testStubInitialize(void)
+{
+}
+
+static void testStubFreeString(char* text)
+{
+    (void)text;
+}
+
+static char* testStubPrintf(const char* format, ...)
+{
+    MemoryStack* stack = &g_RcloneStub.replyStack;
+    va_list args;
+    va_start(args, format);
+    uptr room = stack->size - stack->used;
+    char* at = (char*)stack->memory + stack->used;
+    i32 length = stbsp_vsnprintf(at, (int)room, format, args);
+    va_end(args);
+    Assert(length >= 0 && (uptr)length + 1 < room);
+    stack->used += (uptr)length;
+    return at;
+}
+
+// NOTE: One listing entry, for a key in the remote's directory, or deeper: then its first directory, once in a row.
+// isDirPass picks which of the two this pass prints.
+static void testStubPrintEntry(const char* key, i64 size, b32 isDirPass, b32* isFirst, const char** lastDir, uptr* lastDirSize)
+{
+    const char* remote = g_RcloneStub.remote;
+    uptr remoteSize = strlen(remote);
+    if (remoteSize && (strncmp(key, remote, remoteSize) || key[remoteSize] != '/'))
+    {
+        return;
+    }
+    const char* name = key + (remoteSize ? remoteSize + 1 : 0);
+    const char* slash = strchr(name, '/');
+    if ((!remoteSize && !slash) || !!slash != !!isDirPass)
+    {
+        return;
+    }
+    uptr pathSize = slash ? (uptr)(slash - key) : strlen(key);
+    if (slash)
+    {
+        if (*lastDir && *lastDirSize == pathSize && !strncmp(*lastDir, key, pathSize))
+        {
+            return;
+        }
+        *lastDir = key;
+        *lastDirSize = pathSize;
+    }
+    uptr nameSize = slash ? (uptr)(slash - name) : strlen(name);
+    testStubPrintf("%s{\"Path\": \"%.*s\", \"Name\": \"%.*s\", \"Size\": %lld, \"ModTime\": \"%s\", \"IsDir\": %s}",
+        *isFirst ? "" : ", ", (int)pathSize, key, (int)nameSize, name, slash ? -1LL : (long long)size,
+        slash ? "2000-01-01T00:00:00Z" : "2025-12-06T05:46:40.123000000Z", slash ? "true" : "false");
+    *isFirst = 0;
+}
+
+static char* testStubListing(void)
+{
+    char* reply = testStubPrintf("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"list\": [");
+    b32 isFirst = 1;
+    const char* lastDir = 0;
+    uptr lastDirSize = 0;
+    // NOTE: Directories first, as rclone's listings of S3 come.
+    for (u32 pass = 0; pass < 2; pass += 1)
+    {
+        b32 isDirPass = pass == 0;
+        for (u32 i = 0; i < ArrayCount(g_TestStubObjects); i += 1)
+        {
+            testStubPrintEntry(g_TestStubObjects[i].key, g_TestStubObjects[i].size, isDirPass, &isFirst, &lastDir, &lastDirSize);
+        }
+        if (isDirPass && !strcmp(g_RcloneStub.remote, "fake-bucket"))
+        {
+            testStubPrintEntry("fake-bucket/huge/x", 0, isDirPass, &isFirst, &lastDir, &lastDirSize);
+        }
+    }
+    if (!strcmp(g_RcloneStub.remote, "fake-bucket/huge"))
+    {
+        for (u32 i = 0; i < TEST_STUB_HUGE_COUNT; i += 1)
+        {
+            char key[64];
+            stbsp_snprintf(key, sizeof(key), "fake-bucket/huge/file%u.txt", i + 1);
+            // NOTE: Varied sizes, so a size sort reorders the files.
+            testStubPrintEntry(key, 3 + i * 7919 % 100000, 0, &isFirst, &lastDir, &lastDirSize);
+        }
+    }
+    testStubPrintf("]}}");
+    return reply;
+}
+
+static RcloneRpcResult testStubRpc(char* method, char* input)
+{
+    g_RcloneStub.replyStack.used = 0;
+    RcloneRpcResult result = {.status = 200};
+    MemoryStack* stack = &g_RcloneStub.replyStack;
+    JsonReader json =
+    {
+        .at = (u8*)input,
+        .end = (u8*)input + strlen(input),
+    };
+    if (!strcmp(method, "config/setpath") || !strcmp(method, "options/set"))
+    {
+        result.output = testStubPrintf("{}");
+    }
+    else if (!strcmp(method, "operations/list"))
+    {
+        stbsp_snprintf(g_RcloneStub.lastListInput, sizeof(g_RcloneStub.lastListInput), "%s", input);
+        Str8 key = {0};
+        while (jsonNextMember(&json, &key))
+        {
+            if (jsonKeyIs(key, "remote"))
+            {
+                MemoryStackMark mark = mmStackGetMark(stack);
+                Str8 remote = utf8FromStr32(stack, jsonString(stack, &json));
+                stbsp_snprintf(g_RcloneStub.remote, sizeof(g_RcloneStub.remote), "%.*s", (int)remote.size, (char*)remote.data);
+                mmStackRewind(stack, mark);
+            }
+            else
+            {
+                jsonSkipValue(&json);
+            }
+        }
+        g_RcloneStub.lastJobId += 1;
+        g_RcloneStub.runningJobId = g_RcloneStub.lastJobId;
+        g_RcloneStub.pollsLeft = g_RcloneStub.unfinishedPollCount;
+        result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
+    }
+    else if (!strcmp(method, "job/status") || !strcmp(method, "job/stop"))
+    {
+        i64 jobId = 0;
+        Str8 key = {0};
+        while (jsonNextMember(&json, &key))
+        {
+            if (jsonKeyIs(key, "jobid"))
+            {
+                jobId = jsonInteger(&json);
+            }
+            else
+            {
+                jsonSkipValue(&json);
+            }
+        }
+        if (jobId != g_RcloneStub.runningJobId)
+        {
+            result.status = 500;
+            result.output = testStubPrintf("{\"error\": \"job not found\"}");
+        }
+        else if (!strcmp(method, "job/stop"))
+        {
+            g_RcloneStub.stoppedJobId = jobId;
+            g_RcloneStub.runningJobId = 0;
+            result.output = testStubPrintf("{}");
+        }
+        else if (g_RcloneStub.pollsLeft)
+        {
+            g_RcloneStub.pollsLeft -= 1;
+            result.output = testStubPrintf("{\"finished\": false, \"id\": %lld}", (long long)jobId);
+        }
+        else if (g_RcloneStub.error)
+        {
+            result.output = testStubPrintf("{\"finished\": true, \"success\": false, \"error\": \"%s\", \"output\": {}}",
+                g_RcloneStub.error);
+        }
+        else
+        {
+            result.output = testStubListing();
+        }
+    }
+    else
+    {
+        result.status = 404;
+        result.output = testStubPrintf("{\"error\": \"couldn't find method\"}");
+    }
+    return result;
+}
+
+static void testUseRcloneStub(void)
+{
+    MemoryStack replyStack = g_RcloneStub.replyStack;
+    memset(&g_RcloneStub, 0, sizeof(g_RcloneStub));
+    g_RcloneStub.replyStack = replyStack.memory ? replyStack : mmStackReserve(Megabytes(8));
+    // NOTE: Commit it all, so testStubPrintf can write past used.
+    mmStackPush(&g_RcloneStub.replyStack, g_RcloneStub.replyStack.size);
+    g_RcloneStub.replyStack.used = 0;
+    static const RcloneLibrary stub =
+    {
+        .initialize = testStubInitialize,
+        .rpc = testStubRpc,
+        .freeString = testStubFreeString,
+    };
+    MemoryStack scratch = mmStackReserve(Kilobytes(64));
+    Expect(rcInit(&scratch, &stub, Str8Lit("C:\\stub\\")));
+    sysFreePages(scratch.memory);
+}
+
 typedef struct TestRemote
 {
     RemoteFileSource source;
-    u8 memory[Kilobytes(8)];
-    char configFileName[64];
-    wchar_t configPath[MAX_PATH];
-    wchar_t rootPath[MAX_PATH];
+    MemoryStack scratch;
 } TestRemote;
 
-static b32 testCreateRemote(TestRemote* remote, const char* testName)
+static void testCreateRemote(TestRemote* remote, MemoryStack stack)
 {
-    wchar_t exePath[MAX_PATH];
-    DWORD length = GetModuleFileNameW(0, exePath, ArrayCount(exePath));
-    if (!length || length == ArrayCount(exePath))
+    testUseRcloneStub();
+    remote->scratch = mmStackReserve(Megabytes(16));
+    remoteCreate(&remote->source, stack, &remote->scratch);
+    RemoteConnection connection =
     {
-        return 0;
-    }
-    wcsrchr(exePath, L'\\')[1] = 0;
-    DWORD processId = GetCurrentProcessId();
-    snprintf(remote->configFileName, sizeof(remote->configFileName), "remote-%lu-%s.conf", processId, testName);
-    swprintf(remote->configPath, MAX_PATH, L"%ls%hs", exePath, remote->configFileName);
-    swprintf(remote->rootPath, MAX_PATH, L"%lstest café %lu-%hs", exePath, processId, testName);
-    if (!CreateDirectoryW(remote->rootPath, 0))
-    {
-        return 0;
-    }
-    FILE* config = _wfopen(remote->configPath, L"wb");
-    if (!config)
-    {
-        Expect(RemoveDirectoryW(remote->rootPath));
-        return 0;
-    }
-    fprintf(config, "test café %lu-%s\r\n0.75\r\n", processId, testName);
-    fclose(config);
-    MemoryStack remoteStack = mmStackCreate(remote->memory, sizeof(remote->memory));
-    remoteCreate(&remote->source, remoteStack, remote->configFileName);
-    g_TestSeconds = 0.0;
-    return 1;
-}
-
-static void testRemoveRemote(TestRemote* remote)
-{
-    Expect(RemoveDirectoryW(remote->rootPath));
-    Expect(DeleteFileW(remote->configPath));
-}
-
-static RemoteListDirResult testListRemoteDir(RemoteFileSource* source, Str32 dirPath)
-{
-    remoteStartListDir(source, dirPath);
-    g_TestSeconds += 1.0;
-    return remotePollListDir(source);
-}
-
-Test(RemoteFileSourceDisk)
-{
-    TestRemote remote = {0};
-    Require(testCreateRemote(&remote, __func__));
-    wchar_t rootFilePath[MAX_PATH];
-    wchar_t dirPath[MAX_PATH];
-    wchar_t childPath[MAX_PATH];
-    wchar_t filePath[MAX_PATH];
-    swprintf(rootFilePath, MAX_PATH, L"%ls\\empty.txt", remote.rootPath);
-    swprintf(dirPath, MAX_PATH, L"%ls\\café", remote.rootPath);
-    swprintf(childPath, MAX_PATH, L"%ls\\empty", dirPath);
-    swprintf(filePath, MAX_PATH, L"%ls\\文😀.txt", dirPath);
-    FILE* rootFile = _wfopen(rootFilePath, L"wb");
-    if (!Expect(rootFile))
-    {
-        goto removeRemote;
-    }
-    fclose(rootFile);
-    if (!Expect(CreateDirectoryW(dirPath, 0)))
-    {
-        goto removeRootFile;
-    }
-    if (!Expect(CreateDirectoryW(childPath, 0)))
-    {
-        goto removeDir;
-    }
-    HANDLE file = CreateFileW(filePath, GENERIC_WRITE, 0, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
-    if (!Expect(file != INVALID_HANDLE_VALUE))
-    {
-        goto removeChildDir;
-    }
-    DWORD written = 0;
-    Expect(WriteFile(file, "hello", 5, &written, 0));
-    SYSTEMTIME time =
-    {
-        .wYear = 2024,
-        .wMonth = 1,
-        .wDay = 1,
-        .wMilliseconds = 777,
+        .endpoint = Str32Lit("http://stub.example"),
+        .region = Str32Lit("stub-region"),
+        .accessKeyId = Str32Lit("stub-key"),
+        .secret = Str32Lit("stub \"secret\""),
     };
-    FILETIME modifiedTime;
-    Expect(SystemTimeToFileTime(&time, &modifiedTime));
-    Expect(SetFileTime(file, 0, 0, &modifiedTime));
-    CloseHandle(file);
-
-    RemoteFileSource* source = &remote.source;
-    g_TestSeconds = 1.0;
-    remoteStartListDir(source, Str32Lit(""));
-    g_TestSeconds = 1.74;
-    Expect(!remotePollListDir(source).isFinished);
-    g_TestSeconds = 1.75;
-    RemoteListDirResult result = remotePollListDir(source);
-    Expect(result.isFinished && !result.hasFailed);
-    if (ExpectEq(result.listing.fileCount, 1))
-    {
-        Expect(str32Equals(result.listing.files[0].key, Str32Lit("empty.txt")));
-        ExpectEq(result.listing.files[0].size, 0);
-    }
-    if (ExpectEq(result.listing.childDirCount, 1))
-    {
-        Expect(str32Equals(result.listing.childDirNames[0], Str32Lit("café")));
-        result = testListRemoteDir(source, result.listing.childDirNames[0]);
-        Expect(result.isFinished && !result.hasFailed);
-        if (ExpectEq(result.listing.fileCount, 1))
-        {
-            RemoteFile* entry = result.listing.files;
-            Expect(str32Equals(entry->key, Str32Lit("café/文😀.txt")));
-            ExpectEq(entry->size, 5);
-            const i64 UNIX_SECONDS_AT_START_OF_2024 = 1704067200;
-            ExpectEq(entry->modifiedTime, UNIX_SECONDS_AT_START_OF_2024);
-        }
-        if (ExpectEq(result.listing.childDirCount, 1))
-        {
-            Expect(str32Equals(result.listing.childDirNames[0], Str32Lit("café/empty")));
-        }
-    }
-    result = testListRemoteDir(source, Str32Lit("café/empty"));
-    Expect(result.isFinished && !result.hasFailed);
-    ExpectEq(result.listing.childDirCount, 0);
-    ExpectEq(result.listing.fileCount, 0);
-    Expect(testListRemoteDir(source, Str32Lit("empty.txt")).hasFailed);
-
-    Expect(DeleteFileW(filePath));
-removeChildDir:
-    Expect(RemoveDirectoryW(childPath));
-removeDir:
-    Expect(RemoveDirectoryW(dirPath));
-removeRootFile:
-    Expect(DeleteFileW(rootFilePath));
-removeRemote:
-    testRemoveRemote(&remote);
+    remoteSetConnection(&remote->source, &connection);
 }
 
-Test(RemoteFileSourceVirtualDir)
+static void testFreeRemote(TestRemote* remote)
+{
+    ExpectEq(remote->scratch.used, 0);
+    sysFreePages(remote->scratch.memory);
+    sysFreePages(remote->source.stack.memory);
+}
+
+static RemoteListDirResult testFinishListing(RemoteFileSource* source)
+{
+    RemoteListDirResult result = {0};
+    for (u32 i = 0; i < 10 && !result.isFinished; i += 1)
+    {
+        result = remotePollListDir(source);
+    }
+    Expect(result.isFinished);
+    return result;
+}
+
+Test(RemoteFileSourceLists)
 {
     TestRemote remote = {0};
-    Require(testCreateRemote(&remote, __func__));
-    wchar_t fixturePath[MAX_PATH];
-    swprintf(fixturePath, MAX_PATH, L"%ls\\any name.virtual_dir", remote.rootPath);
-    FILE* fixture = _wfopen(fixturePath, L"wb");
-    if (!Expect(fixture))
-    {
-        testRemoveRemote(&remote);
-        return;
-    }
-    fputs("7 a/b/sub/x\n23 count=3 a/b/café{n} {n}.txt\r\n0 a/b/sub/y\n5 a/bb/other\n", fixture);
-    fclose(fixture);
+    testCreateRemote(&remote, mmStackReserve(Megabytes(16)));
+    g_RcloneStub.unfinishedPollCount = 2;
+    remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
+    // NOTE: The fs is the connection's settings, JSON-escaped; the path goes as the remote.
+    Expect(strstr(g_RcloneStub.lastListInput, "\"endpoint\": \"http://stub.example\", \"region\": \"stub-region\", "
+        "\"access_key_id\": \"stub-key\", \"secret_access_key\": \"stub \\\"secret\\\"\"}"));
+    Expect(!strcmp(g_RcloneStub.remote, "fake-bucket"));
+    Expect(!remotePollListDir(&remote.source).isFinished);
+    Expect(!remotePollListDir(&remote.source).isFinished);
+    RemoteListDirResult result = remotePollListDir(&remote.source);
+    Require(result.isFinished);
+    ExpectEq(result.error.size, 0);
+    // NOTE: .dir is hidden.
+    RemoteListing* listing = &result.listing;
+    Require(listing->childDirCount == 3 && listing->fileCount == 3);
+    Expect(str32Equals(listing->childDirNames[0], Str32Lit("fake-bucket/many")));
+    Expect(str32Equals(listing->childDirNames[1], Str32Lit("fake-bucket/sub")));
+    Expect(str32Equals(listing->childDirNames[2], Str32Lit("fake-bucket/huge")));
+    Expect(str32Equals(listing->files[0].key, Str32Lit("fake-bucket/a&b.txt")));
+    ExpectEq(listing->files[0].size, 5);
+    ExpectEq(listing->files[0].modifiedTime, TEST_STUB_MODIFIED_TIME);
+    Expect(str32Equals(listing->files[1].key, Str32Lit("fake-bucket/B.txt")));
+    ExpectEq(listing->files[1].size, 2000);
+    Expect(str32Equals(listing->files[2].key, Str32Lit("fake-bucket/empty.txt")));
+    Expect(!remotePollListDir(&remote.source).isFinished);
 
-    RemoteFileSource* source = &remote.source;
-    RemoteListDirResult result = testListRemoteDir(source, Str32Lit(""));
-    Expect(result.isFinished && !result.hasFailed);
-    ExpectEq(result.listing.fileCount, 0);
-    if (ExpectEq(result.listing.childDirCount, 1))
-    {
-        Expect(str32Equals(result.listing.childDirNames[0], Str32Lit("a")));
-    }
-    result = testListRemoteDir(source, Str32Lit("a/b"));
-    Expect(result.isFinished && !result.hasFailed);
-    if (ExpectEq(result.listing.childDirCount, 1))
-    {
-        Expect(str32Equals(result.listing.childDirNames[0], Str32Lit("a/b/sub")));
-    }
-    if (ExpectEq(result.listing.fileCount, 3))
-    {
-        Expect(str32Equals(result.listing.files[0].key, Str32Lit("a/b/café1 1.txt")));
-        Expect(str32Equals(result.listing.files[2].key, Str32Lit("a/b/café3 3.txt")));
-        ExpectEq(result.listing.files[2].size, 23);
-        ExpectEq(result.listing.files[0].modifiedTime, REMOTE_FIXTURE_MODIFIED_TIME);
-        ExpectEq(result.listing.files[2].modifiedTime, REMOTE_FIXTURE_MODIFIED_TIME);
-    }
-    Expect(DeleteFileW(fixturePath));
-    testRemoveRemote(&remote);
+    // NOTE: A directory that holds only .dir lists empty; the path can point into the last listing.
+    remoteStartListDir(&remote.source, listing->childDirNames[1]);
+    Expect(!strcmp(g_RcloneStub.remote, "fake-bucket/sub"));
+    result = testFinishListing(&remote.source);
+    Require(result.listing.childDirCount == 1 && result.listing.fileCount == 1);
+    Expect(str32Equals(result.listing.childDirNames[0], Str32Lit("fake-bucket/sub/deep")));
+    Expect(str32Equals(result.listing.files[0].key, Str32Lit("fake-bucket/sub/café.bin")));
+    testFreeRemote(&remote);
 }
 
-Test(RemoteFileSourceFailures)
+Test(RemoteFileSourceListsBuckets)
 {
     TestRemote remote = {0};
-    Require(testCreateRemote(&remote, __func__));
-    RemoteFileSource* source = &remote.source;
-    RemoteListDirResult result = testListRemoteDir(source, Str32Lit("missing"));
-    Expect(result.isFinished && result.hasFailed);
-    Expect(testListRemoteDir(source, Str32Lit("..")).hasFailed);
-
-    wchar_t fixturePath[MAX_PATH];
-    swprintf(fixturePath, MAX_PATH, L"%ls\\broken.virtual_dir", remote.rootPath);
-    HANDLE lockedFile = CreateFileW(fixturePath, GENERIC_WRITE, 0, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
-    if (!Expect(lockedFile != INVALID_HANDLE_VALUE))
-    {
-        testRemoveRemote(&remote);
-        return;
-    }
-    Expect(testListRemoteDir(source, Str32Lit("")).hasFailed);
-    CloseHandle(lockedFile);
-    FILE* fixture = _wfopen(fixturePath, L"wb");
-    if (Expect(fixture))
-    {
-        fputs("4 a/b\n5 count=2 a/b\n", fixture);
-        fclose(fixture);
-        result = testListRemoteDir(source, Str32Lit("a"));
-        Expect(result.isFinished && result.hasFailed);
-        ExpectEq(result.listing.fileCount, 0);
-    }
-    Expect(DeleteFileW(fixturePath));
-
-    Expect(RemoveDirectoryW(remote.rootPath));
-    Expect(testListRemoteDir(source, Str32Lit("")).hasFailed);
-    Expect(DeleteFileW(remote.configPath));
-    Expect(testListRemoteDir(source, Str32Lit("")).hasFailed);
-}
-
-Test(RemoteFileSourceReusesCallerStack)
-{
-    u8 memory[Kilobytes(8)];
-    MemoryStack remoteStack = mmStackCreate(memory, sizeof(memory));
-    uptr reserveCalls = g_TestPageReserveCalls;
-    RemoteFileSource remote = {0};
-    remoteCreate(&remote, remoteStack, "remote-test.conf");
-    g_TestSeconds = 0.0;
-
-    // NOTE: The 300 files overflow this stack. The next listing must start with the whole stack again.
-    RemoteListDirResult result = testListRemoteDir(&remote, Str32Lit("fake-bucket/many"));
-    Expect(result.isFinished && result.hasFailed);
+    testCreateRemote(&remote, mmStackReserve(Megabytes(16)));
+    remoteStartListDir(&remote.source, Str32Lit(""));
+    RemoteListDirResult result = testFinishListing(&remote.source);
+    Require(result.listing.childDirCount == 2);
     ExpectEq(result.listing.fileCount, 0);
-    result = testListRemoteDir(&remote, Str32Lit("fake-bucket"));
-    Expect(result.isFinished && !result.hasFailed);
-    ExpectEq(result.listing.fileCount, 3);
-    ExpectEq(result.listing.childDirCount, 3);
-    ExpectEq(g_TestPageReserveCalls, reserveCalls);
+    Expect(str32Equals(result.listing.childDirNames[0], Str32Lit("fake-bucket")));
+    Expect(str32Equals(result.listing.childDirNames[1], Str32Lit("other-bucket")));
+    testFreeRemote(&remote);
 }
 
-Test(RemoteFileSourceListsAfterDelay)
+Test(RemoteFileSourceListError)
 {
-    RemoteFileSource remote = {0};
-    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
-    Require(remoteStack.memory);
-    remoteCreate(&remote, remoteStack, "remote-test.conf");
-    g_TestSeconds = 2.0;
-    remoteStartListDir(&remote, Str32Lit("fake-bucket"));
-    g_TestSeconds = 2.0 + REMOTE_FAKE_DELAY_SECONDS / 2;
-    Expect(!remotePollListDir(&remote).isFinished);
+    TestRemote remote = {0};
+    testCreateRemote(&remote, mmStackReserve(Megabytes(16)));
+    g_RcloneStub.error = "AccessDenied: Access Denied";
+    remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
+    RemoteListDirResult result = testFinishListing(&remote.source);
+    Expect(str32Equals(result.error, Str32Lit("AccessDenied: Access Denied")));
+    ExpectEq(result.listing.childDirCount + result.listing.fileCount, 0);
 
-    g_TestSeconds = 2.0 + REMOTE_FAKE_DELAY_SECONDS;
-    RemoteListDirResult result = remotePollListDir(&remote);
-    Expect(result.isFinished);
-    Expect(!result.hasFailed);
-    Require(result.listing.childDirCount == 3);
-    Expect(str32Equals(result.listing.childDirNames[0], Str32Lit("fake-bucket/huge")));
-    Require(result.listing.fileCount == 3);
-    Expect(str32Equals(result.listing.files[0].key, Str32Lit("fake-bucket/a&b.txt")));
-    ExpectEq(result.listing.files[0].size, 5);
-    // NOTE: A result comes once.
-    g_TestSeconds = 20.0;
-    Expect(!remotePollListDir(&remote).isFinished);
-
-    g_TestSeconds = 30.0;
-    remoteStartListDir(&remote, Str32Lit("fake-bucket/many"));
-    g_TestSeconds = 31.0;
-    result = remotePollListDir(&remote);
-    Require(result.listing.fileCount == 300);
-    Expect(str32Equals(result.listing.files[299].key, Str32Lit("fake-bucket/many/file300.txt")));
-    const uptr LAST_GENERATED_FILE_SIZE = 67784;
-    ExpectEq(result.listing.files[299].size, LAST_GENERATED_FILE_SIZE);
-    sysFreePages(remote.stack.memory);
-}
-
-Test(RemoteFileSourceNewFetchReplacesOld)
-{
-    RemoteFileSource remote = {0};
-    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
-    Require(remoteStack.memory);
-    remoteCreate(&remote, remoteStack, "remote-test.conf");
-    g_TestSeconds = 0.0;
-    remoteStartListDir(&remote, Str32Lit("fake-bucket/sub"));
-    g_TestSeconds = REMOTE_FAKE_DELAY_SECONDS / 2;
-    remoteStartListDir(&remote, Str32Lit("fake-bucket"));
-    // NOTE: The first listing's time has passed, the second's not yet.
-    g_TestSeconds = REMOTE_FAKE_DELAY_SECONDS;
-    Expect(!remotePollListDir(&remote).isFinished);
-    g_TestSeconds = 1.0;
-    RemoteListDirResult result = remotePollListDir(&remote);
-    Expect(result.isFinished);
-    ExpectEq(result.listing.fileCount, 3);
-    sysFreePages(remote.stack.memory);
+    // NOTE: rclone not answering the start: its rc error comes on the first poll.
+    g_RcloneStub.error = 0;
+    RcloneLibrary none = {0};
+    MemoryStack scratch = mmStackReserve(Kilobytes(64));
+    rcInit(&scratch, &none, Str8Lit(""));
+    sysFreePages(scratch.memory);
+    remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
+    result = remotePollListDir(&remote.source);
+    Expect(result.isFinished && str32Equals(result.error, Str32Lit("rclone didn't start, see the log next to the exe")));
+    testFreeRemote(&remote);
 }
 
 Test(RemoteFileSourceCancel)
 {
-    RemoteFileSource remote = {0};
-    MemoryStack remoteStack = mmStackReserve(Megabytes(64));
-    Require(remoteStack.memory);
-    remoteCreate(&remote, remoteStack, "remote-test.conf");
-    g_TestSeconds = 0.0;
-    remoteStartListDir(&remote, Str32Lit("fake-bucket"));
-    remoteCancelListDir(&remote);
-    g_TestSeconds = 100.0;
-    Expect(!remotePollListDir(&remote).isFinished);
-    sysFreePages(remote.stack.memory);
+    TestRemote remote = {0};
+    testCreateRemote(&remote, mmStackReserve(Megabytes(16)));
+    g_RcloneStub.unfinishedPollCount = 1;
+    remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
+    i64 firstJobId = g_RcloneStub.runningJobId;
+    remoteCancelListDir(&remote.source);
+    ExpectEq(g_RcloneStub.stoppedJobId, firstJobId);
+    Expect(!remotePollListDir(&remote.source).isFinished);
+
+    // NOTE: A new start stops the running listing.
+    remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
+    i64 secondJobId = g_RcloneStub.runningJobId;
+    Expect(secondJobId != firstJobId);
+    remoteStartListDir(&remote.source, Str32Lit(""));
+    ExpectEq(g_RcloneStub.stoppedJobId, secondJobId);
+    RemoteListDirResult result = testFinishListing(&remote.source);
+    ExpectEq(result.listing.childDirCount, 2);
+    // NOTE: A finished listing has no job to stop.
+    remoteCancelListDir(&remote.source);
+    ExpectEq(g_RcloneStub.stoppedJobId, secondJobId);
+    testFreeRemote(&remote);
 }
+#undef MM_SCOPE_NAME

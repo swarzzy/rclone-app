@@ -17,3 +17,4 @@ Active ones not already visible in the code, README or STYLE.md. Date, decision.
 - 2026-12-12: rclone bisync rejected for the sync model. Instead our own per-file base state (remote size and LastModified, local size and mtime). Explored in the dismissed spec PR 41 (branch kept): deletes, accepted commit race, secrets in Credential Manager. Revisit when a step needs it.
 - 2026-12-12: first remote listing is plain S3, no crypt yet.
 - 2026-12-15 (#78): config is `app.ini` (selected remote) and `remotes.ini` (several remotes, our own INI, not rclone.conf) next to the exe; plain-text secrets for now. The S3 form has no provider (always Other); Name is a free label. The remotes UI can select, edit and delete. rclone is reached through connection strings built from our INI.
+- 2026-12-19 (#81): the "connection string" is an rc fs JSON object (`{"type": "s3", ...}`): no quoting, no config file entry. Dates are S3 LastModified (`UseServerModTime`), free with the listing.
