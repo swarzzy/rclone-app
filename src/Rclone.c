@@ -143,6 +143,54 @@ i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* outp
     return result.status;
 }
 
+// NOTE: "2026-12-01T10:14:05.123Z" to Unix seconds, read up to the seconds; the fraction and a Z go. 0 when it isn't
+// that shape. The days are Howard Hinnant's days_from_civil: years start on March 1, so the leap day ends a year.
+static i64 rcParseTime(Str32 text)
+{
+    static const char SHAPE[] = "0000-00-00T00:00:00";
+    if (text.size < sizeof(SHAPE) - 1)
+    {
+        return 0;
+    }
+    i64 numbers[6] = {0};
+    u32 numberIndex = 0;
+    for (uptr i = 0; i < sizeof(SHAPE) - 1; i += 1)
+    {
+        u32 character = text.data[i];
+        if (SHAPE[i] != '0')
+        {
+            if (character != (u32)SHAPE[i])
+            {
+                return 0;
+            }
+            numberIndex += 1;
+        }
+        else if (character >= '0' && character <= '9')
+        {
+            numbers[numberIndex] = numbers[numberIndex] * 10 + (character - '0');
+        }
+        else
+        {
+            return 0;
+        }
+    }
+    static const i64 YEARS_PER_ERA = 400; // NOTE: The Gregorian calendar repeats every 400 years.
+    static const i64 DAYS_PER_ERA = 146097;
+    static const i64 DAYS_FROM_ERA_START_TO_1970 = 719468; // NOTE: From 0000-03-01 to 1970-01-01.
+    static const i64 SECONDS_PER_DAY = 86400;
+    static const i64 SECONDS_PER_HOUR = 3600;
+    static const i64 SECONDS_PER_MINUTE = 60;
+    i64 month = numbers[1];
+    i64 year = numbers[0] - (month <= 2);
+    i64 era = year / YEARS_PER_ERA;
+    i64 yearOfEra = year - era * YEARS_PER_ERA;
+    // NOTE: Days before the month in a March-based year: 31 or 30 days, in the 153-days-per-5-months pattern.
+    i64 dayOfYear = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + numbers[2] - 1;
+    i64 dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
+    i64 daysSinceEpoch = era * DAYS_PER_ERA + dayOfEra - DAYS_FROM_ERA_START_TO_1970;
+    return daysSinceEpoch * SECONDS_PER_DAY + numbers[3] * SECONDS_PER_HOUR + numbers[4] * SECONDS_PER_MINUTE + numbers[5];
+}
+
 static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
 {
     if (jsonPeek(json) != '[')
@@ -187,6 +235,12 @@ static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob*
             else if (jsonKeyIs(key, "Size"))
             {
                 file.size = jsonInteger(json);
+            }
+            else if (jsonKeyIs(key, "ModTime"))
+            {
+                MemoryStackMark mark = mmStackGetMark(stack);
+                file.modifiedTime = rcParseTime(jsonString(stack, json));
+                mmStackRewind(stack, mark);
             }
             else
             {
@@ -300,20 +354,37 @@ static void rcListReply(MemoryStack* scratch, MemoryStack* stack, MemoryStackMar
     mmStackRewind(scratch, mark);
 }
 
-void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, Str32 remote, RcloneListJob* job)
+void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
 {
     MemoryStackMark mark = mmStackGetMark(scratch);
-    char head[] = "{\"fs\": \"";
-    // NOTE: _config holds for this job only. With rclone's 10 retries and 1 minute connect timeout, a wrong or
-    // unreachable endpoint shows "Loading..." for minutes (220 s for a refused connection); with these, 7 s.
-    char middle[] = "\", \"remote\": \"";
-    char tail[] = "\", \"opt\": {\"noModTime\": true, "
-                  "\"noMimeType\": true}, \"_async\": true, \"_config\": {\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\"}}";
-    Str8 remoteUtf8 = utf8FromStr32(scratch, remote);
-    char* input = mmStackPush(scratch, sizeof(head) + sizeof(middle) + sizeof(tail) + RC_JSON_ESCAPED_MAX * (fs.size + remoteUtf8.size));
+    // NOTE: The fs is a JSON object of backend options (rclone.org/rc, "Specifying remotes"): no config file and no
+    // connection string quoting. _config holds for this job only. UseServerModTime takes S3's LastModified from the
+    // listing; rclone's own mtime costs a request per object. With rclone's 10 retries and 1 minute connect timeout, a
+    // wrong or unreachable endpoint shows "Loading..." for minutes (220 s for a refused connection); with these, 7 s.
+    static const char* const PARTS[] =
+    {
+        "{\"fs\": {\"type\": \"s3\", \"provider\": \"Other\", \"env_auth\": \"false\", \"endpoint\": \"",
+        "\", \"region\": \"",
+        "\", \"access_key_id\": \"",
+        "\", \"secret_access_key\": \"",
+        "\"}, \"remote\": \"",
+        "\", \"opt\": {\"noMimeType\": true}, \"_async\": true, \"_config\": {\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\", \"UseServerModTime\": true}}",
+    };
+    Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
+    Str8 valuesUtf8[ArrayCount(values)];
+    uptr inputSize = 1;
+    b32 isConverted = 1;
+    for (u32 i = 0; i < ArrayCount(values); i += 1)
+    {
+        valuesUtf8[i] = utf8FromStr32(scratch, values[i]);
+        isConverted = isConverted && (!values[i].size || valuesUtf8[i].size);
+        inputSize += strlen(PARTS[i]) + RC_JSON_ESCAPED_MAX * valuesUtf8[i].size;
+    }
+    inputSize += strlen(PARTS[ArrayCount(values)]);
+    char* input = mmStackPush(scratch, inputSize);
     RcloneListJob none = {0};
     *job = none;
-    if (!input || (remote.size && !remoteUtf8.size))
+    if (!input || !isConverted)
     {
         job->finished = 1;
         job->error = Str32Lit("rclone: out of memory");
@@ -321,13 +392,14 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, Str8 fs, Str32 remote
         return;
     }
     char* at = input;
-    memcpy(at, head, sizeof(head) - 1);
-    at += sizeof(head) - 1;
-    at = rcJsonEscape(at, fs.data, fs.size);
-    memcpy(at, middle, sizeof(middle) - 1);
-    at += sizeof(middle) - 1;
-    at = rcJsonEscape(at, remoteUtf8.data, remoteUtf8.size);
-    memcpy(at, tail, sizeof(tail));
+    for (u32 i = 0; i < ArrayCount(values); i += 1)
+    {
+        uptr partSize = strlen(PARTS[i]);
+        memcpy(at, PARTS[i], partSize);
+        at += partSize;
+        at = rcJsonEscape(at, valuesUtf8[i].data, valuesUtf8[i].size);
+    }
+    strcpy(at, PARTS[ArrayCount(values)]);
     Str8 reply = {0};
     i32 status = rcCall(scratch, "operations/list", input, &reply);
     rcListReply(scratch, stack, mark, status, reply, job);
@@ -341,6 +413,17 @@ void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
     Str8 reply = {0};
     i32 status = rcCall(scratch, "job/status", input, &reply);
     rcListReply(scratch, stack, mark, status, reply, job);
+}
+
+void rcJobStop(MemoryStack* scratch, i64 jobId)
+{
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    char input[64];
+    stbsp_snprintf(input, sizeof(input), "{\"jobid\": %lld}", (long long)jobId);
+    Str8 reply = {0};
+    // NOTE: Fails only for a job that already finished and was forgotten; either way no result comes.
+    rcCall(scratch, "job/stop", input, &reply);
+    mmStackRewind(scratch, mark);
 }
 
 #undef MM_SCOPE_NAME

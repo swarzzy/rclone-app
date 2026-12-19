@@ -53,6 +53,24 @@ static RcloneListJob testParseList(MemoryStack* stack, const char* reply, b32* o
     return job;
 }
 
+// NOTE: Expected values from Python's calendar.timegm.
+Test(RcloneParsesTime)
+{
+    ExpectEq(rcParseTime(Str32Lit("1970-01-01T00:00:00Z")), 0);
+    ExpectEq(rcParseTime(Str32Lit("1969-12-31T23:59:59Z")), -1);
+    ExpectEq(rcParseTime(Str32Lit("2024-02-29T12:00:00.5Z")), 1709208000);
+    ExpectEq(rcParseTime(Str32Lit("2000-03-01T00:00:00Z")), 951868800);
+    ExpectEq(rcParseTime(Str32Lit("2100-03-01T00:00:00Z")), 4107542400);
+    ExpectEq(rcParseTime(Str32Lit("2026-12-01T10:14:05.123456789Z")), 1796120045);
+    ExpectEq(rcParseTime(Str32Lit("2026-12-01T10:14:05")), 1796120045);
+
+    // NOTE: Not that shape: 0.
+    ExpectEq(rcParseTime(Str32Lit("")), 0);
+    ExpectEq(rcParseTime(Str32Lit("2026-12-01T10:14")), 0);
+    ExpectEq(rcParseTime(Str32Lit("2026-12-01 10:14:05Z")), 0);
+    ExpectEq(rcParseTime(Str32Lit("2026-1-01T10:14:05Z")), 0);
+}
+
 Test(RcloneParseListReply)
 {
     MemoryStack stack = mmStackReserve(Megabytes(1));
@@ -161,10 +179,10 @@ Test(S3FixtureBadLines)
     Expect(!strcmp(testFixtureError("5 a/\n"), "a path isn't bucket/path"));
 }
 
-static RcloneListJob testListRemote(MemoryStack* stack, MemoryStack* scratch, Str8 fs, Str32 remote)
+static RcloneListJob testListRemote(MemoryStack* stack, MemoryStack* scratch, const RcloneS3Remote* s3, Str32 remote)
 {
     RcloneListJob job = {0};
-    rcListStart(scratch, stack, fs, remote, &job);
+    rcListStart(scratch, stack, s3, remote, &job);
     Expect(job.id > 0);
     for (u32 i = 0; i < 500 && !job.finished; i += 1)
     {
@@ -192,14 +210,18 @@ static void testListS3(MemoryStack* stack, MemoryStack* scratch, FILE* fixture, 
     WinHttpCloseHandle(session);
     Require(count);
 
-    char remote[160];
-    i32 length = stbsp_snprintf(remote, sizeof(remote),
-        ":s3,provider=Other,env_auth=false,access_key_id=,secret_access_key=,endpoint='http://127.0.0.1:%u':", port);
-    Str8 fs =
+    char endpoint[64];
+    i32 length = stbsp_snprintf(endpoint, sizeof(endpoint), "http://127.0.0.1:%u", port);
+    Str8 endpointText =
     {
-        .data = (u8*)remote,
+        .data = (u8*)endpoint,
         .size = (uptr)length,
     };
+    RcloneS3Remote s3 =
+    {
+        .endpoint = utf8ToStr32(stack, endpointText),
+    };
+    RcloneS3Remote* fs = &s3;
     Require(count == 16);
     RcloneListJob root = testListRemote(stack, scratch, fs, Str32Lit(""));
     Require(root.fileCount == 1);
@@ -215,6 +237,9 @@ static void testListS3(MemoryStack* stack, MemoryStack* scratch, FILE* fixture, 
     Expect(!bucket.files[3].isDir && str32Equals(bucket.files[3].name, Str32Lit("empty.txt")));
     ExpectEq(bucket.files[2].size, 5);
     ExpectEq(bucket.files[3].size, 0);
+    // NOTE: S3's LastModified: seeded a moment ago.
+    i64 now = (i64)time(0);
+    Expect(bucket.files[2].modifiedTime > now - 600 && bucket.files[2].modifiedTime <= now + 60);
 
     RcloneListJob many = testListRemote(stack, scratch, fs, Str32Lit("fixture-bucket/many"));
     ExpectEq(many.fileCount, 12);
@@ -327,14 +352,20 @@ Test(RcloneInit)
     }
     fclose(fixture);
 
+    // NOTE: A secret without a key fails in rclone before any request.
+    RcloneS3Remote halfKey =
+    {
+        .endpoint = Str32Lit("http://127.0.0.1:1"),
+        .secretAccessKey = Str32Lit("secret"),
+    };
     RcloneListJob job = {0};
-    rcListStart(&scratch, &stack, Str8Lit("nosuchremote:"), Str32Lit(""), &job);
+    rcListStart(&scratch, &stack, &halfKey, Str32Lit(""), &job);
     for (u32 i = 0; i < 500 && !job.finished; i += 1)
     {
         Sleep(10);
         rcListPoll(&scratch, &stack, &job);
     }
-    Expect(job.finished && str32Equals(job.error, Str32Lit("didn't find section in config file (\"nosuchremote\")")));
+    Expect(job.finished && str32Equals(job.error, Str32Lit("access_key_id not found")));
     ExpectEq(scratch.used, 0);
     sysFreePages(scratch.memory);
     sysFreePages(stack.memory);

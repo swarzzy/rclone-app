@@ -1,6 +1,6 @@
 #pragma once
 
-// Fixture reader shared by the mock remote and the S3 server (format in README.md).
+// Fixture reader for the fake S3 server and the librclone test (format in README.md).
 #include "Base.h"
 
 #include <stdio.h>

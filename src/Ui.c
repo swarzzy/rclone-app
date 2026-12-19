@@ -7,7 +7,6 @@
 
 // NOTE: Sizes in 96-DPI units; uiBegin scales them.
 #define UI_PADDING 12.0f
-#define UI_SPACING 6.0f
 #define UI_WIDGET_HEIGHT 28.0f
 #define UI_SLIDER_HEIGHT 20.0f
 #define UI_SLIDER_HANDLE 12.0f
@@ -1080,6 +1079,12 @@ UiRect uiReserveLayoutRect(UiContext* ui, f32 width, f32 height)
 f32 uiGetRemainingLayoutWidth(UiContext* ui)
 {
     return fMax(uiLayoutWidth(ui, 0.0f), 0.0f) / ui->scale;
+}
+
+f32 uiGetRemainingLayoutHeight(UiContext* ui)
+{
+    UiLayout* layout = uiLayout(ui);
+    return fMax(layout->rect.y + layout->rect.h - layout->y, 0.0f) / ui->scale;
 }
 
 void uiBeginRegion(UiContext* ui, f32 width, f32 height, f32 padding)

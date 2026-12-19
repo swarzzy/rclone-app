@@ -6,7 +6,7 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 
 - **UI**: custom immediate mode, like Dear ImGui. Documented at the top of `src/Ui.h`.
 - **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later. The renderer copies every texture's pixels into its own blocks (`TextureStore.c`, shared by the backend and the tests): callers free theirs right after `rCreateTexture`, and a lost device is rebuilt from the copy.
-- **rclone**: librclone (Go, built as a C shared library), loaded by the platform layer at startup; calls go through rclone's rc API. The app doesn't call it yet: the file list is [mocked](#mock-file-list).
+- **rclone**: librclone (Go, built as a C shared library), loaded by the platform layer at startup; calls go through rclone's rc API.
 - **Main loop**: game-style update/render loop; when idle it renders only on change and otherwise sleeps.
 - **Debug overlay**: F1 toggles it. Movable, resizable window: frame and render counters, permanent and frame stack treemaps with selectable scopes, the last app frame's widget hierarchy, every live texture with a preview. Own UI, draw list and embedded ProggyForever font.
 - **Memory**: no `malloc`; `VirtualAlloc` pages carved by the allocators in `src/Memory.h`. Rules: STYLE.md, Memory and strings.
@@ -45,7 +45,7 @@ FAIL BaseArrayCount C:\code\rclone-app\src\tests/BaseTests.c(6): ArrayCount(a) =
 
 - `rclone-app-tests.exe <filter>` runs the tests whose name contains the filter.
 - One `src/tests/<Module>Tests.c` per tested module. UI logic runs headlessly with renderer and platform stubs; the renderer stub keeps textures in the real texture store, emptied before each test.
-- Each remote test that writes to disk creates and removes its own directory and config beside the test exe.
+- Remote listing tests run on the rclone stub in `src/tests/RemoteFileSourceTests.c`: an in-process `RcloneRPC` answering `operations/list`, `job/status` and `job/stop` in rclone's reply shapes, with error and slow-job injection.
 - The librclone test lists an in-process S3 server over loopback, anonymous, with in-memory objects from `src/tests/S3Fixture.txt` ([fixture format](#fixture-format)).
 - Never use a function pointer as a test's identity: the link's `/OPT:REF` folds identical functions to one address.
 
@@ -61,8 +61,7 @@ To add a test:
 
 - `playground.exe` and `rclone-app.exe` take the same flags.
 - `--ui-overlay`, first: opens the debug overlay and aims the script and dump at its widgets.
-- Under a script, `rclone-app.exe` uses `remote-test.conf`, `remotes-test.ini` and `app-test.ini` beside the exe and leaves `remote.conf`, `remotes.ini` and `app.ini` alone. With stdout redirected, a file click logs e.g. `clicked fake-bucket/a&b.txt`.
-- The build writes `remote-test.conf` and `TestRemote/Files.virtual_dir` beside the executables, for app scripts and FileIndex tests. The fixture has `fake-bucket/` with `sub/deep`, `many` (300 files) and `huge` (10,050).
+- Under a script, `rclone-app.exe` uses `remotes-test.ini` and `app-test.ini` beside the exe and leaves `remotes.ini` and `app.ini` alone.
 
 ### UI test scripts
 
@@ -70,14 +69,16 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 
 | Script | Exe | Checks |
 | --- | --- | --- |
-| `App.txt` | `rclone-app.exe` | the file index root of the mocked remote |
-| `FileList.txt` | `rclone-app.exe` | loading, navigation, sorting, a zero-byte file named `0 B`, the 10,000 cap |
+| `App.txt` | `rclone-app.exe` | no remotes: only the remote picker, no file list |
+| `FileList.txt` | `rclone-app.exe` on the fake server (below) | adds its remote; browsing, `..` while loading, sorting, the 10,000 cap, switching remote, a failed listing; ends with no remotes |
 | `RemoteSetup.txt` | `rclone-app.exe` | from an empty remote list: add, edit, select, delete; both INI files via `expect-file`; ends empty |
 | `Playground.txt` | `playground.exe` | every playground widget |
 | `Text.txt` | `playground.exe` | text alignment, line height, letter spacing, box width, markup |
 | `TextField.txt` | `playground.exe` | text fields: typing, editing keys, selection, clipboard, password, multiline |
 | `DebugOverlay.txt` | `playground.exe --ui-overlay` | the debug overlay |
 | `DeviceLoss.txt` | `playground.exe` | GPU drop rebuilds the device; then `cmp build/device-before.png build/device-after.png` must succeed |
+
+`FileList.txt` needs the delayed [fake S3 server](#fake-s3-server) over `UiFixture.txt`, which the build writes beside the exe (`fake-bucket/` with `sub/`, `many` (300 files), `huge` (10,050)): copy the build folder, run `s3-fake-server.exe UiFixture.txt 8091 300` in the copy and wait for its "Serving" line (seeding 10,359 objects takes about a minute).
 
 ## App
 
@@ -87,46 +88,21 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - Endpoint is required. A blank Name becomes e.g. Remote 1. Secret starts masked; Show reveals it. Test connection is disabled.
 - Two UTF-8 INI files beside the exe. `remotes.ini`: a section per remote, named after it: `endpoint`, `region`, `access_key_id`, `secret` (plain text), `bucket`. `app.ini`: `[app]` `selected` = the selected name; missing at startup, the first remote is selected. Up to 16 remotes.
 
-### rclone library config
+### Browsing
 
-`rclone-app.exe` starts rclone with `rclone.conf` next to the exe (never the user's own rclone config), remote named `s3`. Write the gitignored config by hand:
-
-```
-[s3]
-type = s3
-provider = IDrive
-access_key_id = ...
-secret_access_key = ...
-endpoint = ...
-region = ...
-```
-
-### Mock file list
-
-For now the file list's remote is a local directory, set in a UTF-8 `remote.conf` next to `rclone-app.exe`:
-
-```
-C:\data\my remote
-0.3
-```
-
-- Line one: the root path, without quotes; relative paths start at the exe directory. Line two (optional): delay in seconds (default `0.3`, `0` for none). Each listing reads the config again.
-- The root's own files and directories appear at `s3:`. Opening `a/b` lists `<root>/a/b` with disk sizes and last-write times.
-- Any `*.virtual_dir` file in the root replaces the whole tree with its [fixture](#fixture-format); all its files have the modified time Unix `1765000000`.
-- A missing config or root, an unreadable directory or a bad fixture line fails the listing.
-- Click a directory to open it, `..` to go up. Click Size, Modified or Name to sort, directories first. The [file index](src/FileIndex.h) keeps up to 10,000 entries.
+- The file list shows the selected remote, listed through rclone: Name, Date modified, Type, Size; folders first, with folder and file icons.
+- Root: the remote's bucket, or the bucket list when Bucket is empty. Switching, saving or deleting a remote reopens the root.
+- Click a folder to open it; `..` goes up (also while a listing loads). Click a column header to sort by it, again to flip. Refresh lists the open folder again.
+- Status line: `Loading...`, `N entries` or `Listing failed`; a failed listing shows rclone's error in the list, with Retry and Edit remote.
+- Dates are S3's LastModified, in UTC. Every folder holds a zero-byte `.dir` object so it stays when empty; listings hide it. The [file index](src/FileIndex.h) keeps up to 10,000 entries.
+- rclone gets the remote's settings as a JSON object in each rc call (provider Other), so it needs no remote in a config file. It still starts with `rclone.conf` next to the exe (never the user's own rclone config) and logs to `rclone.log`.
 
 ### Fake S3 server
 
-`s3-fake-server.exe <fixture> <port>` serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Point rclone at it with:
+`s3-fake-server.exe <fixture> <port> [delayMs]` serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Add a remote with endpoint `http://127.0.0.1:<port>` and empty keys.
 
-```
-[s3]
-type = s3
-provider = Other
-env_auth = false
-endpoint = http://127.0.0.1:<port>
-```
+- `delayMs`: a relay in front of rclone's `serve s3` holds each request that long, so listings stay loading for a while.
+- It locks its exe and `librclone.dll`, so a build next to it fails: run it from a copy of the build folder.
 
 ### Fixture format
 

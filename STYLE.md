@@ -104,7 +104,7 @@ No `malloc` or `free`. Memory is `VirtualAlloc` pages carved by stacks and block
 
 Layers talk through a few plain functions and structs.
 
-- **Platform** (`Win32Platform.c`) is the only app file that includes `windows.h` (exceptions: the mock `RemoteFileSource.c`; tests and test tools): `WinMain`, window, input, clock, file dialogs, processes. App code calls a short platform API (`sysReadFile`, `sysGetClipboardText`). Input is read through `sysGetKeyDown` and friends, never raw `keys[]`. Machine constants known at startup (page size) go in `SysInfo`, given to `appInit`.
+- **Platform** (`Win32Platform.c`) is the only app file that includes `windows.h` (exceptions: tests and test tools): `WinMain`, window, input, clock, file dialogs, processes. App code calls a short platform API (`sysReadFile`, `sysGetClipboardText`). Input is read through `sysGetKeyDown` and friends, never raw `keys[]`. Machine constants known at startup (page size) go in `SysInfo`, given to `appInit`.
 - **Renderer** sees only a draw list: vertices, indices, commands with a clip rect and texture id (`Renderer.h`). A backend is a file picked at build time; no vtables.
 - **D3D11 backend** (`D3D11Renderer.c`) is C with `COBJMACROS`, its own translation unit. Shaders are precompiled (`fxc /Fh`) into byte arrays in the exe.
 - **UI**: see the comment at the top of `Ui.h`.

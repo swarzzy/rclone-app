@@ -124,7 +124,25 @@ static b32 fiAddEntry(FileIndex* index, Str32 path, uptr size, i64 modifiedTime,
 void fiCreate(FileIndex* index, RemoteFileSource* remote)
 {
     index->remote = remote;
-    fiOpenDir(index, Str32Lit(""));
+}
+
+void fiOpenRoot(FileIndex* index, Str32 rootPath)
+{
+    fiOpenDir(index, rootPath);
+    index->rootPathLength = (u32)index->dirPath.size;
+}
+
+void fiClose(FileIndex* index)
+{
+    remoteCancelListDir(index->remote);
+    index->dirPath.size = 0;
+    index->rootPathLength = 0;
+    index->pathTextUsedLength = 0;
+    index->entryCount = 0;
+    index->dirEntryCount = 0;
+    index->isLoading = 0;
+    Str32 noError = {0};
+    index->error = noError;
 }
 
 Str32 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry)
@@ -154,6 +172,8 @@ void fiOpenDir(FileIndex* index, Str32 dirPath)
     index->entryCount = 0;
     index->dirEntryCount = 0;
     index->isLoading = 1;
+    Str32 noError = {0};
+    index->error = noError;
 }
 
 b32 fiUpdate(FileIndex* index)
@@ -168,9 +188,10 @@ b32 fiUpdate(FileIndex* index)
         return 1;
     }
     index->isLoading = 0;
-    if (result.hasFailed)
+    if (result.error.size)
     {
-        LogError("can't list %s", utf8Text(index->dirPath).data);
+        index->error = result.error;
+        LogError("can't list %s: %s", utf8Text(index->dirPath).data, utf8Text(result.error).data);
         return 0;
     }
     RemoteListing* listing = &result.listing;
