@@ -2,20 +2,14 @@
 
 rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 
-Roles: Claude is the main developer. Codex is the helper, mostly for validation. Claude plans and writes the code itself, but always remembers token-heavy work can go to Codex, and Codex can be consulted. Claude saves tokens: it hands testing and validation (marked **Codex** below) to Codex with a prompt from [docs/codex-prompts.md](docs/codex-prompts.md). Codex: do the task you were given and report results; don't delegate.
-
-Running Codex (VM): in its own worktree of the branch (`git worktree add --detach ../<name> <branch>`), run `codex exec -m gpt-6.3-astra -c model_reasoning_effort=low -s workspace-write --ephemeral --add-dir <main-checkout>/.git -o out.txt "<prompt>"`. Without `--add-dir`, git fails inside its sandbox. Exit 0 = done, `out.txt` holds its report. Non-zero exit (limit or any error): Claude does that step itself, no retry.
-
-Waiting for Codex: run it in the foreground with stdin closed (`< /dev/null`, or it can hang on input) and a 10-minute tool timeout. Never end the turn while it runs: the completion wake may never come. A longer run: start it in the background, then keep the turn alive with a foreground wait (Monitor, or a check every ~60 s) until `out.txt` exists or the process exits.
-
-Codex thread: when the owner asks to chat with Codex in a thread, Claude is only a relay. Follow "Codex threads" in [docs/agent-env.md](docs/agent-env.md).
+Who works: each thread is run by one agent, Claude or Codex, picked by the owner. That agent does the whole task itself: code, builds, tests, review, debugger. A Codex thread is Codex's work relayed through the thread's Claude; see "Codex threads" in [docs/agent-env.md](docs/agent-env.md).
 
 ## 1. Read
 
 1. [docs/agent-lessons.md](docs/agent-lessons.md): past mistakes. Don't repeat them.
 2. [README.md](README.md): architecture, build, tests, UI test channel.
 3. [STYLE.md](STYLE.md): code style. Follow it.
-4. [docs/agent-env.md](docs/agent-env.md): working with the owner, the VM, Codex quirks, backlog, test bucket. [docs/product.md](docs/product.md): product vision and decisions.
+4. [docs/agent-env.md](docs/agent-env.md): working with the owner, the VM, Codex threads, backlog, test bucket. [docs/product.md](docs/product.md): product vision and decisions.
 5. Before UI work: the comment at the top of `src/Ui.h`. Before debugging: the tips in [docs/DebuggerLog.md](docs/DebuggerLog.md).
 
 ## 2. How to work
@@ -32,11 +26,11 @@ Codex thread: when the owner asks to chat with Codex in a thread, Claude is only
 
 1. **Check first.** Pick how it will be checked (unit test, `--ui-script`, dump, debugger). Write the check; see it fail. No way to check yet: add the hook first.
 2. **Implement** until the check passes.
-3. **Build** debug and release (`build.bat`, `build.bat release`), no warnings. **Codex:** the clang builds (`build.bat clang`, `build.bat release clang`).
-4. **Codex: run all tests:** `build.bat tests` and every script in `src/tests/ui/`.
+3. **Build** debug and release (`build.bat`, `build.bat release`), no warnings, plus the clang builds (`build.bat clang`, `build.bat release clang`).
+4. **Run all tests:** `build.bat tests` and every script in `src/tests/ui/`.
 5. **Docs.** UI change: the comment at the top of `src/Ui.h`. Build, tests, test channel or architecture change: README.md.
-6. **Codex: review** the diff (correctness bugs, STYLE.md). Claude fixes the real issues, then redo 3-4.
-7. **Codex: debugger.** Step through the new code once on the debug build with cdb, inspecting variables along the common flows. Claude appends its one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md).
+6. **Review** the diff (correctness bugs, STYLE.md). Fix the real issues, then redo 3-4.
+7. **Debugger.** Step through the new code once on the debug build with cdb, inspecting variables along the common flows. Append one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md).
 8. **PR.** `Closes #N` for its issue. Say briefly what the review found and fixed, and the debugger outcome.
 
 In the PR's review cycle: no new review; step through again only after a major change.
