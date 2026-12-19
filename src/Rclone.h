@@ -75,7 +75,7 @@ typedef struct RcloneCopyJob
     i64 id;
     b32 finished;
     Str32 error; // NOTE: When it failed: rclone's error text.
-    i64 bytesDone; // NOTE: Bytes copied so far, while it runs.
+    uptr bytesDone; // NOTE: Bytes copied so far, while it runs.
 } RcloneCopyJob;
 
 // Copies one file from s3 "bucket/path" to localPath, an absolute path, replacing a file there; rclone makes missing

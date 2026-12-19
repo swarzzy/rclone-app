@@ -404,12 +404,12 @@ b32 sysShowSaveDialog(MemoryStack* stack, Str8 fileName, Str8* path)
         IFileSaveDialog_SetFileName(dialog, wideName);
     }
     FILEOPENDIALOGOPTIONS options = 0;
-    IFileSaveDialog_GetOptions(dialog, &options);
-    // NOTE: No "replace it?" here: the app asks about an existing file itself, as for every transfer.
-    IFileSaveDialog_SetOptions(dialog, (options | FOS_FORCEFILESYSTEM) & ~FOS_OVERWRITEPROMPT);
     b32 ok = 0;
     IShellItem* item = 0;
-    if (SUCCEEDED(IFileSaveDialog_Show(dialog, g_Win32.window)) && SUCCEEDED(IFileSaveDialog_GetResult(dialog, &item)))
+    // NOTE: No "replace it?" here: the app asks about an existing file itself, as for every transfer.
+    if (SUCCEEDED(IFileSaveDialog_GetOptions(dialog, &options)) &&
+        SUCCEEDED(IFileSaveDialog_SetOptions(dialog, (options | FOS_FORCEFILESYSTEM) & ~FOS_OVERWRITEPROMPT)) &&
+        SUCCEEDED(IFileSaveDialog_Show(dialog, g_Win32.window)) && SUCCEEDED(IFileSaveDialog_GetResult(dialog, &item)))
     {
         ok = win32GetShellItemPath(stack, item, path);
         IShellItem_Release(item);
@@ -426,12 +426,12 @@ b32 sysShowOpenFilesDialog(MemoryStack* stack, Str8** paths, u32* pathCount)
         return 0;
     }
     FILEOPENDIALOGOPTIONS options = 0;
-    IFileOpenDialog_GetOptions(dialog, &options);
-    IFileOpenDialog_SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST);
     b32 ok = 0;
     IShellItemArray* items = 0;
     DWORD itemCount = 0;
-    if (SUCCEEDED(IFileOpenDialog_Show(dialog, g_Win32.window)) && SUCCEEDED(IFileOpenDialog_GetResults(dialog, &items)))
+    if (SUCCEEDED(IFileOpenDialog_GetOptions(dialog, &options)) &&
+        SUCCEEDED(IFileOpenDialog_SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST)) &&
+        SUCCEEDED(IFileOpenDialog_Show(dialog, g_Win32.window)) && SUCCEEDED(IFileOpenDialog_GetResults(dialog, &items)))
     {
         if (SUCCEEDED(IShellItemArray_GetCount(items, &itemCount)))
         {
@@ -463,11 +463,11 @@ b32 sysShowFolderDialog(MemoryStack* stack, Str8* path)
         return 0;
     }
     FILEOPENDIALOGOPTIONS options = 0;
-    IFileOpenDialog_GetOptions(dialog, &options);
-    IFileOpenDialog_SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS);
     b32 ok = 0;
     IShellItem* item = 0;
-    if (SUCCEEDED(IFileOpenDialog_Show(dialog, g_Win32.window)) && SUCCEEDED(IFileOpenDialog_GetResult(dialog, &item)))
+    if (SUCCEEDED(IFileOpenDialog_GetOptions(dialog, &options)) &&
+        SUCCEEDED(IFileOpenDialog_SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS)) &&
+        SUCCEEDED(IFileOpenDialog_Show(dialog, g_Win32.window)) && SUCCEEDED(IFileOpenDialog_GetResult(dialog, &item)))
     {
         ok = win32GetShellItemPath(stack, item, path);
         IShellItem_Release(item);

@@ -57,6 +57,7 @@ typedef struct TransferQueue
     MemoryStack* scratch;
     const RemoteConnection* lastConnection; // NOTE: The last one copied, reused while transfers add with the same.
     f64 lastPollTime; // NOTE: Seconds.
+    b32 hasUploadSucceeded; // NOTE: An upload ended done since didUploadsFinish was last reported.
     u32 transferCount;
     Transfer transfers[XFER_MAX_TRANSFER_COUNT];
 } TransferQueue;
@@ -64,7 +65,7 @@ typedef struct TransferQueue
 typedef struct TransferUpdateResult
 {
     b32 isActive; // NOTE: A transfer is queued or running: keep updating.
-    b32 didUploadsFinish; // NOTE: 1 on the update the last queued or running upload ended, when one ended done.
+    b32 didUploadsFinish; // NOTE: 1 on the first update no upload is queued or running, when one ended done since.
 } TransferUpdateResult;
 
 // The caller supplies a dedicated stack for the texts and a scratch stack that outlives the queue.

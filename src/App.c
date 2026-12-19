@@ -128,6 +128,7 @@ typedef struct AppState
     AppPendingTransfer* pendingTransfers;
     u32 pendingTransferCount;
     u32 promptedTransferIndex; // NOTE: The pending transfer the overwrite prompt asks about.
+    Str32 pendingDirMarkerPath; // NOTE: The ".dir" an upload batch adds to its folder with the first file it sends.
     b32 isOverwritePromptShown;
     b32 shouldApplyToRemaining;
 } AppState;
@@ -460,8 +461,9 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
         *targetDirPath = index->dirPath;
         *shouldNavigate = 1;
     }
-    // NOTE: Uploads go into a loaded bucket folder: its listing says which names exist already.
-    if (index->dirPath.size && !index->isLoading && !index->error.size)
+    // NOTE: Uploads go into a loaded bucket folder: its listing says which names exist already, so not one cut at the
+    // index's cap.
+    if (index->dirPath.size && !index->isLoading && !index->error.size && index->entryCount == index->dirEntryCount)
     {
         *shouldUpload = uiButton(ui, Str32Lit("Upload..."), 90.0f);
     }
@@ -854,6 +856,8 @@ static b32 appBeginPendingTransfers(u32 count)
     g_App.pendingTransferCount = 0;
     g_App.promptedTransferIndex = 0;
     g_App.shouldApplyToRemaining = 0;
+    Str32 noPath = {0};
+    g_App.pendingDirMarkerPath = noPath;
     g_App.pendingTransfers = mmStackPushAligned(&g_App.pendingStack, count * sizeof(AppPendingTransfer), _Alignof(AppPendingTransfer));
     return g_App.pendingTransfers != 0;
 }
@@ -881,7 +885,7 @@ static void appAddPendingTransfer(TransferDirection direction, Str32 remotePath,
 }
 
 // NOTE: Shows the overwrite prompt for the next existing target. When none is left, queues the batch, minus the
-// skipped files.
+// skipped files, and the folder's ".dir" when a file goes.
 static void appContinuePendingTransfers(void)
 {
     while (g_App.promptedTransferIndex < g_App.pendingTransferCount)
@@ -895,13 +899,32 @@ static void appContinuePendingTransfers(void)
     }
     g_App.isOverwritePromptShown = 0;
     RemoteConnection connection = appGetSelectedConnection();
+    b32 isAnyQueued = 0;
     for (u32 i = 0; i < g_App.pendingTransferCount; i += 1)
     {
         AppPendingTransfer* pending = &g_App.pendingTransfers[i];
-        if (!pending->isSkipped &&
-            !xferAdd(&g_App.transferQueue, &connection, pending->direction, pending->remotePath, pending->localPath, pending->size))
+        if (pending->isSkipped)
+        {
+            continue;
+        }
+        if (xferAdd(&g_App.transferQueue, &connection, pending->direction, pending->remotePath, pending->localPath, pending->size))
+        {
+            isAnyQueued = 1;
+        }
+        else
         {
             g_App.transferError = Str32Lit("Couldn't queue every file.");
+        }
+    }
+    MemoryStack* frame = &g_App.frame;
+    Str8 noBytes = {0};
+    if (isAnyQueued && g_App.pendingDirMarkerPath.size)
+    {
+        if (!sysWriteFile(frame, g_App.dirMarkerPath, noBytes) ||
+            !xferAdd(&g_App.transferQueue, &connection, TransferDirection_Upload, g_App.pendingDirMarkerPath,
+                utf8ToStr32(frame, g_App.dirMarkerPath), 0))
+        {
+            g_App.transferError = Str32Lit("Couldn't queue the folder's .dir.");
         }
     }
     g_App.pendingTransferCount = 0;
@@ -982,12 +1005,15 @@ static void appStartUploads(void)
     MemoryStack* frame = &g_App.frame;
     Str8* paths = 0;
     u32 pathCount = 0;
-    b32 needsDirMarker = !index->hasDirMarker;
-    if (!appShowOpenFilesDialog(&paths, &pathCount) || !appBeginPendingTransfers(pathCount + needsDirMarker))
+    if (!appShowOpenFilesDialog(&paths, &pathCount) || !appBeginPendingTransfers(pathCount))
     {
         return;
     }
     Str32 dirPrefix = appJoinText(frame, index->dirPath, Str32Lit("/"));
+    if (!index->hasDirMarker)
+    {
+        g_App.pendingDirMarkerPath = appJoinText(&g_App.pendingStack, dirPrefix, Str32Lit(".dir"));
+    }
     for (u32 i = 0; i < pathCount; i += 1)
     {
         MemoryStackMark mark = mmStackGetMark(frame);
@@ -996,16 +1022,6 @@ static void appStartUploads(void)
         SysFileInfo localFile = sysGetFileInfo(frame, paths[i]);
         appAddPendingTransfer(TransferDirection_Upload, appJoinText(frame, dirPrefix, name), localPath, localFile.size, appHasFileNamed(name));
         mmStackRewind(frame, mark);
-    }
-    Str8 noBytes = {0};
-    if (needsDirMarker && sysWriteFile(frame, g_App.dirMarkerPath, noBytes))
-    {
-        Str32 markerPath = utf8ToStr32(frame, g_App.dirMarkerPath);
-        appAddPendingTransfer(TransferDirection_Upload, appJoinText(frame, dirPrefix, Str32Lit(".dir")), markerPath, 0, 0);
-    }
-    else if (needsDirMarker)
-    {
-        g_App.transferError = Str32Lit("Couldn't write the folder marker file.");
     }
     appContinuePendingTransfers();
 }

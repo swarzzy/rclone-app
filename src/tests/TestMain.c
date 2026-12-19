@@ -294,6 +294,7 @@ static const TestCase g_Tests[] =
     TestEntry(FileIndexKeepsPathsThatFit),
     TestEntry(TransferQueueRunsFourAtATime),
     TestEntry(TransferQueueCancelErrorRetry),
+    TestEntry(TransferQueueReportsUploadsWhenLastIsCanceled),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

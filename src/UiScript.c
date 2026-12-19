@@ -222,7 +222,7 @@ static Key uiScriptKey(Str32 name)
     return Key_None;
 }
 
-static Key uiScriptModifierKey(Str32 name)
+static Key uiScriptGetModifierKey(Str32 name)
 {
     if (uiStrEq(name, "ctrl"))
     {
@@ -254,7 +254,7 @@ static b32 uiScriptParseModifiers(Str32 token, UiCommand* command)
             .data = token.data,
             .size = plus,
         };
-        Key modifier = uiScriptModifierKey(name);
+        Key modifier = uiScriptGetModifierKey(name);
         if (modifier == Key_None)
         {
             return 0;
@@ -286,7 +286,7 @@ static b32 uiScriptParseKey(Str32 token, UiCommand* command)
             .data = token.data,
             .size = plus,
         };
-        Key modifier = uiScriptModifierKey(name);
+        Key modifier = uiScriptGetModifierKey(name);
         if (modifier == Key_None)
         {
             return 0;

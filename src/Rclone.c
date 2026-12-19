@@ -564,7 +564,8 @@ void rcCopyPoll(MemoryStack* scratch, MemoryStack* stack, RcloneCopyJob* job)
         {
             if (jsonKeyIs(key, "bytes"))
             {
-                job->bytesDone = jsonInteger(&json);
+                i64 bytes = jsonInteger(&json);
+                job->bytesDone = bytes > 0 ? (uptr)bytes : 0;
             }
             else
             {

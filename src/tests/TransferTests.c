@@ -144,3 +144,25 @@ Test(TransferQueueCancelErrorRetry)
     ExpectEq(queue->transferCount, 0);
     testFreeTransfers();
 }
+
+// NOTE: An upload that finished done still refreshes the folder when the last one is canceled or fails.
+Test(TransferQueueReportsUploadsWhenLastIsCanceled)
+{
+    TransferQueue* queue = testCreateTransfers();
+    g_RcloneStub.copyUnfinishedPollCount = 1;
+    Expect(xferAdd(queue, &g_TestTransfers.connection, TransferDirection_Upload, Str32Lit("fake-bucket/a.txt"),
+        Str32Lit("C:\\src\\a.txt"), 5));
+    xferUpdate(queue, 1.0);
+    Expect(xferAdd(queue, &g_TestTransfers.connection, TransferDirection_Upload, Str32Lit("fake-bucket/b.txt"),
+        Str32Lit("C:\\src\\b.txt"), 5));
+    xferUpdate(queue, 1.25);
+    TransferUpdateResult result = xferUpdate(queue, 1.5);
+    Require(queue->transfers[0].state == TransferState_Done && queue->transfers[1].state == TransferState_Running);
+    Expect(!result.didUploadsFinish);
+    xferCancel(queue, 1);
+    result = xferUpdate(queue, 1.75);
+    Expect(!result.isActive && result.didUploadsFinish);
+    result = xferUpdate(queue, 2.0);
+    Expect(!result.didUploadsFinish);
+    testFreeTransfers();
+}

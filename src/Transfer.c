@@ -38,6 +38,7 @@ void xferCreate(TransferQueue* queue, MemoryStack textStack, MemoryStack* scratc
     queue->scratch = scratch;
     queue->lastConnection = 0;
     queue->lastPollTime = 0.0;
+    queue->hasUploadSucceeded = 0;
     queue->transferCount = 0;
 }
 
@@ -89,11 +90,7 @@ static void xferFinishJobCall(TransferQueue* queue, MemoryStackMark textMark, Tr
     {
         mmStackRewind(&queue->textStack, textMark);
         transfer->jobId = job->id;
-        transfer->bytesDone = job->bytesDone > 0 ? (uptr)job->bytesDone : 0;
-        if (transfer->bytesDone > transfer->size)
-        {
-            transfer->bytesDone = transfer->size;
-        }
+        transfer->bytesDone = job->bytesDone < transfer->size ? job->bytesDone : transfer->size;
         return;
     }
     transfer->jobId = 0;
@@ -143,7 +140,6 @@ TransferUpdateResult xferUpdate(TransferQueue* queue, f64 now)
         queue->lastPollTime = now;
     }
     u32 runningCount = 0;
-    b32 didUploadFinish = 0;
     for (u32 i = 0; i < queue->transferCount; i += 1)
     {
         Transfer* transfer = &queue->transfers[i];
@@ -157,7 +153,7 @@ TransferUpdateResult xferUpdate(TransferQueue* queue, f64 now)
             RcloneCopyJob job = {.id = transfer->jobId};
             rcCopyPoll(queue->scratch, &queue->textStack, &job);
             xferFinishJobCall(queue, textMark, transfer, &job);
-            didUploadFinish |= transfer->direction == TransferDirection_Upload && transfer->state == TransferState_Done;
+            queue->hasUploadSucceeded |= transfer->direction == TransferDirection_Upload && transfer->state == TransferState_Done;
         }
         runningCount += transfer->state == TransferState_Running;
     }
@@ -174,7 +170,8 @@ TransferUpdateResult xferUpdate(TransferQueue* queue, f64 now)
         result.isActive |= isWaiting;
         isUploadActive |= isWaiting && transfer->direction == TransferDirection_Upload;
     }
-    result.didUploadsFinish = didUploadFinish && !isUploadActive;
+    result.didUploadsFinish = queue->hasUploadSucceeded && !isUploadActive;
+    queue->hasUploadSucceeded &= isUploadActive;
     return result;
 }
 
