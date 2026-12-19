@@ -892,6 +892,7 @@ static void appDrawRemotePicker(UiContext* ui)
 }
 
 // NOTE: A missing or broken icon keeps texture 0 with a size, and the UI draws a placeholder square for it.
+// name is a string literal (Str8Lit): the texture keeps it as its debug name.
 static UiIcon appLoadIcon(Str8 exeDirectory, Str8 name)
 {
     UiIcon icon =
@@ -904,7 +905,7 @@ static UiIcon appLoadIcon(Str8 exeDirectory, Str8 name)
     Image image = {0};
     if (path.data && imgLoadPng(&g_App.permanent, &g_App.frame, path, &image))
     {
-        icon.texture = rCreateTexture(image.pixels, image.width, image.height, RenderFormat_Rgba8);
+        icon.texture = rCreateTexture((const char*)name.data, image.pixels, image.width, image.height, RenderFormat_Rgba8);
         icon.width = image.width;
         icon.height = image.height;
     }
