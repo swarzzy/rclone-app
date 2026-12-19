@@ -53,6 +53,24 @@ static RcloneListJob testParseList(MemoryStack* stack, const char* reply, b32* o
     return job;
 }
 
+// NOTE: Expected values from Python's calendar.timegm.
+Test(RcloneParsesTime)
+{
+    ExpectEq(rcParseTime(Str32Lit("1970-01-01T00:00:00Z")), 0);
+    ExpectEq(rcParseTime(Str32Lit("1969-12-31T23:59:59Z")), -1);
+    ExpectEq(rcParseTime(Str32Lit("2024-02-29T12:00:00.5Z")), 1709208000);
+    ExpectEq(rcParseTime(Str32Lit("2000-03-01T00:00:00Z")), 951868800);
+    ExpectEq(rcParseTime(Str32Lit("2100-03-01T00:00:00Z")), 4107542400);
+    ExpectEq(rcParseTime(Str32Lit("2026-12-01T10:14:05.123456789Z")), 1796120045);
+    ExpectEq(rcParseTime(Str32Lit("2026-12-01T10:14:05")), 1796120045);
+
+    // NOTE: Not that shape: 0.
+    ExpectEq(rcParseTime(Str32Lit("")), 0);
+    ExpectEq(rcParseTime(Str32Lit("2026-12-01T10:14")), 0);
+    ExpectEq(rcParseTime(Str32Lit("2026-12-01 10:14:05Z")), 0);
+    ExpectEq(rcParseTime(Str32Lit("2026-1-01T10:14:05Z")), 0);
+}
+
 Test(RcloneParseListReply)
 {
     MemoryStack stack = mmStackReserve(Megabytes(1));

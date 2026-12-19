@@ -2,19 +2,15 @@
 
 rclone-based GUI for syncing local files with an S3 remote. Windows first, C17.
 
-Roles: Claude is the main developer. Codex is the helper, mostly for validation. Claude plans and writes the code itself, but always remembers token-heavy work can go to Codex, and Codex can be consulted. Claude saves tokens: it hands testing and validation (marked **Codex** below) to Codex with a prompt from [docs/codex-prompts.md](docs/codex-prompts.md). Codex: do the task you were given and report results; don't delegate.
-
-Running Codex (VM): in its own worktree of the branch (`git worktree add --detach ../<name> <branch>`), run `codex exec -m gpt-6.3-astra -c model_reasoning_effort=low -s workspace-write --ephemeral --add-dir <main-checkout>/.git -o out.txt "<prompt>"`. Without `--add-dir`, git fails inside its sandbox. Exit 0 = done, `out.txt` holds its report. Non-zero exit (limit or any error): Claude does that step itself, no retry.
-
-Waiting for Codex: run it in the foreground with stdin closed (`< /dev/null`, or it can hang on input) and a 10-minute tool timeout. Never end the turn while it runs: the completion wake may never come. A longer run: start it in the background, then keep the turn alive with a foreground wait (Monitor, or a check every ~60 s) until `out.txt` exists or the process exits.
+Who works: each thread is run by one agent, Claude or Codex, picked by the owner. That agent does the whole task itself: code, builds, tests, review, debugger. A Codex thread is Codex's work relayed through the thread's Claude; see "Codex threads" in [docs/agent-env.md](docs/agent-env.md).
 
 ## 1. Read
 
 1. [docs/agent-lessons.md](docs/agent-lessons.md): past mistakes. Don't repeat them.
 2. [README.md](README.md): architecture, build, tests, UI test channel.
 3. [STYLE.md](STYLE.md): code style. Follow it.
-4. [docs/agent-env.md](docs/agent-env.md): working with the owner, the VM, Codex quirks, backlog, test bucket. [docs/product.md](docs/product.md): product vision and decisions.
-5. Before UI work: the comment at the top of `src/Ui.h`. Before debugging: the tips in [docs/DebuggerLog.md](docs/DebuggerLog.md).
+4. [docs/agent-env.md](docs/agent-env.md): the VM, Codex threads, test bucket, tasks and backlog (coordinator only). [docs/product.md](docs/product.md): product vision and decisions.
+5. Before UI work: the comment at the top of `src/Ui.h`. Before debugging: the cdb tips in [docs/agent-env.md](docs/agent-env.md).
 
 ## 2. How to work
 
@@ -23,22 +19,24 @@ Waiting for Codex: run it in the foreground with stdin closed (`< /dev/null`, or
 - Simplicity, control, deep understanding. Ignore dogma (Clean Code, SOLID); write like a 30-year C programmer who dislikes OOP.
 - A solution that needs lots of edge-case logic is the wrong one; find another. Do fewer things, reliably.
 - Only code the user asked for and that is used. No helpers, options or API "for later".
+- Design unclear: ask the owner before building.
 - rclone asks: don't trust them blindly. First check the ask is possible and sensible, and look for a better approach.
+- Memory: before implementing, work out how the feature uses memory. If the allocators in `src/Memory.h` don't fit, or using only them makes the code complicated, flag it to the owner with ideas and wait for a decision.
 - Every token matters: keep answers, docs and log lines short. Never in names: identifiers are full and clear (STYLE.md, Naming).
 
 ## 3. Every feature (PR with code), in order
 
-1. **Check first.** Pick how it will be checked (unit test, `--ui-script`, dump, debugger). Write the check; see it fail. No way to check yet: add the hook first.
-2. **Implement** until the check passes.
-3. **Build** debug and release (`build.bat`, `build.bat release`), no warnings. **Codex:** the clang builds (`build.bat clang`, `build.bat release clang`).
-4. **Codex: run all tests:** `build.bat tests` and every script in `src/tests/ui/`.
+1. **Check first.** Cover it with unit tests wherever possible; where that is impossible or hard, check it another way (`--ui-script`, dump, debugger). Write the check; see it fail. No way to check yet: add the hook first.
+2. **Implement** until the check passes. Then break the feature once on purpose and see the check fail.
+3. **Build** debug and release (`build.bat`, `build.bat release`), no warnings.
+4. **Run all tests:** `build.bat tests` and every script in `src/tests/ui/`.
 5. **Docs.** UI change: the comment at the top of `src/Ui.h`. Build, tests, test channel or architecture change: README.md.
-6. **Codex: review** the diff (correctness bugs, STYLE.md). Claude fixes the real issues, then redo 3-4.
-7. **Codex: debugger.** Step through the new code once on the debug build with cdb, inspecting variables along the common flows. Claude appends its one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md).
-8. **PR.** `Closes #N` for its issue. Say briefly what the review found and fixed, and the debugger outcome.
+6. **Review** the diff (correctness bugs, STYLE.md). Fix the real issues, then redo 3-4.
+7. **Debugger, only where tests can't see the state:** platform and input, GPU, timing and threads, build config; also when a test passes suspiciously or a bug can't be explained. Step the new code once on the debug build with cdb, walking the paths no test covers.
+8. **PR.** `Closes #N` for its issue. Say briefly what the review found and fixed, and the debugger outcome if it ran.
 
-In the PR's review cycle: no new review; step through again only after a major change.
+In the PR's review cycle: no new review; step through again only after a major change. Before saying a PR is ready, read every review comment and address each one. Once, after the review cycle and before merge: the clang builds (`build.bat clang`, `build.bat release clang`), no warnings.
 
 ## 4. When the user says you got something wrong
 
-Append one line to [docs/agent-lessons.md](docs/agent-lessons.md): date, what was wrong, what to do instead.
+Any correction from the owner counts: in chat, a PR review comment, or a changed decision. In the same turn, before fixing it, append one line to [docs/agent-lessons.md](docs/agent-lessons.md): date, what was wrong, what to do instead. Commit it with the fix, in the same PR. Before every PR or "ready": was I corrected during this task? Then the line is there.

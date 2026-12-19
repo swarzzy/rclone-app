@@ -35,6 +35,8 @@
 #define APP_MODIFIED_WIDTH 150.0f
 #define APP_TYPE_WIDTH 120.0f
 #define APP_SIZE_WIDTH 90.0f
+#define APP_BUTTON_WIDTH 80.0f
+#define APP_WIDE_BUTTON_WIDTH 100.0f
 #define APP_TEXT_COLOR DrawColor(225, 227, 232, 255)
 #define APP_ERROR_COLOR DrawColor(224, 163, 90, 255)
 #define APP_BUTTON_HEIGHT 28.0f // NOTE: The UI's widget height.
@@ -456,7 +458,7 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
         selectedSize += index->entries[i].isSelected ? index->entries[i].size : 0;
     }
     uiBeginRow(ui);
-    if (uiButton(ui, Str32Lit("Refresh"), 80.0f))
+    if (uiButton(ui, Str32Lit("Refresh"), APP_BUTTON_WIDTH))
     {
         *targetDirPath = index->dirPath;
         *shouldNavigate = 1;
@@ -494,12 +496,12 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
         appDrawMessage(ui, appJoinText(&g_App.frame, Str32Lit("Couldn't list "), path), APP_ERROR_COLOR);
         appDrawMessage(ui, index->error, APP_TEXT_COLOR);
         uiBeginRow(ui);
-        if (uiButton(ui, Str32Lit("Retry"), 80.0f))
+        if (uiButton(ui, Str32Lit("Retry"), APP_BUTTON_WIDTH))
         {
             *targetDirPath = index->dirPath;
             *shouldNavigate = 1;
         }
-        if (uiButton(ui, Str32Lit("Edit remote"), 100.0f))
+        if (uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH))
         {
             *shouldEditRemote = 1;
         }
@@ -1379,13 +1381,13 @@ static void appDrawRemotePicker(UiContext* ui)
     }
     if (g_App.remoteCount == APP_MAX_REMOTES)
     {
-        uiDisabledButton(ui, Str32Lit("Add remote"), 100.0f);
+        uiDisabledButton(ui, Str32Lit("Add remote"), APP_WIDE_BUTTON_WIDTH);
     }
-    else if (uiButton(ui, Str32Lit("Add remote"), 100.0f))
+    else if (uiButton(ui, Str32Lit("Add remote"), APP_WIDE_BUTTON_WIDTH))
     {
         appOpenRemoteSetup(g_App.remoteCount);
     }
-    if (g_App.remoteCount && uiButton(ui, Str32Lit("Edit remote"), 100.0f))
+    if (g_App.remoteCount && uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH))
     {
         appOpenRemoteSetup(g_App.selectedRemote);
     }
