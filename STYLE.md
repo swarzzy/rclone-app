@@ -60,6 +60,8 @@ typedef uintptr_t uptr;
 - `b32` is true when nonzero; never compare it with `== 1`.
 - `Assert` is for programmer errors only. Anything from outside (rclone exit codes and output, files, the network, user input) is checked and shown in the UI, never asserted.
 - A function that can fail returns `b32` and fills out-params, or returns a small result struct with an error `Str8`. No error-code enums unless the caller actually branches on them.
+- Named constants, no magic numbers.
+- Formatting goes through stb_sprintf (`stbsp_snprintf`), not the CRT's `snprintf`.
 - Constants in headers are `#define` or `static const`. A plain `const` in a C header has external linkage.
 - A header holds only what callers use. Module-private types and functions stay in its `.c`; a struct callers only pass around is opaque (`typedef struct UiContext UiContext;`). Internals a sibling file or the tests need go in a private header that says so (`Input.h`, `UiInternal.h`).
 - Pass state as a parameter when that is convenient; don't reach for a global. A global system (`g_App`, a backend's device) is the exception, to be avoided.
@@ -125,7 +127,7 @@ No `malloc` or `free`. Memory is `VirtualAlloc` pages carved by stacks, arenas a
 
 Layers talk through a few plain functions and structs.
 
-- **Platform** (`Win32Platform.c`) is the only file that includes `windows.h`: `WinMain`, window, input, clock, file dialogs, processes. App code calls a short platform API (`sysReadFile`, `sysSpawnProcess`).
+- **Platform** (`Win32Platform.c`) is the only file that includes `windows.h`: `WinMain`, window, input, clock, file dialogs, processes. App code calls a short platform API (`sysReadFile`, `sysSpawnProcess`). Input is read through `sysGetKeyDown` and friends, never raw `keys[]`. Machine constants known at startup (page size) go in `SysInfo`, given to `appInit`.
 - **Renderer** sees only a draw list: vertices, indices, commands with a clip rect and texture id (`Renderer.h`). A backend is a file picked at build time; no vtables.
 - **D3D11 backend** (`D3D11Renderer.c`) is C with `COBJMACROS`, its own translation unit. Shaders are precompiled (`fxc /Fh`) into byte arrays in the exe.
 - **UI**: see the comment at the top of `Ui.h`.

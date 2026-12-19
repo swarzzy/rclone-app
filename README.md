@@ -9,7 +9,7 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 - **rclone**: librclone (Go, built as a C shared library), loaded by the platform layer at startup; calls go through rclone's rc API.
 - **Main loop**: game-style update/render loop; when idle it renders only on change and otherwise sleeps.
 - **Debug overlay** toggles with F1. Its movable, resizable window shows frame and render counters, permanent and frame stack treemaps with selectable scopes, the last app frame's widget hierarchy, and every live texture with a preview. It uses its own UI, draw list and embedded ProggyForever font.
-- **Memory**: no `malloc`; `VirtualAlloc` pages carved by stacks, arenas and pools. Each file sets its subsystem with `MM_SCOPE_NAME`. Use `mmStackGetMark` for small allocations and `mmStackGetMarkNamed` above roughly 1 KB. The platform forwards marks to the debug overlay.
+- **Memory**: no `malloc`; `VirtualAlloc` pages carved by the allocators in `src/Memory.h`. Rules: STYLE.md, Memory and strings.
 - **Dependencies**: none outside the repo; third-party source is vendored in `ext/`.
 - **Build**: no third-party build system; a small C# program drives `cl.exe` or llvm-mingw clang.
 
