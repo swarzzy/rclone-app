@@ -18,6 +18,7 @@ A throwaway Windows VM for builds, tests and the debugger; anything is allowed t
 - Its shell doesn't search the current directory: run `.\build.bat`, not `build.bat`.
 - Every build prints a harmless "'vswhere.exe' is not recognized" from vcvars64.bat.
 - cdb can hang on the test exe; kill it.
+- cdb: big `--ui-timeout` (a stopped app still burns wall-clock time); `dx` a by-value struct arg through `->` (x64 passes it by reference); locals are unavailable on a function's first instruction, break a line later; drive the app from a DPI-aware script, or posted coordinates get scaled.
 - Codex: network with `-c sandbox_workspace_write.network_access=true`. Its sandbox can't write `.git` even with `--add-dir`, so the Remote Control session commits and pushes. Remote Control blocks force-push: after a rebase, push to a new `claude/*` branch.
 
 ## Codex threads
