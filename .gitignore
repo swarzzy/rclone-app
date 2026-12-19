@@ -1,0 +1,6 @@
+/build/
+/obj/
+/bin/
+.vs/
+*.user
+rclone.conf

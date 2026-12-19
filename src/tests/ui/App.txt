@@ -1,0 +1,4 @@
+# The real app (rclone-app.exe): the root of the file index, listed from the mocked remote (README.md).
+expect s3: present
+expect .. absent
+dump

@@ -1,0 +1,75 @@
+#include "Strings.h"
+
+#include <string.h>
+
+Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b)
+{
+    Str8 result = {0};
+    result.data = mmStackPushAligned(stack, a.size + b.size, 1);
+    if (!result.data)
+    {
+        return result;
+    }
+    result.size = a.size + b.size;
+    if (a.size)
+    {
+        memcpy(result.data, a.data, a.size);
+    }
+    if (b.size)
+    {
+        memcpy(result.data + a.size, b.data, b.size);
+    }
+    return result;
+}
+
+b32 str32StartsWith(Str32 s, Str32 prefix)
+{
+    if (s.size < prefix.size)
+    {
+        return 0;
+    }
+    for (uptr i = 0; i < prefix.size; i += 1)
+    {
+        if (s.data[i] != prefix.data[i])
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+b32 str32Equals(Str32 a, Str32 b)
+{
+    return a.size == b.size && str32StartsWith(a, b);
+}
+
+Str32 str32GetParentPath(Str32 path)
+{
+    Str32 parentPath = path;
+    while (parentPath.size && parentPath.data[parentPath.size - 1] != '/')
+    {
+        parentPath.size -= 1;
+    }
+    if (parentPath.size)
+    {
+        parentPath.size -= 1;
+    }
+    return parentPath;
+}
+
+i32 str32HexDigit(u32 c)
+{
+    if (c >= '0' && c <= '9')
+    {
+        return (i32)(c - '0');
+    }
+    if (c >= 'a' && c <= 'f')
+    {
+        return (i32)(c - 'a' + 10);
+    }
+    if (c >= 'A' && c <= 'F')
+    {
+        return (i32)(c - 'A' + 10);
+    }
+    return -1;
+}

@@ -1,0 +1,386 @@
+// Test runner. One translation unit: the code under test and the test files are
+// included below, so a test can reach static functions.
+//
+// Usage: rclone-app-tests.exe [filter]
+// Runs the tests whose name contains filter (all by default). Exits with 1 when a
+// test fails or no test matches the filter.
+
+#include "Base.h"
+#include "Platform.h"
+#include "tests/Test.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <windows.h>
+
+// NOTE: Copies of the Win32Platform.c page functions, which Memory.c calls; the tests leave that file out.
+static b32 g_TestFailPageReserve;
+static b32 g_TestFailPageCommit;
+static uptr g_TestPageReserveCalls;
+static void* g_TestLastPageReserve;
+
+void* sysReservePages(uptr size)
+{
+    g_TestPageReserveCalls += 1;
+    g_TestLastPageReserve = 0;
+    if (!g_TestFailPageReserve)
+    {
+        g_TestLastPageReserve = VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
+    }
+    return g_TestLastPageReserve;
+}
+
+b32 sysCommitPages(void* memory, uptr size)
+{
+    return !g_TestFailPageCommit && VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
+}
+
+void sysFreePages(void* memory)
+{
+    VirtualFree(memory, 0, MEM_RELEASE);
+}
+
+static f64 g_TestSeconds;
+
+f64 sysGetSeconds(void)
+{
+    return g_TestSeconds;
+}
+
+// Code under test.
+#include "Memory.c"
+#include "TextureStore.c"
+#include "Input.c"
+#include "Utf8.c"
+#include "Strings.c"
+#include "Text.c"
+#include "Ui.c"
+#include "UiDebug.c"
+#include "Json.c"
+#include "Ini.c"
+#include "Rclone.c"
+#include "RemoteFileSource.c"
+#include "FileIndex.c"
+#define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
+#include "UiScript.c"
+#undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
+#include "DebugOverlay.c"
+
+// NOTE: Rclone.c logs its errors.
+void sysLog(LogLevel level, const char* format, ...)
+{
+    (void)level;
+    va_list args;
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
+    printf("\n");
+}
+
+// NOTE: The tests have no GPU: textures live only in the renderer's store, emptied before each test.
+static BlockAllocator g_TestTextureBlocks;
+static TextureStore g_TestTextureStore;
+
+u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format)
+{
+    return texCreate(&g_TestTextureStore, name, pixels, width, height, format);
+}
+
+void rDestroyTexture(u32 texture)
+{
+    texDestroy(&g_TestTextureStore, texture);
+}
+
+void rUpdateTexture(u32 texture)
+{
+    (void)texture;
+}
+
+u8* rGetTextureRow(u32 texture, u32 y)
+{
+    return texGetRow(&g_TestTextureStore, texture, y);
+}
+
+const RenderTextureInfo* rGetTexture(u32 texture)
+{
+    return texGetInfo(&g_TestTextureStore, texture);
+}
+
+static void testDestroyTextures(void)
+{
+    for (u32 texture = RENDER_WHITE_TEXTURE + 1; texture < g_TestTextureStore.slotCount; texture += 1)
+    {
+        if (g_TestTextureStore.slots[texture].isLive)
+        {
+            texDestroy(&g_TestTextureStore, texture);
+        }
+    }
+}
+
+// NOTE: DebugOverlay.c submits its list without a renderer in the tests.
+void rSubmit(const DrawList* list)
+{
+    (void)list;
+}
+
+// Tests.
+enum { TESTS_COUNTER_START = __COUNTER__ };
+#include "tests/BaseTests.c"
+#include "tests/MemoryTests.c"
+#include "tests/TextureStoreTests.c"
+#include "tests/InputTests.c"
+#include "tests/Utf8Tests.c"
+#include "tests/StringsTests.c"
+#include "tests/TextTests.c"
+#include "tests/UiTests.c"
+#include "tests/JsonTests.c"
+#include "tests/IniTests.c"
+#include "tests/RcloneTests.c"
+#include "tests/DebugOverlayTests.c"
+#include "tests/RemoteFileSourceTests.c"
+#include "tests/FileIndexTests.c"
+
+static const TestCase g_Tests[] =
+{
+    TestEntry(BaseArrayCount),
+    TestEntry(BaseSizeMacros),
+    TestEntry(DemoRequire),
+    TestEntry(MemoryPushAlignment),
+    TestEntry(MemoryZeroStackIsEmpty),
+    TestEntry(MemoryFillsExactly),
+    TestEntry(MemoryPaddingDoesNotFit),
+    TestEntry(MemoryRewind),
+    TestEntry(MemoryNestedMarks),
+    TestEntry(MemoryHugePushFails),
+    TestEntry(MemoryUnalignedBase),
+    TestEntry(MemoryReserveCommitsOnPush),
+    TestEntry(MemoryReserveOddSize),
+    TestEntry(MemoryReserveFails),
+    TestEntry(MemoryScopeHooks),
+    TestEntry(MemoryBlockCreateIsLazy),
+    TestEntry(MemoryBlockZeroIsEmpty),
+    TestEntry(MemoryBlockPageLayout),
+    TestEntry(MemoryBlockReuseOrder),
+    TestEntry(MemoryBlockInUseFlag),
+    TestEntry(MemoryBlockBadFreeIgnored),
+    TestEntry(MemoryBlockCountAndPurge),
+    TestEntry(MemoryBlockManyIndependentPages),
+    TestEntry(MemoryBlockReserveFails),
+    TestEntry(MemoryBlockCommitFails),
+    TestEntry(MemoryBlockIdsDiffer),
+    TestEntry(MemoryBlockSizeIsPageMultiple),
+    TestEntry(TextureStoreWhite),
+    TestEntry(TextureStoreCopiesPixels),
+    TestEntry(TextureStoreRowsStayInBlocks),
+    TestEntry(TextureStoreDestroyFreesBlocks),
+    TestEntry(TextureStoreGrowAtlas),
+    TestEntry(TextureStoreRowTooWide),
+    TestEntry(TextureStoreSlotsRunOut),
+    TestEntry(InputPressAndReleaseInOneUpdate),
+    TestEntry(InputRepeatAndStrayRelease),
+    TestEntry(InputEndUpdateKeepsHeldState),
+    TestEntry(InputReleaseAll),
+    TestEntry(InputCharCodepoints),
+    TestEntry(InputCharDropsControlAndBrokenPairs),
+    TestEntry(InputCharFullBuffer),
+    TestEntry(InputKeyHelpers),
+    TestEntry(Utf8DecodeValid),
+    TestEntry(Utf8DecodeBroken),
+    TestEntry(Utf8DecodeStaysInside),
+    TestEntry(Utf8Encode),
+    TestEntry(Utf8RoundTripAll),
+    TestEntry(Utf8DecodeAllShortStrings),
+    TestEntry(Utf8Str32Conversions),
+    TestEntry(Utf8TextForLog),
+    TestEntry(Str32Compare),
+    TestEntry(Str32ParentPath),
+    TestEntry(TextParseTag),
+    TestEntry(TextMarkup),
+    TestEntry(TextMarkupNesting),
+    TestEntry(TextGlyphCache),
+    TestEntry(TextPrewarm),
+    TestEntry(TextFonts),
+    TestEntry(TextLines),
+    TestEntry(TextAlign),
+    TestEntry(TextWidth),
+    TestEntry(UiHashKnownValues),
+    TestEntry(UiIdsDependOnScope),
+    TestEntry(UiLayoutColumnAndRow),
+    TestEntry(UiWindowTabsAndSplit),
+    TestEntry(UiLayoutEmptyRowTakesNoSpace),
+    TestEntry(UiLayoutScalesWithDpi),
+    TestEntry(UiLayoutHeightZeroFillsWindow),
+    TestEntry(UiLayoutRowTakesTallestHeight),
+    TestEntry(UiLayoutRowOverflowGivesZeroWidth),
+    TestEntry(UiLayoutFractionalDpiFloors),
+    TestEntry(UiLayoutRowInScrollview),
+    TestEntry(UiScrollClipsAndMeasures),
+    TestEntry(UiListMakesOnlyRowsInView),
+    TestEntry(UiButtonClickInOneUpdate),
+    TestEntry(UiModalBlocksBackgroundInput),
+    TestEntry(UiParentIsContainer),
+    TestEntry(UiScriptParse),
+    TestEntry(UiScriptDrivesWidgets),
+    TestEntry(UiScriptMissingTargetFails),
+    TestEntry(UiScriptNonAscii),
+    TestEntry(UiScriptBadLineQuits),
+    TestEntry(UiScriptExpectStopsAtFailure),
+    TestEntry(UiScriptWait),
+    TestEntry(UiScriptRunTimeout),
+    TestEntry(UiScriptShot),
+    TestEntry(UiScriptLocators),
+    TestEntry(UiTextAndLabels),
+    TestEntry(UiFieldInsertFiltersAndCuts),
+    TestEntry(UiTextFieldFocus),
+    TestEntry(UiTextFieldEditing),
+    TestEntry(UiTextFieldPassword),
+    TestEntry(UiTextFieldMultiline),
+    TestEntry(UiTextFieldHitTest),
+    TestEntry(UiTextFieldScrollsToCaret),
+    TestEntry(UiScriptTextCommands),
+    TestEntry(IniRoundTrip),
+    TestEntry(IniReadAndRejectInvalidWrites),
+    TestEntry(JsonPeekAcceptExpect),
+    TestEntry(JsonFailureStopsIteration),
+    TestEntry(JsonEmptyContainers),
+    TestEntry(JsonMemberOrder),
+    TestEntry(JsonRawKeys),
+    TestEntry(JsonSkipValues),
+    TestEntry(JsonSkipNested),
+    TestEntry(JsonBool),
+    TestEntry(JsonBadBool),
+    TestEntry(JsonInteger),
+    TestEntry(JsonBadInteger),
+    TestEntry(JsonStringUtf8),
+    TestEntry(JsonStringEscapes),
+    TestEntry(JsonStringSurrogates),
+    TestEntry(JsonStringBrokenUtf8),
+    TestEntry(JsonStringStackFull),
+    TestEntry(JsonBadEscapes),
+    TestEntry(JsonBadContainers),
+    TestEntry(JsonJunk),
+    TestEntry(JsonTruncatedReply),
+    TestEntry(RcloneParseListReply),
+    TestEntry(S3FixtureBadLines),
+    TestEntry(RcloneInit),
+    TestEntry(OverlayFont),
+    TestEntry(OverlayF1Toggles),
+    TestEntry(OverlayStatsText),
+    TestEntry(OverlayMarks),
+    TestEntry(OverlayTreemap),
+    TestEntry(OverlayTileLabelsFit),
+    TestEntry(OverlayTreeRowFits),
+    TestEntry(OverlayWindowButtonBitmaps),
+    TestEntry(OverlayStackSlotFreed),
+    TestEntry(OverlayWindowScript),
+    TestEntry(OverlayTextures),
+    TestEntry(RemoteFileSourceDisk),
+    TestEntry(RemoteFileSourceVirtualDir),
+    TestEntry(RemoteFileSourceFailures),
+    TestEntry(RemoteFileSourceReusesCallerStack),
+    TestEntry(RemoteFileSourceListsAfterDelay),
+    TestEntry(RemoteFileSourceNewFetchReplacesOld),
+    TestEntry(RemoteFileSourceCancel),
+    TestEntry(FileIndexLoadsFromRemote),
+    TestEntry(FileIndexLeavingDirCancelsFetch),
+    TestEntry(FileIndexSorts),
+    TestEntry(FileIndexKeepsWhatFits),
+    TestEntry(FileIndexKeepsPathsThatFit),
+};
+
+// NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.
+_Static_assert(ArrayCount(g_Tests) == __COUNTER__ - TESTS_COUNTER_START - 1, "g_Tests must list every Test() exactly once");
+
+static struct
+{
+    const char* testName;
+    i32 failedChecks;
+} g_Run;
+
+b32 testCheck(b32 ok, const char* file, i32 line, const char* expr)
+{
+    if (!ok)
+    {
+        g_Run.failedChecks += 1;
+        printf("FAIL %s %s(%d): %s\n", g_Run.testName, file, line, expr);
+    }
+    return ok;
+}
+
+b32 testCheckEq(i64 a, i64 b, const char* file, i32 line, const char* exprA, const char* exprB)
+{
+    if (a != b)
+    {
+        g_Run.failedChecks += 1;
+        printf("FAIL %s %s(%d): %s == %s, got %lld != %lld\n", g_Run.testName, file, line, exprA, exprB, (long long)a, (long long)b);
+    }
+    return a == b;
+}
+
+int main(int argc, char** argv)
+{
+    // NOTE: Unbuffered, so the output up to a crash is not lost when stdout is a pipe.
+    setvbuf(stdout, NULL, _IONBF, 0);
+
+    // NOTE: The _Static_assert above checks the count; with no duplicates, every Test() is listed.
+    for (u32 i = 0; i < ArrayCount(g_Tests); i += 1)
+    {
+        for (u32 j = i + 1; j < ArrayCount(g_Tests); j += 1)
+        {
+            // NOTE: Compare names, not procs: release links with identical-code folding, so empty tests share one address.
+            if (strcmp(g_Tests[i].name, g_Tests[j].name) == 0)
+            {
+                printf("FAIL %s is listed twice in g_Tests\n", g_Tests[i].name);
+                return 1;
+            }
+        }
+    }
+
+    SYSTEM_INFO systemInfo = {0};
+    GetSystemInfo(&systemInfo);
+    g_TestTextureBlocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, systemInfo.dwPageSize);
+    if (!texInit(&g_TestTextureStore, &g_TestTextureBlocks))
+    {
+        printf("FAIL can't create the white texture\n");
+        return 1;
+    }
+
+    const char* filter = argc > 1 ? argv[1] : "";
+    i32 passed = 0;
+    i32 failed = 0;
+
+    for (u32 i = 0; i < ArrayCount(g_Tests); i += 1)
+    {
+        const TestCase* test = &g_Tests[i];
+        if (!strstr(test->name, filter))
+        {
+            continue;
+        }
+
+        g_Run.testName = test->name;
+        g_Run.failedChecks = 0;
+        testDestroyTextures();
+        test->proc();
+
+        if (g_Run.failedChecks)
+        {
+            failed += 1;
+        }
+        else
+        {
+            passed += 1;
+            printf("PASS %s\n", test->name);
+        }
+    }
+
+    if (passed + failed == 0)
+    {
+        printf("No test matches \"%s\"\n", filter);
+        return 1;
+    }
+
+    printf("%d passed, %d failed\n", passed, failed);
+    return failed ? 1 : 0;
+}
