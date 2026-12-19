@@ -5,6 +5,7 @@ typedef struct TestTransfers
     TransferQueue queue;
     BlockAllocator blocks;
     MemoryStack scratch;
+    MemoryStack secondScratch;
     RemoteConnection connection;
     u32 longPath[XFER_MAX_TEXT_LENGTH];
 } TestTransfers;
@@ -17,8 +18,14 @@ static TransferQueue* testCreateTransfers(void)
     testUseRcloneStub();
     TestTransfers* transfers = &g_TestTransfers;
     transfers->scratch = mmStackReserve(Megabytes(1));
+    transfers->secondScratch = mmStackReserve(Megabytes(1));
     transfers->blocks = mmCreateBlockAllocator(XFER_BLOCK_SIZE, Megabytes(16), testPageSize());
-    xferCreate(&transfers->queue, &transfers->blocks, &transfers->scratch);
+    Scratch scratch =
+    {
+        .first = &transfers->scratch,
+        .second = &transfers->secondScratch,
+    };
+    xferCreate(&transfers->queue, &transfers->blocks, scratch);
     RemoteConnection connection =
     {
         .endpoint = Str32Lit("http://stub.example"),
@@ -36,7 +43,9 @@ static TransferUpdateResult testUpdateTransfers(f64 now)
 static void testFreeTransfers(void)
 {
     ExpectEq(g_TestTransfers.scratch.used, 0);
+    ExpectEq(g_TestTransfers.secondScratch.used, 0);
     sysFreePages(g_TestTransfers.scratch.memory);
+    sysFreePages(g_TestTransfers.secondScratch.memory);
     mmReleaseBlockAllocator(&g_TestTransfers.blocks);
 }
 

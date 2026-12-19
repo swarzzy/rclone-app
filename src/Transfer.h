@@ -3,7 +3,7 @@
 // Transfer queue: downloads and uploads of single files, each its own rclone job. Update it every update on the main
 // thread.
 //
-//     xferCreate(&queue, &blocks, &frameStack);
+//     xferCreate(&queue, &blocks, scratch);
 //     xferAdd(&queue, TransferDirection_Download, Str32Lit("bucket/a.txt"), localPath, size);
 //     TransferUpdateResult result = xferUpdate(&queue, &connection, sysGetSeconds());   // starts and polls the jobs
 //     TransferRowIterator rows = xferBeginRows(&queue, firstRow);
@@ -74,8 +74,7 @@ typedef struct ActiveTransfer
 typedef struct TransferQueue
 {
     BlockAllocator* blocks;
-    MemoryStack* scratch;
-    MemoryStack errorStack; // NOTE: Over errorBuffer: rclone's error, until it is copied into the failed entry.
+    Scratch scratch; // NOTE: rclone calls use first; rclone's error waits on second until it is copied into an entry.
     f64 lastPollTime; // NOTE: Seconds.
     b32 hasUploadSucceeded; // NOTE: An upload ended done since didUploadsFinish was last reported.
     u32 runningCount;
@@ -83,8 +82,6 @@ typedef struct TransferQueue
     TransferChain failed;
     TransferChain done;
     ActiveTransfer active[XFER_MAX_RUNNING_COUNT];
-    // NOTE: JSON parsing reserves 4 bytes per byte of the reply's error before it is cut to fit an entry.
-    u8 errorBuffer[4 * XFER_BLOCK_SIZE];
 } TransferQueue;
 
 typedef struct TransferUpdateResult
@@ -118,8 +115,8 @@ typedef struct TransferRowIterator
     uptr offset; // NOTE: Bytes into block.
 } TransferRowIterator;
 
-// blocks hands out XFER_BLOCK_SIZE blocks; scratch outlives the queue.
-void xferCreate(TransferQueue* queue, BlockAllocator* blocks, MemoryStack* scratch);
+// blocks hands out XFER_BLOCK_SIZE blocks; scratch's stacks outlive the queue.
+void xferCreate(TransferQueue* queue, BlockAllocator* blocks, Scratch scratch);
 // Queues a transfer at the tail of pending. 0 when the paths don't fit in a block or no block is left.
 b32 xferAdd(TransferQueue* queue, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size);
 // Polls the running jobs every XFER_POLL_INTERVAL seconds (now, from sysGetSeconds) and starts pending ones in free

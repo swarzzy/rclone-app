@@ -166,12 +166,11 @@ static Str32 xferGetActiveLocalPath(ActiveTransfer* active)
     return path;
 }
 
-void xferCreate(TransferQueue* queue, BlockAllocator* blocks, MemoryStack* scratch)
+void xferCreate(TransferQueue* queue, BlockAllocator* blocks, Scratch scratch)
 {
     Assert(blocks->blockSize == XFER_BLOCK_SIZE);
     queue->blocks = blocks;
     queue->scratch = scratch;
-    queue->errorStack = mmStackCreate(queue->errorBuffer, sizeof(queue->errorBuffer));
     queue->lastPollTime = 0.0;
     queue->hasUploadSucceeded = 0;
     queue->runningCount = 0;
@@ -200,15 +199,14 @@ b32 xferAdd(TransferQueue* queue, TransferDirection direction, Str32 remotePath,
     return xferAppend(queue, &queue->pending, values, remotePath, localPath, noError);
 }
 
-// NOTE: A finished job moves its transfer to done or failed; rclone's error is on errorStack until then.
-static void xferFinishJobCall(TransferQueue* queue, ActiveTransfer* active, RcloneCopyJob* job)
+// NOTE: A finished job moves its transfer to done or failed. rclone's error is on scratch.second, above errorMark.
+static void xferFinishJobCall(TransferQueue* queue, ActiveTransfer* active, MemoryStackMark errorMark, RcloneCopyJob* job)
 {
-    MemoryStackMark noMark = {0};
     if (!job->finished)
     {
         active->jobId = job->id;
         active->bytesDone = job->bytesDone < active->size ? job->bytesDone : active->size;
-        mmStackRewind(&queue->errorStack, noMark);
+        mmStackRewind(queue->scratch.second, errorMark);
         return;
     }
     b32 hasFailed = job->error.size != 0;
@@ -225,7 +223,7 @@ static void xferFinishJobCall(TransferQueue* queue, ActiveTransfer* active, Rclo
     queue->hasUploadSucceeded |= !hasFailed && active->direction == TransferDirection_Upload;
     active->isUsed = 0;
     queue->runningCount -= 1;
-    mmStackRewind(&queue->errorStack, noMark);
+    mmStackRewind(queue->scratch.second, errorMark);
 }
 
 // NOTE: xferRemove frees front blocks with no live entry, so the first block holds one.
@@ -268,17 +266,18 @@ static void xferStartNext(TransferQueue* queue, const RemoteConnection* connecti
         .secretAccessKey = connection->secret,
     };
     RcloneCopyJob job = {0};
+    MemoryStackMark errorMark = mmStackGetMark(queue->scratch.second);
     Str32 remotePath = xferGetActiveRemotePath(active);
     Str32 localPath = xferGetActiveLocalPath(active);
     if (active->direction == TransferDirection_Download)
     {
-        rcDownloadStart(queue->scratch, &queue->errorStack, &s3, remotePath, localPath, &job);
+        rcDownloadStart(queue->scratch.first, queue->scratch.second, &s3, remotePath, localPath, &job);
     }
     else
     {
-        rcUploadStart(queue->scratch, &queue->errorStack, &s3, localPath, remotePath, &job);
+        rcUploadStart(queue->scratch.first, queue->scratch.second, &s3, localPath, remotePath, &job);
     }
-    xferFinishJobCall(queue, active, &job);
+    xferFinishJobCall(queue, active, errorMark, &job);
 }
 
 TransferUpdateResult xferUpdate(TransferQueue* queue, const RemoteConnection* connection, f64 now)
@@ -293,8 +292,9 @@ TransferUpdateResult xferUpdate(TransferQueue* queue, const RemoteConnection* co
             if (active->isUsed)
             {
                 RcloneCopyJob job = {.id = active->jobId};
-                rcCopyPoll(queue->scratch, &queue->errorStack, &job);
-                xferFinishJobCall(queue, active, &job);
+                MemoryStackMark errorMark = mmStackGetMark(queue->scratch.second);
+                rcCopyPoll(queue->scratch.first, queue->scratch.second, &job);
+                xferFinishJobCall(queue, active, errorMark, &job);
             }
         }
     }
@@ -415,7 +415,7 @@ void xferCancel(TransferQueue* queue, const TransferRow* row)
     if (row->state == TransferState_Running)
     {
         ActiveTransfer* active = &queue->active[row->activeIndex];
-        rcJobStop(queue->scratch, active->jobId);
+        rcJobStop(queue->scratch.first, active->jobId);
         xferAppend(queue, &queue->failed, values, row->remotePath, row->localPath, noError);
         active->isUsed = 0;
         queue->runningCount -= 1;

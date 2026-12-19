@@ -86,9 +86,10 @@ typedef struct AppPendingTransfer
 
 typedef struct AppState
 {
-    // NOTE: permanent lives as long as the app. frame is rewound after every update.
+    // NOTE: permanent lives as long as the app. frame and secondFrame are rewound after every update.
     MemoryStack permanent;
     MemoryStack frame;
+    MemoryStack secondFrame; // NOTE: Scratch beside frame, for results left while frame is scratch (Scratch).
     // NOTE: General-purpose 64 KB blocks that live as long as the app.
     BlockAllocator blocks;
     TextContext* text;
@@ -1466,8 +1467,9 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     // NOTE: Address space only; pages are committed as the stacks grow and blocks are allocated.
     g_App.permanent = mmStackReserve(Gigabytes(1));
     g_App.frame = mmStackReserve(Gigabytes(1));
+    g_App.secondFrame = mmStackReserve(Gigabytes(1));
     g_App.blocks = mmCreateBlockAllocator(Kilobytes(64), Gigabytes(1), systemInfo->pageSize);
-    if (!g_App.permanent.memory || !g_App.frame.memory || !g_App.blocks.base)
+    if (!g_App.permanent.memory || !g_App.frame.memory || !g_App.secondFrame.memory || !g_App.blocks.base)
     {
         return 0;
     }
@@ -1527,7 +1529,12 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         return 0;
     }
     g_App.pendingStart = mmStackGetMarkNamed(&g_App.pendingStack, "pending transfers");
-    xferCreate(&g_App.transferQueue, &g_App.blocks, &g_App.frame);
+    Scratch scratch =
+    {
+        .first = &g_App.frame,
+        .second = &g_App.secondFrame,
+    };
+    xferCreate(&g_App.transferQueue, &g_App.blocks, scratch);
     remoteCreate(&g_App.remoteFileSource, remoteStack, &g_App.frame);
     fiCreate(&g_App.fileIndex, &g_App.remoteFileSource);
     appOpenSelectedRemote();
@@ -1549,6 +1556,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     b32 isLoading = fiUpdate(&g_App.fileIndex);
 
     MemoryStackMark frameStart = mmStackGetMarkNamed(&g_App.frame, "file list");
+    MemoryStackMark secondFrameStart = mmStackGetMarkNamed(&g_App.secondFrame, "update");
     // NOTE: The remote can't change while a transfer is pending or running (appAreTransfersActive).
     RemoteConnection connection = {0};
     if (g_App.remoteCount)
@@ -1640,6 +1648,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     srunEndUpdate(&g_App.runner, &g_App.frame);
     sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
     mmStackRewind(&g_App.frame, frameStart);
+    mmStackRewind(&g_App.secondFrame, secondFrameStart);
     return uiChanged || scriptRunning || shouldNavigate || shouldEditRemote || isLoading || shouldUpload || shouldDownload ||
         transferResult.isActive;
 }
