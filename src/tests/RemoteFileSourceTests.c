@@ -410,6 +410,7 @@ Test(RemoteFileSourceLists)
     // NOTE: .dir is hidden.
     RemoteListing* listing = &result.listing;
     Require(listing->childDirCount == 3 && listing->fileCount == 3);
+    Expect(listing->hasDirMarker);
     Expect(str32Equals(listing->childDirNames[0], Str32Lit("fake-bucket/many")));
     Expect(str32Equals(listing->childDirNames[1], Str32Lit("fake-bucket/sub")));
     Expect(str32Equals(listing->childDirNames[2], Str32Lit("fake-bucket/huge")));

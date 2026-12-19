@@ -117,6 +117,7 @@ static b32 fiAddEntry(FileIndex* index, Str32 path, uptr size, i64 modifiedTime,
     entry->size = size;
     entry->modifiedTime = modifiedTime;
     entry->isDir = isDir;
+    entry->isSelected = 0;
     index->entryCount += 1;
     return 1;
 }
@@ -171,6 +172,7 @@ void fiOpenDir(FileIndex* index, Str32 dirPath)
     remoteStartListDir(index->remote, index->dirPath);
     index->entryCount = 0;
     index->dirEntryCount = 0;
+    index->hasDirMarker = 0;
     index->isLoading = 1;
     Str32 noError = {0};
     index->error = noError;
@@ -195,6 +197,7 @@ b32 fiUpdate(FileIndex* index)
         return 0;
     }
     RemoteListing* listing = &result.listing;
+    index->hasDirMarker = listing->hasDirMarker;
     index->dirEntryCount = listing->childDirCount + listing->fileCount;
     b32 hasRoom = 1;
     for (u32 i = 0; hasRoom && i < listing->childDirCount; i += 1)

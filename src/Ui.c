@@ -9,11 +9,13 @@
 #define UI_PADDING 12.0f
 #define UI_WIDGET_HEIGHT 28.0f
 #define UI_SLIDER_HEIGHT 20.0f
+#define UI_PROGRESS_BAR_HEIGHT 8.0f
 #define UI_SLIDER_HANDLE 12.0f
 #define UI_SCROLLBAR_WIDTH 10.0f
 #define UI_SCROLLBAR_MIN_THUMB 16.0f
 #define UI_WHEEL_STEP 40.0f
 #define UI_FONT_SIZE 14.0f
+#define UI_CHECKBOX_SIZE 16.0f
 
 #define UI_COLOR_WIDGET DrawColor(60, 62, 70, 255)
 #define UI_COLOR_HOT DrawColor(78, 82, 94, 255)
@@ -988,7 +990,7 @@ void uiEndList(UiContext* ui, UiList list)
 }
 
 // NOTE: Its own id goes on the ID stack, so the widgets inside may reuse its label.
-b32 uiBeginItem(UiContext* ui, Str32 label, f32 height)
+b32 uiBeginItem(UiContext* ui, Str32 label, f32 height, b32 isSelected)
 {
     u32 id = uiMakeId(ui, label);
     UiRect r = uiLayoutNext(ui, 0.0f, height * ui->scale);
@@ -1004,12 +1006,16 @@ b32 uiBeginItem(UiContext* ui, Str32 label, f32 height)
     }
 
     b32 hot = uiIsHot(ui, id, hovered);
-    if (hot || ui->active == id)
+    if (isSelected)
+    {
+        uiDrawRect(ui, r, UI_COLOR_SELECTION);
+    }
+    else if (hot || ui->active == id)
     {
         uiDrawRect(ui, r, uiWidgetColor(ui, id, hot));
     }
     u32 flags = hot ? UiWidgetFlag_Hot : 0;
-    uiAddFrameWidget(ui, id, UiWidgetType_Item, label, r, flags, 0.0f);
+    uiAddFrameWidget(ui, id, UiWidgetType_Item, label, r, flags, isSelected ? 1.0f : 0.0f);
     uiPushRawId(ui, id);
     uiPushLayout(ui, r, 1);
     uiLayout(ui)->savedContainer = ui->container;
@@ -1346,6 +1352,42 @@ void uiBeginSplitBottomPane(UiContext* ui)
 {
     uiEndRegion(ui);
     uiOpenRegion(ui, ui->splitBottom, 0.0f);
+}
+
+b32 uiCheckbox(UiContext* ui, Str32 label, b32* isChecked, f32 width)
+{
+    u32 id = uiMakeId(ui, label);
+    UiRect r = uiLayoutNext(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
+    b32 hovered = uiHovered(ui, id, r);
+    b32 clicked = uiClickRect(ui, id, hovered);
+    if (clicked)
+    {
+        *isChecked = !*isChecked;
+    }
+    b32 hot = uiIsHot(ui, id, hovered);
+    f32 boxSize = fFloor(UI_CHECKBOX_SIZE * ui->scale);
+    UiRect box = uiMakeRect(r.x, fFloor(r.y + (r.h - boxSize) * 0.5f), boxSize, boxSize);
+    uiDrawRect(ui, box, uiWidgetColor(ui, id, hot));
+    if (*isChecked)
+    {
+        f32 inset = fFloor(boxSize * 0.25f);
+        uiDrawRect(ui, uiMakeRect(box.x + inset, box.y + inset, box.w - 2.0f * inset, box.h - 2.0f * inset), UI_COLOR_FILL);
+    }
+    uiDrawLabel(ui, label, box.x + box.w + UI_SPACING * ui->scale, r.x + r.w, r);
+    uiAddFrameWidget(ui, id, UiWidgetType_Checkbox, label, r, hot ? UiWidgetFlag_Hot : 0, *isChecked ? 1.0f : 0.0f);
+    return clicked;
+}
+
+void uiProgressBar(UiContext* ui, Str32 label, f32 fraction, f32 width)
+{
+    u32 id = uiMakeId(ui, label);
+    UiRect r = uiLayoutNext(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
+    fraction = fClamp(0.0f, fraction, 1.0f);
+    f32 barHeight = fFloor(UI_PROGRESS_BAR_HEIGHT * ui->scale);
+    UiRect bar = uiMakeRect(r.x, r.y + fFloor((r.h - barHeight) * 0.5f), r.w, barHeight);
+    uiDrawRect(ui, bar, UI_COLOR_SLIDER_TRACK);
+    uiDrawRect(ui, uiMakeRect(bar.x, bar.y, fFloor(bar.w * fraction), bar.h), UI_COLOR_FILL);
+    uiAddFrameWidget(ui, id, UiWidgetType_ProgressBar, label, r, 0, fraction);
 }
 
 void uiLabelValue(UiContext* ui, Str32 label, Str32 value)

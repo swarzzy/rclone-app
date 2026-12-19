@@ -140,6 +140,14 @@ namespace RcloneApp
                 fixture.WriteLine("9 other-bucket/other.txt");
             }
 
+            // NOTE: src/tests/ui/Transfers.txt copies files to and from this one; drop/ has no ".dir".
+            using (var fixture = File.CreateText(Path.Combine(outputBuildDirectory, "TransferFixture.txt")))
+            {
+                fixture.WriteLine("3 count=12 transfer-bucket/batch/file{n}.txt");
+                fixture.WriteLine("0 transfer-bucket/batch/.dir");
+                fixture.WriteLine("5 transfer-bucket/drop/old.txt");
+            }
+
             if (!tests)
             {
                 // NOTE: The playground loads its icons and fonts from assets/ next to the exe.

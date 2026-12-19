@@ -222,6 +222,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiScrollClipsAndMeasures),
     TestEntry(UiListMakesOnlyRowsInView),
     TestEntry(UiButtonClickInOneUpdate),
+    TestEntry(UiCheckboxAndProgressBar),
     TestEntry(UiModalBlocksBackgroundInput),
     TestEntry(UiParentIsContainer),
     TestEntry(UiScriptParse),
