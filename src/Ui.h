@@ -1,22 +1,22 @@
 #pragma once
 
-// UI framework. Keep this comment current: whoever changes the UI updates it in the same PR.
+// UI framework. Keep this comment current: a UI change updates it in the same PR.
 //
 // ARCHITECTURE
-// Immediate mode, in the style of Dear ImGui. No widget objects: every update the app calls widget functions, each
-// lays itself out, draws into the DrawList, and returns what the user did. The app owns all state it cares about
-// (values, selection, UiScroll); UiContext keeps only interaction state (which widget is held, which popup is open)
-// and the widget records of the last two frames. Each record keeps its parent: the innermost widget container
-// around it (ui->container), which the test channel's "Files/Open" paths walk.
+// Immediate mode, like Dear ImGui. No widget objects: every update the app calls widget functions; each lays itself
+// out, draws into the DrawList and returns what the user did. The app owns all state it cares about (values,
+// selection, UiScroll); UiContext keeps only interaction state (which widget is held, which popup is open) and the
+// widget records of the last two frames. Each record keeps its parent: the innermost widget container around it
+// (ui->container), which the test channel's "Files/Open" paths walk.
 //
 //     Ui.h          this API, for app code
-//     UiInternal.h  UiContext and the widget records, for Ui.c, UiDebug.c, UiScript.c and the tests only
+//     UiInternal.h  UiContext and the widget records, only for Ui.c, UiDebug.c, UiScript.c and the tests
 //     UiDebug.c     the test channel's side of the UI: string copies for the widget records, lookups (uidbg prefix)
-//     UiScript.h    the test channel: scripted input, checks, and the widget dump (commands and format there)
+//     UiScript.h    the test channel: scripted input, checks, the widget dump (commands and format there)
 //
-// All UI text is UTF-32 (Str32, Str32Lit): labels, text fields, the clipboard, the test script's commands. UTF-8
-// appears only where text leaves for the OS or a file: the app's clipboard sync and shot paths, the script file as read
-// (decoded once in uiScriptCreate) and its dump.
+// All UI text is UTF-32 (Str32, Str32Lit): labels, text fields, the clipboard, the test script's commands. UTF-8 only
+// where text leaves for the OS or a file: the app's clipboard sync and shot paths, the script file as read (decoded
+// once in uiScriptCreate) and its dump.
 //
 // USAGE
 // One frame per update, between uiBegin and uiEnd. uiEnd returns 1 when a widget changed state: run one more update,
@@ -42,70 +42,72 @@
 //
 // IDS
 // A widget's id is its label hashed (FNV-1a) with the id on top of the ID stack. uiPushIndex, every scrollview and
-// every dropdown push one, so a label must be unique only within its scope. Ids are how the UI recognises the same
-// widget across frames, so a label that changes between frames is a new widget.
+// every dropdown push one, so a label must be unique only within its scope. Ids are how the UI recognises a widget
+// across frames, so a label that changes between frames is a new widget.
 //
 // LAYOUT
-// Widgets flow down a column; uiBeginRow/uiEndRow lay them left to right. Sizes are 96-DPI units, scaled by the
-// input's dpiScale. Width 0 fills what is left of the row or column; a scrollview height of 0 fills the window height
-// that is left. Stored and dumped rects are window pixels.
-//
-// Use a region for a clipped column or reserve a rectangle for custom drawing and register it for input.
-// Root-level windows provide a title bar with drag, maximize and close controls, and a clipped body with a resize
-// grip. Window buttons use embedded bitmaps. The overlay uses tabs and a top/bottom splitter to organize its views; its
-// Textures tab lists every live texture (uiBeginList of tree rows) and draws the selected one over a checkerboard.
-// For a modal, begin with uiBeginModalFrame and draw the background with input reserved for the modal. Draw the
-// modal last with uiBeginModal/uiEndModal. It dims the backdrop and centers a fixed-size panel that fits the client
-// area, with a title and a clipped body. A modal has its own widget type and ID scope.
-// uiDisabledButton lays out and draws a button that does not take clicks.
-// uiBeginScroll takes explicit padding in 96-DPI units. Use zero for content flush with the view.
+// Widgets flow down a column; uiBeginRow/uiEndRow lay them left to right. Sizes are 96-DPI units, scaled by the input's
+// dpiScale. Width 0 fills what is left of the row or column; a scrollview height of 0 fills the window height left.
+// Stored and dumped rects are window pixels.
+// - Clipped column: a region (uiBeginRegion). Custom drawing: reserve a rect (uiReserveLayoutRect) and register it for
+//   input (uiRegisterClickableRect).
+// - Root-level windows (uiBeginWindow): title bar with drag, maximize and close (embedded bitmaps), clipped body with a
+//   resize grip.
+// - Modal: begin the frame with uiBeginModalFrame and draw the background, its input reserved for the modal. Draw the
+//   modal last with uiBeginModal/uiEndModal: it dims the backdrop and centers a fixed-size panel that fits the client
+//   area, with a title and a clipped body. A modal has its own widget type and ID scope.
+// - uiDisabledButton lays out and draws a button that takes no clicks.
+// - uiBeginScroll takes explicit padding in 96-DPI units; 0 for content flush with the view.
+// - The debug overlay organizes its views with tabs and a top/bottom splitter. Its Textures tab lists every live
+//   texture (uiBeginList of tree rows) and draws the selected one over a checkerboard.
 //
 // INTERACTION
-// "Hot" is the widget under the mouse that can take a click; "active" is the one being held. A press on a hot widget
-// makes it active; a release while active and still over it is a click. An active widget gets the mouse even when the
-// mouse leaves it, so a slider or scrollbar drag keeps going outside the widget.
+// "Hot": the widget under the mouse that can take a click. "Active": the one being held. A press on a hot widget makes
+// it active; a release while active and still over it is a click. An active widget gets the mouse even outside it, so
+// a slider or scrollbar drag keeps going.
 //
 // SCROLLVIEWS
-// The caller owns UiScroll. Content height is only known after the content ran, so the scrollbar uses last frame's
-// height. The wheel goes to the innermost scrollview the mouse was over last frame, so a nested view takes the wheel
-// from its parent. Content is clipped to the view (a scissor rect in the DrawList command). A long list (thousands of
-// files) would overflow UI_MAX_WIDGETS, so uiBeginList says which rows of one height are in view; the app makes only
-// those, and uiBeginList/uiEndList move the layout past the rest. Rows out of view are not widgets, not in the dump.
+// The caller owns UiScroll. Content height is known only after the content ran, so the scrollbar uses last frame's.
+// The wheel goes to the innermost scrollview the mouse was over last frame, so a nested view takes it from its parent.
+// Content is clipped to the view (a scissor rect in the DrawList command). A long list (thousands of files) would
+// overflow UI_MAX_WIDGETS, so uiBeginList says which rows of one height are in view; the app makes only those, and
+// uiBeginList/uiEndList move the layout past the rest. Rows out of view are not widgets and not in the dump.
 // A row the user clicks is an item: uiBeginItem takes a full-width row, highlights it under the mouse and returns the
 // click; the widgets until uiEndItem lay out left to right over it, their ids under the item's.
-// The app's file list sizes its scrollview with uiGetRemainingLayoutHeight, leaving one row for the status line below
-// it. List item IDs include the row index, so a sort can change a file's widget ID. FileList.txt uses those IDs to
-// check row order. Each cell of a row has its own ID scope because a file can be named after its size or type.
 //
 // DROPDOWN POPUP
-// Only one dropdown list can be open. uiDropdown copies its items, and uiEnd draws the list last, on top of
-// everything and outside any clip. While it is open it takes every click: a pick selects, a click outside closes it.
+// Only one dropdown list can be open. uiDropdown copies its items; uiEnd draws the list last, on top of everything and
+// outside any clip. While open it takes every click: a pick selects, a click outside closes it.
 //
 // DRAWING
 // Widgets push quads into the caller's DrawList with a clip rect and a texture (slot 0 is plain white, icons come from
 // rCreateTexture, glyphs from the text atlas).
 //
 // TEXT
-// Text.h does fonts, layout and the glyph atlas; the UI passes it the DrawList and the clip. Widgets draw their label on
-// one line, cut at the widget's edge. uiText draws a text block: it wraps, aligns and takes markup as its TextStyle
-// says, and with height 0 measures the text first to size itself. uiBegin and uiEnd begin and end the text frame:
-// when the glyph atlas overflowed, uiEnd returns 1 so the next frame draws the glyphs it skipped.
+// Text.h does fonts, layout and the glyph atlas; the UI passes it the DrawList and the clip. Widgets draw their label
+// on one line, cut at the widget's edge. uiText draws a text block: it wraps, aligns and takes markup as its TextStyle
+// says; with height 0 it measures the text first to size itself. uiBegin and uiEnd begin and end the text frame: when
+// the glyph atlas overflowed, uiEnd returns 1 so the next frame draws the glyphs it skipped.
 //
 // TEXT FIELDS
-// The caller's buffer (UiTextBuffer) is UTF-32, so every position is a character index and the field edits the buffer
-// in place, with no copies or allocation. One field at a time has the keyboard focus: a click gives it, a click
-// elsewhere or Escape takes it, and so does a frame the field isn't drawn in. Typed and pasted text loses control
-// characters ('\n' stays in a multiline field) and what doesn't fit the capacity. Keys: arrows (Up and Down in
-// multiline), Home/End of the line, Backspace/Delete, Shift to select, a mouse drag to select, Ctrl+A/C/X/V. A shortcut
-// is Ctrl without Alt, since AltGr arrives as Ctrl+Alt and its letters must type. No wrap, no undo, no word jumps. The
-// caret is solid: blinking would need updates while idle. The caret's x is the txtWidth of the line's characters
-// before it; a click binary-searches the line for the nearest caret position. A password field draws, and dumps, one
-// star per character.
+// The caller's buffer (UiTextBuffer) is UTF-32, so every position is a character index; the field edits it in place,
+// no copies or allocation. One field at a time has keyboard focus: a click gives it; a click elsewhere, Escape, or a
+// frame the field isn't drawn in takes it. Typed and pasted text loses control characters ('\n' stays in a multiline
+// field) and what doesn't fit the capacity. Keys: arrows (Up and Down in multiline), Home/End of the line,
+// Backspace/Delete, Shift to select, a mouse drag to select, Ctrl+A/C/X/V. A shortcut is Ctrl without Alt, since AltGr
+// arrives as Ctrl+Alt and its letters must type. No wrap, no undo, no word jumps. The caret is solid: blinking would
+// need updates while idle. The caret's x is the txtWidth of the line's characters before it; a click binary-searches
+// the line for the nearest caret position. A password field draws, and dumps, one star per character.
 //
 // CLIPBOARD
-// The UI has its own clipboard, so a test never touches the OS one. The app syncs it: before uiBegin, when uiWantsPaste,
-// it copies the OS clipboard in with uiSetClipboard; after uiEnd, uiGetCopiedText gives what a field copied, for the OS.
-// The app converts between the OS clipboard's UTF-8 and the UI's UTF-32. A script run skips both.
+// The UI has its own clipboard, so a test never touches the OS one. The app syncs it: before uiBegin, when
+// uiWantsPaste, it copies the OS clipboard in with uiSetClipboard; after uiEnd, uiGetCopiedText gives what a field
+// copied, for the OS. The app converts between the OS clipboard's UTF-8 and the UI's UTF-32. A script run skips both.
+//
+// APP FILE LIST
+// Its scrollview takes uiGetRemainingLayoutHeight minus one row, for the status line below it. Row ids include the row
+// index, so a sort can change a file's widget id; FileList.txt uses those ids to check row order. Each cell of a row
+// has its own ID scope because a file can be named after its size or type.
 
 #include "Base.h"
 #include "Maths.h"
