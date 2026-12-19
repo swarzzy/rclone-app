@@ -1,15 +1,14 @@
 # Agent environment
 
-How agents work with the owner, the Windows VM, Codex and the backlog. Private details (machine names, paths, bucket) are in the project's memory, not here.
+How agents work with the Windows VM, Codex and the backlog. Private details (machine names, paths, bucket) are in the project's memory, not here.
 
-## Working with the owner
+## Tasks and backlog (coordinator only)
+
+Worker threads skip this section unless their task is about issues or the backlog.
 
 - Standing order: work through the Todo issues one after another; continue after usage-limit resets. The owner reviews PRs later.
 - "Create a task" means write or edit the issue only: no investigation or checks unless asked.
-
-## Backlog
-
-GitHub issues, shown on a GitHub Projects board (Todo / In progress / Done). Agents can't use Projects v2 (GraphQL is blocked); the owner moves cards, and `Closes #N` in a PR moves them on merge. Labels: platform, core, render, ui, rclone, testing.
+- Backlog: GitHub issues, shown on a GitHub Projects board (Todo / In progress / Done). Agents can't use Projects v2 (GraphQL is blocked); the owner moves cards, and `Closes #N` in a PR moves them on merge. Labels: platform, core, render, ui, rclone, testing.
 
 ## Windows VM
 
