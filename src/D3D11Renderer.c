@@ -1,5 +1,6 @@
 #include "Base.h"
 #include "Renderer.h"
+#include "TextureStore.h"
 
 #define COBJMACROS
 #include <d3d11.h>
@@ -43,18 +44,8 @@ typedef struct D3D11State
 } D3D11State;
 
 static D3D11State g_D3D11;
-
-// NOTE: What rCreateTexture was given, kept outside g_D3D11 so a device rebuild can upload it again.
-typedef struct D3D11TextureSource
-{
-    const void* pixels;
-    u32 width;
-    u32 height;
-    RenderFormat format;
-} D3D11TextureSource;
-
-static D3D11TextureSource g_TextureSources[RENDER_MAX_TEXTURES];
-static u32 g_TextureCount;
+// NOTE: Outside g_D3D11, which a device rebuild clears: the rebuild uploads every texture again from here.
+static TextureStore g_TextureStore;
 
 static b32 d3d11TryCreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverType)
 {
@@ -238,40 +229,63 @@ static b32 d3d11CreatePipeline(void)
     return ok;
 }
 
-static b32 d3d11CreateTexture(u32 slot)
+// NOTE: One copy per block of the store: its rows are one contiguous run.
+static void d3d11UploadTexture(u32 texture)
 {
-    D3D11TextureSource* source = &g_TextureSources[slot];
+    TextureSlot* slot = &g_TextureStore.slots[texture];
+    ID3D11Resource* resource = NULL;
+    ID3D11ShaderResourceView_GetResource(g_D3D11.textures[texture], &resource);
+    u32 firstRow = 0;
+    for (TextureBlock* block = slot->firstBlock; block; block = block->nextBlock)
+    {
+        u32 rowCount = texGetBlockRowCount(slot, firstRow);
+        D3D11_BOX rows =
+        {
+            .left = 0,
+            .top = firstRow,
+            .front = 0,
+            .right = slot->info.width,
+            .bottom = firstRow + rowCount,
+            .back = 1,
+        };
+        ID3D11DeviceContext_UpdateSubresource(g_D3D11.context, resource, 0, &rows, texGetBlockRows(block), (UINT)slot->rowSize, 0);
+        firstRow += rowCount;
+    }
+    ID3D11Resource_Release(resource);
+}
+
+static b32 d3d11CreateTexture(u32 texture)
+{
+    const RenderTextureInfo* info = &g_TextureStore.slots[texture].info;
     D3D11_TEXTURE2D_DESC desc = {0};
-    desc.Width = source->width;
-    desc.Height = source->height;
+    desc.Width = info->width;
+    desc.Height = info->height;
     desc.MipLevels = 1;
     desc.ArraySize = 1;
     desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    desc.SampleDesc.Count = 1;
-    // NOTE: DEFAULT, not IMMUTABLE, so rUpdateTexture can change any texture.
-    desc.Usage = D3D11_USAGE_DEFAULT;
-    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    u32 pitch = source->width * sizeof(u32);
-    if (source->format == RenderFormat_R8)
+    if (info->format == RenderFormat_R8)
     {
         desc.Format = DXGI_FORMAT_R8_UNORM;
-        pitch = source->width;
     }
-    D3D11_SUBRESOURCE_DATA data =
-    {
-        .pSysMem = source->pixels,
-        .SysMemPitch = (UINT)pitch,
-    };
+    desc.SampleDesc.Count = 1;
+    // NOTE: DEFAULT, not IMMUTABLE: created empty, then filled block by block, and rUpdateTexture changes it.
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 
-    ID3D11Texture2D* texture = NULL;
-    if (FAILED(ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, &data, &texture)))
+    ID3D11Texture2D* gpuTexture = NULL;
+    if (FAILED(ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, NULL, &gpuTexture)))
     {
         return 0;
     }
     // NOTE: The view holds the texture, so releasing ours leaves the view as the only owner.
-    HRESULT result = ID3D11Device_CreateShaderResourceView(g_D3D11.device, (ID3D11Resource*)texture, NULL, &g_D3D11.textures[slot]);
-    ID3D11Texture2D_Release(texture);
-    return SUCCEEDED(result);
+    HRESULT result = ID3D11Device_CreateShaderResourceView(g_D3D11.device, (ID3D11Resource*)gpuTexture, NULL, &g_D3D11.textures[texture]);
+    ID3D11Texture2D_Release(gpuTexture);
+    if (FAILED(result))
+    {
+        return 0;
+    }
+    d3d11UploadTexture(texture);
+    return 1;
 }
 
 static b32 d3d11Create(void)
@@ -288,21 +302,9 @@ static b32 d3d11Create(void)
     {
         return 0;
     }
-    if (g_TextureCount == 0)
+    for (u32 texture = 0; texture < g_TextureStore.slotCount; texture += 1)
     {
-        static const u32 white = 0xFFFFFFFF;
-        D3D11TextureSource whiteSource =
-        {
-            .pixels = &white,
-            .width = 1,
-            .height = 1,
-        };
-        g_TextureSources[RENDER_WHITE_TEXTURE] = whiteSource;
-        g_TextureCount = 1;
-    }
-    for (u32 i = 0; i < g_TextureCount; i += 1)
-    {
-        if (!d3d11CreateTexture(i))
+        if (g_TextureStore.slots[texture].isLive && !d3d11CreateTexture(texture))
         {
             return 0;
         }
@@ -354,8 +356,12 @@ static void d3d11Release(void)
     g_D3D11.window = window;
 }
 
-b32 rInit(void* window)
+b32 rInit(void* window, BlockAllocator* textureBlocks)
 {
+    if (!texInit(&g_TextureStore, textureBlocks))
+    {
+        return 0;
+    }
     g_D3D11.window = (HWND)window;
     return d3d11Create();
 }
@@ -482,7 +488,12 @@ void rSubmit(const DrawList* list)
         }
         D3D11_RECT scissor = {command->clip.x0, command->clip.y0, command->clip.x1, command->clip.y1};
         ID3D11DeviceContext_RSSetScissorRects(context, 1, &scissor);
-        u32 texture = command->texture < g_TextureCount ? command->texture : RENDER_WHITE_TEXTURE;
+        // NOTE: A destroyed texture draws white.
+        u32 texture = command->texture;
+        if (texture >= RENDER_MAX_TEXTURES || !g_D3D11.textures[texture])
+        {
+            texture = RENDER_WHITE_TEXTURE;
+        }
         ID3D11PixelShader* pixelShader = g_D3D11.pixelShader;
         if (command->shader == DrawShader_DistanceField)
         {
@@ -494,29 +505,41 @@ void rSubmit(const DrawList* list)
     }
 }
 
-u32 rCreateTexture(const void* pixels, u32 width, u32 height, RenderFormat format)
+u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format)
 {
-    Assert(pixels && width > 0 && height > 0 && format < RenderFormat_Count);
-    if (g_TextureCount == RENDER_MAX_TEXTURES)
+    if (width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
     {
         return RENDER_WHITE_TEXTURE;
     }
-    u32 slot = g_TextureCount;
-    D3D11TextureSource source =
-    {
-        .pixels = pixels,
-        .width = width,
-        .height = height,
-        .format = format,
-    };
-    g_TextureSources[slot] = source;
-    g_TextureCount += 1;
+    u32 texture = texCreate(&g_TextureStore, name, pixels, width, height, format);
     // NOTE: A failure here is a lost device; the rebuild in rBeginFrame creates every texture again.
-    if (!d3d11CreateTexture(slot))
+    if (texture != RENDER_WHITE_TEXTURE && !g_D3D11.lost && !d3d11CreateTexture(texture))
     {
         g_D3D11.lost = 1;
     }
-    return slot;
+    return texture;
+}
+
+void rDestroyTexture(u32 texture)
+{
+    Assert(texture != RENDER_WHITE_TEXTURE);
+    // NOTE: A draw command still bound to it holds its own reference until the context lets go.
+    if (texture != RENDER_WHITE_TEXTURE && texture < RENDER_MAX_TEXTURES && g_D3D11.textures[texture])
+    {
+        ID3D11ShaderResourceView_Release(g_D3D11.textures[texture]);
+        g_D3D11.textures[texture] = NULL;
+    }
+    texDestroy(&g_TextureStore, texture);
+}
+
+u8* rGetTextureRow(u32 texture, u32 y)
+{
+    return texGetRow(&g_TextureStore, texture, y);
+}
+
+const RenderTextureInfo* rGetTexture(u32 texture)
+{
+    return texGetInfo(&g_TextureStore, texture);
 }
 
 void rLoseDevice(void)
@@ -535,22 +558,13 @@ void rWaitForFrame(void)
 
 void rUpdateTexture(u32 texture)
 {
-    Assert(texture < g_TextureCount);
+    Assert(rGetTexture(texture));
     // NOTE: A lost device has no texture to update; the rebuild uploads the pixels anyway.
-    if (g_D3D11.lost || !g_D3D11.textures[texture])
+    if (g_D3D11.lost || texture >= RENDER_MAX_TEXTURES || !g_D3D11.textures[texture])
     {
         return;
     }
-    ID3D11Resource* resource = NULL;
-    ID3D11ShaderResourceView_GetResource(g_D3D11.textures[texture], &resource);
-    D3D11TextureSource* source = &g_TextureSources[texture];
-    UINT pitch = source->width;
-    if (source->format == RenderFormat_Rgba8)
-    {
-        pitch = source->width * sizeof(u32);
-    }
-    ID3D11DeviceContext_UpdateSubresource(g_D3D11.context, resource, 0, NULL, source->pixels, pitch, 0);
-    ID3D11Resource_Release(resource);
+    d3d11UploadTexture(texture);
 }
 
 b32 rReadPixels(u32* pixels, u32 width, u32 height)

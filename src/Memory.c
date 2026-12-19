@@ -99,12 +99,13 @@ _Static_assert(sizeof(BlockHeader) <= MM_BLOCK_HEADER_SIZE, "block header fits")
 
 static uptr g_BlockAllocatorId;
 
-BlockAllocator mmCreateBlockAllocator(uptr pageSize)
+BlockAllocator mmCreateBlockAllocator(uptr allocationSize, uptr systemPageSize)
 {
-    Assert(pageSize > MM_BLOCK_HEADER_SIZE);
+    Assert(allocationSize > MM_BLOCK_HEADER_SIZE);
+    Assert(systemPageSize != 0 && allocationSize % systemPageSize == 0);
     BlockAllocator blocks = {0};
-    blocks.pageSize = pageSize;
-    blocks.blockSize = pageSize - MM_BLOCK_HEADER_SIZE;
+    blocks.allocationSize = allocationSize;
+    blocks.blockSize = allocationSize - MM_BLOCK_HEADER_SIZE;
     blocks.id = ++g_BlockAllocatorId;
     return blocks;
 }
@@ -118,16 +119,16 @@ void* mmBlockAlloc(BlockAllocator* blocks)
     }
     else
     {
-        if (!blocks->pageSize)
+        if (!blocks->allocationSize)
         {
             return 0;
         }
-        header = sysReservePages(blocks->pageSize);
+        header = sysReservePages(blocks->allocationSize);
         if (!header)
         {
             return 0;
         }
-        if (!sysCommitPages(header, blocks->pageSize))
+        if (!sysCommitPages(header, blocks->allocationSize))
         {
             sysFreePages(header);
             return 0;

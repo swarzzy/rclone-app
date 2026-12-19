@@ -332,3 +332,70 @@ Test(OverlayWindowScript)
     OverlayState empty = {0};
     g_Overlay = empty;
 }
+
+static void testDrawTexturesTab(UiContext* panel)
+{
+    SysInput input = testUiInput(1.0f);
+    uiBegin(panel, &input, &g_TestDrawList);
+    ovlDrawTextures(panel);
+    uiEnd(panel);
+}
+
+Test(OverlayTextures)
+{
+    OverlayState saved = g_Overlay;
+    OverlayState empty = {0};
+    g_Overlay = empty;
+    g_Overlay.frame = mmStackReserve(Megabytes(1));
+    g_Overlay.textureSplitFraction = OVL_TEXTURE_LIST_FRACTION;
+    u32 atlas = rCreateTexture("font atlas", 0, 2048, 2048, RenderFormat_R8);
+    u32 icon = rCreateTexture("folder.png", 0, 16, 16, RenderFormat_Rgba8);
+    Require(atlas != RENDER_WHITE_TEXTURE && icon != RENDER_WHITE_TEXTURE);
+
+    UiContext* panel = testUiReset();
+    testDrawTexturesTab(panel);
+    const UiWidget* header = testFind(panel, Str32Lit("TEXTURES"));
+    Require(header);
+    Expect(str32Equals(header->text, Str32Lit("3 live   4.0 MB in 69 blocks")));
+    Expect(testFind(panel, Str32Lit("Texture list/white")) != 0);
+    Expect(testFind(panel, Str32Lit("Texture list/folder.png")) != 0);
+    Expect(!testFind(panel, Str32Lit("Size")));
+
+    g_Overlay.selectedTexture = atlas;
+    g_Overlay.isTextureSelected = 1;
+    testDrawTexturesTab(panel);
+    const UiWidget* row = testFind(panel, Str32Lit("Texture list/font atlas"));
+    const UiWidget* size = testFind(panel, Str32Lit("Size"));
+    const UiWidget* format = testFind(panel, Str32Lit("Format"));
+    const UiWidget* blocks = testFind(panel, Str32Lit("Blocks"));
+    Require(row && size && format && blocks);
+    Expect(row->value == 1.0f);
+    Expect(str32Equals(size->text, Str32Lit("2048 x 2048")));
+    Expect(str32Equals(format->text, Str32Lit("R8")));
+    Expect(str32Equals(blocks->text, Str32Lit("67")));
+    const UiWidget* allocated = testFind(panel, Str32Lit("Allocated"));
+    Require(allocated);
+    Expect(str32Equals(allocated->text, Str32Lit("4.2 MB")));
+    u32 previewCommandCount = 0;
+    for (u32 index = 0; index < g_TestDrawList.commandCount; index += 1)
+    {
+        if (g_TestDrawList.commands[index].texture == atlas && g_TestDrawList.commands[index].indexCount == 6)
+        {
+            previewCommandCount += 1;
+        }
+    }
+    ExpectEq(previewCommandCount, 1);
+
+    rDestroyTexture(atlas);
+    testDrawTexturesTab(panel);
+    Expect(!testFind(panel, Str32Lit("Texture list/font atlas")));
+    Expect(!testFind(panel, Str32Lit("Size")));
+    Expect(testFind(panel, Str32Lit("Texture was destroyed")) != 0);
+    header = testFind(panel, Str32Lit("TEXTURES"));
+    Require(header);
+    Expect(str32Equals(header->text, Str32Lit("2 live   1.0 KB in 2 blocks")));
+
+    rDestroyTexture(icon);
+    sysFreePages(g_Overlay.frame.memory);
+    g_Overlay = saved;
+}

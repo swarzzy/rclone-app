@@ -46,10 +46,23 @@ drag "Hierarchy splitter" 0 64
 shot build/debug-overlay-ui.png
 dump
 
+click Textures
+wait Textures value 1
+expect "Texture list/white" present
+scroll "Texture list" -3
+click "Texture list/font atlas"
+wait "Texture list/font atlas" value 1
+expect Size text "2048 x 2048"
+expect Format text "R8"
+expect Blocks text "67"
+expect Allocated text "4.2 MB"
+shot build/debug-overlay-textures.png
+dump
+
 click Close
 wait "Debug overlay" absent
 key f1
 wait "Debug overlay" present
-expect UI value 1
+expect Textures value 1
 key f1
 wait "Debug overlay" absent

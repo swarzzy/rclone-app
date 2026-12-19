@@ -270,6 +270,7 @@ namespace RcloneApp
             task.Sources.Add("src/RemoteFileSource.c");
             task.Sources.Add("src/FileIndex.c");
             task.Sources.Add("src/D3D11Renderer.c");
+            task.Sources.Add("src/TextureStore.c");
 
             await compiler.CompileAsync(task, token).Unwrap();
         }

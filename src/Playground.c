@@ -98,9 +98,11 @@ static void appLoadIcons(Str8 exeDirectory)
             .width = 16,
             .height = 16,
         };
-        if (path.data && imgLoadPng(&g_App.permanent, &g_App.frame, path, &image))
+        // NOTE: The renderer copies the pixels, so they go on the frame stack and the rewind below frees them. The decoding
+        // scratch rewinds itself, so the permanent stack can lend it.
+        if (path.data && imgLoadPng(&g_App.frame, &g_App.permanent, path, &image))
         {
-            icon.texture = rCreateTexture(image.pixels, image.width, image.height, RenderFormat_Rgba8);
+            icon.texture = rCreateTexture(names[i], image.pixels, image.width, image.height, RenderFormat_Rgba8);
             icon.width = image.width;
             icon.height = image.height;
         }

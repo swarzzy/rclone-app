@@ -34,6 +34,11 @@
 // NOTE: The tree starts with just over half of the splitter height.
 #define OVL_HIERARCHY_FRACTION 0.52f
 #define OVL_DETAILS_PADDING 16.0f
+// NOTE: The texture list starts with this share of the splitter height, the preview below it.
+#define OVL_TEXTURE_LIST_FRACTION 0.4f
+#define OVL_CHECKER_CELL_SIZE 8.0f
+// NOTE: Cells grow past OVL_CHECKER_CELL_SIZE so a maximized window's checkerboard stays a small part of the draw list.
+#define OVL_MAX_CHECKER_CELLS_PER_SIDE 48
 // NOTE: Keep the treemap at the same share of the window as it has at the default width.
 #define OVL_MAP_WIDTH_RATIO (270.0f / OVL_WINDOW_WIDTH)
 // NOTE: Show only the largest scopes in the detail column.
@@ -96,6 +101,7 @@ typedef enum OvlTab
     OvlTab_Stats,
     OvlTab_Memory,
     OvlTab_Ui,
+    OvlTab_Textures,
 } OvlTab;
 
 typedef struct OverlayState
@@ -117,6 +123,10 @@ typedef struct OverlayState
     b32 rootCollapsed;
     UiScroll treeScroll;
     f32 splitFraction;
+    u32 selectedTexture;
+    b32 isTextureSelected;
+    UiScroll textureListScroll;
+    f32 textureSplitFraction;
     b32 mouseCaptured;
     b32 appMouseCaptured;
     b32 isUiScriptRunning;
@@ -238,6 +248,7 @@ b32 ovlInit(void)
     g_Overlay.window.width = OVL_WINDOW_WIDTH;
     g_Overlay.window.height = OVL_WINDOW_HEIGHT;
     g_Overlay.splitFraction = OVL_HIERARCHY_FRACTION;
+    g_Overlay.textureSplitFraction = OVL_TEXTURE_LIST_FRACTION;
     g_Overlay.permanent = mmStackReserve(Megabytes(32));
     g_Overlay.frame = mmStackReserve(Megabytes(1));
     mmStackGetMarkNamed(&g_Overlay.permanent, "draw list");
@@ -575,7 +586,8 @@ static const OvlTile* ovlHitTile(const OvlTile* tiles, u32 count, Vector2 mouse)
     return 0;
 }
 
-static void ovlFill(DrawList* list, DrawRect rect, DrawRect clip, u32 color)
+// NOTE: The whole texture over rect, times color.
+static void ovlDrawQuad(DrawList* list, DrawRect rect, DrawRect clip, u32 texture, u32 color)
 {
     DrawVertex vertices[] =
     {
@@ -585,6 +597,11 @@ static void ovlFill(DrawList* list, DrawRect rect, DrawRect clip, u32 color)
                 .x = (f32)rect.x0,
                 .y = (f32)rect.y0,
             },
+            .uv =
+            {
+                .x = 0.0f,
+                .y = 0.0f,
+            },
             .color = color,
         },
         {
@@ -593,6 +610,11 @@ static void ovlFill(DrawList* list, DrawRect rect, DrawRect clip, u32 color)
                 .x = (f32)rect.x1,
                 .y = (f32)rect.y0,
             },
+            .uv =
+            {
+                .x = 1.0f,
+                .y = 0.0f,
+            },
             .color = color,
         },
         {
@@ -600,6 +622,11 @@ static void ovlFill(DrawList* list, DrawRect rect, DrawRect clip, u32 color)
             {
                 .x = (f32)rect.x1,
                 .y = (f32)rect.y1,
+            },
+            .uv =
+            {
+                .x = 1.0f,
+                .y = 1.0f,
             },
             .color = color,
         },
@@ -609,12 +636,22 @@ static void ovlFill(DrawList* list, DrawRect rect, DrawRect clip, u32 color)
                 .x = (f32)rect.x0,
                 .y = (f32)rect.y1,
             },
+            .uv =
+            {
+                .x = 0.0f,
+                .y = 1.0f,
+            },
             .color = color,
         },
     };
     const u32 indices[] = {0, 1, 2, 0, 2, 3};
-    rListSetState(list, clip, RENDER_WHITE_TEXTURE, DrawShader_Textured);
+    rListSetState(list, clip, texture, DrawShader_Textured);
     rListPush(list, vertices, ArrayCount(vertices), indices, ArrayCount(indices));
+}
+
+static void ovlFill(DrawList* list, DrawRect rect, DrawRect clip, u32 color)
+{
+    ovlDrawQuad(list, rect, clip, RENDER_WHITE_TEXTURE, color);
 }
 
 static void ovlDrawLabel(UiContext* ui, DrawList* list, const TextStyle* style, DrawRect rect, Str32 label)
@@ -1101,6 +1138,148 @@ static void ovlDrawHierarchy(UiContext* ui, UiContext* app)
     uiEndRegion(ui);
 }
 
+static const char* ovlGetFormatName(RenderFormat format)
+{
+    return format == RenderFormat_R8 ? "R8" : "RGBA8";
+}
+
+static uptr ovlGetTextureSize(const RenderTextureInfo* info)
+{
+    return (uptr)info->width * info->height * rGetFormatPixelSize(info->format);
+}
+
+// NOTE: The whole texture, aspect-fit over a checkerboard that shows its transparent pixels.
+static void ovlDrawTexturePreview(UiContext* ui, u32 texture, const RenderTextureInfo* info)
+{
+    UiRect area = uiReserveLayoutRect(ui, 0.0f, 0.0f);
+    DrawRect bounds = ui->clips[ui->clipCount - 1];
+    DrawRect areaRect =
+    {
+        .x0 = (i32)area.x,
+        .y0 = (i32)area.y,
+        .x1 = (i32)(area.x + area.w),
+        .y1 = (i32)(area.y + area.h),
+    };
+    DrawRect clip =
+    {
+        .x0 = iMax(areaRect.x0, bounds.x0),
+        .y0 = iMax(areaRect.y0, bounds.y0),
+        .x1 = iMin(areaRect.x1, bounds.x1),
+        .y1 = iMin(areaRect.y1, bounds.y1),
+    };
+    if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1)
+    {
+        return;
+    }
+
+    i32 longestSide = iMax(areaRect.x1 - areaRect.x0, areaRect.y1 - areaRect.y0);
+    i32 smallestCellSize = (longestSide + OVL_MAX_CHECKER_CELLS_PER_SIDE - 1) / OVL_MAX_CHECKER_CELLS_PER_SIDE;
+    i32 cellSize = iMax(iMax(1, smallestCellSize), (i32)(OVL_CHECKER_CELL_SIZE * ui->scale));
+    for (i32 cellY = areaRect.y0; cellY < areaRect.y1; cellY += cellSize)
+    {
+        for (i32 cellX = areaRect.x0; cellX < areaRect.x1; cellX += cellSize)
+        {
+            b32 isDarkCell = ((cellX - areaRect.x0) / cellSize + (cellY - areaRect.y0) / cellSize) % 2 == 0;
+            u32 color = isDarkCell ? DrawColor(26, 27, 30, 255) : DrawColor(42, 43, 48, 255);
+            DrawRect cell =
+            {
+                .x0 = cellX,
+                .y0 = cellY,
+                .x1 = iMin(cellX + cellSize, areaRect.x1),
+                .y1 = iMin(cellY + cellSize, areaRect.y1),
+            };
+            ovlFill(ui->list, cell, clip, color);
+        }
+    }
+
+    f32 fitScale = fMin(area.w / (f32)info->width, area.h / (f32)info->height);
+    // NOTE: At least a pixel, so a 2048 x 1 texture stays visible.
+    f32 imageWidth = fMax(1.0f, fFloor((f32)info->width * fitScale));
+    f32 imageHeight = fMax(1.0f, fFloor((f32)info->height * fitScale));
+    f32 imageX = fFloor(area.x + (area.w - imageWidth) * 0.5f);
+    f32 imageY = fFloor(area.y + (area.h - imageHeight) * 0.5f);
+    DrawRect image =
+    {
+        .x0 = (i32)imageX,
+        .y0 = (i32)imageY,
+        .x1 = (i32)(imageX + imageWidth),
+        .y1 = (i32)(imageY + imageHeight),
+    };
+    ovlDrawQuad(ui->list, image, clip, texture, DrawColor(255, 255, 255, 255));
+}
+
+// NOTE: A list of the live textures, and the selected one's details and preview below the splitter.
+static void ovlDrawTextures(UiContext* ui)
+{
+    u32 liveTextures[RENDER_MAX_TEXTURES] = {0};
+    u32 liveCount = 0;
+    uptr totalSize = 0;
+    u32 totalBlockCount = 0;
+    for (u32 texture = 0; texture < RENDER_MAX_TEXTURES; texture += 1)
+    {
+        const RenderTextureInfo* info = rGetTexture(texture);
+        if (info)
+        {
+            liveTextures[liveCount] = texture;
+            liveCount += 1;
+            totalSize += ovlGetTextureSize(info);
+            totalBlockCount += info->blockCount;
+        }
+    }
+
+    uiBeginSplit(ui, Str32Lit("Textures splitter"), &g_Overlay.textureSplitFraction);
+    char totalSizeText[32];
+    ovlFormatSize(totalSizeText, sizeof(totalSizeText), totalSize);
+    uiLabelValue(ui, Str32Lit("TEXTURES"), ovlFormat("%u live   %s in %u blocks", liveCount, totalSizeText, totalBlockCount));
+    uiBeginScroll(ui, Str32Lit("Texture list"), &g_Overlay.textureListScroll, 0.0f, 0.0f, 0.0f);
+    UiList list = uiBeginList(ui, liveCount, UI_TREE_ROW_HEIGHT);
+    for (u32 row = list.first; row < list.end; row += 1)
+    {
+        u32 texture = liveTextures[row];
+        const RenderTextureInfo* info = rGetTexture(texture);
+        char sizeText[32];
+        ovlFormatSize(sizeText, sizeof(sizeText), ovlGetTextureSize(info));
+        char dimensionsText[32];
+        stbsp_snprintf(dimensionsText, sizeof(dimensionsText), "%u x %u", info->width, info->height);
+        Str32 description = ovlFormat("%-3u %-16s %-12s %-6s %s", texture, info->name, dimensionsText,
+            ovlGetFormatName(info->format), sizeText);
+        b32 isSelected = g_Overlay.isTextureSelected && g_Overlay.selectedTexture == texture;
+        uiPushIndex(ui, texture);
+        if (uiTreeRow(ui, ovlAsciiText(&g_Overlay.frame, info->name), description, 0, isSelected, 0))
+        {
+            g_Overlay.selectedTexture = texture;
+            g_Overlay.isTextureSelected = 1;
+        }
+        uiPopId(ui);
+    }
+    uiEndList(ui, list);
+    uiEndScroll(ui);
+
+    uiBeginSplitBottomPane(ui);
+    uiBeginRegion(ui, 0.0f, 0.0f, OVL_DETAILS_PADDING);
+    ovlLabel(ui, Str32Lit("DETAILS"), 0.0f);
+    if (g_Overlay.isTextureSelected)
+    {
+        const RenderTextureInfo* info = rGetTexture(g_Overlay.selectedTexture);
+        if (info)
+        {
+            ovlLabel(ui, ovlFormat("%s  (slot %u)", info->name, g_Overlay.selectedTexture), 0.0f);
+            uiLabelValue(ui, Str32Lit("Size"), ovlFormat("%u x %u", info->width, info->height));
+            uiLabelValue(ui, Str32Lit("Format"), ovlAsciiText(&g_Overlay.frame, ovlGetFormatName(info->format)));
+            uiLabelValue(ui, Str32Lit("Bytes"), ovlSize(ovlGetTextureSize(info)));
+            uiLabelValue(ui, Str32Lit("Allocated"), ovlSize(info->allocatedSize));
+            uiLabelValue(ui, Str32Lit("Blocks"), ovlFormat("%u", info->blockCount));
+            ovlDrawTexturePreview(ui, g_Overlay.selectedTexture, info);
+        }
+        else
+        {
+            ovlLabel(ui, Str32Lit("Texture was destroyed"), 0.0f);
+        }
+    }
+    uiEndRegion(ui);
+    uiEndRegion(ui);
+}
+
 void ovlBuild(void)
 {
     OvlAppStats stats = g_Overlay.app;
@@ -1115,7 +1294,7 @@ void ovlBuild(void)
     if (g_Overlay.shown)
     {
         uiBeginWindow(ui, Str32Lit("Debug overlay"), &g_Overlay.window, &g_Overlay.shown);
-        Str32 tabs[] = {Str32Lit("Stats"), Str32Lit("Memory"), Str32Lit("UI")};
+        Str32 tabs[] = {Str32Lit("Stats"), Str32Lit("Memory"), Str32Lit("UI"), Str32Lit("Textures")};
         uiTabs(ui, tabs, ArrayCount(tabs), &g_Overlay.tab);
         Str32 tooltip = {0};
         if (g_Overlay.tab == OvlTab_Stats)
@@ -1126,9 +1305,13 @@ void ovlBuild(void)
         {
             ovlDrawMemory(ui, stats, &tooltip);
         }
-        else
+        else if (g_Overlay.tab == OvlTab_Ui)
         {
             ovlDrawHierarchy(ui, stats.ui);
+        }
+        else
+        {
+            ovlDrawTextures(ui);
         }
         uiEndWindow(ui);
         if (tooltip.size)

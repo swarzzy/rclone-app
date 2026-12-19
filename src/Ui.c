@@ -1116,7 +1116,7 @@ static UiRect uiWindowRect(UiContext* ui, const UiWindow* window)
     return uiMakeRect(x, y, panelWidth, panelHeight);
 }
 
-static b32 uiDrawWindowButton(UiContext* ui, Str32 label, UiRect rect, u32* texture, const u32* bitmap)
+static b32 uiDrawWindowButton(UiContext* ui, Str32 label, UiRect rect, u32* texture, const char* textureName, const u32* bitmap)
 {
     u32 id = uiMakeId(ui, label);
     b32 hovered = uiHovered(ui, id, rect);
@@ -1127,7 +1127,7 @@ static b32 uiDrawWindowButton(UiContext* ui, Str32 label, UiRect rect, u32* text
     // NOTE: Only windows need these textures. Keep their slots for subsequent frames and device recovery.
     if (*texture == RENDER_WHITE_TEXTURE)
     {
-        *texture = rCreateTexture(bitmap, DEBUG_WINDOW_ICON_SIZE, DEBUG_WINDOW_ICON_SIZE, RenderFormat_Rgba8);
+        *texture = rCreateTexture(textureName, bitmap, DEBUG_WINDOW_ICON_SIZE, DEBUG_WINDOW_ICON_SIZE, RenderFormat_Rgba8);
     }
 
     f32 iconSize = fFloor(fMin(DEBUG_WINDOW_ICON_SIZE * ui->scale, fMin(rect.w, rect.h)));
@@ -1209,12 +1209,12 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
     static u32 maximizeIconTexture;
     static u32 closeIconTexture;
     b32 wasMaximized = window->maximized;
-    if (uiDrawWindowButton(ui, Str32Lit("Maximize"), maximizeButtonRect, &maximizeIconTexture, g_DebugWindowMaximizeBitmap))
+    if (uiDrawWindowButton(ui, Str32Lit("Maximize"), maximizeButtonRect, &maximizeIconTexture, "window maximize", g_DebugWindowMaximizeBitmap))
     {
         window->maximized = !window->maximized;
     }
 
-    if (uiDrawWindowButton(ui, Str32Lit("Close"), closeButtonRect, &closeIconTexture, g_DebugWindowCloseBitmap))
+    if (uiDrawWindowButton(ui, Str32Lit("Close"), closeButtonRect, &closeIconTexture, "window close", g_DebugWindowCloseBitmap))
     {
         *shown = 0;
     }

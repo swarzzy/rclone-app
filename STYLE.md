@@ -62,6 +62,7 @@ typedef uintptr_t uptr;
 - A function that can fail returns `b32` and fills out-params, or returns a small result struct with an error `Str8`. No error-code enums unless the caller actually branches on them.
 - Constants in headers are `#define` or `static const`. A plain `const` in a C header has external linkage.
 - A header holds only what callers use. Module-private types and functions stay in its `.c`; a struct callers only pass around is opaque (`typedef struct UiContext UiContext;`). Internals a sibling file or the tests need go in a private header that says so (`Input.h`, `UiInternal.h`).
+- Pass state as a parameter when that is convenient; don't reach for a global. A global system (`g_App`, a backend's device) is the exception, to be avoided.
 - Functions defined in headers are `static inline`. A C `inline` without `static` emits no definition.
 - `Win32Call(x)` wraps `HRESULT` calls and breaks into the debugger on failure.
 

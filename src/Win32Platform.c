@@ -66,6 +66,7 @@ typedef struct Win32State
 static Win32State g_Win32;
 static SysInput g_Input = {0};
 static SysInfo g_SystemInfo = {0};
+static BlockAllocator g_TextureBlocks;
 static ScriptRunner g_OverlayScript;
 static MemoryStack g_OverlayScriptMemory;
 static UiContext* g_OverlayScriptUi;
@@ -994,7 +995,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prevInstance, PWSTR cmdLine, i
     SetWindowPos(window, NULL, 0, 0, windowWidth, windowHeight, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     LogInfo("DPI %u, scale %.2f", dpi, g_Input.dpiScale);
 
-    if (!rInit(window))
+    g_TextureBlocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, g_SystemInfo.pageSize);
+    if (!rInit(window, &g_TextureBlocks))
     {
         LogError("No Direct3D 11 device");
         MessageBoxW(window, L"Could not create a Direct3D 11 device, not even the WARP software renderer.", APP_NAME_W, MB_ICONERROR);
