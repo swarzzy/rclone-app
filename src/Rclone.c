@@ -361,8 +361,7 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote*
         "\", \"access_key_id\": \"",
         "\", \"secret_access_key\": \"",
         "\"}, \"remote\": \"",
-        "\", \"opt\": {\"noMimeType\": true}, \"_async\": true, "
-        "\"_config\": {\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\", \"UseServerModTime\": true}}",
+        "\", \"opt\": {\"noMimeType\": true}, \"_async\": true, \"_config\": {\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\", \"UseServerModTime\": true}}",
     };
     Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
     Str8 valuesUtf8[ArrayCount(values)];
