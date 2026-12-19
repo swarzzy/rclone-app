@@ -8,6 +8,8 @@ Running Codex (VM): in its own worktree of the branch (`git worktree add --detac
 
 Waiting for Codex: run it in the foreground with stdin closed (`< /dev/null`, or it can hang on input) and a 10-minute tool timeout. Never end the turn while it runs: the completion wake may never come. A longer run: start it in the background, then keep the turn alive with a foreground wait (Monitor, or a check every ~60 s) until `out.txt` exists or the process exits.
 
+Codex thread: when the owner asks to chat with Codex in a thread, Claude is only a relay. Follow "Codex threads" in [docs/agent-env.md](docs/agent-env.md).
+
 ## 1. Read
 
 1. [docs/agent-lessons.md](docs/agent-lessons.md): past mistakes. Don't repeat them.
