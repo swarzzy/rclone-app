@@ -125,6 +125,7 @@ static b32 remoteBuildListing(MemoryStack* stack, RcloneListJob* job, RemoteList
         RcloneFile* rcloneFile = &job->files[i];
         if (str32Equals(rcloneFile->name, Str32Lit(".dir")))
         {
+            listing->hasDirMarker = 1;
             continue;
         }
         RemoteFile* file = &listing->files[listing->fileCount];

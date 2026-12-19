@@ -38,6 +38,21 @@ header to sort by it and again to flip, Refresh to list the open folder again. T
 S3's LastModified, in UTC. Every folder holds a zero-byte `.dir` object so it stays when empty; listings hide it. The
 [file index](src/FileIndex.h) keeps up to 10,000 entries.
 
+### Transfers
+
+Click selects a file, Ctrl+click adds or removes one, Shift+click selects a range; the status line shows the count and
+size. Download... saves one selected file through the Save dialog, or several into the folder the folder dialog picks.
+Upload... sends the files picked in the Open dialog into the open folder, plus a `.dir` when the folder has none (from
+the zero-byte `dir-marker` written beside the exe), and lists the folder again when the uploads end. A target that
+exists (a local file, or a name in the open folder's listing) asks Overwrite / Skip / Cancel all first, with "Apply to
+remaining" when more exist; nothing starts until every one is answered.
+
+The [transfer queue](src/Transfer.h) runs each file as its own rclone `operations/copyfile` job (`_async`), at most 4 at
+a time, polling `job/status` and the job's `core/stats` bytes every 0.2 s. The bar at the bottom shows how many run and
+wait, the bytes of every listed transfer and the Transfers... button. The Transfers window lists each file with its
+target, progress, bytes and state (queued, running, done, failed with rclone's error, canceled), Cancel or Retry, and
+Clear finished / Cancel all. Folder transfers and drag and drop are not done yet.
+
 rclone gets the remote's settings as a JSON object in each rc call (provider Other), so it needs no remote in a config
 file. It still starts with `rclone.conf` next to the exe, never the user's own rclone config, and logs to `rclone.log`.
 
@@ -99,17 +114,20 @@ The script runs on Windows or Linux. It needs `x86_64-w64-mingw32-clang` on PATH
 
 ## Tests
 
-Unit tests cover INI parsing and writing, strings, memory, the texture store, remote listings and the file index. UI logic runs headlessly with renderer and platform stubs; the renderer stub keeps textures in the real texture store, emptied before each test.
+Unit tests cover INI parsing and writing, strings, memory, the texture store, remote listings, the file index and the transfer queue. UI logic runs headlessly with renderer and platform stubs; the renderer stub keeps textures in the real texture store, emptied before each test.
 
 Unit tests that list a remote run on the rclone stub in `src/tests/RemoteFileSourceTests.c`: an in-process `RcloneRPC`
-that answers `operations/list`, `job/status` and `job/stop` in rclone's reply shapes, with error and slow-job
-injection. `src/tests/ui/FileList.txt` runs the real app on the delayed fake server over `UiFixture.txt`, which the
+that answers `operations/list`, `operations/copyfile`, `core/stats`, `job/status` and `job/stop` in rclone's reply
+shapes, with error and slow-job injection; `src/tests/TransferTests.c` runs the transfer queue on it. `src/tests/ui/FileList.txt` runs the real app on the delayed fake server over `UiFixture.txt`, which the
 build writes beside the exe: copy the build folder, start `s3-fake-server.exe UiFixture.txt 8091 300` in the copy and
 wait for its "Serving" line (seeding 10,359 objects takes about a minute). The script adds the remote itself and checks
 browsing, `..` while loading, sorting, the 10,000 cap, switching remote and a failed listing. Run app scripts with `rclone-app.exe --ui-script <script> --ui-dump
 <output-file>`. App scripts use
 `remotes-test.ini` and `app-test.ini` beside the exe. `src/tests/ui/RemoteSetup.txt` starts with an empty remote list,
 adds, edits, selects and deletes remotes, checks both files with `expect-file`, and leaves the list empty.
+`src/tests/ui/Transfers.txt` runs on its own fake server: in another fresh copy of the build folder, start
+`s3-fake-server.exe TransferFixture.txt 8092 300`. Under a script the app takes file dialog answers from the script's
+`dialog` command instead of showing the dialogs (`src/UiScript.h`).
 
 Run UI scripts from the repository root with the executable and flags in each script's header. Screenshot paths
 such as `build/debug-overlay-stats.png` are relative to the working directory.

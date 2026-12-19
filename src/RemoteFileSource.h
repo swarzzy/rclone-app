@@ -38,6 +38,7 @@ typedef struct RemoteListing
     u32 childDirCount;
     RemoteFile* files;
     u32 fileCount;
+    b32 hasDirMarker; // NOTE: The directory holds its hidden ".dir".
 } RemoteListing;
 
 typedef struct RemoteFileSource

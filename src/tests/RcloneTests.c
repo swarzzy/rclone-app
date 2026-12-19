@@ -49,7 +49,7 @@ static RcloneListJob testParseList(MemoryStack* stack, const char* reply, b32* o
         .data = (u8*)reply,
         .size = strlen(reply),
     };
-    *ok = rcParseListReply(stack, text, &job, &success);
+    *ok = rcParseJobReply(stack, text, &job, &success);
     return job;
 }
 

@@ -5,9 +5,13 @@
 // rclone stub (#57): an RcloneLibrary whose RcloneRPC answers the rc calls the app makes, in rclone's reply shapes,
 // from a list of objects. Each test calls testUseRcloneStub, which resets it and makes it rclone for the process.
 // Listings run as jobs: job/status says "not finished" unfinishedPollCount times, then gives the listing, or error.
+// operations/copyfile jobs (transfers) say "not finished" copyUnfinishedPollCount times, with TEST_STUB_COPY_STEP more
+// bytes in core/stats each time, then succeed, or fail with copyError.
 
 #define TEST_STUB_MODIFIED_TIME 1765000000 // NOTE: 2025-12-06 05:46:40 UTC.
 #define TEST_STUB_HUGE_COUNT 10050
+#define TEST_STUB_MAX_COPY_JOBS 64
+#define TEST_STUB_COPY_STEP 10
 
 typedef struct TestStubObject
 {
@@ -39,6 +43,14 @@ static struct
     i64 stoppedJobId;
     char remote[256]; // NOTE: The running listing's path, UTF-8.
     char lastListInput[1024];
+    u32 copyUnfinishedPollCount;
+    const char* copyError;
+    i64 copyJobIds[TEST_STUB_MAX_COPY_JOBS];
+    u32 copyPollsLeft[TEST_STUB_MAX_COPY_JOBS];
+    u32 copyJobCount;
+    u32 runningCopyCount; // NOTE: Started and not yet finished or stopped.
+    u32 deletedStatsCount;
+    char lastCopyInput[2048];
     MemoryStack replyStack;
 } g_RcloneStub;
 
@@ -131,6 +143,40 @@ static char* testStubListing(void)
     return reply;
 }
 
+static i64 testStubReadJobId(char* input)
+{
+    JsonReader json =
+    {
+        .at = (u8*)input,
+        .end = (u8*)input + strlen(input),
+    };
+    i64 jobId = 0;
+    Str8 key = {0};
+    while (jsonNextMember(&json, &key))
+    {
+        if (jsonKeyIs(key, "jobid"))
+        {
+            jobId = jsonInteger(&json);
+        }
+        else
+        {
+            jsonSkipValue(&json);
+        }
+    }
+    return jobId;
+}
+
+// NOTE: copyJobCount when it isn't a copy job, or it was stopped.
+static u32 testStubFindCopyJob(i64 jobId)
+{
+    u32 index = 0;
+    while (index < g_RcloneStub.copyJobCount && g_RcloneStub.copyJobIds[index] != jobId)
+    {
+        index += 1;
+    }
+    return index;
+}
+
 static RcloneRpcResult testStubRpc(char* method, char* input)
 {
     g_RcloneStub.replyStack.used = 0;
@@ -167,6 +213,77 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         g_RcloneStub.runningJobId = g_RcloneStub.lastJobId;
         g_RcloneStub.pollsLeft = g_RcloneStub.unfinishedPollCount;
         result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
+    }
+    else if (!strcmp(method, "operations/copyfile"))
+    {
+        Assert(g_RcloneStub.copyJobCount < TEST_STUB_MAX_COPY_JOBS);
+        stbsp_snprintf(g_RcloneStub.lastCopyInput, sizeof(g_RcloneStub.lastCopyInput), "%s", input);
+        g_RcloneStub.lastJobId += 1;
+        g_RcloneStub.copyJobIds[g_RcloneStub.copyJobCount] = g_RcloneStub.lastJobId;
+        g_RcloneStub.copyPollsLeft[g_RcloneStub.copyJobCount] = g_RcloneStub.copyUnfinishedPollCount;
+        g_RcloneStub.copyJobCount += 1;
+        g_RcloneStub.runningCopyCount += 1;
+        result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
+    }
+    else if (!strcmp(method, "core/stats") || !strcmp(method, "core/stats-delete"))
+    {
+        i64 jobId = 0;
+        Str8 key = {0};
+        while (jsonNextMember(&json, &key))
+        {
+            MemoryStackMark mark = mmStackGetMark(stack);
+            Str8 group = utf8FromStr32(stack, jsonString(stack, &json));
+            if (jsonKeyIs(key, "group") && group.size > 4 && !memcmp(group.data, "job/", 4))
+            {
+                jobId = strtoll((char*)group.data + 4, 0, 10);
+            }
+            mmStackRewind(stack, mark);
+        }
+        u32 copyIndex = testStubFindCopyJob(jobId);
+        if (copyIndex == g_RcloneStub.copyJobCount)
+        {
+            result.status = 500;
+            result.output = testStubPrintf("{\"error\": \"no such group\"}");
+        }
+        else if (!strcmp(method, "core/stats-delete"))
+        {
+            g_RcloneStub.deletedStatsCount += 1;
+            result.output = testStubPrintf("{}");
+        }
+        else
+        {
+            u32 pollsDone = g_RcloneStub.copyUnfinishedPollCount - g_RcloneStub.copyPollsLeft[copyIndex];
+            result.output = testStubPrintf("{\"bytes\": %u, \"transfers\": 0}", pollsDone * TEST_STUB_COPY_STEP);
+        }
+    }
+    else if ((!strcmp(method, "job/status") || !strcmp(method, "job/stop")) && testStubFindCopyJob(testStubReadJobId(input)) < g_RcloneStub.copyJobCount)
+    {
+        u32 copyIndex = testStubFindCopyJob(testStubReadJobId(input));
+        i64 jobId = g_RcloneStub.copyJobIds[copyIndex];
+        if (!strcmp(method, "job/stop"))
+        {
+            g_RcloneStub.stoppedJobId = jobId;
+            g_RcloneStub.copyJobIds[copyIndex] = -jobId;
+            g_RcloneStub.runningCopyCount -= 1;
+            result.output = testStubPrintf("{}");
+        }
+        else if (g_RcloneStub.copyPollsLeft[copyIndex])
+        {
+            g_RcloneStub.copyPollsLeft[copyIndex] -= 1;
+            result.output = testStubPrintf("{\"finished\": false, \"id\": %lld}", (long long)jobId);
+        }
+        else
+        {
+            // NOTE: A finished job stays finished: answering again doesn't count it twice.
+            if (g_RcloneStub.copyPollsLeft[copyIndex] != (u32)-1)
+            {
+                g_RcloneStub.copyPollsLeft[copyIndex] = (u32)-1;
+                g_RcloneStub.runningCopyCount -= 1;
+            }
+            const char* error = g_RcloneStub.copyError;
+            result.output = testStubPrintf("{\"finished\": true, \"success\": %s, \"error\": \"%s\", \"output\": {}}",
+                error ? "false" : "true", error ? error : "");
+        }
     }
     else if (!strcmp(method, "job/status") || !strcmp(method, "job/stop"))
     {
@@ -293,6 +410,7 @@ Test(RemoteFileSourceLists)
     // NOTE: .dir is hidden.
     RemoteListing* listing = &result.listing;
     Require(listing->childDirCount == 3 && listing->fileCount == 3);
+    Expect(listing->hasDirMarker);
     Expect(str32Equals(listing->childDirNames[0], Str32Lit("fake-bucket/many")));
     Expect(str32Equals(listing->childDirNames[1], Str32Lit("fake-bucket/sub")));
     Expect(str32Equals(listing->childDirNames[2], Str32Lit("fake-bucket/huge")));

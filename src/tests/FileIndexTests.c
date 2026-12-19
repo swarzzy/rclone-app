@@ -92,6 +92,10 @@ Test(FileIndexOpensBucketRoot)
     ExpectEq(index->entryCount, 6);
     fiOpenDir(index, Str32Lit("fake-bucket/sub"));
     ExpectEq(index->rootPathLength, 11);
+    // NOTE: many has no .dir.
+    fiOpenDir(index, Str32Lit("fake-bucket/many"));
+    testUpdateFileIndex();
+    Expect(!index->hasDirMarker && index->entryCount == 2);
     testFreeFileIndex();
 }
 
@@ -159,7 +163,11 @@ Test(FileIndexSorts)
         Str32Lit("fake-bucket/a&b.txt"), Str32Lit("fake-bucket/B.txt"), Str32Lit("fake-bucket/empty.txt"),
     };
     Expect(testDoEntryPathsMatch(nameAscendingPaths, ArrayCount(nameAscendingPaths)));
+    Expect(index->hasDirMarker);
+    // NOTE: The selection moves with its entry: B.txt.
+    index->entries[4].isSelected = 1;
     fiSetSort(index, FileIndexSortKey_Name, 1);
+    Expect(index->entries[4].isSelected && !index->entries[3].isSelected);
     Str32 nameDescendingPaths[] =
     {
         Str32Lit("fake-bucket/sub"), Str32Lit("fake-bucket/many"), Str32Lit("fake-bucket/huge"),
@@ -184,9 +192,13 @@ Test(FileIndexSorts)
     };
     Expect(testDoEntryPathsMatch(modifiedAscendingPaths, ArrayCount(modifiedAscendingPaths)));
 
-    // NOTE: The sort stays. Reloading restores the tie, broken by name.
+    // NOTE: The sort stays. Reloading restores the tie, broken by name, and drops the selection.
     fiOpenDir(index, Str32Lit("fake-bucket"));
     testUpdateFileIndex();
+    for (u32 i = 0; i < index->entryCount; i += 1)
+    {
+        Expect(!index->entries[i].isSelected);
+    }
     ExpectEq(index->sortKey, FileIndexSortKey_Modified);
     Expect(testDoEntryPathsMatch(nameAscendingPaths, ArrayCount(nameAscendingPaths)));
     testFreeFileIndex();

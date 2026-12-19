@@ -346,6 +346,25 @@ Test(UiButtonClickInOneUpdate)
     ExpectEq(ui->active, 0);
 }
 
+Test(UiCheckboxAndProgressBar)
+{
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    input.mouse = MakeVector2(20.0f, 20.0f);
+    inpButton(&input.mouseButtons[MouseButton_Left], 1);
+    inpButton(&input.mouseButtons[MouseButton_Left], 0);
+    b32 isChecked = 0;
+    uiBegin(ui, &input, &g_TestDrawList);
+    Expect(uiCheckbox(ui, Str32Lit("Check"), &isChecked, 100));
+    uiProgressBar(ui, Str32Lit("Bar"), 1.5f, 100);
+    uiEnd(ui);
+    Expect(isChecked);
+    ExpectEq(ui->last->widgets[0].value, 1.0f);
+    // NOTE: A fraction past 1 draws full.
+    ExpectEq(ui->last->widgets[1].value, 1.0f);
+    ExpectEq(ui->last->widgets[1].type, UiWidgetType_ProgressBar);
+}
+
 Test(UiModalBlocksBackgroundInput)
 {
     UiContext* ui = testUiReset();
@@ -473,6 +492,19 @@ Test(UiScriptParse)
     Expect(!uiScriptParse(&script, Str32Lit("expect A flags open,shiny\n"), &errorLine));
     Expect(!uiScriptParse(&script, Str32Lit("wait A present soon\n"), &errorLine));
     Expect(!uiScriptParse(&script, Str32Lit("wait A present 1 2\n"), &errorLine));
+
+    Require(uiScriptParse(&script, Str32Lit("click a.txt ctrl+shift\ndialog \"dl\\\\a.txt\\nb.txt\"\n"), &errorLine));
+    ExpectEq(script.commands[0].modifiers, (1u << Key_Ctrl) | (1u << Key_Shift));
+    // NOTE: The answer waits for the app to take it, unescaped.
+    MemoryStack stack = mmStackReserve(Kilobytes(64));
+    Str32 answer = {0};
+    Expect(!uiScriptTakeDialogAnswer(&script, &stack, &answer));
+    uiScriptRun(&script, 0, &script.commands[1], 0, 0.0);
+    Expect(uiScriptTakeDialogAnswer(&script, &stack, &answer) && str32Equals(answer, Str32Lit("dl\\a.txt\nb.txt")));
+    Expect(!uiScriptTakeDialogAnswer(&script, &stack, &answer));
+    sysFreePages(stack.memory);
+    Expect(!uiScriptParse(&script, Str32Lit("click A ctrl+meta\n"), &errorLine));
+    Expect(!uiScriptParse(&script, Str32Lit("dialog\n"), &errorLine));
 }
 
 static b32 testContains(Str8 text, const char* part)

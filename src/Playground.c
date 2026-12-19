@@ -55,6 +55,7 @@ typedef struct AppState
 
     // NOTE: Playground screen state.
     b32 toggled;
+    b32 isChecked;
     f32 slider;
     u32 choice;
     UiScroll files;
@@ -385,6 +386,8 @@ static void appPlayground(UiContext* ui)
     uiBeginRow(ui);
     uiDropdown(ui, Str32Lit("Choice"), choices, ArrayCount(choices), &g_App.choice, 220);
     uiSlider(ui, Str32Lit("Slider"), &g_App.slider, 0.0f, 100.0f, 260);
+    uiCheckbox(ui, Str32Lit("Checked"), &g_App.isChecked, 110);
+    uiProgressBar(ui, Str32Lit("Progress"), g_App.slider / 100.0f, 200);
     uiEndRow(ui);
 
     uiBeginRow(ui);

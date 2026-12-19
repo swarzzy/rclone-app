@@ -8,6 +8,10 @@ wait Status value 5
 
 drag Slider -60 0
 wait Slider value 25.8064
+expect Progress value 0.258065
+expect Checked value 0
+click Checked
+wait Checked value 1
 
 click Choice
 wait Choice flags open

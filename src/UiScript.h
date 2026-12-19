@@ -13,7 +13,8 @@
 // for the n-th match counting from 0, or #id with the hex id from the dump. Without [n] the first visible match wins,
 // else the first hidden one. A label with a / in it, or ending in [n], can only be targeted by #id.
 //
-//     click <target>                       move there, press, release: 3 updates
+//     click <target> [<modifiers>]         move there, press, release: 3 updates; modifiers held throughout, joined with
+//                                          +: ctrl, shift, alt ("click a.txt ctrl")
 //     drag <target> <dx> <dy>              press at the centre, move by dx, dy (96-DPI units) over 8 updates, release
 //     scroll <target> <notches>            wheel over the target; positive scrolls up
 //     key <name>                           press for one update: f1, escape, enter, tab, space, up, down, left, right, home,
@@ -27,6 +28,8 @@
 //                                          wall clock, so it also covers real jobs)
 //     expect-file <file> "<text>"        compare the whole UTF-8 file beside the exe, using the text escapes below
 //     shot <file.png>                      write the next frame as drawn to a PNG
+//     dialog "<paths>"                     the next native file dialog the app opens returns these instead of showing:
+//                                          one path per line (\n), relative to the exe's folder; "" cancels it
 //     lose-device                          make the next frame's Present fail with DEVICE_REMOVED, as a GPU drop does;
 //                                          the app must build a new device (DeviceLoss.txt)
 //
@@ -74,6 +77,8 @@ Str32 uiScriptTakeShot(UiScript* script);
 void uiScriptShotDone(UiScript* script, b32 ok);
 Str32 uiScriptTakeFileCheck(UiScript* script);
 void uiScriptFileChecked(UiScript* script, b32 wasRead, Str32 contents);
+// NOTE: 1 once after a dialog command: the answer it set, unescaped, on stack. 0 when none is waiting.
+b32 uiScriptTakeDialogAnswer(UiScript* script, MemoryStack* stack, Str32* answer);
 // NOTE: 1 once after a lose-device command: the caller calls rLoseDevice after it submits the frame it draws.
 b32 uiScriptTakeDeviceLoss(UiScript* script);
 // NOTE: -1 while running, then the code the caller exits with.
