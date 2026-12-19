@@ -57,6 +57,8 @@ typedef struct TransferChain
     u32 entryCount; // NOTE: Entries that aren't holes.
     u32 uploadCount; // NOTE: Of entryCount.
     u32 blockCount;
+    uptr size; // NOTE: Bytes to copy, summed over the entries.
+    uptr bytesDone;
 } TransferChain;
 
 typedef struct ActiveTransfer
@@ -122,6 +124,8 @@ b32 xferAdd(TransferQueue* queue, TransferDirection direction, Str32 remotePath,
 // Polls the running jobs every XFER_POLL_INTERVAL seconds (now, from sysGetSeconds) and starts pending ones in free
 // slots, on connection.
 TransferUpdateResult xferUpdate(TransferQueue* queue, const RemoteConnection* connection, f64 now);
+// Bytes copied and bytes to copy, summed over every transfer the rows list.
+void xferGetBytes(TransferQueue* queue, uptr* bytesDone, uptr* size);
 // Rows: running, pending, failed and done transfers.
 u32 xferGetRowCount(TransferQueue* queue);
 // Rows from firstRow on. While iterating, don't change the queue: cancel or retry after the loop.

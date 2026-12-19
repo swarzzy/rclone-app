@@ -1112,13 +1112,7 @@ static void appDrawTransfersBar(UiContext* ui)
     TransferQueue* queue = &g_App.transferQueue;
     uptr bytesDone = 0;
     uptr size = 0;
-    TransferRowIterator rows = xferBeginRows(queue, 0);
-    TransferRow row;
-    while (xferNextRow(&rows, &row))
-    {
-        bytesDone += row.bytesDone;
-        size += row.size;
-    }
+    xferGetBytes(queue, &bytesDone, &size);
     char text[64];
     i32 length = stbsp_snprintf(text, sizeof(text), "%u running, %u queued", queue->runningCount, queue->pending.entryCount);
     uiBeginRow(ui);
