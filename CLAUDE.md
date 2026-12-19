@@ -10,7 +10,7 @@ Who works: each thread is run by one agent, Claude or Codex, picked by the owner
 2. [README.md](README.md): architecture, build, tests, UI test channel.
 3. [STYLE.md](STYLE.md): code style. Follow it.
 4. [docs/agent-env.md](docs/agent-env.md): working with the owner, the VM, Codex threads, backlog, test bucket. [docs/product.md](docs/product.md): product vision and decisions.
-5. Before UI work: the comment at the top of `src/Ui.h`. Before debugging: the tips in [docs/DebuggerLog.md](docs/DebuggerLog.md).
+5. Before UI work: the comment at the top of `src/Ui.h`. Before debugging: the cdb tips in [docs/agent-env.md](docs/agent-env.md).
 
 ## 2. How to work
 
@@ -25,13 +25,13 @@ Who works: each thread is run by one agent, Claude or Codex, picked by the owner
 ## 3. Every feature (PR with code), in order
 
 1. **Check first.** Pick how it will be checked (unit test, `--ui-script`, dump, debugger). Write the check; see it fail. No way to check yet: add the hook first.
-2. **Implement** until the check passes.
+2. **Implement** until the check passes. Then break the feature once on purpose and see the check fail.
 3. **Build** debug and release (`build.bat`, `build.bat release`), no warnings, plus the clang builds (`build.bat clang`, `build.bat release clang`).
 4. **Run all tests:** `build.bat tests` and every script in `src/tests/ui/`.
 5. **Docs.** UI change: the comment at the top of `src/Ui.h`. Build, tests, test channel or architecture change: README.md.
 6. **Review** the diff (correctness bugs, STYLE.md). Fix the real issues, then redo 3-4.
-7. **Debugger.** Step through the new code once on the debug build with cdb, inspecting variables along the common flows. Append one honest line to [docs/DebuggerLog.md](docs/DebuggerLog.md).
-8. **PR.** `Closes #N` for its issue. Say briefly what the review found and fixed, and the debugger outcome.
+7. **Debugger, only where tests can't see the state:** platform and input, GPU, timing and threads, build config; also when a test passes suspiciously or a bug can't be explained. Step the new code once on the debug build with cdb, walking the paths no test covers.
+8. **PR.** `Closes #N` for its issue. Say briefly what the review found and fixed, and the debugger outcome if it ran.
 
 In the PR's review cycle: no new review; step through again only after a major change.
 
