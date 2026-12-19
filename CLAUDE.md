@@ -6,10 +6,11 @@ Who works: each thread is run by one agent, Claude or Codex, picked by the owner
 
 ## 1. Read
 
-1. [README.md](README.md): architecture, build, tests, UI test channel.
-2. [STYLE.md](STYLE.md): code style. Follow it.
-3. [docs/agent-env.md](docs/agent-env.md): the VM, Codex threads, test bucket, tasks and backlog (coordinator only). [docs/product.md](docs/product.md): product vision and decisions.
-4. Before UI work: the comment at the top of `src/Ui.h`. Before debugging: the cdb tips in [docs/agent-env.md](docs/agent-env.md).
+1. [docs/agent-lessons.md](docs/agent-lessons.md): past mistakes. Don't repeat them.
+2. [README.md](README.md): architecture, build, tests, UI test channel.
+3. [STYLE.md](STYLE.md): code style. Follow it.
+4. [docs/agent-env.md](docs/agent-env.md): the VM, Codex threads, test bucket, tasks and backlog (coordinator only). [docs/product.md](docs/product.md): product vision and decisions.
+5. Before UI work: the comment at the top of `src/Ui.h`. Before debugging: the cdb tips in [docs/agent-env.md](docs/agent-env.md).
 
 ## 2. How to work
 
@@ -38,4 +39,4 @@ In the PR's review cycle: no new review; step through again only after a major c
 
 ## 4. When the user says you got something wrong
 
-Any correction from the owner counts: in chat, a PR review comment, or a changed decision. If it is a lasting rule, add or fix it where it belongs (this file, STYLE.md, README.md, docs/agent-env.md) and commit that with the fix, in the same PR.
+Any correction from the owner counts: in chat, a PR review comment, or a changed decision. In the same turn, before fixing it, append one line to [docs/agent-lessons.md](docs/agent-lessons.md): date, what was wrong, what to do instead. Commit it with the fix, in the same PR. Before every PR or "ready": was I corrected during this task? Then the line is there.
