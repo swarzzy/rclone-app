@@ -265,11 +265,8 @@ static Str32 appGetSortLabel(Str32 label, FileIndexSortKey sortKey)
     {
         return label;
     }
-    // NOTE: " " and U+25BC or U+25B2, the down and up triangles.
-    static u32 arrowText[2] = {' ', 0};
-    arrowText[1] = index->isSortDescending ? 0x25BC : 0x25B2;
-    Str32 arrow = {.data = arrowText, .size = ArrayCount(arrowText)};
-    return appJoinText(&g_App.frame, label, arrow);
+    // NOTE: ASCII: the font has no triangles.
+    return appJoinText(&g_App.frame, label, index->isSortDescending ? Str32Lit(" v") : Str32Lit(" ^"));
 }
 
 // NOTE: The name column takes what the fixed columns leave.
@@ -293,7 +290,8 @@ static void appDrawColumnHeader(UiContext* ui)
     {
         clickedSortKey = FileIndexSortKey_Modified;
     }
-    appDrawRowText(ui, Str32Lit("Type"), TextAlign_Left, APP_TYPE_WIDTH, APP_TEXT_COLOR);
+    // NOTE: Drawn as a header cell, but there is no sort by type.
+    uiDisabledButton(ui, Str32Lit("Type"), APP_TYPE_WIDTH);
     if (uiButton(ui, appGetSortLabel(Str32Lit("Size"), FileIndexSortKey_Size), APP_SIZE_WIDTH))
     {
         clickedSortKey = FileIndexSortKey_Size;
@@ -375,10 +373,6 @@ static void appDrawFileList(UiContext* ui, Str32* targetDirPath, b32* shouldNavi
     }
     uiEndRow(ui);
     Str32 path = appJoinText(&g_App.frame, Str32Lit("s3:"), index->dirPath);
-    if (index->dirPath.size)
-    {
-        path = appJoinText(&g_App.frame, path, Str32Lit("/"));
-    }
     appDrawMessage(ui, path, APP_TEXT_COLOR);
     appDrawColumnHeader(ui);
 
@@ -847,7 +841,6 @@ static void appDrawRemotePicker(UiContext* ui)
 {
     UiItem items[APP_MAX_REMOTES] = {0};
     uiBeginRow(ui);
-    appDrawRowText(ui, Str32Lit("Remote"), TextAlign_Left, 56.0f, APP_TEXT_COLOR);
     if (g_App.remoteCount)
     {
         for (u32 index = 0; index < g_App.remoteCount; index += 1)

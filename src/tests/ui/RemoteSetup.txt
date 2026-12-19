@@ -3,9 +3,6 @@ click "Add remote"
 wait "Remote setup/Endpoint" present
 click "Add remote"
 expect "Add remote" flags !hot,!active
-wait #f7252e61 present
-click #f7252e61
-expect .. absent
 expect "Remote setup/Title bar" absent
 expect "Remote setup/Resize" absent
 expect "Remote setup/Maximize" absent

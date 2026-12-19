@@ -1,4 +1,5 @@
-# The real app (rclone-app.exe): the root of the file index, listed from the mocked remote (README.md).
-expect s3: present
-expect .. absent
+# The real app (rclone-app.exe) with no remotes: only the remote picker, no file list.
+expect "No remotes" present
+expect Refresh absent
+expect s3: absent
 dump

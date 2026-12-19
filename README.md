@@ -28,46 +28,26 @@ section header and the keys `endpoint`, `region`, `access_key_id`, `secret`, and
 plain text. In `app.ini`, the `[app]` section stores the selected name under `selected`. If that name is missing on
 startup, the app selects the first remote. The app supports up to 16 remotes.
 
-### rclone library config
+### Browsing
 
-`rclone-app.exe` starts rclone with `rclone.conf` next to the exe (never the user's own rclone config), with the remote named `s3`. Write the gitignored config by hand:
+The file list shows the selected remote, listed through rclone: Name, Date modified, Type and Size, folders first, with
+folder and file icons. Its root is the remote's bucket, or the bucket list when Bucket is empty; switching, saving or
+deleting a remote reopens the root. Click a folder to open it, `..` to go up (it works while a listing loads), a column
+header to sort by it and again to flip, Refresh to list the open folder again. The status line says `Loading...`,
+`N entries` or `Listing failed`; a failed listing shows rclone's error in the list with Retry and Edit remote. Dates are
+S3's LastModified, in UTC. Every folder holds a zero-byte `.dir` object so it stays when empty; listings hide it. The
+[file index](src/FileIndex.h) keeps up to 10,000 entries.
 
-```
-[s3]
-type = s3
-provider = IDrive
-access_key_id = ...
-secret_access_key = ...
-endpoint = s3.eu-west-4.idrivee2.com
-region = eu-west-4
-```
-
-### Mock file list
-
-The file list uses a local directory as the remote for now. Create a UTF-8 file named `remote.conf` next to `rclone-app.exe`.
-
-```
-C:\data\my remote
-0.3
-```
-
-Line one is the root path, without quotes. Relative paths start at the exe directory. Line two is optional and sets the delay in seconds (default `0.3`, use `0` for no delay). Each listing reads the config again.
-
-The root's own files and directories appear at `s3:`. Opening `a/b` lists `<root>/a/b` with disk sizes and last-write times. A `.virtual_dir` file of any name in the root replaces the whole tree with its [fixture](#fixture-format). All fixture files have the same modified time (Unix second `1765000000`). A missing config or root, an unreadable directory or a bad fixture line fails the listing.
-
-Click a directory to open it and `..` to go up. The [file index](src/FileIndex.h) keeps up to 10,000 entries. Click Size, Modified or Name to sort, directories first.
+rclone gets the remote's settings as a JSON object in each rc call (provider Other), so it needs no remote in a config
+file. It still starts with `rclone.conf` next to the exe, never the user's own rclone config, and logs to `rclone.log`.
 
 ### Fake S3 server
 
-For a fake S3, `s3-fake-server.exe <fixture> <port>` (built next to the app) serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Point rclone at it with:
-
-```
-[s3]
-type = s3
-provider = Other
-env_auth = false
-endpoint = http://127.0.0.1:<port>
-```
+For a fake S3, `s3-fake-server.exe <fixture> <port> [delayMs]` (built next to the app) serves a
+[fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Add a remote with endpoint
+`http://127.0.0.1:<port>` and empty keys. With `delayMs`, a relay in front of rclone's `serve s3` holds each request
+that long, so listings stay loading for a while. It locks its exe and `librclone.dll`, so a build next to it fails:
+run it from a copy of the build folder.
 
 ### Fixture format
 
@@ -119,9 +99,15 @@ The script runs on Windows or Linux. It needs `x86_64-w64-mingw32-clang` on PATH
 
 ## Tests
 
-Unit tests cover INI parsing and writing, strings, memory, the texture store, remote listings and the file index. UI logic runs headlessly with renderer and platform stubs; the renderer stub keeps textures in the real texture store, emptied before each test. Each remote test that writes to disk creates and removes its own directory and config beside the test exe.
+Unit tests cover INI parsing and writing, strings, memory, the texture store, remote listings and the file index. UI logic runs headlessly with renderer and platform stubs; the renderer stub keeps textures in the real texture store, emptied before each test.
 
-The build writes `remote-test.conf` and `TestRemote/Files.virtual_dir` beside the executables. FileIndex tests and `rclone-app.exe --ui-script` use that config and leave `remote.conf` alone. The fixture has `fake-bucket/sub/deep`, `many` (300 files) and `huge` (10,050). `src/tests/ui/FileList.txt` checks loading, navigation, sorting, a zero-byte file named `0 B` and the 10,000 cap. With stdout redirected the log shows `clicked fake-bucket/a&b.txt`. Run app scripts with `rclone-app.exe --ui-script <script> --ui-dump <output-file>`. App scripts use
+Unit tests that list a remote run on the rclone stub in `src/tests/RemoteFileSourceTests.c`: an in-process `RcloneRPC`
+that answers `operations/list`, `job/status` and `job/stop` in rclone's reply shapes, with error and slow-job
+injection. `src/tests/ui/FileList.txt` runs the real app on the delayed fake server over `UiFixture.txt`, which the
+build writes beside the exe: copy the build folder, start `s3-fake-server.exe UiFixture.txt 8091 300` in the copy and
+wait for its "Serving" line (seeding 10,359 objects takes about a minute). The script adds the remote itself and checks
+browsing, `..` while loading, sorting, the 10,000 cap, switching remote and a failed listing. Run app scripts with `rclone-app.exe --ui-script <script> --ui-dump
+<output-file>`. App scripts use
 `remotes-test.ini` and `app-test.ini` beside the exe. `src/tests/ui/RemoteSetup.txt` starts with an empty remote list,
 adds, edits, selects and deletes remotes, checks both files with `expect-file`, and leaves the list empty.
 

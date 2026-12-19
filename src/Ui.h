@@ -73,9 +73,9 @@
 // those, and uiBeginList/uiEndList move the layout past the rest. Rows out of view are not widgets, not in the dump.
 // A row the user clicks is an item: uiBeginItem takes a full-width row, highlights it under the mouse and returns the
 // click; the widgets until uiEndItem lay out left to right over it, their ids under the item's.
-// The app's file list keeps its status row at a fixed height while a directory loads. List item IDs include the
-// row index, so a sort can change a file's widget ID. FileList.txt uses those IDs to check row order. The name
-// cell has its own ID scope because a file can be named after its size or modified time.
+// The app's file list sizes its scrollview with uiGetRemainingLayoutHeight, leaving one row for the status line below
+// it. List item IDs include the row index, so a sort can change a file's widget ID. FileList.txt uses those IDs to
+// check row order. Each cell of a row has its own ID scope because a file can be named after its size or type.
 //
 // DROPDOWN POPUP
 // Only one dropdown list can be open. uiDropdown copies its items, and uiEnd draws the list last, on top of
