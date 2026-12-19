@@ -30,6 +30,9 @@ static b32 fakeCall(RcloneLibrary* rclone, const char* method, const char* input
     return ok;
 }
 
+#define FAKE_RELAY_BUFFER_SIZE 65536
+#define FAKE_MAX_DELAY_MS 60000
+
 static u32 g_RelayDelayMs;
 static u32 g_ServePort;
 
@@ -44,7 +47,7 @@ typedef struct FakeRelay
 static DWORD WINAPI fakeRelay(void* parameter)
 {
     FakeRelay* relay = parameter;
-    char buffer[65536];
+    char buffer[FAKE_RELAY_BUFFER_SIZE];
     int receivedSize = 0;
     while ((receivedSize = recv(relay->from, buffer, sizeof(buffer), 0)) > 0)
     {
@@ -162,7 +165,7 @@ int main(int argCount, char** args)
     {
         // NOTE: At most a minute: strtoul wraps a negative value into a huge one.
         unsigned long delayArgument = strtoul(args[3], &end, 10);
-        isValid = !*end && args[3][0] >= '0' && args[3][0] <= '9' && delayArgument <= 60000;
+        isValid = !*end && args[3][0] >= '0' && args[3][0] <= '9' && delayArgument <= FAKE_MAX_DELAY_MS;
         g_RelayDelayMs = (u32)delayArgument;
     }
     if (!isValid)

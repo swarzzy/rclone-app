@@ -174,14 +174,21 @@ static i64 rcParseTime(Str32 text)
             return 0;
         }
     }
+    static const i64 YEARS_PER_ERA = 400; // NOTE: The Gregorian calendar repeats every 400 years.
+    static const i64 DAYS_PER_ERA = 146097;
+    static const i64 DAYS_FROM_ERA_START_TO_1970 = 719468; // NOTE: From 0000-03-01 to 1970-01-01.
+    static const i64 SECONDS_PER_DAY = 86400;
+    static const i64 SECONDS_PER_HOUR = 3600;
+    static const i64 SECONDS_PER_MINUTE = 60;
     i64 month = numbers[1];
     i64 year = numbers[0] - (month <= 2);
-    i64 era = year / 400;
-    i64 yearOfEra = year - era * 400;
+    i64 era = year / YEARS_PER_ERA;
+    i64 yearOfEra = year - era * YEARS_PER_ERA;
+    // NOTE: Days before the month in a March-based year: 31 or 30 days, in the 153-days-per-5-months pattern.
     i64 dayOfYear = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + numbers[2] - 1;
     i64 dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
-    i64 daysSinceEpoch = era * 146097 + dayOfEra - 719468;
-    return daysSinceEpoch * 86400 + numbers[3] * 3600 + numbers[4] * 60 + numbers[5];
+    i64 daysSinceEpoch = era * DAYS_PER_ERA + dayOfEra - DAYS_FROM_ERA_START_TO_1970;
+    return daysSinceEpoch * SECONDS_PER_DAY + numbers[3] * SECONDS_PER_HOUR + numbers[4] * SECONDS_PER_MINUTE + numbers[5];
 }
 
 static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
