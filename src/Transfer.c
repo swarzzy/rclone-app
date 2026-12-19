@@ -396,9 +396,41 @@ TransferRowIterator xferBeginRows(TransferQueue* queue, u32 firstRow)
         .block = queue->pending.firstBlock,
         .offset = XFER_BLOCK_HEADER_SIZE,
     };
-    TransferRow skipped;
-    for (u32 i = 0; i < firstRow && xferNextRow(&rows, &skipped); i += 1)
+    u32 rowsLeft = firstRow;
+    if (rowsLeft < queue->runningCount)
     {
+        while (rowsLeft || !queue->active[rows.activeIndex].isUsed)
+        {
+            rowsLeft -= queue->active[rows.activeIndex].isUsed;
+            rows.activeIndex += 1;
+        }
+        return rows;
+    }
+    rows.activeIndex = XFER_MAX_RUNNING_COUNT;
+    rowsLeft -= queue->runningCount;
+
+    // NOTE: Whole chains, then whole blocks by their live counts, then entries inside one block.
+    TransferChain* chain = &queue->pending;
+    while (rowsLeft >= chain->entryCount)
+    {
+        rowsLeft -= chain->entryCount;
+        rows.chainIndex += 1;
+        if (rows.chainIndex == 3)
+        {
+            rows.block = 0;
+            return rows;
+        }
+        chain = xferGetRowChain(queue, rows.chainIndex);
+        rows.block = chain->firstBlock;
+    }
+    while (rowsLeft >= ((TransferBlock*)rows.block)->liveCount)
+    {
+        rowsLeft -= (u32)((TransferBlock*)rows.block)->liveCount;
+        rows.block = ((TransferBlock*)rows.block)->nextBlock;
+    }
+    for (; rowsLeft; rowsLeft -= 1)
+    {
+        xferNextEntry(&rows.block, &rows.offset);
     }
     return rows;
 }

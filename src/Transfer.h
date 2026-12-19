@@ -128,8 +128,8 @@ TransferUpdateResult xferUpdate(TransferQueue* queue, const RemoteConnection* co
 void xferGetBytes(TransferQueue* queue, uptr* bytesDone, uptr* size);
 // Rows: running, pending, failed and done transfers.
 u32 xferGetRowCount(TransferQueue* queue);
-// Rows from firstRow on. While iterating, don't change the queue: cancel or retry after the loop.
-// TODO: Finding firstRow walks the chains from their start; an index per chain if long lists make that slow.
+// Rows from firstRow on, found by skipping whole chains and blocks. While iterating, don't change the queue: cancel or
+// retry after the loop.
 TransferRowIterator xferBeginRows(TransferQueue* queue, u32 firstRow);
 b32 xferNextRow(TransferRowIterator* rows, TransferRow* row);
 // A pending or running transfer becomes canceled, in failed; rclone stops its job.
