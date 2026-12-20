@@ -43,6 +43,8 @@ PR review cycle:
 - No new step-6 review; redo step 7 only after a major change.
 - Once, after the review cycle and before merge: the clang builds (`build.bat clang`, `build.bat release clang`), no warnings.
 
+Owner says `/interactive-pr`: follow [.claude/skills/interactive-pr/SKILL.md](.claude/skills/interactive-pr/SKILL.md) until they end it.
+
 ## 4. When the owner says you got something wrong
 
 Any correction counts: in chat, a PR review comment, or a changed decision.
