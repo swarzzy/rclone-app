@@ -167,7 +167,7 @@ Test(JsonInteger)
 
 Test(JsonBadInteger)
 {
-    const char* bad[] = {"-, 1", "null", "9223372036854775808, 1", "-9223372036854775809", "18446744073709551616"};
+    const char* bad[] = {"01", "-01", "1.5", "1e2", "-, 1", "null", "9223372036854775808, 1", "-9223372036854775809", "18446744073709551616"};
     for (uptr i = 0; i < ArrayCount(bad); i += 1)
     {
         JsonReader json = testJson(bad[i]);
@@ -201,18 +201,18 @@ Test(JsonStringEscapes)
 Test(JsonStringSurrogates)
 {
     Expect(testJsonString("\"\\uD800\\uDC00\\ud83d\\ude00\\uDBFF\\uDFFF\"", Str32Lit("\U00010000\U0001f600\U0010ffff")));
-    Expect(testJsonString("\"\\ud800\"", Str32Lit("\ufffd")));
-    Expect(testJsonString("\"\\udfff\"", Str32Lit("\ufffd")));
-    // NOTE: Only a low surrogate belongs to the high one. Keep the next escape otherwise.
-    Expect(testJsonString("\"\\ud800\\u0041\\ud800\\n\"", Str32Lit("\ufffdA\ufffd\n")));
-    Expect(testJsonString("\"\\ud800\\ud83d\\ude00\"", Str32Lit("\ufffd\U0001f600")));
+    Expect(testJsonString("\"\xef\xbf\xbd\"", Str32Lit("\ufffd")));
 }
 
-Test(JsonStringBrokenUtf8)
+Test(JsonEscape)
 {
-    // NOTE: utf8Decode replaces a cut sequence once, but each stray continuation byte separately.
-    Expect(testJsonString("\"\x80\xBFx\xF0\x9F\x98\"", Str32Lit("\ufffd\ufffdx\ufffd")));
-    Expect(testJsonString("\"\xE2\x82\\n\xC3\xA9\"", Str32Lit("\ufffd\n\u00e9")));
+    Str8 input = Str8Lit("\0\n\t\x1f\\\"/\xc3\xa9");
+    char buffer[128];
+    buffer[0] = '"';
+    char* end = jsonEscape(buffer + 1, input.data, input.size);
+    *end = '"';
+    end[1] = 0;
+    Expect(testJsonString(buffer, Str32Lit("\0\n\t\x1f\\\"/\u00e9")));
 }
 
 Test(JsonStringStackFull)
@@ -289,6 +289,11 @@ Test(JsonTruncatedReply)
             .at = start,
             .end = end,
         };
+        JsonReader skipped = json;
+        jsonSkipValue(&skipped);
+        ExpectEq(skipped.failed != 0, size < reply.size);
+        Expect(skipped.at == end);
+
         u32 memory[32];
         MemoryStack stack = mmStackCreate(memory, sizeof(memory));
         jsonExpect(&json, '[');
@@ -304,4 +309,31 @@ Test(JsonTruncatedReply)
         Expect(json.at == end);
     }
     sysFreePages(input.memory);
+}
+
+Test(JsonInvalidValues)
+{
+    const char* bad[] =
+    {
+        "-", "- 1", "01", "-01", "1.", "1.e2", "1e", "1E+", "1e-", "+1", ".1", "1-2",
+        "[1[]]", "[{}{}]", "{\"a\":1{}}", "{\"\\q\":0}", "\"\\u123z\"", "\"\\v\"", "\"\t\"",
+        "\"\x80\"", "\"\\ud800\"", "\"\\udc00\"", "truefalse", "nul", "NaN", "Infinity",
+    };
+    for (uptr i = 0; i < ArrayCount(bad); i += 1)
+    {
+        JsonReader json = testJson(bad[i]);
+        jsonSkipValue(&json);
+        Expect(json.failed && json.at == json.end);
+    }
+
+    JsonReader json = testJson("null");
+    jsonBool(&json);
+    Expect(json.failed);
+
+    char nested[2048];
+    memset(nested, '[', sizeof(nested) - 1);
+    nested[sizeof(nested) - 1] = 0;
+    json = testJson(nested);
+    jsonSkipValue(&json);
+    Expect(json.failed);
 }

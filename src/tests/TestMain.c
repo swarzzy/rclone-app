@@ -57,6 +57,7 @@ f64 sysGetSeconds(void)
 
 // Code under test.
 #include "Memory.c"
+#include "Win32File.c"
 #include "BlockList.c"
 #include "TextureStore.c"
 #include "Input.c"
@@ -264,6 +265,7 @@ static const TestCase g_Tests[] =
     TestEntry(JsonRawKeys),
     TestEntry(JsonSkipValues),
     TestEntry(JsonSkipNested),
+    TestEntry(JsonInvalidValues),
     TestEntry(JsonBool),
     TestEntry(JsonBadBool),
     TestEntry(JsonInteger),
@@ -271,7 +273,7 @@ static const TestCase g_Tests[] =
     TestEntry(JsonStringUtf8),
     TestEntry(JsonStringEscapes),
     TestEntry(JsonStringSurrogates),
-    TestEntry(JsonStringBrokenUtf8),
+    TestEntry(JsonEscape),
     TestEntry(JsonStringStackFull),
     TestEntry(JsonBadEscapes),
     TestEntry(JsonBadContainers),
@@ -305,11 +307,12 @@ static const TestCase g_Tests[] =
     TestEntry(FileIndexKeepsWhatFits),
     TestEntry(FileIndexKeepsPathsThatFit),
     TestEntry(TransferQueueRunsFourAtATime),
-    TestEntry(TransferQueueCancelErrorRetry),
+    TestEntry(TransferQueueCancelError),
     TestEntry(TransferQueueReportsUploadsWhenLastIsCanceled),
     TestEntry(TransferQueueFreesPendingBlocks),
     TestEntry(TransferQueueRejectsTooLongPaths),
-    TestEntry(TransferQueueStopsAllWithNoBlockLeft),
+    TestEntry(TransferHistoryNeedsNoBlocks),
+    TestEntry(TransferHistoryReload),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

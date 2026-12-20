@@ -43,32 +43,168 @@ static void jsonExpect(JsonReader* json, u8 c)
     }
 }
 
-// NOTE: A string's bytes between the quotes, escapes left in. A '\' is always followed by a byte of the string.
-static Str8 jsonRawString(JsonReader* json)
+char* jsonEscape(char* at, const u8* s, uptr size)
 {
-    Str8 result = {0};
-    if (!jsonAccept(json, '"'))
+    static const char HEX_DIGITS[] = "0123456789abcdef";
+    for (uptr i = 0; i < size; i += 1)
     {
-        jsonFail(json);
-        return result;
-    }
-    const u8* start = json->at;
-    while (json->at < json->end && *json->at != '"')
-    {
-        if (*json->at == '\\' && json->at + 1 < json->end)
+        if (s[i] < 0x20)
         {
-            json->at += 1;
+            memcpy(at, "\\u00", 4);
+            at[4] = HEX_DIGITS[s[i] >> 4];
+            at[5] = HEX_DIGITS[s[i] & 15];
+            at += 6;
+            continue;
         }
+        if (s[i] == '\\' || s[i] == '"')
+        {
+            *at = '\\';
+            at += 1;
+        }
+        *at = (char)s[i];
+        at += 1;
+    }
+    return at;
+}
+
+static u32 jsonReadHex(JsonReader* json)
+{
+    u32 value = 0;
+    for (u32 i = 0; i < 4; i += 1)
+    {
+        i32 digit = json->at < json->end ? str32HexDigit(*json->at) : -1;
+        if (digit < 0)
+        {
+            jsonFail(json);
+            return 0;
+        }
+        value = value * 16 + (u32)digit;
         json->at += 1;
     }
+    return value;
+}
+
+static u32 jsonReadEscape(JsonReader* json)
+{
     if (json->at == json->end)
     {
         jsonFail(json);
+        return 0;
+    }
+    u8 escape = *json->at++;
+    if (escape != 'u')
+    {
+        static const char escapes[] = "\"\\/bfnrt";
+        static const char meanings[] = "\"\\/\b\f\n\r\t";
+        const char* found = escape ? strchr(escapes, escape) : 0;
+        if (!found)
+        {
+            jsonFail(json);
+            return 0;
+        }
+        return (u8)meanings[found - escapes];
+    }
+
+    u32 value = jsonReadHex(json);
+    if (value < 0xD800 || value >= 0xE000)
+    {
+        return value;
+    }
+    if (value >= 0xDC00 || json->end - json->at < 6 || memcmp(json->at, "\\u", 2))
+    {
+        jsonFail(json);
+        return 0;
+    }
+    json->at += 2;
+    u32 low = jsonReadHex(json);
+    if (low < 0xDC00 || low >= 0xE000)
+    {
+        jsonFail(json);
+        return 0;
+    }
+    return 0x10000 + ((value - 0xD800) << 10) + low - 0xDC00;
+}
+
+// NOTE: Validate skipped strings and keys exactly like decoded values.
+static uptr jsonReadText(JsonReader* json, u32* out)
+{
+    uptr length = 0;
+    while (json->at < json->end && *json->at != '"')
+    {
+        u32 value = *json->at;
+        if (value < 0x20)
+        {
+            jsonFail(json);
+            break;
+        }
+        if (value >= 0x80)
+        {
+            Str8 remaining =
+            {
+                .data = (u8*)json->at,
+                .size = (uptr)(json->end - json->at),
+            };
+            uptr size = 0;
+            value = utf8Decode(remaining, &size);
+            if (value == UTF8_REPLACEMENT && (size != 3 || memcmp(json->at, "\xef\xbf\xbd", 3)))
+            {
+                jsonFail(json);
+                break;
+            }
+            json->at += size;
+        }
+        else
+        {
+            json->at += 1;
+            if (value == '\\')
+            {
+                value = jsonReadEscape(json);
+            }
+        }
+        if (out)
+        {
+            out[length] = value;
+        }
+        length += 1;
+    }
+    return length;
+}
+
+static Str8 jsonRawString(JsonReader* json)
+{
+    jsonExpect(json, '"');
+    const u8* start = json->at;
+    jsonReadText(json, 0);
+    Str8 raw =
+    {
+        .data = (u8*)start,
+        .size = (uptr)(json->at - start),
+    };
+    jsonExpect(json, '"');
+    json->afterValue = 1;
+    return raw;
+}
+
+Str32 jsonString(MemoryStack* stack, JsonReader* json)
+{
+    Str8 raw = jsonRawString(json);
+    Str32 result = {0};
+    if (!raw.size || json->failed)
+    {
         return result;
     }
-    result.data = (u8*)start;
-    result.size = (uptr)(json->at - start);
-    json->at += 1;
+    result.data = mmStackPushAligned(stack, raw.size * sizeof(u32), _Alignof(u32));
+    if (!result.data)
+    {
+        jsonFail(json);
+        return result;
+    }
+    JsonReader text =
+    {
+        .at = raw.data,
+        .end = raw.data + raw.size,
+    };
+    result.size = jsonReadText(&text, result.data);
     return result;
 }
 
@@ -78,47 +214,132 @@ b32 jsonKeyIs(Str8 key, const char* name)
     return key.size == size && memcmp(key.data, name, size) == 0;
 }
 
-// NOTE: Steps through an object's members. First call with the reader at '{', then after each member's value, which
-// the caller reads or skips. Returns 0 past the closing '}', or on bad JSON.
-b32 jsonNextMember(JsonReader* json, Str8* key)
+// NOTE: Bound recursion when skipping untrusted input.
+#define JSON_MAX_DEPTH 128
+
+static b32 jsonNext(JsonReader* json, u8 open, u8 close)
 {
-    if (jsonAccept(json, '{'))
+    if (!json->afterValue)
     {
-        if (jsonAccept(json, '}'))
+        jsonExpect(json, open);
+        json->depth += 1;
+        if (json->depth > JSON_MAX_DEPTH)
         {
-            return 0;
+            jsonFail(json);
         }
     }
-    else if (!jsonAccept(json, ','))
+    else if (jsonAccept(json, ','))
     {
-        jsonExpect(json, '}');
+        json->afterValue = 0;
+        return 1;
+    }
+    else if (jsonPeek(json) != close)
+    {
+        jsonFail(json);
+    }
+
+    if (jsonAccept(json, close))
+    {
+        json->depth -= 1;
+        json->afterValue = 1;
+        return 0;
+    }
+    return !json->failed;
+}
+
+b32 jsonNextMember(JsonReader* json, Str8* key)
+{
+    if (!jsonNext(json, '{', '}'))
+    {
         return 0;
     }
     *key = jsonRawString(json);
     jsonExpect(json, ':');
+    json->afterValue = 0;
     return !json->failed;
 }
 
-// NOTE: The same for an array's items, from '['.
 b32 jsonNextItem(JsonReader* json)
 {
-    if (jsonAccept(json, '['))
+    return jsonNext(json, '[', ']');
+}
+
+static b32 jsonTake(JsonReader* json, u8 c)
+{
+    if (json->at == json->end || *json->at != c)
     {
-        if (jsonAccept(json, ']'))
-        {
-            return 0;
-        }
-    }
-    else if (!jsonAccept(json, ','))
-    {
-        jsonExpect(json, ']');
         return 0;
     }
-    return !json->failed;
+    json->at += 1;
+    return 1;
+}
+
+static void jsonDigits(JsonReader* json)
+{
+    const u8* start = json->at;
+    while (json->at < json->end && isdigit(*json->at))
+    {
+        json->at += 1;
+    }
+    if (json->at == start)
+    {
+        jsonFail(json);
+    }
+}
+
+static void jsonEndScalar(JsonReader* json)
+{
+    if (json->at < json->end && (!*json->at || !strchr(" \t\r\n,]}", *json->at)))
+    {
+        jsonFail(json);
+    }
+    json->afterValue = 1;
+}
+
+static void jsonReadNumber(JsonReader* json)
+{
+    jsonTake(json, '-');
+    if (!jsonTake(json, '0'))
+    {
+        jsonDigits(json);
+    }
+    if (jsonTake(json, '.'))
+    {
+        jsonDigits(json);
+    }
+    if (jsonTake(json, 'e') || jsonTake(json, 'E'))
+    {
+        if (!jsonTake(json, '-'))
+        {
+            jsonTake(json, '+');
+        }
+        jsonDigits(json);
+    }
+    jsonEndScalar(json);
+}
+
+static void jsonLiteral(JsonReader* json, const char* word)
+{
+    uptr size = strlen(word);
+    if ((uptr)(json->end - json->at) < size || memcmp(json->at, word, size))
+    {
+        jsonFail(json);
+        return;
+    }
+    json->at += size;
+    jsonEndScalar(json);
+}
+
+b32 jsonBool(JsonReader* json)
+{
+    b32 result = jsonPeek(json) == 't';
+    jsonLiteral(json, result ? "true" : "false");
+    return result && !json->failed;
 }
 
 void jsonSkipValue(JsonReader* json)
 {
+    json->afterValue = 0;
     u8 c = jsonPeek(json);
     if (c == '"')
     {
@@ -139,44 +360,18 @@ void jsonSkipValue(JsonReader* json)
             jsonSkipValue(json);
         }
     }
-    else if (c == '-' || isdigit(c))
+    else if (c == 'n')
     {
-        // NOTE: Skipped numbers can have a fraction and a signed exponent.
-        while (json->at < json->end)
-        {
-            c = *json->at;
-            if (!isdigit(c) && c != '-' && c != '+' && c != '.' && c != 'e' && c != 'E')
-            {
-                break;
-            }
-            json->at += 1;
-        }
+        jsonLiteral(json, "null");
+    }
+    else if (c == 't' || c == 'f')
+    {
+        jsonBool(json);
     }
     else
     {
-        const u8* start = json->at;
-        while (json->at < json->end && isalnum(*json->at))
-        {
-            json->at += 1;
-        }
-        Str8 word =
-        {
-            .data = (u8*)start,
-            .size = (uptr)(json->at - start),
-        };
-        if (!jsonKeyIs(word, "true") && !jsonKeyIs(word, "false") && !jsonKeyIs(word, "null"))
-        {
-            jsonFail(json);
-        }
+        jsonReadNumber(json);
     }
-}
-
-b32 jsonBool(JsonReader* json)
-{
-    jsonPeek(json);
-    b32 result = json->end - json->at >= 4 && memcmp(json->at, "true", 4) == 0;
-    jsonSkipValue(json);
-    return result && !json->failed;
 }
 
 // NOTE: An integer; anything else fails.
@@ -199,86 +394,10 @@ i64 jsonInteger(JsonReader* json)
         result = result * 10 - digit;
         json->at += 1;
     }
-    if (json->at == start)
+    if (json->at == start || (json->at - start > 1 && *start == '0'))
     {
         jsonFail(json);
     }
+    jsonEndScalar(json);
     return negative ? result : -result;
-}
-
-static u32 jsonHex4(Str8 raw, uptr at)
-{
-    u32 result = 0;
-    for (uptr i = at; i < at + 4; i += 1)
-    {
-        i32 digit = i < raw.size ? str32HexDigit(raw.data[i]) : -1;
-        if (digit < 0)
-        {
-            return 0xFFFFFFFF;
-        }
-        result = result * 16 + (u32)digit;
-    }
-    return result;
-}
-
-// NOTE: The raw byte count bounds the decoded codepoint count. Go writes <, > and & as \u escapes.
-Str32 jsonString(MemoryStack* stack, JsonReader* json)
-{
-    Str8 raw = jsonRawString(json);
-    Str32 result = {0};
-    if (!raw.size)
-    {
-        return result;
-    }
-    u32* out = mmStackPushAligned(stack, raw.size * sizeof(u32), _Alignof(u32));
-    if (!out)
-    {
-        jsonFail(json);
-        return result;
-    }
-    uptr size = 0;
-    for (uptr at = 0; at < raw.size;)
-    {
-        if (raw.data[at] != '\\')
-        {
-            out[size] = utf8Decode(raw, &at);
-            size += 1;
-            continue;
-        }
-        at += 1;
-        u8 escape = raw.data[at];
-        at += 1;
-        // NOTE: The one-character escapes, and what each stands for.
-        static const char escapes[] = "\"\\/bfnrt";
-        static const char meanings[] = "\"\\/\b\f\n\r\t";
-        const char* found = escape ? strchr(escapes, escape) : 0;
-        if (found)
-        {
-            out[size] = (u8)meanings[found - escapes];
-            size += 1;
-            continue;
-        }
-        u32 codepoint = escape == 'u' ? jsonHex4(raw, at) : 0xFFFFFFFF;
-        if (codepoint == 0xFFFFFFFF)
-        {
-            jsonFail(json);
-            return result;
-        }
-        at += 4;
-        if (codepoint >= 0xD800 && codepoint < 0xDC00 &&
-            at + 1 < raw.size && raw.data[at] == '\\' && raw.data[at + 1] == 'u')
-        {
-            u32 low = jsonHex4(raw, at + 2);
-            if (low >= 0xDC00 && low < 0xE000)
-            {
-                codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
-                at += 6;
-            }
-        }
-        out[size] = codepoint >= 0xD800 && codepoint < 0xE000 ? UTF8_REPLACEMENT : codepoint;
-        size += 1;
-    }
-    result.data = out;
-    result.size = size;
-    return result;
 }

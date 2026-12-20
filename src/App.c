@@ -125,7 +125,8 @@ typedef struct AppState
     Str8 dirMarkerPath; // NOTE: A zero-byte file beside the exe, uploaded as a folder's ".dir".
     Str32 transferError;
     b32 areTransfersShown;
-    UiScroll transferListScroll;
+    u32 transferTab;
+    UiScroll transferListScroll[3];
     UiScroll transfersBodyScroll; // NOTE: Only pads the Transfers window; it never scrolls.
     UiScroll promptScroll; // NOTE: Only pads the overwrite prompt.
     MemoryStack pendingStack;
@@ -813,11 +814,9 @@ static RemoteConnection appGetSelectedConnection(void)
 }
 
 // NOTE: Lists the selected remote from its root: its bucket, or the bucket list when it has none.
-// NOTE: Finished transfers belong to the remote that was open, like a restart would forget them.
 static void appOpenSelectedRemote(void)
 {
     g_App.selectionAnchor = APP_NO_SELECTION_ANCHOR;
-    xferClearFinished(&g_App.transferQueue);
     if (!g_App.remoteCount)
     {
         fiClose(&g_App.fileIndex);
@@ -1122,6 +1121,7 @@ static void appDrawTransfersBar(UiContext* ui)
     // NOTE: Not "Transfers": that is the window's id.
     if (uiButton(ui, Str32Lit("Transfers..."), 100.0f))
     {
+        g_App.transferTab = 0;
         g_App.areTransfersShown = 1;
     }
     if (g_App.transferError.size)
@@ -1143,26 +1143,42 @@ static void appDrawTransfers(UiContext* ui)
     };
     TransferQueue* queue = &g_App.transferQueue;
     uiBeginModal(ui, Str32Lit("Transfers"), 860.0f, 480.0f);
+    const Str32 tabs[] = {Str32Lit("Pending"), Str32Lit("Done"), Str32Lit("Failed")};
+    uiTabs(ui, tabs, ArrayCount(tabs), &g_App.transferTab);
+    TransferHistory* histories[] = {0, &queue->done, &queue->failed};
+    TransferHistory* history = histories[g_App.transferTab];
+
     // NOTE: Inside the padding the body scroll has no height limit to measure: take the panel's.
     f32 footerHeight = APP_BUTTON_HEIGHT + UI_SPACING;
     f32 listHeight = fMax(uiGetRemainingLayoutHeight(ui) - 2.0f * 12.0f - footerHeight, APP_BUTTON_HEIGHT);
     uiBeginScroll(ui, Str32Lit("Transfers body"), &g_App.transfersBodyScroll, 0, 0, 12.0f);
-    uiBeginScroll(ui, Str32Lit("Transfer list"), &g_App.transferListScroll, 0, listHeight, 0.0f);
-    u32 rowCount = xferGetRowCount(queue);
+    uiBeginScroll(ui, Str32Lit("Transfer list"), &g_App.transferListScroll[g_App.transferTab], 0, listHeight, 0.0f);
+    u32 rowCount = history ? history->entryCount : xferGetRowCount(queue);
     if (!rowCount)
     {
         appDrawMessage(ui, Str32Lit("No transfers."), APP_TEXT_COLOR);
     }
     // NOTE: The queue can't change while its rows are walked: a pressed button acts after the loop.
     TransferRow canceledRow = {0};
-    TransferRow retriedRow = {0};
     b32 isCancelPressed = 0;
-    b32 isRetryPressed = 0;
     UiList list = uiBeginList(ui, rowCount, APP_BUTTON_HEIGHT);
-    TransferRowIterator rows = xferBeginRows(queue, list.first);
-    TransferRow row;
-    for (u32 i = list.first; i < list.end && xferNextRow(&rows, &row); i += 1)
+    TransferRowIterator rows = {0};
+    if (!history)
     {
+        rows = xferBeginRows(queue, list.first);
+    }
+    TransferRow row;
+    for (u32 i = list.first; i < list.end; i += 1)
+    {
+        if (history)
+        {
+            row = xferGetHistoryRow(history, i);
+        }
+        else if (!xferNextRow(&rows, &row))
+        {
+            break;
+        }
+
         TransferRow* transfer = &row;
         b32 isDownload = transfer->direction == TransferDirection_Download;
         b32 hasFailed = transfer->state == TransferState_Failed;
@@ -1187,11 +1203,6 @@ static void appDrawTransfers(UiContext* ui)
                 isCancelPressed = 1;
             }
         }
-        else if (transfer->state != TransferState_Done && uiButton(ui, Str32Lit("Retry"), 60.0f))
-        {
-            retriedRow = row;
-            isRetryPressed = 1;
-        }
         uiEndRow(ui);
         uiPopId(ui);
     }
@@ -1200,13 +1211,9 @@ static void appDrawTransfers(UiContext* ui)
     {
         xferCancel(queue, &canceledRow);
     }
-    if (isRetryPressed)
-    {
-        xferRetry(queue, &retriedRow);
-    }
     uiEndScroll(ui);
     uiBeginRow(ui);
-    if (uiButton(ui, Str32Lit("Clear finished"), 120.0f))
+    if (uiButton(ui, Str32Lit("Clear"), 120.0f))
     {
         xferClearFinished(queue);
         Str32 noError = {0};
@@ -1528,7 +1535,15 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         .first = &g_App.frame,
         .second = &g_App.secondFrame,
     };
-    xferCreate(&g_App.transferQueue, &g_App.blocks, scratch);
+    Str8 doneName = g_App.isScript ? Str8Lit("done-test.jsonl") : Str8Lit("done.jsonl");
+    Str8 failedName = g_App.isScript ? Str8Lit("failed-test.jsonl") : Str8Lit("failed.jsonl");
+    Str8 donePath = str8Concat(&g_App.permanent, exeDirectory, doneName);
+    Str8 failedPath = str8Concat(&g_App.permanent, exeDirectory, failedName);
+    if (!donePath.data || !failedPath.data ||
+        !xferCreate(&g_App.transferQueue, &g_App.blocks, scratch, &g_App.permanent, donePath, failedPath))
+    {
+        return 0;
+    }
     remoteCreate(&g_App.remoteFileSource, remoteStack, &g_App.frame);
     fiCreate(&g_App.fileIndex, &g_App.remoteFileSource);
     appOpenSelectedRemote();
@@ -1558,9 +1573,9 @@ b32 appUpdate(SysInput* input, f32 dt)
         connection = appGetSelectedConnection();
     }
     TransferUpdateResult transferResult = xferUpdate(&g_App.transferQueue, &connection, sysGetSeconds());
-    if (transferResult.didRunOutOfBlocks)
+    if (g_App.transferQueue.done.hasFileError || g_App.transferQueue.failed.hasFileError)
     {
-        g_App.transferError = Str32Lit("Out of memory: every transfer stopped.");
+        g_App.transferError = Str32Lit("Couldn't read or save transfer history.");
     }
     // NOTE: The folder the uploads went into shows them; a listing of another folder is left alone.
     if (transferResult.didUploadsFinish && g_App.fileIndex.dirPath.size && !isLoading)

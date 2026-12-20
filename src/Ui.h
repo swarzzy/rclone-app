@@ -78,7 +78,7 @@
 // click; the widgets until uiEndItem lay out left to right over it, their ids under the item's. The caller keeps the
 // selection and passes it in: a selected item is drawn highlighted and dumps value 1.
 // Every widget in a list row must be the row's height: uiBeginList assumes one height. The app's Transfers window uses
-// widget-high rows (text, bar, Cancel or Retry).
+// widget-high rows (text, bar, Cancel on Pending, read-only on Done and Failed).
 //
 // DROPDOWN POPUP
 // Only one dropdown list can be open. uiDropdown copies its items; uiEnd draws the list last, on top of everything and

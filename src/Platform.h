@@ -182,3 +182,15 @@ b32 sysGetKeyDown(const SysInput* input, Key key);
 b32 sysGetKeyPressed(const SysInput* input, Key key);
 u32 sysGetKeyPressCount(const SysInput* input, Key key);
 
+
+// A single writer, shared with readers. Open creates a missing file.
+typedef struct SysFile
+{
+    void* handle;
+    uptr size;
+} SysFile;
+
+SysFile sysOpenFile(MemoryStack* scratch, Str8 path);
+b32 sysReadAt(SysFile file, uptr offset, void* data, uptr size);
+b32 sysAppendFile(SysFile* file, Str8 data);
+b32 sysTruncateFile(SysFile* file, uptr size);

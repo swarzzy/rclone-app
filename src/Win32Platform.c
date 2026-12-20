@@ -221,35 +221,9 @@ static void win32InitLog(void)
     }
 }
 
-// Pushes a NUL-terminated UTF-16 copy of s with room for extraChars more characters. Returns 0
-// on invalid UTF-8 or when the stack is full.
-static wchar_t* win32ToWide(MemoryStack* stack, Str8 s, u32 extraChars)
-{
-    int count = 0;
-    if (s.size > 0)
-    {
-        if (s.size > INT_MAX)
-        {
-            return 0;
-        }
-        count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (char*)s.data, (int)s.size, NULL, 0);
-        if (count == 0)
-        {
-            return 0;
-        }
-    }
-    wchar_t* wide = mmStackPushAligned(stack, ((uptr)count + extraChars + 1) * sizeof(wchar_t), sizeof(wchar_t));
-    if (!wide)
-    {
-        return 0;
-    }
-    if (count > 0)
-    {
-        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (char*)s.data, (int)s.size, wide, count);
-    }
-    wide[count] = 0;
-    return wide;
-}
+#undef MM_SCOPE_NAME
+#include "Win32File.c"
+#define MM_SCOPE_NAME "Platform"
 
 // Pushes a UTF-8 copy of count UTF-16 units.
 static b32 win32FromWide(MemoryStack* stack, const wchar_t* wide, int count, Str8* out)

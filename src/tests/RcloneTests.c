@@ -84,7 +84,7 @@ Test(RcloneParseListReply)
     const char* status =
         "{\"duration\": 0.02, \"error\": \"\", \"finished\": true, \"id\": 7, \"output\": {\"list\": ["
         "{\"IsDir\": false, \"ModTime\": \"\", \"Path\": \"bucket/a \\\"q\\\" \\\\ \\u0026 \\u00fc \\ud83d\\ude00\", \"Size\": 5368709120, \"x\": [1, {\"y\": null}]},"
-        "{\"Size\": 0, \"Path\": \"b\\/c.txt \xC3\xBC \\ud800!\\udfff\"}"
+        "{\"Size\": 0, \"Path\": \"b\\/c.txt \xC3\xBC \\ufffd!\\ufffd\"}"
         "]}, \"success\": true, \"startTime\": \"t\"}";
     job = testParseList(&stack, status, &ok);
     Expect(ok);

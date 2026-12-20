@@ -61,7 +61,7 @@ To add a test:
 
 - `playground.exe` and `rclone-app.exe` take the same flags.
 - `--ui-overlay`, first: opens the debug overlay and aims the script and dump at its widgets.
-- Under a script, `rclone-app.exe` uses `remotes-test.ini` and `app-test.ini` beside the exe and leaves `remotes.ini` and `app.ini` alone.
+- Under a script, `rclone-app.exe` uses `remotes-test.ini`, `app-test.ini`, `done-test.jsonl` and `failed-test.jsonl` beside the exe. Normal settings and history stay untouched.
 - Under a script, file dialogs don't show: the app takes the paths of the script's last `dialog` command (`src/UiScript.h`).
 
 ### UI test scripts
@@ -72,7 +72,8 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | --- | --- | --- |
 | `App.txt` | `rclone-app.exe` | no remotes: only the remote picker, no file list |
 | `FileList.txt` | `rclone-app.exe` on the fake server (below) | adds its remote; browsing, `..` while loading, sorting, the 10,000 cap, switching remote, a failed listing; ends with no remotes |
-| `Transfers.txt` | `rclone-app.exe` on the fake server (below) | upload with a missing `.dir`, download back with `expect-file`, overwrite prompt (skip, overwrite, apply to remaining), 12 files with a cancel and retry, remote locked while they run; ends with no remotes |
+| `Transfers.txt` | `rclone-app.exe` on the fake server | upload with a missing `.dir`, check Done, leave the remote for the next launch |
+| `TransfersRestart.txt` | same exe and server, immediately after `Transfers.txt` | persisted upload, download and overwrite prompts, cancel one of 12, remote lock, Failed and Clear. Ends empty |
 | `RemoteSetup.txt` | `rclone-app.exe` | from an empty remote list: add, edit, select, delete; both INI files via `expect-file`; ends empty |
 | `Playground.txt` | `playground.exe` | every playground widget |
 | `Text.txt` | `playground.exe` | text alignment, line height, letter spacing, box width, markup |
@@ -80,7 +81,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `DebugOverlay.txt` | `playground.exe --ui-overlay` | the debug overlay |
 | `DeviceLoss.txt` | `playground.exe` | GPU drop rebuilds the device; then `cmp build/device-before.png build/device-after.png` must succeed |
 
-`FileList.txt` needs the delayed [fake S3 server](#fake-s3-server) over `UiFixture.txt`, which the build writes beside the exe (`fake-bucket/` with `sub/`, `many` (300 files), `huge` (10,050)): copy the build folder, run `s3-fake-server.exe UiFixture.txt 8091 300` in the copy and wait for its "Serving" line (seeding 10,359 objects takes about a minute). `Transfers.txt` needs `s3-fake-server.exe TransferFixture.txt 8092 300` in another fresh copy, with no `downloads` folder.
+`FileList.txt` needs the delayed [fake S3 server](#fake-s3-server) over `UiFixture.txt`, which the build writes beside the exe (`fake-bucket/` with `sub/`, `many` (300 files), `huge` (10,050)): copy the build folder, run `s3-fake-server.exe UiFixture.txt 8091 300` in the copy and wait for its "Serving" line (seeding 10,359 objects takes about a minute). `Transfers.txt` needs `s3-fake-server.exe TransferFixture.txt 8092 300` in another fresh copy, with no `downloads` folder. Use a clean app folder too. Run `TransfersRestart.txt` in a second launch against the same server.
 
 ## App
 
@@ -106,9 +107,11 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - Upload...: the files picked in the Open dialog go into the open folder, plus a `.dir` when the folder has none (from the zero-byte `dir-marker` written beside the exe). The folder is listed again when the uploads end. Disabled while listing, on a failed listing, at the bucket list and in a listing cut at the 10,000 cap.
 - An existing target (a local file, or a name in the open folder's listing) asks Overwrite / Skip / Cancel all first, with "Apply to remaining" when more exist; nothing starts until every one is answered.
 - The [transfer queue](src/Transfer.h) runs each file as its own rclone `operations/copyfile` job (`_async`), at most 4 at a time, polling `job/status` and the job's `core/stats` bytes every 0.2 s.
-- Queue memory: pending transfers wait in a FIFO in 64 KB blocks from the app's block allocator, the 4 running ones in fixed slots, failed and done ones in their own block chains; a transfer is copied as it moves. Pending blocks go back as transfers start; Clear finished frees the failed and done ones. Both paths together must fit a block (about 16K characters). If a moving transfer finds no block left (the pool reserves 128 GB), every job stops and the list clears, with an out-of-memory message.
-- Every job uses the selected remote, so the remote picker, Add remote and Edit remote are disabled while a transfer is pending or running; switching or editing a remote clears finished transfers.
-- Bottom bar: running and queued counts, bytes of every listed transfer, Transfers... button. The Transfers window lists running, then queued, then failed, then done transfers, each with target, progress, bytes and state (queued, running, done, failed with rclone's error, canceled), Cancel or Retry, Clear finished and Cancel all.
+- Pending shows the four running slots above the FIFO queue in 64 KB blocks. Both paths together must fit a block (about 16K characters). Pending blocks go back as transfers start. Cancel and Cancel all move transfers to Failed.
+- Finished transfers append to `done.jsonl` or `failed.jsonl` beside the exe. They survive restarts and remote changes. Clear truncates both files. The picker, Add remote and Edit remote stay disabled while transfers run or wait.
+- Done and Failed show the newest 2048 and 1024 entries respectively, newest first. Their fixed UTF-32 rings use about 41 MB. Slots clip local paths to 2048 characters, remote paths to 1088 and errors to 1024. The files retain the full text.
+- Startup scans backwards in 64 KB chunks, drops any unterminated last line, then reads the tail once. Malformed lines are skipped. History and rclone replies share the streaming reader and string escaper in `Json.c`.
+- The bottom bar shows running and queued counts, bytes across all three tabs and Transfers... to open the window.
 - Not yet: folder transfers, drag and drop.
 
 ### Fake S3 server

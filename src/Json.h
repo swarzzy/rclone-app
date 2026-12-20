@@ -1,6 +1,6 @@
 #pragma once
 
-// A small reader for rclone's replies, not a general JSON parser. Strings decode to UTF-32.
+// Streaming JSON reader. Check failure and end after reading one value. Keys retain their raw escapes.
 
 #include "Memory.h"
 
@@ -9,6 +9,8 @@ typedef struct JsonReader
     const u8* at;
     const u8* end;
     b32 failed;
+    b32 afterValue;
+    u32 depth;
 } JsonReader;
 
 // Move to the end on failure so iteration stops.
@@ -29,3 +31,7 @@ b32 jsonBool(JsonReader* json);
 i64 jsonInteger(JsonReader* json);
 // Decode text into the caller's stack so it can outlive the reply bytes.
 Str32 jsonString(MemoryStack* stack, JsonReader* json);
+
+#define JSON_ESCAPED_MAX 6
+// Reserve JSON_ESCAPED_MAX bytes per input byte. Returns the end, without quotes or terminator.
+char* jsonEscape(char* at, const u8* s, uptr size);
