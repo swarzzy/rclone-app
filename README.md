@@ -61,7 +61,7 @@ To add a test:
 
 - `playground.exe` and `rclone-app.exe` take the same flags.
 - `--ui-overlay`, first: opens the debug overlay and aims the script and dump at its widgets.
-- Under a script, `rclone-app.exe` uses `remotes-test.ini`, `app-test.ini`, `done-test.jsonl` and `failed-test.jsonl` beside the exe. Normal settings and history stay untouched.
+- Under a script, `rclone-app.exe` uses `remotes-test.ini`, `app-test.ini`, `pending-test.jsonl`, `done-test.jsonl` and `failed-test.jsonl` beside the exe. Normal settings and history stay untouched.
 - Under a script, file dialogs don't show: the app takes the paths of the script's last `dialog` command (`src/UiScript.h`).
 
 ### UI test scripts
@@ -74,6 +74,8 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `FileList.txt` | `rclone-app.exe` on the fake server (below) | adds its remote; browsing, `..` while loading, sorting, the 10,000 cap, switching remote, a failed listing; ends with no remotes |
 | `Transfers.txt` | `rclone-app.exe` on the fake server | upload with a missing `.dir`, check Done, leave the remote for the next launch |
 | `TransfersRestart.txt` | same exe and server, immediately after `Transfers.txt` | persisted upload, download and overwrite prompts, cancel one of 12, remote lock, Failed and Clear. Ends empty |
+| `Pending.txt` | `rclone-app.exe` after TransfersRestart on the same server | exit with four uploads running and two queued |
+| `PendingRestart.txt` | same exe and server, immediately after Pending | automatic restart, all six Done, remove remote |
 | `RemoteSetup.txt` | `rclone-app.exe` | from an empty remote list: add, edit, select, delete; both INI files via `expect-file`; ends empty |
 | `Playground.txt` | `playground.exe` | every playground widget |
 | `Text.txt` | `playground.exe` | text alignment, line height, letter spacing, box width, markup |
@@ -108,9 +110,11 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - An existing target (a local file, or a name in the open folder's listing) asks Overwrite / Skip / Cancel all first, with "Apply to remaining" when more exist; nothing starts until every one is answered.
 - The [transfer queue](src/Transfer.h) runs each file as its own rclone `operations/copyfile` job (`_async`), at most 4 at a time, polling `job/status` and the job's `core/stats` bytes every 0.2 s.
 - Pending shows the four running slots above the FIFO queue in 64 KB blocks. Both paths together must fit a block (about 16K characters). Pending blocks go back as transfers start. Cancel and Cancel all move transfers to Failed.
+- `pending.jsonl` beside the exe holds the queue and allows one writer. Each add appends a flushed PEND line. Completion writes history first, then overwrites and flushes the four state bytes (DONE, FAIL or CANC). A crash between writes can repeat a transfer.
+- Launch scans forward, drops a torn tail, skips malformed lines and empties the file if nothing remains pending. Missing remotes and missing or changed upload sources (size or last write time) go to Failed. The saved remote is selected and remaining files restart automatically from byte zero.
 - Finished transfers append to `done.jsonl` or `failed.jsonl` beside the exe. They survive restarts and remote changes. Clear truncates both files. The picker, Add remote and Edit remote stay disabled while transfers run or wait.
 - Done and Failed show the newest 2048 and 1024 entries respectively, newest first. Their fixed UTF-32 rings use about 41 MB. Slots clip local paths to 2048 characters, remote paths to 1088 and errors to 1024. The files retain the full text.
-- Startup scans backwards in 64 KB chunks, drops any unterminated last line, then reads the tail once. Malformed lines are skipped. History and rclone replies share the streaming reader and string escaper in `Json.c`.
+- History startup scans backwards in 64 KB chunks, drops any unterminated last line, then reads the tail once. Malformed lines are skipped. History and rclone replies share the streaming reader and string escaper in `Json.c`.
 - The bottom bar shows running and queued counts, bytes across all three tabs and Transfers... to open the window.
 - Not yet: folder transfers, drag and drop.
 

@@ -34,6 +34,24 @@ static wchar_t* win32ToWide(MemoryStack* stack, Str8 s, u32 extraChars)
     return wide;
 }
 
+SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path)
+{
+    SysFileInfo info = {0};
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    wchar_t* widePath = win32ToWide(scratch, path, 0);
+    WIN32_FILE_ATTRIBUTE_DATA attributes = {0};
+    if (widePath && GetFileAttributesExW(widePath, GetFileExInfoStandard, &attributes) &&
+        !(attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        FILETIME time = attributes.ftLastWriteTime;
+        info.modifiedTime = ((u64)time.dwHighDateTime << 32) | time.dwLowDateTime;
+        info.doesExist = 1;
+        info.size = ((uptr)attributes.nFileSizeHigh << 32) | attributes.nFileSizeLow;
+    }
+    mmStackRewind(scratch, mark);
+    return info;
+}
+
 SysFile sysOpenFile(MemoryStack* scratch, Str8 path)
 {
     SysFile result = {0};
@@ -75,11 +93,21 @@ b32 sysReadAt(SysFile file, uptr offset, void* data, uptr size)
         ReadFile(file.handle, data, (DWORD)size, &count, NULL) && count == size;
 }
 
-b32 sysAppendFile(SysFile* file, Str8 data)
+b32 sysWriteAt(SysFile file, uptr offset, Str8 data)
 {
     DWORD count = 0;
-    if (data.size > UINT32_MAX || !win32Seek(*file, file->size) ||
-        !WriteFile(file->handle, data.data, (DWORD)data.size, &count, NULL) || count != data.size)
+    return data.size <= UINT32_MAX && win32Seek(file, offset) &&
+        WriteFile(file.handle, data.data, (DWORD)data.size, &count, NULL) && count == data.size;
+}
+
+b32 sysFlushFile(SysFile file)
+{
+    return FlushFileBuffers(file.handle);
+}
+
+b32 sysAppendFile(SysFile* file, Str8 data)
+{
+    if (!sysWriteAt(*file, file->size, data))
     {
         return 0;
     }

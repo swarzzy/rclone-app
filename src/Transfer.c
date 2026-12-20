@@ -12,6 +12,7 @@
 // NOTE: A chain entry: this header, then the remote path, the local path, as u32 characters.
 struct TransferEntry
 {
+    uptr lineOffset;
     uptr entrySize; // NOTE: Bytes, header and texts, rounded up to 8.
     TransferDirection direction;
     b32 isRemoved; // NOTE: A hole: the transfer moved to another collection.
@@ -137,7 +138,7 @@ static TransferEntry* xferNextEntry(u8** block, uptr* offset)
     return 0;
 }
 
-static b32 xferAppend(TransferQueue* queue, TransferChain* chain, TransferEntry values, Str32 remotePath, Str32 localPath)
+static TransferEntry* xferAppend(TransferQueue* queue, TransferChain* chain, TransferEntry values, Str32 remotePath, Str32 localPath)
 {
     uptr textLength = remotePath.size + localPath.size;
     uptr entrySize = AlignTo(sizeof(TransferEntry) + textLength * sizeof(u32), u64);
@@ -166,7 +167,7 @@ static b32 xferAppend(TransferQueue* queue, TransferChain* chain, TransferEntry 
     chain->entryCount += 1;
     chain->uploadCount += values.direction == TransferDirection_Upload;
     chain->size += values.size;
-    return 1;
+    return entry;
 }
 
 static void xferRemove(TransferQueue* queue, TransferChain* chain, u8* block, TransferEntry* entry)
@@ -277,9 +278,15 @@ TransferRow xferGetHistoryRow(TransferHistory* history, u32 index)
     return history->slots[slot].row;
 }
 
-static b32 xferWriteLine(MemoryStack* scratch, TransferHistory* history, TransferRow row)
+typedef struct PendingSource
 {
-    Str32 fields[] = {row.remotePath, row.localPath, row.error};
+    Str32 remoteName;
+    i64 modifiedTime;
+} PendingSource;
+
+static b32 xferWriteLine(MemoryStack* scratch, SysFile* file, TransferRow row, PendingSource source)
+{
+    Str32 fields[] = {row.remotePath, row.localPath, source.remoteName.size ? source.remoteName : row.error};
     Str8 texts[ArrayCount(fields)];
     uptr size = 256; // NOTE: Keys, punctuation, direction, state and two decimal counts.
     for (u32 i = 0; i < ArrayCount(fields); i += 1)
@@ -299,12 +306,19 @@ static b32 xferWriteLine(MemoryStack* scratch, TransferHistory* history, Transfe
     }
     const char* direction = row.direction == TransferDirection_Upload ? "upload" : "download";
     char* at = line;
-    at += stbsp_snprintf(at, (i32)(line + size - at), "{\"direction\":\"%s\",\"remote\":\"", direction);
+    *at++ = '{';
+    if (source.remoteName.size)
+    {
+        at += stbsp_snprintf(at, (i32)(line + size - at), "\"state\":\"PEND\",\"remoteName\":\"");
+        at = jsonEscape(at, texts[2].data, texts[2].size);
+        at += stbsp_snprintf(at, (i32)(line + size - at), "\",\"mtime\":%lld,", (long long)source.modifiedTime);
+    }
+    at += stbsp_snprintf(at, (i32)(line + size - at), "\"direction\":\"%s\",\"remote\":\"", direction);
     at = jsonEscape(at, texts[0].data, texts[0].size);
     at += stbsp_snprintf(at, (i32)(line + size - at), "\",\"local\":\"");
     at = jsonEscape(at, texts[1].data, texts[1].size);
     at += stbsp_snprintf(at, (i32)(line + size - at), "\",\"size\":%llu", (unsigned long long)row.size);
-    if (history->errors)
+    if (row.state == TransferState_Failed || row.state == TransferState_Canceled)
     {
         const char* state = row.state == TransferState_Canceled ? "canceled" : "failed";
         at += stbsp_snprintf(at, (i32)(line + size - at), ",\"state\":\"%s\",\"bytesDone\":%llu,\"error\":\"",
@@ -320,7 +334,7 @@ static b32 xferWriteLine(MemoryStack* scratch, TransferHistory* history, Transfe
         .data = (u8*)line,
         .size = (uptr)(at - line),
     };
-    return sysAppendFile(&history->file, bytes);
+    return sysAppendFile(file, bytes);
 }
 
 static void xferRecord(TransferQueue* queue, TransferRow row)
@@ -329,7 +343,8 @@ static void xferRecord(TransferQueue* queue, TransferRow row)
     uptr offset = history->file.size;
     MemoryStack* scratch = queue->scratch.first;
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "history line");
-    if (!history->hasFileError && !xferWriteLine(scratch, history, row))
+    PendingSource source = {0};
+    if (!history->hasFileError && !xferWriteLine(scratch, &history->file, row, source))
     {
         history->hasFileError = 1;
     }
@@ -337,7 +352,31 @@ static void xferRecord(TransferQueue* queue, TransferRow row)
     xferPushHistory(history, row, offset);
 }
 
-static b32 xferParseLine(MemoryStack* scratch, Str8 line, b32 isFailed, TransferRow* row)
+static b32 xferSetState(TransferQueue* queue, uptr offset, TransferState state)
+{
+    Str8 value = Str8Lit("FAIL");
+    if (state == TransferState_Done)
+    {
+        value = Str8Lit("DONE");
+    }
+    else if (state == TransferState_Canceled)
+    {
+        value = Str8Lit("CANC");
+    }
+    return sysWriteAt(queue->pendingFile, offset + 10, value) && sysFlushFile(queue->pendingFile);
+}
+
+static void xferFinish(TransferQueue* queue, TransferRow row, uptr offset)
+{
+    xferRecord(queue, row);
+    TransferHistory* history = row.state == TransferState_Done ? &queue->done : &queue->failed;
+    if (history->hasFileError || !xferSetState(queue, offset, row.state))
+    {
+        queue->hasPendingFileError = 1;
+    }
+}
+
+static b32 xferParseLine(MemoryStack* scratch, Str8 line, b32 isFailed, TransferRow* row, PendingSource* source)
 {
     JsonReader json =
     {
@@ -367,6 +406,14 @@ static b32 xferParseLine(MemoryStack* scratch, Str8 line, b32 isFailed, Transfer
         else if (jsonKeyIs(key, "size"))
         {
             size = jsonInteger(&json);
+        }
+        else if (source && jsonKeyIs(key, "remoteName"))
+        {
+            source->remoteName = jsonString(scratch, &json);
+        }
+        else if (source && jsonKeyIs(key, "mtime"))
+        {
+            source->modifiedTime = jsonInteger(&json);
         }
         else if (isFailed && jsonKeyIs(key, "state"))
         {
@@ -485,9 +532,10 @@ static b32 xferLoadHistory(TransferQueue* queue, TransferHistory* history, uptr 
                 };
                 MemoryStackMark lineMark = mmStackGetMarkNamed(scratch, "history text");
                 TransferRow row = {0};
-                if (xferParseLine(scratch, line, history->errors != 0, &row))
+                if (xferParseLine(scratch, line, history->errors != 0, &row, 0))
                 {
-                    row.transferId = queue->nextTransferId++;
+                    row.transferId = queue->nextTransferId;
+        queue->nextTransferId += 1;
                     xferPushHistory(history, row, start + lineStart);
                 }
                 mmStackRewind(scratch, lineMark);
@@ -521,9 +569,16 @@ static b32 xferCreateHistory(TransferQueue* queue, TransferHistory* history, Mem
     return 1;
 }
 
-b32 xferCreate(TransferQueue* queue, BlockAllocator* blocks, Scratch scratch, MemoryStack* permanent, Str8 donePath, Str8 failedPath)
+b32 xferCreate(TransferQueue* queue, BlockAllocator* blocks, Scratch scratch, MemoryStack* permanent, Str8 pendingPath, Str8 donePath, Str8 failedPath)
 {
     Assert(blocks->blockSize == XFER_BLOCK_SIZE);
+    queue->pendingFile = sysOpenFile(scratch.first, pendingPath);
+    queue->hasPendingFileError = 0;
+    if (!queue->pendingFile.handle)
+    {
+        return 0;
+    }
+
     queue->blocks = blocks;
     queue->scratch = scratch;
     queue->lastPollTime = 0.0;
@@ -541,21 +596,166 @@ b32 xferCreate(TransferQueue* queue, BlockAllocator* blocks, Scratch scratch, Me
         xferCreateHistory(queue, &queue->failed, permanent, failedPath, XFER_FAILED_SLOT_COUNT);
 }
 
+static TransferEntry* xferEnqueue(TransferQueue* queue, TransferRow row, uptr offset)
+{
+    TransferEntry values =
+    {
+        .lineOffset = offset,
+        .direction = row.direction,
+        .size = row.size,
+        .transferId = queue->nextTransferId,
+    };
+    queue->nextTransferId += 1;
+    return xferAppend(queue, &queue->pending, values, row.remotePath, row.localPath);
+}
+
 b32 xferAdd(TransferQueue* queue, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size)
 {
-    if (remotePath.size + localPath.size > XFER_MAX_TEXT_LENGTH)
+    if (!queue->remoteName.size || queue->hasPendingFileError || remotePath.size + localPath.size > XFER_MAX_TEXT_LENGTH)
     {
         return 0;
     }
 
-    TransferEntry values =
+    TransferRow row =
     {
         .direction = direction,
+        .remotePath = remotePath,
+        .localPath = localPath,
         .size = size,
-        .transferId = queue->nextTransferId,
     };
-    queue->nextTransferId += 1;
-    return xferAppend(queue, &queue->pending, values, remotePath, localPath);
+    uptr offset = queue->pendingFile.size;
+    TransferEntry* entry = xferEnqueue(queue, row, offset);
+    if (!entry)
+    {
+        return 0;
+    }
+
+    MemoryStack* scratch = queue->scratch.first;
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "pending line");
+    PendingSource source =
+    {
+        .remoteName = queue->remoteName,
+    };
+    if (direction == TransferDirection_Upload)
+    {
+        SysFileInfo info = sysGetFileInfo(scratch, utf8FromStr32(scratch, localPath));
+        source.modifiedTime = (i64)info.modifiedTime;
+    }
+    b32 ok = xferWriteLine(scratch, &queue->pendingFile, row, source) && sysFlushFile(queue->pendingFile);
+    mmStackRewind(scratch, mark);
+    if (!ok)
+    {
+        xferRemove(queue, &queue->pending, queue->pending.lastBlock, entry);
+        sysTruncateFile(&queue->pendingFile, offset);
+        queue->hasPendingFileError = 1;
+    }
+    return ok;
+}
+
+static b32 xferRestoreLine(TransferQueue* queue, Str8 line, uptr offset, Str32* names, u32 nameCount, u32* selected)
+{
+    Str8 prefix = Str8Lit("{\"state\":\"PEND\"");
+    if (line.size < prefix.size || memcmp(line.data, prefix.data, prefix.size))
+    {
+        return 1;
+    }
+
+    MemoryStack* scratch = queue->scratch.first;
+    PendingSource source =
+    {
+        .modifiedTime = -1,
+    };
+    TransferRow row = {0};
+    if (!xferParseLine(scratch, line, 0, &row, &source) || !source.remoteName.size ||
+        (row.direction == TransferDirection_Upload && source.modifiedTime < 0) ||
+        row.remotePath.size + row.localPath.size > XFER_MAX_TEXT_LENGTH)
+    {
+        return 1;
+    }
+
+    u32 index = 0;
+    while (index < nameCount && !str32Equals(names[index], source.remoteName))
+    {
+        index += 1;
+    }
+    if (index == nameCount)
+    {
+        row.error = Str32Lit("Remote missing");
+    }
+    else if (row.direction == TransferDirection_Upload)
+    {
+        SysFileInfo info = sysGetFileInfo(scratch, utf8FromStr32(scratch, row.localPath));
+        if (!info.doesExist || info.size != row.size || info.modifiedTime != (u64)source.modifiedTime)
+        {
+            row.error = Str32Lit("Source changed");
+        }
+    }
+
+    if (row.error.size)
+    {
+        row.state = TransferState_Failed;
+        row.bytesDone = 0;
+        row.transferId = queue->nextTransferId++;
+        xferFinish(queue, row, offset);
+        return !queue->hasPendingFileError;
+    }
+
+    if (queue->pending.entryCount && index != *selected)
+    {
+        return 0;
+    }
+    *selected = index;
+    return xferEnqueue(queue, row, offset) != 0;
+}
+
+b32 xferLoadPending(TransferQueue* queue, Str32* names, u32 nameCount, u32* selected)
+{
+    SysFile* file = &queue->pendingFile;
+    MemoryStack* scratch = queue->scratch.first;
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "pending scan");
+    uptr chunkSize = Kilobytes(64);
+    u8* chunk = mmStackPush(scratch, chunkSize);
+    // NOTE: Even a control character expands to at most six bytes. Skip longer malformed lines.
+    uptr capacity = XFER_MAX_TEXT_LENGTH * JSON_ESCAPED_MAX + Kilobytes(2);
+    u8* data = mmStackPush(scratch, capacity);
+    b32 ok = chunk && data;
+    uptr start = 0;
+    for (uptr at = 0; ok && at < file->size; at += chunkSize)
+    {
+        uptr size = file->size - at;
+        if (size > chunkSize)
+        {
+            size = chunkSize;
+        }
+        ok = sysReadAt(*file, at, chunk, size);
+        for (uptr i = 0; ok && i < size; i += 1)
+        {
+            uptr length = at + i - start;
+            if (chunk[i] == '\n')
+            {
+                if (length <= capacity)
+                {
+                    Str8 line =
+                    {
+                        .data = data,
+                        .size = length,
+                    };
+                    MemoryStackMark lineMark = mmStackGetMarkNamed(scratch, "pending entry");
+                    ok = xferRestoreLine(queue, line, start, names, nameCount, selected);
+                    mmStackRewind(scratch, lineMark);
+                }
+                start = at + i + 1;
+            }
+            else if (length < capacity)
+            {
+                data[length] = chunk[i];
+            }
+        }
+    }
+    mmStackRewind(scratch, mark);
+
+    uptr keep = queue->pending.entryCount ? start : 0;
+    return ok && (keep == file->size || sysTruncateFile(file, keep));
 }
 
 // NOTE: A finished job moves its transfer to done or failed, with rclone's error copied into the entry.
@@ -580,7 +780,7 @@ static void xferFinishJobCall(TransferQueue* queue, ActiveTransfer* active, Rclo
         .localPath = xferGetActiveLocalPath(active),
         .error = job->error,
     };
-    xferRecord(queue, row);
+    xferFinish(queue, row, active->lineOffset);
     active->isUsed = 0;
     queue->runningCount -= 1;
     queue->hasUploadSucceeded |= !hasFailed && row.direction == TransferDirection_Upload;
@@ -604,6 +804,7 @@ static void xferStartNext(TransferQueue* queue, const RemoteConnection* connecti
     Assert(active);
 
     TransferEntry* entry = xferGetPendingHead(queue);
+    active->lineOffset = entry->lineOffset;
     active->isUsed = 1;
     active->direction = entry->direction;
     active->size = entry->size;
@@ -793,7 +994,8 @@ void xferCancel(TransferQueue* queue, const TransferRow* row)
         active->isUsed = 0;
         queue->runningCount -= 1;
     }
-    xferRecord(queue, canceled);
+    uptr offset = row->entry ? row->entry->lineOffset : queue->active[row->activeIndex].lineOffset;
+    xferFinish(queue, canceled, offset);
     if (row->state == TransferState_Queued)
     {
         xferRemove(queue, &queue->pending, row->block, row->entry);

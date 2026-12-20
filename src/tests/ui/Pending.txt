@@ -1,0 +1,16 @@
+# Exit with four running and two waiting. Continue with PendingRestart.txt.
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Name"
+type "Fake"
+click "Remote setup/Endpoint"
+type "http://127.0.0.1:8092"
+click "Remote setup/Bucket"
+type "transfer-bucket"
+click "Remote setup/Save"
+wait drop present
+click batch
+wait file1.txt present
+dialog "S3Fixture.txt\nTransferFixture.txt\nUiFixture.txt\nassets\\icons\\cloud.png\nassets\\icons\\file.png\nassets\\icons\\folder.png"
+click Upload...
+wait "4 running, 2 queued" present

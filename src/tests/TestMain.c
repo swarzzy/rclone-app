@@ -313,6 +313,9 @@ static const TestCase g_Tests[] =
     TestEntry(TransferQueueRejectsTooLongPaths),
     TestEntry(TransferHistoryNeedsNoBlocks),
     TestEntry(TransferHistoryReload),
+    TestEntry(TransferPendingReload),
+    TestEntry(TransferPendingValidation),
+    TestEntry(TransferPendingWriteError),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

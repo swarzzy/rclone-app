@@ -18,6 +18,8 @@
 // where text leaves for the OS or a file: the app's clipboard sync and shot paths, the script file as read (decoded
 // once in uiScriptCreate) and its dump.
 //
+// Scripted app launches share pending-test.jsonl across restarts. Only one can run per exe folder.
+//
 // USAGE
 // One frame per update, between uiBegin and uiEnd. uiEnd returns 1 when a widget changed state: run one more update,
 // so the change gets drawn.

@@ -914,6 +914,8 @@ static void appContinuePendingTransfers(void)
         g_App.promptedTransferIndex += 1;
     }
     g_App.isOverwritePromptShown = 0;
+    AppRemote* remote = &g_App.remotes[g_App.selectedRemote];
+    g_App.transferQueue.remoteName = appGetRemoteField(remote, AppRemoteField_Name);
     b32 isAnyQueued = 0;
     for (u32 i = 0; i < g_App.pendingTransferCount; i += 1)
     {
@@ -935,7 +937,10 @@ static void appContinuePendingTransfers(void)
     Str8 noBytes = {0};
     if (isAnyQueued && g_App.pendingDirMarkerPath.size)
     {
-        if (!sysWriteFile(frame, g_App.dirMarkerPath, noBytes) ||
+        // NOTE: Another queued .dir may already depend on this file's write time.
+        SysFileInfo marker = sysGetFileInfo(frame, g_App.dirMarkerPath);
+        b32 needsMarker = !marker.doesExist || marker.size != 0;
+        if ((needsMarker && !sysWriteFile(frame, g_App.dirMarkerPath, noBytes)) ||
             !xferAdd(&g_App.transferQueue, TransferDirection_Upload, g_App.pendingDirMarkerPath,
                 utf8ToStr32(frame, g_App.dirMarkerPath), 0))
         {
@@ -1535,13 +1540,22 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         .first = &g_App.frame,
         .second = &g_App.secondFrame,
     };
+    Str8 pendingName = g_App.isScript ? Str8Lit("pending-test.jsonl") : Str8Lit("pending.jsonl");
+    Str8 pendingPath = str8Concat(&g_App.permanent, exeDirectory, pendingName);
     Str8 doneName = g_App.isScript ? Str8Lit("done-test.jsonl") : Str8Lit("done.jsonl");
     Str8 failedName = g_App.isScript ? Str8Lit("failed-test.jsonl") : Str8Lit("failed.jsonl");
     Str8 donePath = str8Concat(&g_App.permanent, exeDirectory, doneName);
     Str8 failedPath = str8Concat(&g_App.permanent, exeDirectory, failedName);
-    if (!donePath.data || !failedPath.data ||
-        !xferCreate(&g_App.transferQueue, &g_App.blocks, scratch, &g_App.permanent, donePath, failedPath))
+    Str32 names[APP_MAX_REMOTES];
+    for (u32 i = 0; i < g_App.remoteCount; i += 1)
     {
+        names[i] = appGetRemoteField(&g_App.remotes[i], AppRemoteField_Name);
+    }
+    if (!pendingPath.data || !donePath.data || !failedPath.data ||
+        !xferCreate(&g_App.transferQueue, &g_App.blocks, scratch, &g_App.permanent, pendingPath, donePath, failedPath) ||
+        !xferLoadPending(&g_App.transferQueue, names, g_App.remoteCount, &g_App.selectedRemote))
+    {
+        sysShowQueueError();
         return 0;
     }
     remoteCreate(&g_App.remoteFileSource, remoteStack, &g_App.frame);
@@ -1576,6 +1590,10 @@ b32 appUpdate(SysInput* input, f32 dt)
     if (g_App.transferQueue.done.hasFileError || g_App.transferQueue.failed.hasFileError)
     {
         g_App.transferError = Str32Lit("Couldn't read or save transfer history.");
+    }
+    if (g_App.transferQueue.hasPendingFileError)
+    {
+        g_App.transferError = Str32Lit("Couldn't save the queue. Transfers may repeat after restart.");
     }
     // NOTE: The folder the uploads went into shows them; a listing of another folder is left alone.
     if (transferResult.didUploadsFinish && g_App.fileIndex.dirPath.size && !isLoading)

@@ -1,0 +1,15 @@
+# Same server and app folder as Pending.txt.
+wait "4 running, 2 queued" present
+wait "0 running, 0 queued" present 20
+click Transfers...
+wait "Transfers/Done" present
+click "Transfers/Done"
+wait "Transfer list/done[5]" present
+expect "Transfer list/S3Fixture.txt" present
+expect "Transfer list/folder.png" present
+click "Transfers/Close"
+wait "Transfers/Close" absent
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "No remotes" present
