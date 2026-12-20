@@ -193,8 +193,7 @@ typedef struct SysFile
 
 SysFile sysOpenFile(MemoryStack* scratch, Str8 path);
 b32 sysReadAt(SysFile file, uptr offset, void* data, uptr size);
-b32 sysWriteAt(SysFile file, uptr offset, Str8 data);
+b32 sysWriteFileAt(SysFile file, uptr offset, Str8 data);
 b32 sysFlushFile(SysFile file);
-void sysShowQueueError(void);
 b32 sysAppendFile(SysFile* file, Str8 data);
 b32 sysTruncateFile(SysFile* file, uptr size);

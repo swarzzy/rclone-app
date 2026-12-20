@@ -93,7 +93,7 @@ b32 sysReadAt(SysFile file, uptr offset, void* data, uptr size)
         ReadFile(file.handle, data, (DWORD)size, &count, NULL) && count == size;
 }
 
-b32 sysWriteAt(SysFile file, uptr offset, Str8 data)
+b32 sysWriteFileAt(SysFile file, uptr offset, Str8 data)
 {
     DWORD count = 0;
     return data.size <= UINT32_MAX && win32Seek(file, offset) &&
@@ -107,7 +107,7 @@ b32 sysFlushFile(SysFile file)
 
 b32 sysAppendFile(SysFile* file, Str8 data)
 {
-    if (!sysWriteAt(*file, file->size, data))
+    if (!sysWriteFileAt(*file, file->size, data))
     {
         return 0;
     }

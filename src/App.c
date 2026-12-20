@@ -121,7 +121,7 @@ typedef struct AppState
     UiIcon fileIcon;
     u32 selectionAnchor; // NOTE: The entry Shift+click selects from, or APP_NO_SELECTION_ANCHOR.
 
-    TransferQueue transferQueue;
+    TransferManager transferManager;
     Str8 dirMarkerPath; // NOTE: A zero-byte file beside the exe, uploaded as a folder's ".dir".
     Str32 transferError;
     b32 areTransfersShown;
@@ -451,12 +451,12 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
 // NOTE: Every transfer runs on the selected remote: it stays fixed while one is pending or running.
 static b32 appAreTransfersActive(void)
 {
-    return g_App.transferQueue.runningCount || g_App.transferQueue.pending.entryCount;
+    return g_App.transferManager.runningCount || g_App.transferManager.pending.entryCount;
 }
 
 static Str32 appGetHistoryWarning(void)
 {
-    TransferQueue* queue = &g_App.transferQueue;
+    TransferManager* queue = &g_App.transferManager;
     Str32 warning = {0};
     if (queue->done.wasClearedAsCorrupt && queue->failed.wasClearedAsCorrupt)
     {
@@ -526,7 +526,7 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
 
     // NOTE: The status line, then the transfers bar.
     f32 statusHeight = APP_ROW_HEIGHT + APP_BUTTON_HEIGHT + 2.0f * UI_SPACING;
-    if (g_App.transferQueue.hasPendingFileError)
+    if (g_App.transferManager.hasPendingFileError)
     {
         statusHeight += APP_ROW_HEIGHT + UI_SPACING;
     }
@@ -951,7 +951,7 @@ static void appContinuePendingTransfers(void)
     }
     g_App.isOverwritePromptShown = 0;
     AppRemote* remote = &g_App.remotes[g_App.selectedRemote];
-    g_App.transferQueue.remoteName = appGetRemoteField(remote, AppRemoteField_Name);
+    g_App.transferManager.remoteName = appGetRemoteField(remote, AppRemoteField_Name);
     b32 isAnyQueued = 0;
     for (u32 i = 0; i < g_App.pendingTransferCount; i += 1)
     {
@@ -960,7 +960,7 @@ static void appContinuePendingTransfers(void)
         {
             continue;
         }
-        if (xferAdd(&g_App.transferQueue, pending->direction, pending->remotePath, pending->localPath, pending->size))
+        if (xferAdd(&g_App.transferManager, pending->direction, pending->remotePath, pending->localPath, pending->size))
         {
             isAnyQueued = 1;
         }
@@ -977,7 +977,7 @@ static void appContinuePendingTransfers(void)
         SysFileInfo marker = sysGetFileInfo(frame, g_App.dirMarkerPath);
         b32 needsMarker = !marker.doesExist || marker.size != 0;
         if ((needsMarker && !sysWriteFile(frame, g_App.dirMarkerPath, noBytes)) ||
-            !xferAdd(&g_App.transferQueue, TransferDirection_Upload, g_App.pendingDirMarkerPath,
+            !xferAdd(&g_App.transferManager, TransferDirection_Upload, g_App.pendingDirMarkerPath,
                 utf8ToStr32(frame, g_App.dirMarkerPath), 0))
         {
             g_App.transferError = Str32Lit("Couldn't queue the folder's .dir.");
@@ -1149,7 +1149,7 @@ static f32 appGetTransferFraction(uptr bytesDone, uptr size)
 // NOTE: Always at the bottom: what runs and waits, the bytes of every listed transfer, and the Transfers button.
 static void appDrawTransfersBar(UiContext* ui)
 {
-    TransferQueue* queue = &g_App.transferQueue;
+    TransferManager* queue = &g_App.transferManager;
     if (queue->hasPendingFileError)
     {
         uiBeginRow(ui);
@@ -1197,12 +1197,12 @@ static void appDrawTransfers(UiContext* ui)
         [TransferState_Failed] = Str32Lit("failed"),
         [TransferState_Canceled] = Str32Lit("canceled"),
     };
-    TransferQueue* queue = &g_App.transferQueue;
+    TransferManager* queue = &g_App.transferManager;
     uiBeginModal(ui, Str32Lit("Transfers"), 860.0f, 480.0f);
     const Str32 tabs[] = {Str32Lit("Pending"), Str32Lit("Done"), Str32Lit("Failed")};
     uiTabs(ui, tabs, ArrayCount(tabs), &g_App.transferTab);
-    TransferHistory* histories[] = {0, &queue->done, &queue->failed};
-    TransferHistory* history = histories[g_App.transferTab];
+    TransferRing* histories[] = {0, &queue->done, &queue->failed};
+    TransferRing* history = histories[g_App.transferTab];
 
     // NOTE: Inside the padding the body scroll has no height limit to measure: take the panel's.
     f32 footerHeight = APP_BUTTON_HEIGHT + UI_SPACING;
@@ -1603,10 +1603,11 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         names[i] = appGetRemoteField(&g_App.remotes[i], AppRemoteField_Name);
     }
     if (!pendingPath.data || !donePath.data || !failedPath.data ||
-        !xferCreate(&g_App.transferQueue, &g_App.blocks, scratch, &g_App.permanent, pendingPath, donePath, failedPath) ||
-        !xferLoadPending(&g_App.transferQueue, names, g_App.remoteCount, &g_App.selectedRemote))
+        !xferCreate(&g_App.transferManager, &g_App.blocks, scratch, &g_App.permanent, pendingPath, donePath, failedPath) ||
+        !xferLoadPending(&g_App.transferManager, names, g_App.remoteCount, &g_App.selectedRemote))
     {
-        sysShowQueueError();
+        // TODO: Show startup errors in an in-app error window.
+        LogError("Could not load the transfer queue. Another instance may already be running.");
         return 0;
     }
     remoteCreate(&g_App.remoteFileSource, remoteStack, &g_App.frame);
@@ -1637,7 +1638,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     {
         connection = appGetSelectedConnection();
     }
-    TransferUpdateResult transferResult = xferUpdate(&g_App.transferQueue, &connection, sysGetSeconds());
+    TransferUpdateResult transferResult = xferUpdate(&g_App.transferManager, &connection, sysGetSeconds());
     // NOTE: The folder the uploads went into shows them; a listing of another folder is left alone.
     if (transferResult.didUploadsFinish && g_App.fileIndex.dirPath.size && !isLoading)
     {

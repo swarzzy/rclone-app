@@ -2,7 +2,7 @@
 
 typedef struct TestTransfers
 {
-    TransferQueue queue;
+    TransferManager queue;
     BlockAllocator blocks;
     Str32 sourcePath;
     wchar_t* pendingPath;
@@ -18,7 +18,7 @@ typedef struct TestTransfers
 // NOTE: Big: kept off the C stack.
 static TestTransfers g_TestTransfers;
 
-static TransferQueue* testCreateTransfers(void)
+static TransferManager* testCreateTransfers(void)
 {
     testUseRcloneStub();
     TestTransfers* transfers = &g_TestTransfers;
@@ -83,9 +83,9 @@ static void testFreeTransfers(void)
 {
     ExpectEq(g_TestTransfers.scratch.used, 0);
     ExpectEq(g_TestTransfers.secondScratch.used, 0);
-    CloseHandle(g_TestTransfers.queue.done.db.file.handle);
-    CloseHandle(g_TestTransfers.queue.failed.db.file.handle);
-    CloseHandle(g_TestTransfers.queue.pendingDb.file.handle);
+    CloseHandle(g_TestTransfers.queue.db.done.handle);
+    CloseHandle(g_TestTransfers.queue.db.failed.handle);
+    CloseHandle(g_TestTransfers.queue.db.pending.handle);
     Expect(DeleteFileW(g_TestTransfers.pendingPath));
     Expect(DeleteFileW(g_TestTransfers.donePath));
     Expect(DeleteFileW(g_TestTransfers.failedPath));
@@ -95,7 +95,7 @@ static void testFreeTransfers(void)
     mmReleaseBlockAllocator(&g_TestTransfers.blocks);
 }
 
-static u32 testCountTransfers(TransferQueue* queue, TransferState state)
+static u32 testCountTransfers(TransferManager* queue, TransferState state)
 {
     if (state == TransferState_Done)
     {
@@ -111,7 +111,7 @@ static u32 testCountTransfers(TransferQueue* queue, TransferState state)
     return count;
 }
 
-static TransferRow testGetTransferRow(TransferQueue* queue, u32 index)
+static TransferRow testGetTransferRow(TransferManager* queue, u32 index)
 {
     if (index >= xferGetRowCount(queue))
     {
@@ -142,7 +142,7 @@ static Str32 testMakeLongPath(uptr length, u32 digit)
 
 Test(TransferQueueRunsFourAtATime)
 {
-    TransferQueue* queue = testCreateTransfers();
+    TransferManager* queue = testCreateTransfers();
     g_RcloneStub.copyUnfinishedPollCount = 2;
     for (u32 i = 0; i < 6; i += 1)
     {
@@ -192,7 +192,7 @@ Test(TransferQueueRunsFourAtATime)
 
 Test(TransferQueueCancelError)
 {
-    TransferQueue* queue = testCreateTransfers();
+    TransferManager* queue = testCreateTransfers();
     g_RcloneStub.copyUnfinishedPollCount = 1;
     g_RcloneStub.copyError = "AccessDenied: Access Denied";
     Expect(xferAdd(queue, TransferDirection_Upload, Str32Lit("fake-bucket/sub/up.txt"),
@@ -242,7 +242,7 @@ Test(TransferQueueCancelError)
 // NOTE: An upload that finished done still refreshes the folder when the last one is canceled or fails.
 Test(TransferQueueReportsUploadsWhenLastIsCanceled)
 {
-    TransferQueue* queue = testCreateTransfers();
+    TransferManager* queue = testCreateTransfers();
     g_RcloneStub.copyUnfinishedPollCount = 1;
     Expect(xferAdd(queue, TransferDirection_Upload, Str32Lit("fake-bucket/a.txt"),
         Str32Lit("C:\\src\\a.txt"), 5));
@@ -265,7 +265,7 @@ Test(TransferQueueReportsUploadsWhenLastIsCanceled)
 // NOTE: Two long transfers fill a block: pending gives each block back once its entries left.
 Test(TransferQueueFreesPendingBlocks)
 {
-    TransferQueue* queue = testCreateTransfers();
+    TransferManager* queue = testCreateTransfers();
     g_RcloneStub.copyUnfinishedPollCount = 5;
     for (u32 i = 0; i < 6; i += 1)
     {
@@ -306,7 +306,7 @@ Test(TransferQueueFreesPendingBlocks)
 // NOTE: Both paths fit in one block or the transfer isn't queued; history limits each field separately.
 Test(TransferQueueRejectsTooLongPaths)
 {
-    TransferQueue* queue = testCreateTransfers();
+    TransferManager* queue = testCreateTransfers();
     Expect(!xferAdd(queue, TransferDirection_Download, testMakeLongPath(XFER_MAX_TEXT_LENGTH - 3, 1), Str32Lit("C:\\a"), 10));
     ExpectEq(xferGetRowCount(queue), 0);
     Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(XFER_MAX_TEXT_LENGTH - 4, 1), Str32Lit("C:\\a"), 10));
@@ -323,7 +323,7 @@ Test(TransferQueueRejectsTooLongPaths)
 
 Test(TransferHistoryNeedsNoBlocks)
 {
-    TransferQueue* queue = testCreateTransfers();
+    TransferManager* queue = testCreateTransfers();
     mmReleaseBlockAllocator(&g_TestTransfers.blocks);
     g_TestTransfers.blocks = mmCreateBlockAllocator(XFER_BLOCK_SIZE, XFER_BLOCK_SIZE, testPageSize());
     g_RcloneStub.copyUnfinishedPollCount = 1;
@@ -347,9 +347,9 @@ Test(TransferHistoryNeedsNoBlocks)
 
 Test(TransferHistoryReload)
 {
-    TransferQueue* queue = testCreateTransfers();
-    TransferHistory* done = &queue->done;
-    TransferHistory* failed = &queue->failed;
+    TransferManager* queue = testCreateTransfers();
+    TransferRing* done = &queue->done;
+    TransferRing* failed = &queue->failed;
     Require(!done->hasFileError && !failed->hasFileError);
     Expect(xferLoadHistory(queue, done, 7));
     ExpectEq(done->entryCount, 0);
@@ -389,20 +389,20 @@ Test(TransferHistoryReload)
     row.error = Str32Lit("error\n\\");
     row.bytesDone = 2;
     xferRecord(queue, row);
-    Expect(sysAppendFile(&failed->db.file, Str8Lit("{}\n[bad]\n{\"torn")));
+    Expect(sysAppendFile(&queue->db.failed, Str8Lit("{}\n[bad]\n{\"torn")));
     // NOTE: Reading the window must not change the file. The loader owns torn-line recovery.
-    uptr before = failed->db.file.size;
+    uptr before = queue->db.failed.size;
     uptr completeSize = before - Str8Lit("{\"torn").size;
     u8 memory[1024];
     MemoryStack stack = mmStackCreate(memory, sizeof(memory));
     TransferDbWindow window = {0};
-    Expect(tdbGetWindow(&failed->db, &stack, failed->capacity, 5, &window));
-    ExpectEq(failed->db.file.size, before);
-    ExpectEq(window.remaining.size, completeSize);
+    Expect(tdbGetWindow(&queue->db.failed, &stack, failed->capacity, 5, &window));
+    ExpectEq(queue->db.failed.size, before);
+    ExpectEq(window.completeSize, completeSize);
     LARGE_INTEGER diskSize;
-    Expect(GetFileSizeEx(failed->db.file.handle, &diskSize) && (uptr)diskSize.QuadPart == before);
+    Expect(GetFileSizeEx(queue->db.failed.handle, &diskSize) && (uptr)diskSize.QuadPart == before);
     Require(xferLoadHistory(queue, failed, Kilobytes(64)));
-    ExpectEq(failed->db.file.size, completeSize);
+    ExpectEq(queue->db.failed.size, completeSize);
     Require(failed->entryCount == 1);
     TransferRow loaded = xferGetHistoryRow(failed, 0);
     ExpectEq(loaded.bytesDone, 2);
@@ -415,15 +415,15 @@ Test(TransferHistoryReload)
     ExpectEq(xferGetHistoryRow(failed, 1).state, TransferState_Failed);
 
     xferClearFinished(queue);
-    ExpectEq(done->db.file.size + failed->db.file.size, 0);
+    ExpectEq(queue->db.done.size + queue->db.failed.size, 0);
     ExpectEq(done->entryCount + failed->entryCount, 0);
     LARGE_INTEGER size;
-    Expect(GetFileSizeEx(done->db.file.handle, &size) && !size.QuadPart);
-    Expect(GetFileSizeEx(failed->db.file.handle, &size) && !size.QuadPart);
+    Expect(GetFileSizeEx(queue->db.done.handle, &size) && !size.QuadPart);
+    Expect(GetFileSizeEx(queue->db.failed.handle, &size) && !size.QuadPart);
 
-    Expect(sysAppendFile(&failed->db.file, Str8Lit("torn")));
+    Expect(sysAppendFile(&queue->db.failed, Str8Lit("torn")));
     Require(xferLoadHistory(queue, failed, 1));
-    ExpectEq(failed->db.file.size, 0);
+    ExpectEq(queue->db.failed.size, 0);
     row.error = testMakeLongPath(3000, 0);
     row.localPath = row.error;
     xferRecord(queue, row);
@@ -437,19 +437,19 @@ Test(TransferHistoryReload)
 
 Test(TransferHistoryDecodeMemory)
 {
-    TransferQueue* queue = testCreateTransfers();
-    TransferHistory* done = &queue->done;
+    TransferManager* queue = testCreateTransfers();
+    TransferRing* done = &queue->done;
     Str8 line = Str8Lit("{\"direction\":\"upload\",\"remote\":\"bucket/a\",\"local\":\"C:\\\\file\",\"size\":3}\n");
-    Require(sysAppendFile(&done->db.file, line));
-    Require(sysAppendFile(&done->db.file, Str8Lit("torn")));
+    Require(sysAppendFile(&queue->db.done, line));
+    Require(sysAppendFile(&queue->db.done, Str8Lit("torn")));
 
-    // NOTE: Room for the window, but no room for decoded text.
-    u8 memory[128];
-    MemoryStack small = mmStackCreate(memory, line.size);
+    // NOTE: Room for the shared reader, but no room for decoded text.
+    uptr size = TDB_MAX_LINE_SIZE + Kilobytes(64);
+    MemoryStack small = mmStackCreate(mmStackPush(&g_TestTransfers.permanent, size), size);
     queue->scratch.first = &small;
     Expect(!xferLoadHistory(queue, done, 8));
     ExpectEq(small.used, 0);
-    ExpectEq(done->db.file.size, line.size + 4);
+    ExpectEq(queue->db.done.size, line.size + 4);
 
     queue->scratch.first = &g_TestTransfers.scratch;
     Expect(xferLoadHistory(queue, done, 8));
@@ -459,8 +459,8 @@ Test(TransferHistoryDecodeMemory)
 
 Test(TransferHistoryLineLimit)
 {
-    TransferQueue* queue = testCreateTransfers();
-    TransferHistory* done = &queue->done;
+    TransferManager* queue = testCreateTransfers();
+    TransferRing* done = &queue->done;
     u8* data = mmStackPush(&g_TestTransfers.permanent, TDB_MAX_LINE_SIZE + 1);
     Require(data);
     memset(data, ' ', TDB_MAX_LINE_SIZE + 1);
@@ -472,47 +472,47 @@ Test(TransferHistoryLineLimit)
         .data = data,
         .size = TDB_MAX_LINE_SIZE,
     };
-    Require(sysAppendFile(&done->db.file, line));
+    Require(sysAppendFile(&queue->db.done, line));
     Expect(xferLoadHistory(queue, done, 127));
     ExpectEq(done->entryCount, 1);
-    ExpectEq(done->db.file.size, TDB_MAX_LINE_SIZE);
+    ExpectEq(queue->db.done.size, TDB_MAX_LINE_SIZE);
 
     data[TDB_MAX_LINE_SIZE - 1] = ' ';
     data[TDB_MAX_LINE_SIZE] = '\n';
     line.size += 1;
-    Require(sysAppendFile(&done->db.file, line));
+    Require(sysAppendFile(&queue->db.done, line));
     TransferDbWindow window = {0};
-    Expect(!tdbGetWindow(&done->db, queue->scratch.first, done->capacity, 127, &window));
+    Expect(!tdbGetWindow(&queue->db.done, queue->scratch.first, done->capacity, 127, &window));
     Expect(window.exceedsLimit);
-    ExpectEq(done->db.file.size, 2 * TDB_MAX_LINE_SIZE + 1);
+    ExpectEq(queue->db.done.size, 2 * TDB_MAX_LINE_SIZE + 1);
     ExpectEq(queue->scratch.first->used, 0);
 
-    Require(sysAppendFile(&queue->failed.db.file, Str8Lit("{}\n")));
+    Require(sysAppendFile(&queue->db.failed, Str8Lit("{}\n")));
     Expect(xferLoadHistory(queue, done, 127));
     Expect(done->wasClearedAsCorrupt);
-    ExpectEq(done->db.file.size, 0);
+    ExpectEq(queue->db.done.size, 0);
     ExpectEq(done->entryCount, 0);
-    ExpectEq(queue->failed.db.file.size, 3);
+    ExpectEq(queue->db.failed.size, 3);
 
-    Require(sysAppendFile(&done->db.file, row));
-    Require(sysAppendFile(&done->db.file, Str8Lit("\n")));
+    Require(sysAppendFile(&queue->db.done, row));
+    Require(sysAppendFile(&queue->db.done, Str8Lit("\n")));
     Expect(xferLoadHistory(queue, done, 127));
     Expect(!done->wasClearedAsCorrupt);
     ExpectEq(done->entryCount, 1);
 
     // NOTE: No newline anywhere in this suffix. Stop scanning at the same limit.
     data[TDB_MAX_LINE_SIZE] = ' ';
-    Require(sysAppendFile(&done->db.file, line));
+    Require(sysAppendFile(&queue->db.done, line));
     Expect(xferLoadHistory(queue, done, 127));
     Expect(done->wasClearedAsCorrupt);
-    ExpectEq(done->db.file.size, 0);
+    ExpectEq(queue->db.done.size, 0);
     testFreeTransfers();
 }
 
 Test(TransferHistoryWindowLimit)
 {
-    TransferQueue* queue = testCreateTransfers();
-    SysFile* file = &queue->done.db.file;
+    TransferManager* queue = testCreateTransfers();
+    SysFile* file = &queue->db.done;
     Require(sysAppendFile(file, Str8Lit("old\n123\n45\ncut")));
 
     // NOTE: Only the last two complete lines count against the window limit.
@@ -531,8 +531,8 @@ Test(TransferHistoryWindowLimit)
 
 Test(TransferHistoryOversizedAppend)
 {
-    TransferQueue* queue = testCreateTransfers();
-    TransferHistory* failed = &queue->failed;
+    TransferManager* queue = testCreateTransfers();
+    TransferRing* failed = &queue->failed;
     // NOTE: Shorter than the limit in memory, longer after JSON escaping.
     uptr length = TDB_MAX_LINE_SIZE / JSON_ESCAPED_MAX + 1;
     u32* text = mmStackPush(&g_TestTransfers.permanent, length * sizeof(u32));
@@ -552,11 +552,11 @@ Test(TransferHistoryOversizedAppend)
     xferRecord(queue, row);
     Expect(failed->hasFileError);
     ExpectEq(failed->entryCount, 1);
-    ExpectEq(failed->db.file.size, 0);
+    ExpectEq(queue->db.failed.size, 0);
     testFreeTransfers();
 }
 
-static void testReloadPending(TransferQueue* queue)
+static void testReloadPending(TransferManager* queue)
 {
     while (queue->pending.firstBlock)
     {
@@ -571,8 +571,8 @@ static void testReloadPending(TransferQueue* queue)
 
 Test(TransferPendingDecodeMemory)
 {
-    TransferQueue* queue = testCreateTransfers();
-    SysFile* file = &queue->pendingDb.file;
+    TransferManager* queue = testCreateTransfers();
+    SysFile* file = &queue->db.pending;
     Str8 line = Str8Lit("{\"state\":\"PEND\",\"direction\":\"download\",\"remoteName\":\"Fake\","
         "\"remote\":\"bucket/a\",\"local\":\"a\",\"size\":3,\"mtime\":0}\ntorn");
     Require(sysAppendFile(file, line));
@@ -586,13 +586,18 @@ Test(TransferPendingDecodeMemory)
     ExpectEq(small.used, 0);
     ExpectEq(file->size, line.size);
     ExpectEq(queue->failed.entryCount, 0);
+
+    queue->scratch.first = &g_TestTransfers.scratch;
+    testReloadPending(queue);
+    Require(queue->pending.entryCount == 1);
+    ExpectEq(file->size, line.size - 4);
     testFreeTransfers();
 }
 
 Test(TransferPendingReload)
 {
-    TransferQueue* queue = testCreateTransfers();
-    SysFile* file = &queue->pendingDb.file;
+    TransferManager* queue = testCreateTransfers();
+    SysFile* file = &queue->db.pending;
     testReloadPending(queue);
     ExpectEq(file->size, 0);
     uptr offsets[6];
@@ -625,9 +630,9 @@ Test(TransferPendingReload)
 
     TransferRow finished = {0};
     finished.state = TransferState_Done;
-    Expect(tdbSetState(&queue->pendingDb, offsets[1], &finished));
+    Expect(tdbSetState(&queue->db, offsets[1], &finished));
     finished.state = TransferState_Failed;
-    Expect(tdbSetState(&queue->pendingDb, offsets[2], &finished));
+    Expect(tdbSetState(&queue->db, offsets[2], &finished));
     TransferRow done = testGetTransferRow(queue, 0);
     done.state = TransferState_Done;
     xferRecord(queue, done);
@@ -657,12 +662,32 @@ Test(TransferPendingReload)
     testReloadPending(queue);
     Require(queue->pending.entryCount == 1);
     ExpectEq(testGetTransferRow(queue, 0).entry->lineOffset, sizeof(padding));
+
+    // NOTE: An oversized pending line must not clear other outstanding work.
+    u8* data = mmStackPush(&g_TestTransfers.permanent, TDB_MAX_LINE_SIZE);
+    Require(data);
+    memset(data, ' ', TDB_MAX_LINE_SIZE);
+    uptr validSize = file->size - sizeof(padding) - 1;
+    Require(validSize < TDB_MAX_LINE_SIZE);
+    Require(sysReadAt(*file, sizeof(padding), data, validSize));
+    Str8 oversized =
+    {
+        .data = data,
+        .size = TDB_MAX_LINE_SIZE,
+    };
+    Require(sysAppendFile(file, oversized));
+    Require(sysAppendFile(file, Str8Lit("\n")));
+    uptr nextOffset = file->size;
+    Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/b"), Str32Lit("b"), 2));
+    testReloadPending(queue);
+    Require(queue->pending.entryCount == 2);
+    ExpectEq(testGetTransferRow(queue, 1).entry->lineOffset, nextOffset);
     testFreeTransfers();
 }
 
 Test(TransferPendingValidation)
 {
-    TransferQueue* queue = testCreateTransfers();
+    TransferManager* queue = testCreateTransfers();
     queue->remoteName = Str32Lit("Gone");
     Expect(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), 1));
     queue->remoteName = Str32Lit("Fake");
@@ -685,7 +710,7 @@ Test(TransferPendingValidation)
     {
         .dwHighDateTime = 12345678,
     };
-    Require(SetFileTime(queue->done.db.file.handle, 0, 0, &time));
+    Require(SetFileTime(queue->db.done.handle, 0, 0, &time));
     testReloadPending(queue);
     ExpectEq(queue->pending.entryCount, 0);
     Require(queue->failed.entryCount == 4);
@@ -695,12 +720,12 @@ Test(TransferPendingValidation)
 
 Test(TransferPendingWriteError)
 {
-    TransferQueue* queue = testCreateTransfers();
-    void* handle = queue->pendingDb.file.handle;
-    queue->pendingDb.file.handle = 0;
+    TransferManager* queue = testCreateTransfers();
+    void* handle = queue->db.pending.handle;
+    queue->db.pending.handle = 0;
     Expect(!xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("a"), 1));
     Expect(queue->hasPendingFileError);
     ExpectEq(queue->pending.entryCount, 0);
-    queue->pendingDb.file.handle = handle;
+    queue->db.pending.handle = handle;
     testFreeTransfers();
 }

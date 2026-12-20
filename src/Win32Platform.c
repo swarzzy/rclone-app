@@ -345,12 +345,6 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
     return ok;
 }
 
-void sysShowQueueError(void)
-{
-    MessageBoxW(g_Win32.window, L"Could not open the transfer queue. Another instance may already be running.",
-        APP_NAME_W, MB_ICONERROR);
-}
-
 static b32 win32GetShellItemPath(MemoryStack* stack, IShellItem* item, Str8* path)
 {
     wchar_t* widePath = 0;
