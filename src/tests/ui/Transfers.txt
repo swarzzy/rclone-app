@@ -1,7 +1,7 @@
 # Real app on the delayed s3-fake-server over TransferFixture.txt, which the build writes beside the exe: start
 # s3-fake-server.exe TransferFixture.txt 8092 300 in a copy of the build folder with no downloads folder. Uploads a file
 # (and the missing ".dir"), downloads it back, answers the overwrite prompt both ways, downloads 12 files, cancels one
-# and retries it, then skips all 12 at once. The remote can't change while transfers run. Starts and ends with no remotes.
+# then skips existing files. The remote can't change while transfers run. Continue with TransfersRestart.txt.
 click "Add remote"
 wait "Remote setup/Endpoint" present
 click "Remote setup/Name"
@@ -22,84 +22,11 @@ click Upload...
 wait remotes-test.ini present 10
 expect "0 running, 0 queued" present
 click Transfers...
+wait "Transfers/Done" present
+click "Transfers/Done"
 wait "Transfer list/.dir" present
+expect "Transfer list/remotes-test.ini" present
 expect "Transfer list/Up[1]" present
 expect "Transfer list/done[1]" present
 click "Transfers/Close"
 wait "Transfers/Close" absent
-# The same name again asks first. Skip queues nothing; the folder has its .dir now.
-dialog "remotes-test.ini"
-click Upload...
-wait "File exists/Skip" present
-expect "File exists/Apply to remaining" absent
-click "File exists/Skip"
-wait "File exists/Skip" absent
-expect "0 running, 0 queued" present
-expect "92 B of 92 B" present
-dialog "remotes-test.ini"
-click Upload...
-wait "File exists/Overwrite" present
-click "File exists/Overwrite"
-wait "184 B of 184 B" present 10
-wait Loading... absent
-# Download it back and compare the bytes; again, and the local file asks first.
-click remotes-test.ini
-wait "1 selected (92 B) - 2 entries" present
-dialog "downloads\\remotes-copy.ini"
-click Download...
-wait "276 B of 276 B" present 10
-expect-file downloads/remotes-copy.ini "[Fake]\nendpoint=http://127.0.0.1:8092\nregion=\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
-dialog "downloads\\remotes-copy.ini"
-click Download...
-wait "File exists/Overwrite" present
-click "File exists/Overwrite"
-wait "368 B of 368 B" present 10
-expect-file downloads/remotes-copy.ini "[Fake]\nendpoint=http://127.0.0.1:8092\nregion=\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
-# 12 files: 4 run at a time. Cancel a queued one, then retry it.
-click ..
-wait batch present
-click batch
-wait file1.txt present
-click file1.txt
-click file9.txt shift
-wait "12 selected (36 B) - 12 entries" present
-dialog "downloads\\batch"
-click Download...
-wait "4 running, 8 queued" present
-# While transfers wait or run, the remote can't change: its name shows in a disabled button.
-expect Remote absent
-expect Fake present
-click "Edit remote"
-frames 2
-expect "Remote setup/Name" absent
-click Transfers...
-wait "Transfer list/Cancel[5]" present
-click "Transfer list/Cancel[5]"
-wait "Transfer list/canceled" present
-wait "0 running, 0 queued" present 20
-expect "Transfer list/failed" absent
-click "Transfer list/Retry"
-wait "Transfer list/canceled" absent
-wait "0 running, 0 queued" present 10
-expect "404 B of 404 B" present
-click "Transfers/Clear finished"
-wait "Transfers/No transfers." present
-expect "0 B of 0 B" present
-click "Transfers/Close"
-wait "Transfers/Close" absent
-# The same 12 again: every target exists. Skip with "apply to remaining" queues none.
-dialog "downloads\\batch"
-click Download...
-wait "File exists/Apply to remaining" present
-expect "File exists/11 more exist" present
-click "File exists/Apply to remaining"
-expect "File exists/Apply to remaining" value 1
-click "File exists/Skip"
-wait "File exists/Skip" absent
-expect "0 running, 0 queued" present
-expect "0 B of 0 B" present
-click "Edit remote"
-wait "Remote setup/Delete remote" present
-click "Remote setup/Delete remote"
-wait "No remotes" present
-expect-file remotes-test.ini ""

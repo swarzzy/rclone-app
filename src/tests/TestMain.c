@@ -57,6 +57,7 @@ f64 sysGetSeconds(void)
 
 // Code under test.
 #include "Memory.c"
+#include "Win32File.c"
 #include "BlockList.c"
 #include "TextureStore.c"
 #include "Input.c"
@@ -70,6 +71,7 @@ f64 sysGetSeconds(void)
 #include "Rclone.c"
 #include "RemoteFileSource.c"
 #include "FileIndex.c"
+#include "TransferDb.c"
 #include "Transfer.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
@@ -264,6 +266,11 @@ static const TestCase g_Tests[] =
     TestEntry(JsonRawKeys),
     TestEntry(JsonSkipValues),
     TestEntry(JsonSkipNested),
+    TestEntry(JsonInvalidValues),
+    TestEntry(JsonDepthLimit),
+    TestEntry(JsonEmbeddedNul),
+    TestEntry(JsonControlBytes),
+    TestEntry(JsonUtf8Boundaries),
     TestEntry(JsonBool),
     TestEntry(JsonBadBool),
     TestEntry(JsonInteger),
@@ -271,7 +278,8 @@ static const TestCase g_Tests[] =
     TestEntry(JsonStringUtf8),
     TestEntry(JsonStringEscapes),
     TestEntry(JsonStringSurrogates),
-    TestEntry(JsonStringBrokenUtf8),
+    TestEntry(JsonEscape),
+    TestEntry(JsonWriteObjectLine),
     TestEntry(JsonStringStackFull),
     TestEntry(JsonBadEscapes),
     TestEntry(JsonBadContainers),
@@ -305,11 +313,16 @@ static const TestCase g_Tests[] =
     TestEntry(FileIndexKeepsWhatFits),
     TestEntry(FileIndexKeepsPathsThatFit),
     TestEntry(TransferQueueRunsFourAtATime),
-    TestEntry(TransferQueueCancelErrorRetry),
+    TestEntry(TransferQueueCancelError),
     TestEntry(TransferQueueReportsUploadsWhenLastIsCanceled),
     TestEntry(TransferQueueFreesPendingBlocks),
     TestEntry(TransferQueueRejectsTooLongPaths),
-    TestEntry(TransferQueueStopsAllWithNoBlockLeft),
+    TestEntry(TransferHistoryNeedsNoBlocks),
+    TestEntry(TransferHistoryReload),
+    TestEntry(TransferHistoryDecodeMemory),
+    TestEntry(TransferHistoryLineLimit),
+    TestEntry(TransferHistoryWindowLimit),
+    TestEntry(TransferHistoryOversizedAppend),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

@@ -11,8 +11,6 @@
 
 static RcloneLibrary g_Rclone;
 
-// NOTE: The most bytes rcJsonEscape writes for one input byte: a control character becomes \u00XX.
-#define RC_JSON_ESCAPED_MAX 6
 #define RC_MAX_INPUT_VALUE_COUNT 8
 
 // NOTE: An S3 fs as a JSON object of backend options, its values between these parts: endpoint, region, access key
@@ -24,37 +22,13 @@ static RcloneLibrary g_Rclone;
 // NOTE: _config for a job: fewer retries and a shorter connect timeout than rclone's (rcListStart says why).
 #define RC_RETRY_CONFIG "\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\""
 
-static char* rcJsonEscape(char* at, const u8* s, uptr size)
-{
-    static const char HEX_DIGITS[] = "0123456789abcdef";
-    for (uptr i = 0; i < size; i += 1)
-    {
-        if (s[i] < 0x20)
-        {
-            memcpy(at, "\\u00", 4);
-            at[4] = HEX_DIGITS[s[i] >> 4];
-            at[5] = HEX_DIGITS[s[i] & 15];
-            at += 6;
-            continue;
-        }
-        if (s[i] == '\\' || s[i] == '"')
-        {
-            *at = '\\';
-            at += 1;
-        }
-        *at = (char)s[i];
-        at += 1;
-    }
-    return at;
-}
-
 // Returns {"<key>": "<exeDirectory + file>"} as JSON, or 0 when the stack is full.
 static char* rcJsonPath(MemoryStack* stack, const char* key, Str8 exeDirectory, const char* file)
 {
     uptr keySize = strlen(key);
     uptr fileSize = strlen(file);
     // NOTE: 9: {" and ": " and "} around the key and path, and the terminator.
-    char* result = mmStackPush(stack, keySize + RC_JSON_ESCAPED_MAX * (exeDirectory.size + fileSize) + 9);
+    char* result = mmStackPush(stack, keySize + JSON_ESCAPED_MAX * (exeDirectory.size + fileSize) + 9);
     if (!result)
     {
         return 0;
@@ -66,8 +40,8 @@ static char* rcJsonPath(MemoryStack* stack, const char* key, Str8 exeDirectory, 
     at += keySize;
     memcpy(at, "\": \"", 4);
     at += 4;
-    at = rcJsonEscape(at, exeDirectory.data, exeDirectory.size);
-    at = rcJsonEscape(at, (const u8*)file, fileSize);
+    at = jsonEscape(at, exeDirectory.data, exeDirectory.size);
+    at = jsonEscape(at, (const u8*)file, fileSize);
     memcpy(at, "\"}", 3);
     return result;
 }
@@ -329,7 +303,8 @@ static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b
             jsonSkipValue(&json);
         }
     }
-    return !json.failed && jsonPeek(&json) == 0;
+    jsonPeek(&json);
+    return !json.failed && json.at == json.end;
 }
 
 // NOTE: The files or error stay on stack. A reply that isn't 200, or a finished job that didn't succeed, finishes the
@@ -377,7 +352,7 @@ static char* rcBuildInput(MemoryStack* scratch, const char* const* parts, const 
         {
             return 0;
         }
-        inputSize += strlen(parts[i]) + RC_JSON_ESCAPED_MAX * valuesUtf8[i].size;
+        inputSize += strlen(parts[i]) + JSON_ESCAPED_MAX * valuesUtf8[i].size;
     }
     char* input = mmStackPush(scratch, inputSize);
     if (!input)
@@ -390,7 +365,7 @@ static char* rcBuildInput(MemoryStack* scratch, const char* const* parts, const 
         uptr partSize = strlen(parts[i]);
         memcpy(at, parts[i], partSize);
         at += partSize;
-        at = rcJsonEscape(at, valuesUtf8[i].data, valuesUtf8[i].size);
+        at = jsonEscape(at, valuesUtf8[i].data, valuesUtf8[i].size);
     }
     strcpy(at, parts[valueCount]);
     return input;

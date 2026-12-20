@@ -84,7 +84,7 @@ Test(RcloneParseListReply)
     const char* status =
         "{\"duration\": 0.02, \"error\": \"\", \"finished\": true, \"id\": 7, \"output\": {\"list\": ["
         "{\"IsDir\": false, \"ModTime\": \"\", \"Path\": \"bucket/a \\\"q\\\" \\\\ \\u0026 \\u00fc \\ud83d\\ude00\", \"Size\": 5368709120, \"x\": [1, {\"y\": null}]},"
-        "{\"Size\": 0, \"Path\": \"b\\/c.txt \xC3\xBC \\ud800!\\udfff\"}"
+        "{\"Size\": 0, \"Path\": \"b\\/c.txt \xC3\xBC \\ufffd!\\ufffd\"}"
         "]}, \"success\": true, \"startTime\": \"t\"}";
     job = testParseList(&stack, status, &ok);
     Expect(ok);
@@ -114,6 +114,16 @@ Test(RcloneParseListReply)
     Expect(!ok);
     testParseList(&stack, "", &ok);
     Expect(!ok);
+
+    // NOTE: A malformed field after a complete listing must discard the partial result and its storage.
+    uptr used = stack.used;
+    Str8 broken = Str8Lit("{\"finished\":true,\"success\":true,\"output\":{\"list\":[{\"Path\":\"a\"}]},"
+                          "\"extra\":\"\\ud800xudc00\"}");
+    RcloneListJob rejected = {0};
+    rcListReply(&stack, 200, broken, &rejected);
+    Expect(rejected.finished && !rejected.files && !rejected.fileCount);
+    Expect(str32Equals(rejected.error, Str32Lit("rclone: can't read its reply")));
+    ExpectEq(stack.used, used);
     sysFreePages(stack.memory);
 }
 
