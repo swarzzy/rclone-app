@@ -4,10 +4,8 @@
 #include "Transfer.h"
 #include "Json.h"
 #include "Strings.h"
-#include "Utf8.h"
 
 #include <string.h>
-#include <stb/stb_sprintf.h>
 
 TransferDb tdbOpen(MemoryStack* scratch, Str8 path, b32 isFailedHistory)
 {
@@ -24,57 +22,27 @@ b32 tdbClear(TransferDb* db)
     return sysTruncateFile(&db->file, 0);
 }
 
-static b32 tdbWriteLine(TransferDb* db, MemoryStack* scratch, const TransferRow* row)
-{
-    Str32 fields[] = {row->remotePath, row->localPath, row->error};
-    Str8 texts[ArrayCount(fields)];
-    uptr size = 256; // NOTE: Keys, punctuation, direction, state and two decimal counts.
-    for (u32 i = 0; i < ArrayCount(fields); i += 1)
-    {
-        texts[i] = utf8FromStr32(scratch, fields[i]);
-        if (fields[i].size && !texts[i].data)
-        {
-            return 0;
-        }
-        size += JSON_ESCAPED_MAX * texts[i].size;
-    }
-
-    char* line = mmStackPush(scratch, size);
-    if (!line)
-    {
-        return 0;
-    }
-    const char* direction = row->direction == TransferDirection_Upload ? "upload" : "download";
-    char* at = line;
-    at += stbsp_snprintf(at, (i32)(line + size - at), "{\"direction\":\"%s\",\"remote\":\"", direction);
-    at = jsonEscape(at, texts[0].data, texts[0].size);
-    at += stbsp_snprintf(at, (i32)(line + size - at), "\",\"local\":\"");
-    at = jsonEscape(at, texts[1].data, texts[1].size);
-    at += stbsp_snprintf(at, (i32)(line + size - at), "\",\"size\":%llu", (unsigned long long)row->size);
-    if (db->isFailedHistory)
-    {
-        const char* state = row->state == TransferState_Canceled ? "canceled" : "failed";
-        at += stbsp_snprintf(at, (i32)(line + size - at), ",\"state\":\"%s\",\"bytesDone\":%llu,\"error\":\"",
-            state, (unsigned long long)row->bytesDone);
-        at = jsonEscape(at, texts[2].data, texts[2].size);
-        *at++ = '"';
-    }
-    *at++ = '}';
-    *at++ = '\n';
-
-    Str8 bytes =
-    {
-        .data = (u8*)line,
-        .size = (uptr)(at - line),
-    };
-    return sysAppendFile(&db->file, bytes);
-}
-
 b32 tdbAppend(TransferDb* db, MemoryStack* scratch, const TransferRow* row, uptr* offset)
 {
+    Str32 direction = row->direction == TransferDirection_Upload ? Str32Lit("upload") : Str32Lit("download");
+    JsonField fields[7]; // NOTE: Four common fields and three for failures.
+    uptr count = 0;
+    fields[count++] = jsonMakeTextField("direction", direction);
+    fields[count++] = jsonMakeTextField("remote", row->remotePath);
+    fields[count++] = jsonMakeTextField("local", row->localPath);
+    fields[count++] = jsonMakeNumberField("size", row->size);
+    if (db->isFailedHistory)
+    {
+        Str32 state = row->state == TransferState_Canceled ? Str32Lit("canceled") : Str32Lit("failed");
+        fields[count++] = jsonMakeTextField("state", state);
+        fields[count++] = jsonMakeNumberField("bytesDone", row->bytesDone);
+        fields[count++] = jsonMakeTextField("error", row->error);
+    }
+
     *offset = db->file.size;
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "history line");
-    b32 ok = tdbWriteLine(db, scratch, row);
+    Str8 line = jsonWriteObjectLine(scratch, fields, count);
+    b32 ok = line.size && sysAppendFile(&db->file, line);
     mmStackRewind(scratch, mark);
     return ok;
 }

@@ -4,6 +4,7 @@
 
 #include <ctype.h>
 #include <string.h>
+#include <stb/stb_sprintf.h>
 
 void jsonFail(JsonReader* json)
 {
@@ -400,4 +401,80 @@ i64 jsonInteger(JsonReader* json)
     }
     jsonEndScalar(json);
     return negative ? result : -result;
+}
+
+JsonField jsonMakeTextField(const char* name, Str32 value)
+{
+    JsonField field =
+    {
+        .name = name,
+        .text = value,
+    };
+    return field;
+}
+
+JsonField jsonMakeNumberField(const char* name, u64 value)
+{
+    JsonField field =
+    {
+        .name = name,
+        .number = value,
+        .isNumber = 1,
+    };
+    return field;
+}
+
+Str8 jsonWriteObjectLine(MemoryStack* stack, const JsonField* fields, uptr count)
+{
+    // NOTE: A control character expands to six bytes. Every other codepoint fits in four.
+    const i32 maxDecimalDigits = 20;
+    uptr size = 3; // NOTE: Braces and newline.
+    for (uptr i = 0; i < count; i += 1)
+    {
+        const JsonField* field = &fields[i];
+        size += 4 + JSON_ESCAPED_MAX * strlen(field->name); // NOTE: Comma, key quotes and colon.
+        size += field->isNumber ? (uptr)maxDecimalDigits : 2 + JSON_ESCAPED_MAX * field->text.size;
+    }
+
+    Str8 line = {0};
+    line.data = mmStackPushAligned(stack, size, 1);
+    if (!line.data)
+    {
+        return line;
+    }
+
+    char* at = (char*)line.data;
+    *at++ = '{';
+    for (uptr i = 0; i < count; i += 1)
+    {
+        const JsonField* field = &fields[i];
+        if (i)
+        {
+            *at++ = ',';
+        }
+        *at++ = '"';
+        at = jsonEscape(at, (const u8*)field->name, strlen(field->name));
+        *at++ = '"';
+        *at++ = ':';
+
+        if (field->isNumber)
+        {
+            at += stbsp_snprintf(at, maxDecimalDigits + 1, "%llu", (unsigned long long)field->number);
+        }
+        else
+        {
+            *at++ = '"';
+            for (uptr j = 0; j < field->text.size; j += 1)
+            {
+                u8 bytes[UTF8_MAX_BYTES];
+                u32 byteCount = utf8Encode(field->text.data[j], bytes);
+                at = jsonEscape(at, bytes, byteCount);
+            }
+            *at++ = '"';
+        }
+    }
+    *at++ = '}';
+    *at++ = '\n';
+    line.size = (uptr)(at - (char*)line.data);
+    return line;
 }

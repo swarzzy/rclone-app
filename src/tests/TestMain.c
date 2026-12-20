@@ -279,6 +279,7 @@ static const TestCase g_Tests[] =
     TestEntry(JsonStringEscapes),
     TestEntry(JsonStringSurrogates),
     TestEntry(JsonEscape),
+    TestEntry(JsonWriteObjectLine),
     TestEntry(JsonStringStackFull),
     TestEntry(JsonBadEscapes),
     TestEntry(JsonBadContainers),

@@ -522,3 +522,28 @@ Test(JsonUtf8Boundaries)
         }
     }
 }
+
+Test(JsonWriteObjectLine)
+{
+    JsonField fields[] =
+    {
+        jsonMakeTextField("key\"", Str32Lit("\"\\\n\0\U0001f600")),
+        jsonMakeNumberField("size", UINT64_MAX),
+        jsonMakeTextField("empty", Str32Lit("")),
+        jsonMakeNumberField("zero", 0),
+    };
+    Str8 expected = Str8Lit("{\"key\\\"\":\"\\\"\\\\\\u000a\\u0000\xf0\x9f\x98\x80\","
+                            "\"size\":18446744073709551615,\"empty\":\"\",\"zero\":0}\n");
+    u8 memory[512];
+    MemoryStack stack = mmStackCreate(memory, sizeof(memory));
+    Str8 line = jsonWriteObjectLine(&stack, fields, ArrayCount(fields));
+    Require(line.size == expected.size);
+    Expect(!memcmp(line.data, expected.data, line.size));
+
+    line = jsonWriteObjectLine(&stack, 0, 0);
+    Expect(line.size == 3 && !memcmp(line.data, "{}\n", 3));
+
+    MemoryStack full = {0};
+    line = jsonWriteObjectLine(&full, fields, ArrayCount(fields));
+    Expect(!line.data && !line.size);
+}

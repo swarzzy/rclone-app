@@ -35,3 +35,17 @@ Str32 jsonString(MemoryStack* stack, JsonReader* json);
 #define JSON_ESCAPED_MAX 6
 // Reserve JSON_ESCAPED_MAX bytes per input byte. Returns the end, without quotes or terminator.
 char* jsonEscape(char* at, const u8* s, uptr size);
+
+// One JSONL object with UTF-8 field names and UTF-32 text or unsigned integer values.
+typedef struct JsonField
+{
+    const char* name;
+    Str32 text;
+    u64 number;
+    b32 isNumber;
+} JsonField;
+
+JsonField jsonMakeTextField(const char* name, Str32 value);
+JsonField jsonMakeNumberField(const char* name, u64 value);
+// Includes the newline. Empty on allocation failure.
+Str8 jsonWriteObjectLine(MemoryStack* stack, const JsonField* fields, uptr count);
