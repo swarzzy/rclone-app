@@ -3,7 +3,9 @@
 // Transfer queue: downloads and uploads of single files, each its own rclone job. Update it every update on the main
 // thread.
 //
-//     xferCreate(&queue, &blocks, scratch, permanent, donePath, failedPath);
+//     xferCreate(&queue, &blocks, scratch, permanent, pendingPath, donePath, failedPath);
+//     xferLoadPending(&queue, names, nameCount, &selected);
+//     queue.remoteName = names[selected];
 //     xferAdd(&queue, TransferDirection_Download, Str32Lit("bucket/a.txt"), localPath, size);
 //     TransferUpdateResult result = xferUpdate(&queue, &connection, sysGetSeconds());   // starts and polls the jobs
 //     TransferRowIterator rows = xferBeginRows(&queue, firstRow);
@@ -66,6 +68,7 @@ typedef struct TransferChain
 
 typedef struct ActiveTransfer
 {
+    uptr lineOffset;
     b32 isUsed;
     TransferDirection direction;
     uptr size;
@@ -102,6 +105,9 @@ typedef struct TransferQueue
     b32 hasUploadSucceeded; // NOTE: An upload ended done since didUploadsFinish was last reported.
     u32 runningCount;
     u32 nextTransferId;
+    TransferDb pendingDb;
+    b32 hasPendingFileError;
+    Str32 remoteName; // NOTE: Borrowed from the selected remote while adding transfers.
     TransferChain pending;
     TransferHistory failed;
     TransferHistory done;
@@ -139,8 +145,9 @@ typedef struct TransferRowIterator
 } TransferRowIterator;
 
 // blocks hands out XFER_BLOCK_SIZE blocks; scratch's stacks outlive the queue.
-b32 xferCreate(TransferQueue* queue, BlockAllocator* blocks, Scratch scratch, MemoryStack* permanent, Str8 donePath, Str8 failedPath);
-// Queues a transfer at the tail of pending. 0 when the paths don't fit in a block or no block is left.
+b32 xferCreate(TransferQueue* queue, BlockAllocator* blocks, Scratch scratch, MemoryStack* permanent, Str8 pendingPath, Str8 donePath, Str8 failedPath);
+b32 xferLoadPending(TransferQueue* queue, Str32* names, u32 nameCount, u32* selected);
+// Set remoteName before adding. Returns 0 on allocation or file failure.
 b32 xferAdd(TransferQueue* queue, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size);
 // Polls the running jobs every XFER_POLL_INTERVAL seconds (now, from sysGetSeconds) and starts pending ones in free
 // slots, on connection.

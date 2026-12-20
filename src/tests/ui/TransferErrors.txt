@@ -19,5 +19,6 @@ dialog "remotes-test.ini"
 click Upload...
 wait remotes-test.ini present 10
 expect "0 running, 0 queued" present
+expect "Couldn't save the queue. Transfers may repeat after restart." present
 expect "Couldn't queue the folder's .dir." present
 expect "Couldn't read or save transfer history." present

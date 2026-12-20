@@ -22,7 +22,7 @@ b32 tdbClear(TransferDb* db)
     return sysTruncateFile(&db->file, 0);
 }
 
-b32 tdbAppend(TransferDb* db, MemoryStack* scratch, const TransferRow* row, uptr* offset)
+b32 tdbAppend(TransferDb* db, MemoryStack* scratch, const TransferRow* row, const PendingSource* source, uptr* offset)
 {
     // NOTE: Do not create a line that would cause the next startup to discard the file.
     if (row->error.size > TDB_MAX_LINE_SIZE)
@@ -31,13 +31,19 @@ b32 tdbAppend(TransferDb* db, MemoryStack* scratch, const TransferRow* row, uptr
     }
 
     Str32 direction = row->direction == TransferDirection_Upload ? Str32Lit("upload") : Str32Lit("download");
-    JsonField fields[7]; // NOTE: Four common fields and three for failures.
+    JsonField fields[7]; // NOTE: Four common fields and three for pending or failed transfers.
     uptr count = 0;
+    if (source)
+    {
+        fields[count++] = jsonMakeTextField("state", Str32Lit("PEND"));
+        fields[count++] = jsonMakeTextField("remoteName", source->remoteName);
+        fields[count++] = jsonMakeNumberField("mtime", source->modifiedTime);
+    }
     fields[count++] = jsonMakeTextField("direction", direction);
     fields[count++] = jsonMakeTextField("remote", row->remotePath);
     fields[count++] = jsonMakeTextField("local", row->localPath);
     fields[count++] = jsonMakeNumberField("size", row->size);
-    if (db->isFailedHistory)
+    if (!source && db->isFailedHistory)
     {
         Str32 state = row->state == TransferState_Canceled ? Str32Lit("canceled") : Str32Lit("failed");
         fields[count++] = jsonMakeTextField("state", state);
@@ -46,14 +52,18 @@ b32 tdbAppend(TransferDb* db, MemoryStack* scratch, const TransferRow* row, uptr
     }
 
     *offset = db->file.size;
-    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "history line");
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer line");
     Str8 line = jsonWriteObjectLine(scratch, fields, count);
     b32 ok = line.size && line.size <= TDB_MAX_LINE_SIZE && sysAppendFile(&db->file, line);
+    if (source && ok)
+    {
+        ok = sysFlushFile(db->file);
+    }
     mmStackRewind(scratch, mark);
     return ok;
 }
 
-static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferDbWindow* window, TransferRow* row)
+static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferDbWindow* window, TransferRow* row, PendingSource* source)
 {
     JsonReader json =
     {
@@ -63,6 +73,7 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferDbWindow* windo
     b32 isFailed = window->isFailedHistory;
     Str32 direction = {0};
     Str32 state = {0};
+    i64 modifiedTime = -1;
     i64 size = -1;
     i64 bytesDone = 0;
     b32 hasErrorField = 0;
@@ -84,6 +95,14 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferDbWindow* windo
         else if (jsonKeyIs(key, "size"))
         {
             size = jsonInteger(&json);
+        }
+        else if (source && jsonKeyIs(key, "remoteName"))
+        {
+            source->remoteName = jsonString(scratch, &json);
+        }
+        else if (source && jsonKeyIs(key, "mtime"))
+        {
+            modifiedTime = jsonInteger(&json);
         }
         else if (isFailed && jsonKeyIs(key, "state"))
         {
@@ -120,7 +139,17 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferDbWindow* windo
     row->size = (uptr)size;
     row->bytesDone = isFailed ? (uptr)bytesDone : row->size;
     row->state = TransferState_Done;
-    if (isFailed)
+    if (source)
+    {
+        if (!source->remoteName.size || (isUpload && modifiedTime < 0))
+        {
+            return 0;
+        }
+        source->modifiedTime = isUpload ? (u64)modifiedTime : 0;
+        row->state = TransferState_Queued;
+        row->bytesDone = 0;
+    }
+    else if (isFailed)
     {
         b32 isCanceled = str32Equals(state, Str32Lit("canceled"));
         if (!hasErrorField || (!isCanceled && !str32Equals(state, Str32Lit("failed"))))
@@ -225,7 +254,88 @@ b32 tdbReadRow(TransferDbWindow* window, MemoryStack* stack, TransferRow* row)
 
     TransferRow empty = {0};
     *row = empty;
-    return tdbParseLine(stack, line, window, row);
+    return tdbParseLine(stack, line, window, row, 0);
+}
+
+b32 tdbSetState(TransferDb* db, uptr offset, const TransferRow* row)
+{
+    Str8 value = Str8Lit("FAIL");
+    if (row->state == TransferState_Done)
+    {
+        value = Str8Lit("DONE");
+    }
+    else if (row->state == TransferState_Canceled)
+    {
+        value = Str8Lit("CANC");
+    }
+    // NOTE: The writer always puts {"state":" first.
+    return sysWriteAt(db->file, offset + 10, value) && sysFlushFile(db->file);
+}
+
+#define TDB_CHUNK_SIZE Kilobytes(64)
+
+b32 tdbBeginPending(PendingReader* reader, MemoryStack* stack)
+{
+    reader->chunk = mmStackPush(stack, TDB_CHUNK_SIZE);
+    reader->line = mmStackPush(stack, TDB_MAX_LINE_SIZE);
+    reader->at = 0;
+    reader->completeSize = 0;
+    return reader->chunk && reader->line;
+}
+
+b32 tdbReadPending(TransferDb* db, PendingReader* reader, MemoryStack* stack, TransferRow* row, PendingSource* source, uptr* offset)
+{
+    PendingSource empty = {0};
+    *source = empty;
+    Str8 prefix = Str8Lit("{\"state\":\"PEND\"");
+    while (reader->at < db->file.size)
+    {
+        uptr index = reader->at % TDB_CHUNK_SIZE;
+        if (!index)
+        {
+            uptr left = db->file.size - reader->at;
+            uptr size = left < TDB_CHUNK_SIZE ? left : TDB_CHUNK_SIZE;
+            if (!sysReadAt(db->file, reader->at, reader->chunk, size))
+            {
+                return 0;
+            }
+        }
+
+        uptr length = reader->at - reader->completeSize;
+        u8 byte = reader->chunk[index];
+        reader->at += 1;
+        if (byte != '\n')
+        {
+            if (length < TDB_MAX_LINE_SIZE)
+            {
+                reader->line[length] = byte;
+            }
+            continue;
+        }
+
+        *offset = reader->completeSize;
+        reader->completeSize = reader->at;
+        if (length >= TDB_MAX_LINE_SIZE || length < prefix.size || memcmp(reader->line, prefix.data, prefix.size))
+        {
+            continue;
+        }
+
+        Str8 line =
+        {
+            .data = reader->line,
+            .size = length,
+        };
+        TransferDbWindow window = {0};
+        TransferRow entry = {0};
+        PendingSource pending = {0};
+        if (tdbParseLine(stack, line, &window, &entry, &pending))
+        {
+            *row = entry;
+            *source = pending;
+        }
+        return !window.hasAllocationError;
+    }
+    return 1;
 }
 
 #undef MM_SCOPE_NAME
