@@ -110,7 +110,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - Pending shows the four running slots above the FIFO queue in 64 KB blocks. Both paths together must fit a block (about 16K characters). Pending blocks go back as transfers start. Cancel and Cancel all move transfers to Failed.
 - Finished transfers append to `done.jsonl` or `failed.jsonl` beside the exe. They survive restarts and remote changes. Clear truncates both files. The picker, Add remote and Edit remote stay disabled while transfers run or wait.
 - Done and Failed show the newest 2048 and 1024 entries respectively, newest first. Their fixed UTF-32 rings use about 41 MB. Slots clip local paths to 2048 characters, remote paths to 1088 and errors to 1024. The files retain the full text.
-- Startup scans backwards in 64 KB chunks, drops any unterminated last line, then reads the tail once. Malformed lines are skipped. History and rclone replies share the streaming reader and string escaper in `Json.c`.
+- [TransferDb](src/TransferDb.h) appends and reads history. At startup it scans backwards in 64 KB chunks, drops any unterminated last line, then reads the tail once. Malformed lines are skipped. History and rclone replies share the streaming reader and string escaper in `Json.c`.
 - The bottom bar shows running and queued counts, bytes across all three tabs and Transfers... to open the window.
 - Not yet: folder transfers, drag and drop.
 

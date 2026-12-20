@@ -20,7 +20,7 @@
 // Pending rows list active jobs first. Every job runs on the connection xferUpdate gets, so
 // the caller keeps the remote fixed while anything is pending or running.
 
-#include "Platform.h"
+#include "TransferDb.h"
 #include "Memory.h"
 #include "RemoteFileSource.h"
 
@@ -81,7 +81,7 @@ typedef struct TransferSlot TransferSlot;
 
 typedef struct TransferHistory
 {
-    SysFile file;
+    TransferDb db;
     uptr windowOffset;
     TransferSlot* slots;
     u32 (*errors)[XFER_ERROR_LENGTH]; // NOTE: Failed only.

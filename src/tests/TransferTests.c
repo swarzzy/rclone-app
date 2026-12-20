@@ -70,8 +70,8 @@ static void testFreeTransfers(void)
 {
     ExpectEq(g_TestTransfers.scratch.used, 0);
     ExpectEq(g_TestTransfers.secondScratch.used, 0);
-    CloseHandle(g_TestTransfers.queue.done.file.handle);
-    CloseHandle(g_TestTransfers.queue.failed.file.handle);
+    CloseHandle(g_TestTransfers.queue.done.db.file.handle);
+    CloseHandle(g_TestTransfers.queue.failed.db.file.handle);
     Expect(DeleteFileW(g_TestTransfers.donePath));
     Expect(DeleteFileW(g_TestTransfers.failedPath));
     sysFreePages(g_TestTransfers.permanent.memory);
@@ -374,7 +374,7 @@ Test(TransferHistoryReload)
     row.error = Str32Lit("error\n\\");
     row.bytesDone = 2;
     xferRecord(queue, row);
-    Expect(sysAppendFile(&failed->file, Str8Lit("{}\n[bad]\n{\"torn")));
+    Expect(sysAppendFile(&failed->db.file, Str8Lit("{}\n[bad]\n{\"torn")));
     Require(xferLoadHistory(queue, failed, Kilobytes(64)));
     Require(failed->entryCount == 1);
     TransferRow loaded = xferGetHistoryRow(failed, 0);
@@ -388,15 +388,15 @@ Test(TransferHistoryReload)
     ExpectEq(xferGetHistoryRow(failed, 1).state, TransferState_Failed);
 
     xferClearFinished(queue);
-    ExpectEq(done->file.size + failed->file.size, 0);
+    ExpectEq(done->db.file.size + failed->db.file.size, 0);
     ExpectEq(done->entryCount + failed->entryCount, 0);
     LARGE_INTEGER size;
-    Expect(GetFileSizeEx(done->file.handle, &size) && !size.QuadPart);
-    Expect(GetFileSizeEx(failed->file.handle, &size) && !size.QuadPart);
+    Expect(GetFileSizeEx(done->db.file.handle, &size) && !size.QuadPart);
+    Expect(GetFileSizeEx(failed->db.file.handle, &size) && !size.QuadPart);
 
-    Expect(sysAppendFile(&failed->file, Str8Lit("torn")));
+    Expect(sysAppendFile(&failed->db.file, Str8Lit("torn")));
     Require(xferLoadHistory(queue, failed, 1));
-    ExpectEq(failed->file.size, 0);
+    ExpectEq(failed->db.file.size, 0);
     row.error = testMakeLongPath(3000, 0);
     row.localPath = row.error;
     xferRecord(queue, row);

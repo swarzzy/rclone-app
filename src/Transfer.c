@@ -2,10 +2,6 @@
 
 #include "Transfer.h"
 #include "Rclone.h"
-#include "Json.h"
-#include "Strings.h"
-#include "Utf8.h"
-#include <stb/stb_sprintf.h>
 
 #include <string.h>
 
@@ -277,177 +273,15 @@ TransferRow xferGetHistoryRow(TransferHistory* history, u32 index)
     return history->slots[slot].row;
 }
 
-static b32 xferWriteLine(MemoryStack* scratch, TransferHistory* history, TransferRow row)
-{
-    Str32 fields[] = {row.remotePath, row.localPath, row.error};
-    Str8 texts[ArrayCount(fields)];
-    uptr size = 256; // NOTE: Keys, punctuation, direction, state and two decimal counts.
-    for (u32 i = 0; i < ArrayCount(fields); i += 1)
-    {
-        texts[i] = utf8FromStr32(scratch, fields[i]);
-        if (fields[i].size && !texts[i].data)
-        {
-            return 0;
-        }
-        size += JSON_ESCAPED_MAX * texts[i].size;
-    }
-
-    char* line = mmStackPush(scratch, size);
-    if (!line)
-    {
-        return 0;
-    }
-    const char* direction = row.direction == TransferDirection_Upload ? "upload" : "download";
-    char* at = line;
-    at += stbsp_snprintf(at, (i32)(line + size - at), "{\"direction\":\"%s\",\"remote\":\"", direction);
-    at = jsonEscape(at, texts[0].data, texts[0].size);
-    at += stbsp_snprintf(at, (i32)(line + size - at), "\",\"local\":\"");
-    at = jsonEscape(at, texts[1].data, texts[1].size);
-    at += stbsp_snprintf(at, (i32)(line + size - at), "\",\"size\":%llu", (unsigned long long)row.size);
-    if (history->errors)
-    {
-        const char* state = row.state == TransferState_Canceled ? "canceled" : "failed";
-        at += stbsp_snprintf(at, (i32)(line + size - at), ",\"state\":\"%s\",\"bytesDone\":%llu,\"error\":\"",
-            state, (unsigned long long)row.bytesDone);
-        at = jsonEscape(at, texts[2].data, texts[2].size);
-        *at++ = '"';
-    }
-    *at++ = '}';
-    *at++ = '\n';
-
-    Str8 bytes =
-    {
-        .data = (u8*)line,
-        .size = (uptr)(at - line),
-    };
-    return sysAppendFile(&history->file, bytes);
-}
-
 static void xferRecord(TransferQueue* queue, TransferRow row)
 {
     TransferHistory* history = row.state == TransferState_Done ? &queue->done : &queue->failed;
-    uptr offset = history->file.size;
-    MemoryStack* scratch = queue->scratch.first;
-    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "history line");
-    if (!history->hasFileError && !xferWriteLine(scratch, history, row))
+    uptr offset = 0;
+    if (!history->hasFileError && !tdbAppend(&history->db, queue->scratch.first, &row, &offset))
     {
         history->hasFileError = 1;
     }
-    mmStackRewind(scratch, mark);
     xferPushHistory(history, row, offset);
-}
-
-static b32 xferParseLine(MemoryStack* scratch, Str8 line, b32 isFailed, TransferRow* row)
-{
-    JsonReader json =
-    {
-        .at = line.data,
-        .end = line.data + line.size,
-    };
-    Str32 direction = {0};
-    Str32 state = {0};
-    i64 size = -1;
-    i64 bytesDone = 0;
-    b32 hasErrorField = 0;
-    Str8 key;
-    while (jsonNextMember(&json, &key))
-    {
-        if (jsonKeyIs(key, "direction"))
-        {
-            direction = jsonString(scratch, &json);
-        }
-        else if (jsonKeyIs(key, "remote"))
-        {
-            row->remotePath = jsonString(scratch, &json);
-        }
-        else if (jsonKeyIs(key, "local"))
-        {
-            row->localPath = jsonString(scratch, &json);
-        }
-        else if (jsonKeyIs(key, "size"))
-        {
-            size = jsonInteger(&json);
-        }
-        else if (isFailed && jsonKeyIs(key, "state"))
-        {
-            state = jsonString(scratch, &json);
-        }
-        else if (isFailed && jsonKeyIs(key, "bytesDone"))
-        {
-            bytesDone = jsonInteger(&json);
-        }
-        else if (isFailed && jsonKeyIs(key, "error"))
-        {
-            row->error = jsonString(scratch, &json);
-            hasErrorField = 1;
-        }
-        else
-        {
-            jsonSkipValue(&json);
-        }
-    }
-    jsonPeek(&json);
-    if (json.failed || json.at != json.end || !row->remotePath.size || !row->localPath.size ||
-        size < 0 || bytesDone < 0 || bytesDone > size)
-    {
-        return 0;
-    }
-
-    b32 isUpload = str32Equals(direction, Str32Lit("upload"));
-    if (!isUpload && !str32Equals(direction, Str32Lit("download")))
-    {
-        return 0;
-    }
-    row->direction = isUpload ? TransferDirection_Upload : TransferDirection_Download;
-    row->size = (uptr)size;
-    row->bytesDone = isFailed ? (uptr)bytesDone : row->size;
-    row->state = TransferState_Done;
-    if (isFailed)
-    {
-        b32 isCanceled = str32Equals(state, Str32Lit("canceled"));
-        if (!hasErrorField || (!isCanceled && !str32Equals(state, Str32Lit("failed"))))
-        {
-            return 0;
-        }
-        row->state = isCanceled ? TransferState_Canceled : TransferState_Failed;
-    }
-    return 1;
-}
-
-static b32 xferFindWindow(TransferHistory* history, u8* chunk, uptr chunkSize)
-{
-    SysFile* file = &history->file;
-    uptr end = file->size;
-    u32 newlineCount = 0;
-    while (end)
-    {
-        uptr size = end < chunkSize ? end : chunkSize;
-        end -= size;
-        if (!sysReadAt(*file, end, chunk, size))
-        {
-            return 0;
-        }
-        for (uptr i = size; i; i -= 1)
-        {
-            if (chunk[i - 1] != '\n')
-            {
-                continue;
-            }
-            uptr offset = end + i;
-            if (!newlineCount && offset < file->size && !sysTruncateFile(file, offset))
-            {
-                return 0;
-            }
-            newlineCount += 1;
-            if (newlineCount > history->capacity)
-            {
-                history->windowOffset = offset;
-                return 1;
-            }
-        }
-    }
-    history->windowOffset = 0;
-    return newlineCount || !file->size || sysTruncateFile(file, 0);
 }
 
 static void xferResetHistory(TransferHistory* history)
@@ -464,35 +298,22 @@ static b32 xferLoadHistory(TransferQueue* queue, TransferHistory* history, uptr 
     xferResetHistory(history);
     MemoryStack* scratch = queue->scratch.first;
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "history window");
-    u8* chunk = mmStackPush(scratch, chunkSize);
-    b32 ok = history->file.handle && chunk && xferFindWindow(history, chunk, chunkSize);
-
-    uptr start = history->windowOffset;
-    uptr size = history->file.size - start;
-    if (ok && size)
+    TransferDbWindow window = {0};
+    b32 ok = tdbGetWindow(&history->db, scratch, history->capacity, chunkSize, &window);
+    if (ok)
     {
-        u8* data = mmStackPush(scratch, size);
-        ok = data && sysReadAt(history->file, start, data, size);
-        uptr lineStart = 0;
-        for (uptr i = 0; ok && i < size; i += 1)
+        history->windowOffset = window.offset;
+        while (window.remaining.size)
         {
-            if (data[i] == '\n')
+            MemoryStackMark lineMark = mmStackGetMarkNamed(scratch, "history text");
+            uptr offset = window.offset;
+            TransferRow row;
+            if (tdbReadRow(&window, scratch, &row))
             {
-                Str8 line =
-                {
-                    .data = data + lineStart,
-                    .size = i - lineStart,
-                };
-                MemoryStackMark lineMark = mmStackGetMarkNamed(scratch, "history text");
-                TransferRow row = {0};
-                if (xferParseLine(scratch, line, history->errors != 0, &row))
-                {
-                    row.transferId = queue->nextTransferId++;
-                    xferPushHistory(history, row, start + lineStart);
-                }
-                mmStackRewind(scratch, lineMark);
-                lineStart = i + 1;
+                row.transferId = queue->nextTransferId++;
+                xferPushHistory(history, row, offset);
             }
+            mmStackRewind(scratch, lineMark);
         }
     }
     mmStackRewind(scratch, mark);
@@ -516,7 +337,7 @@ static b32 xferCreateHistory(TransferQueue* queue, TransferHistory* history, Mem
     {
         return 0;
     }
-    history->file = sysOpenFile(queue->scratch.first, path);
+    history->db = tdbOpen(queue->scratch.first, path, history == &queue->failed);
     history->hasFileError = !xferLoadHistory(queue, history, Kilobytes(64));
     return 1;
 }
@@ -846,7 +667,7 @@ void xferClearFinished(TransferQueue* queue)
     for (u32 i = 0; i < ArrayCount(histories); i += 1)
     {
         TransferHistory* history = histories[i];
-        history->hasFileError = !sysTruncateFile(&history->file, 0);
+        history->hasFileError = !tdbClear(&history->db);
         if (!history->hasFileError)
         {
             xferResetHistory(history);
