@@ -239,6 +239,8 @@ Test(JsonBadEscapes)
     const char* bad[] =
     {
         "\"a\\x\", 1", "\"\\u00g0\"", "\"\\u123\"", "\"\\ud800\\uZZZZ\"",
+        // NOTE: Valid low-surrogate digits with each byte of the required \u prefix wrong in turn.
+        "\"\\ud800xudc00\"", "\"\\ud800\\ndc00\"",
         "\"\\ud800abcdef\"", "\"\\ud800\\n1234\"", "\"\\ud800\\u0000\"",
         "\"\\udbff\\udbff\"", "\"\\ud800\\ue000\"", "\"\\ud800\\uffff\"",
         "\"\\udc00\\ud800\"", "\"\\udfff\"", "\"\\U00000041\"",
