@@ -197,6 +197,7 @@ Str32 jsonString(MemoryStack* stack, JsonReader* json)
     result.data = mmStackPushAligned(stack, raw.size * sizeof(u32), _Alignof(u32));
     if (!result.data)
     {
+        json->hasAllocationError = 1;
         jsonFail(json);
         return result;
     }

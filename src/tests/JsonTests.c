@@ -230,7 +230,7 @@ Test(JsonStringStackFull)
     Expect(!json.failed);
     Require(jsonNextItem(&json));
     ExpectEq(jsonString(&stack, &json).size, 0);
-    Expect(json.failed && json.at == json.end);
+    Expect(json.failed && json.hasAllocationError && json.at == json.end);
     Expect(!jsonNextItem(&json));
 }
 

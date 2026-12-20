@@ -24,6 +24,12 @@ b32 tdbClear(TransferDb* db)
 
 b32 tdbAppend(TransferDb* db, MemoryStack* scratch, const TransferRow* row, uptr* offset)
 {
+    // NOTE: Do not create a line that would cause the next startup to discard the file.
+    if (row->error.size > TDB_MAX_LINE_SIZE)
+    {
+        return 0;
+    }
+
     Str32 direction = row->direction == TransferDirection_Upload ? Str32Lit("upload") : Str32Lit("download");
     JsonField fields[7]; // NOTE: Four common fields and three for failures.
     uptr count = 0;
@@ -42,18 +48,19 @@ b32 tdbAppend(TransferDb* db, MemoryStack* scratch, const TransferRow* row, uptr
     *offset = db->file.size;
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "history line");
     Str8 line = jsonWriteObjectLine(scratch, fields, count);
-    b32 ok = line.size && sysAppendFile(&db->file, line);
+    b32 ok = line.size && line.size <= TDB_MAX_LINE_SIZE && sysAppendFile(&db->file, line);
     mmStackRewind(scratch, mark);
     return ok;
 }
 
-static b32 tdbParseLine(MemoryStack* scratch, Str8 line, b32 isFailed, TransferRow* row)
+static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferDbWindow* window, TransferRow* row)
 {
     JsonReader json =
     {
         .at = line.data,
         .end = line.data + line.size,
     };
+    b32 isFailed = window->isFailedHistory;
     Str32 direction = {0};
     Str32 state = {0};
     i64 size = -1;
@@ -96,6 +103,7 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, b32 isFailed, TransferR
             jsonSkipValue(&json);
         }
     }
+    window->hasAllocationError = json.hasAllocationError;
     jsonPeek(&json);
     if (json.failed || json.at != json.end || !row->remotePath.size || !row->localPath.size ||
         size < 0 || bytesDone < 0 || bytesDone > size)
@@ -124,39 +132,53 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, b32 isFailed, TransferR
     return 1;
 }
 
-static b32 tdbFindWindow(SysFile* file, u32 lineCount, u8* chunk, uptr chunkSize, uptr* start)
+b32 tdbTrimTornLine(TransferDb* db, uptr completeSize)
 {
-    uptr end = file->size;
+    return sysTruncateFile(&db->file, completeSize);
+}
+
+static b32 tdbFindWindow(SysFile file, u32 lineCount, u8* chunk, uptr chunkSize, uptr maxWindowSize, TransferDbWindow* window)
+{
+    uptr end = file.size;
+    uptr lineEnd = file.size;
     u32 newlineCount = 0;
     while (end)
     {
         uptr size = end < chunkSize ? end : chunkSize;
         end -= size;
-        if (!sysReadAt(*file, end, chunk, size))
+        if (!sysReadAt(file, end, chunk, size))
         {
             return 0;
         }
         for (uptr i = size; i; i -= 1)
         {
-            if (chunk[i - 1] != '\n')
-            {
-                continue;
-            }
             uptr offset = end + i;
-            if (!newlineCount && offset < file->size && !sysTruncateFile(file, offset))
+            if (chunk[i - 1] == '\n')
             {
-                return 0;
+                if (!newlineCount)
+                {
+                    window->completeSize = offset;
+                }
+                lineEnd = offset;
+                newlineCount += 1;
+                if (newlineCount > lineCount)
+                {
+                    window->offset = offset;
+                    return 1;
+                }
             }
-            newlineCount += 1;
-            if (newlineCount > lineCount)
+
+            // NOTE: Count the newline with its line. Bound an unterminated suffix too.
+            uptr start = offset - 1;
+            if (lineEnd - start > TDB_MAX_LINE_SIZE ||
+                (newlineCount && window->completeSize - start > maxWindowSize))
             {
-                *start = offset;
-                return 1;
+                window->exceedsLimit = 1;
+                return 0;
             }
         }
     }
-    *start = 0;
-    return newlineCount || !file->size || sysTruncateFile(file, 0);
+    return 1;
 }
 
 b32 tdbGetWindow(TransferDb* db, MemoryStack* stack, u32 lineCount, uptr chunkSize, TransferDbWindow* window)
@@ -164,25 +186,26 @@ b32 tdbGetWindow(TransferDb* db, MemoryStack* stack, u32 lineCount, uptr chunkSi
     Assert(chunkSize);
     MemoryStackMark mark = mmStackGetMarkNamed(stack, "history scan");
     u8* chunk = mmStackPush(stack, chunkSize);
-    uptr start = 0;
-    b32 ok = db->file.handle && chunk && tdbFindWindow(&db->file, lineCount, chunk, chunkSize, &start);
+    TransferDbWindow empty = {0};
+    *window = empty;
+    b32 ok = db->file.handle && chunk &&
+        tdbFindWindow(db->file, lineCount, chunk, chunkSize, TDB_MAX_WINDOW_SIZE, window);
     mmStackRewind(stack, mark);
     if (!ok)
     {
         return 0;
     }
 
-    window->offset = start;
+    window->hasTornLine = window->completeSize < db->file.size;
     window->isFailedHistory = db->isFailedHistory;
-    window->remaining.size = db->file.size - start;
-    window->remaining.data = 0;
+    window->remaining.size = window->completeSize - window->offset;
     if (!window->remaining.size)
     {
         return 1;
     }
 
     window->remaining.data = mmStackPush(stack, window->remaining.size);
-    return window->remaining.data && sysReadAt(db->file, start, window->remaining.data, window->remaining.size);
+    return window->remaining.data && sysReadAt(db->file, window->offset, window->remaining.data, window->remaining.size);
 }
 
 b32 tdbReadRow(TransferDbWindow* window, MemoryStack* stack, TransferRow* row)
@@ -202,7 +225,7 @@ b32 tdbReadRow(TransferDbWindow* window, MemoryStack* stack, TransferRow* row)
 
     TransferRow empty = {0};
     *row = empty;
-    return tdbParseLine(stack, line, window->isFailedHistory, row);
+    return tdbParseLine(stack, line, window, row);
 }
 
 #undef MM_SCOPE_NAME

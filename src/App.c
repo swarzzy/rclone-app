@@ -448,14 +448,42 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
     uiEndList(ui, list);
 }
 
-// NOTE: Explorer-style: the path, column headers, the rows, and a status line at the bottom. A failed listing shows
-// its error in place of the rows; ".." still works, as it does while a listing loads.
 // NOTE: Every transfer runs on the selected remote: it stays fixed while one is pending or running.
 static b32 appAreTransfersActive(void)
 {
     return g_App.transferQueue.runningCount || g_App.transferQueue.pending.entryCount;
 }
 
+static Str32 appGetHistoryWarning(void)
+{
+    TransferQueue* queue = &g_App.transferQueue;
+    Str32 warning = {0};
+    if (queue->done.wasClearedAsCorrupt && queue->failed.wasClearedAsCorrupt)
+    {
+        warning = Str32Lit("Done and Failed history exceeded size limits and were cleared.");
+    }
+    else if (queue->done.wasClearedAsCorrupt)
+    {
+        warning = Str32Lit("Done history exceeded size limits and was cleared.");
+    }
+    else if (queue->failed.wasClearedAsCorrupt)
+    {
+        warning = Str32Lit("Failed history exceeded size limits and was cleared.");
+    }
+
+    if (queue->done.hasFileError || queue->failed.hasFileError)
+    {
+        if (warning.size)
+        {
+            return appJoinText(&g_App.frame, warning, Str32Lit(" Couldn't read or save transfer history."));
+        }
+        return Str32Lit("Couldn't read or save transfer history.");
+    }
+    return warning;
+}
+
+// NOTE: Explorer-style: the path, column headers, the rows, and a status line at the bottom. A failed listing shows
+// its error in place of the rows; ".." still works, as it does while a listing loads.
 static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetDirPath, b32* shouldNavigate, b32* shouldEditRemote,
     b32* shouldUpload, b32* shouldDownload)
 {
@@ -498,6 +526,10 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
 
     // NOTE: The status line, then the transfers bar.
     f32 statusHeight = APP_ROW_HEIGHT + APP_BUTTON_HEIGHT + 2.0f * UI_SPACING;
+    if (appGetHistoryWarning().size)
+    {
+        statusHeight += APP_ROW_HEIGHT + UI_SPACING;
+    }
     f32 listHeight = fMax(uiGetRemainingLayoutHeight(ui) - statusHeight, APP_ROW_HEIGHT);
     uiBeginScroll(ui, Str32Lit("Files"), &g_App.fileListScroll, 0, listHeight, 6.0f);
     appDrawFileRows(ui, input, targetDirPath, shouldNavigate);
@@ -1109,6 +1141,14 @@ static f32 appGetTransferFraction(uptr bytesDone, uptr size)
 static void appDrawTransfersBar(UiContext* ui)
 {
     TransferQueue* queue = &g_App.transferQueue;
+    Str32 warning = appGetHistoryWarning();
+    if (warning.size)
+    {
+        uiBeginRow(ui);
+        appDrawRowText(ui, warning, TextAlign_Left, 0, APP_ROW_HEIGHT, APP_ERROR_COLOR);
+        uiEndRow(ui);
+    }
+
     uptr bytesDone = 0;
     uptr size = 0;
     xferGetBytes(queue, &bytesDone, &size);
@@ -1573,10 +1613,6 @@ b32 appUpdate(SysInput* input, f32 dt)
         connection = appGetSelectedConnection();
     }
     TransferUpdateResult transferResult = xferUpdate(&g_App.transferQueue, &connection, sysGetSeconds());
-    if (g_App.transferQueue.done.hasFileError || g_App.transferQueue.failed.hasFileError)
-    {
-        g_App.transferError = Str32Lit("Couldn't read or save transfer history.");
-    }
     // NOTE: The folder the uploads went into shows them; a listing of another folder is left alone.
     if (transferResult.didUploadsFinish && g_App.fileIndex.dirPath.size && !isLoading)
     {

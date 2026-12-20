@@ -91,6 +91,7 @@ typedef struct TransferHistory
     uptr size;
     uptr bytesDone;
     b32 hasFileError;
+    b32 wasClearedAsCorrupt;
 } TransferHistory;
 
 typedef struct TransferQueue

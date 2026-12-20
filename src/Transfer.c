@@ -289,6 +289,7 @@ static void xferResetHistory(TransferHistory* history)
     history->entryCount = 0;
     history->nextSlot = 0;
     history->windowOffset = 0;
+    history->wasClearedAsCorrupt = 0;
     history->size = 0;
     history->bytesDone = 0;
 }
@@ -298,9 +299,14 @@ static b32 xferLoadHistory(TransferQueue* queue, TransferHistory* history, uptr 
     xferResetHistory(history);
     MemoryStack* scratch = queue->scratch.first;
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "history window");
-    TransferDbWindow window = {0};
+    TransferDbWindow window;
     b32 ok = tdbGetWindow(&history->db, scratch, history->capacity, chunkSize, &window);
-    if (ok)
+    if (window.exceedsLimit)
+    {
+        ok = tdbClear(&history->db);
+        history->wasClearedAsCorrupt = ok;
+    }
+    else if (ok)
     {
         history->windowOffset = window.offset;
         while (window.remaining.size)
@@ -314,6 +320,16 @@ static b32 xferLoadHistory(TransferQueue* queue, TransferHistory* history, uptr 
                 xferPushHistory(history, row, offset);
             }
             mmStackRewind(scratch, lineMark);
+            if (window.hasAllocationError)
+            {
+                xferResetHistory(history);
+                ok = 0;
+                break;
+            }
+        }
+        if (ok && window.hasTornLine)
+        {
+            ok = tdbTrimTornLine(&history->db, window.completeSize);
         }
     }
     mmStackRewind(scratch, mark);

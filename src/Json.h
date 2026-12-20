@@ -9,6 +9,7 @@ typedef struct JsonReader
     const u8* at;
     const u8* end;
     b32 failed;
+    b32 hasAllocationError;
     b32 afterValue;
     u32 depth;
 } JsonReader;

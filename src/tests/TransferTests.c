@@ -375,7 +375,19 @@ Test(TransferHistoryReload)
     row.bytesDone = 2;
     xferRecord(queue, row);
     Expect(sysAppendFile(&failed->db.file, Str8Lit("{}\n[bad]\n{\"torn")));
+    // NOTE: Reading the window must not change the file. The loader owns torn-line recovery.
+    uptr before = failed->db.file.size;
+    uptr completeSize = before - Str8Lit("{\"torn").size;
+    u8 memory[1024];
+    MemoryStack stack = mmStackCreate(memory, sizeof(memory));
+    TransferDbWindow window = {0};
+    Expect(tdbGetWindow(&failed->db, &stack, failed->capacity, 5, &window));
+    ExpectEq(failed->db.file.size, before);
+    ExpectEq(window.remaining.size, completeSize);
+    LARGE_INTEGER diskSize;
+    Expect(GetFileSizeEx(failed->db.file.handle, &diskSize) && (uptr)diskSize.QuadPart == before);
     Require(xferLoadHistory(queue, failed, Kilobytes(64)));
+    ExpectEq(failed->db.file.size, completeSize);
     Require(failed->entryCount == 1);
     TransferRow loaded = xferGetHistoryRow(failed, 0);
     ExpectEq(loaded.bytesDone, 2);
@@ -405,5 +417,126 @@ Test(TransferHistoryReload)
     loaded = xferGetHistoryRow(failed, 0);
     ExpectEq(loaded.error.size, XFER_ERROR_LENGTH);
     ExpectEq(loaded.localPath.size, XFER_LOCAL_LENGTH);
+    testFreeTransfers();
+}
+
+Test(TransferHistoryDecodeMemory)
+{
+    TransferQueue* queue = testCreateTransfers();
+    TransferHistory* done = &queue->done;
+    Str8 line = Str8Lit("{\"direction\":\"upload\",\"remote\":\"bucket/a\",\"local\":\"C:\\\\file\",\"size\":3}\n");
+    Require(sysAppendFile(&done->db.file, line));
+    Require(sysAppendFile(&done->db.file, Str8Lit("torn")));
+
+    // NOTE: Room for the window, but no room for decoded text.
+    u8 memory[128];
+    MemoryStack small = mmStackCreate(memory, line.size);
+    queue->scratch.first = &small;
+    Expect(!xferLoadHistory(queue, done, 8));
+    ExpectEq(small.used, 0);
+    ExpectEq(done->db.file.size, line.size + 4);
+
+    queue->scratch.first = &g_TestTransfers.scratch;
+    Expect(xferLoadHistory(queue, done, 8));
+    ExpectEq(done->entryCount, 1);
+    testFreeTransfers();
+}
+
+Test(TransferHistoryLineLimit)
+{
+    TransferQueue* queue = testCreateTransfers();
+    TransferHistory* done = &queue->done;
+    u8* data = mmStackPush(&g_TestTransfers.permanent, TDB_MAX_LINE_SIZE + 1);
+    Require(data);
+    memset(data, ' ', TDB_MAX_LINE_SIZE + 1);
+    Str8 row = Str8Lit("{\"direction\":\"upload\",\"remote\":\"bucket/a\",\"local\":\"a\",\"size\":3}");
+    memcpy(data, row.data, row.size);
+    data[TDB_MAX_LINE_SIZE - 1] = '\n';
+    Str8 line =
+    {
+        .data = data,
+        .size = TDB_MAX_LINE_SIZE,
+    };
+    Require(sysAppendFile(&done->db.file, line));
+    Expect(xferLoadHistory(queue, done, 127));
+    ExpectEq(done->entryCount, 1);
+    ExpectEq(done->db.file.size, TDB_MAX_LINE_SIZE);
+
+    data[TDB_MAX_LINE_SIZE - 1] = ' ';
+    data[TDB_MAX_LINE_SIZE] = '\n';
+    line.size += 1;
+    Require(sysAppendFile(&done->db.file, line));
+    TransferDbWindow window = {0};
+    Expect(!tdbGetWindow(&done->db, queue->scratch.first, done->capacity, 127, &window));
+    Expect(window.exceedsLimit);
+    ExpectEq(done->db.file.size, 2 * TDB_MAX_LINE_SIZE + 1);
+    ExpectEq(queue->scratch.first->used, 0);
+
+    Require(sysAppendFile(&queue->failed.db.file, Str8Lit("{}\n")));
+    Expect(xferLoadHistory(queue, done, 127));
+    Expect(done->wasClearedAsCorrupt);
+    ExpectEq(done->db.file.size, 0);
+    ExpectEq(done->entryCount, 0);
+    ExpectEq(queue->failed.db.file.size, 3);
+
+    Require(sysAppendFile(&done->db.file, row));
+    Require(sysAppendFile(&done->db.file, Str8Lit("\n")));
+    Expect(xferLoadHistory(queue, done, 127));
+    Expect(!done->wasClearedAsCorrupt);
+    ExpectEq(done->entryCount, 1);
+
+    // NOTE: No newline anywhere in this suffix. Stop scanning at the same limit.
+    data[TDB_MAX_LINE_SIZE] = ' ';
+    Require(sysAppendFile(&done->db.file, line));
+    Expect(xferLoadHistory(queue, done, 127));
+    Expect(done->wasClearedAsCorrupt);
+    ExpectEq(done->db.file.size, 0);
+    testFreeTransfers();
+}
+
+Test(TransferHistoryWindowLimit)
+{
+    TransferQueue* queue = testCreateTransfers();
+    SysFile* file = &queue->done.db.file;
+    Require(sysAppendFile(file, Str8Lit("old\n123\n45\ncut")));
+
+    // NOTE: Only the last two complete lines count against the window limit.
+    u8 chunk[3];
+    TransferDbWindow exact = {0};
+    Expect(tdbFindWindow(*file, 2, chunk, sizeof(chunk), 7, &exact));
+    ExpectEq(exact.offset, 4);
+    ExpectEq(exact.completeSize, 11);
+
+    TransferDbWindow over = {0};
+    Expect(!tdbFindWindow(*file, 2, chunk, sizeof(chunk), 6, &over));
+    Expect(over.exceedsLimit);
+    ExpectEq(file->size, 14);
+    testFreeTransfers();
+}
+
+Test(TransferHistoryOversizedAppend)
+{
+    TransferQueue* queue = testCreateTransfers();
+    TransferHistory* failed = &queue->failed;
+    // NOTE: Shorter than the limit in memory, longer after JSON escaping.
+    uptr length = TDB_MAX_LINE_SIZE / JSON_ESCAPED_MAX + 1;
+    u32* text = mmStackPush(&g_TestTransfers.permanent, length * sizeof(u32));
+    Require(text);
+    memset(text, 0, length * sizeof(u32));
+    TransferRow row =
+    {
+        .state = TransferState_Failed,
+        .remotePath = Str32Lit("bucket/a"),
+        .localPath = Str32Lit("C:\\file"),
+        .error =
+        {
+            .data = text,
+            .size = length,
+        },
+    };
+    xferRecord(queue, row);
+    Expect(failed->hasFileError);
+    ExpectEq(failed->entryCount, 1);
+    ExpectEq(failed->db.file.size, 0);
     testFreeTransfers();
 }

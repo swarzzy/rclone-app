@@ -14,3 +14,4 @@
 - 2026-12-19: Asked not to test, Claude ran `build.bat tests`, which also runs them. Build only the app targets then.
 - 2026-12-19: #104 missed JSON branches despite full line coverage. Measure branch coverage with the JSON tests alone and check both sides of each input limit.
 - 2026-12-19: #104 assembled JSON punctuation and escapes in transfer history. Keep object writing in Json.c and pass fields from TransferDb.
+- 2026-12-20: #104 hid truncation in a read helper and let history warnings mask queue failures. Separate scanning from repair and keep queue errors visible.

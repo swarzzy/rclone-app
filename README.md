@@ -74,6 +74,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `FileList.txt` | `rclone-app.exe` on the fake server (below) | adds its remote; browsing, `..` while loading, sorting, the 10,000 cap, switching remote, a failed listing; ends with no remotes |
 | `Transfers.txt` | `rclone-app.exe` on the fake server | upload with a missing `.dir`, check Done, leave the remote for the next launch |
 | `TransfersRestart.txt` | same exe and server, immediately after `Transfers.txt` | persisted upload, download and overwrite prompts, cancel one of 12, remote lock, Failed and Clear. Ends empty |
+| `TransferErrors.txt` | fresh app and `TransferFixture.txt` server on 8392 | create directories `done-test.jsonl` and `dir-marker` beside the exe first. Both history and queue errors stay visible |
 | `RemoteSetup.txt` | `rclone-app.exe` | from an empty remote list: add, edit, select, delete; both INI files via `expect-file`; ends empty |
 | `Playground.txt` | `playground.exe` | every playground widget |
 | `Text.txt` | `playground.exe` | text alignment, line height, letter spacing, box width, markup |
@@ -109,8 +110,10 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - The [transfer queue](src/Transfer.h) runs each file as its own rclone `operations/copyfile` job (`_async`), at most 4 at a time, polling `job/status` and the job's `core/stats` bytes every 0.2 s.
 - Pending shows the four running slots above the FIFO queue in 64 KB blocks. Both paths together must fit a block (about 16K characters). Pending blocks go back as transfers start. Cancel and Cancel all move transfers to Failed.
 - Finished transfers append to `done.jsonl` or `failed.jsonl` beside the exe. They survive restarts and remote changes. Clear truncates both files. The picker, Add remote and Edit remote stay disabled while transfers run or wait.
-- Done and Failed show the newest 2048 and 1024 entries respectively, newest first. Their fixed UTF-32 rings use about 41 MB. Slots clip local paths to 2048 characters, remote paths to 1088 and errors to 1024. The files retain the full text.
-- [TransferDb](src/TransferDb.h) appends and reads history. At startup it scans backwards in 64 KB chunks, drops any unterminated last line, then reads the tail once. Malformed lines are skipped. The JSONL writer and rclone requests share the string escaper. Both history and rclone replies use the streaming reader in `Json.c`.
+- Done and Failed show the newest 2048 and 1024 entries respectively, newest first. Their fixed UTF-32 rings use about 41 MB. Slots clip local paths to 2048 characters, remote paths to 1088 and errors to 1024. The files retain the full text up to the JSON line limit. An oversized append stays in memory and triggers a write error.
+- [TransferDb](src/TransferDb.h) appends and reads history. Startup scans backwards in 64 KB chunks and reads the tail once. After loading, the queue trims any unterminated last line. Malformed lines are skipped.
+- A scanned line over 256 KiB (including its newline), an unterminated suffix over 256 KiB or a startup window over 256 MiB means corrupt history. Startup clears only the affected file and shows a warning. The total file size is unrestricted. I/O or allocation failures preserve the file and show an error separately from queue errors.
+- The JSONL writer and rclone requests share the string escaper. Both history and rclone replies use the streaming reader in `Json.c`.
 - The bottom bar shows running and queued counts, bytes across all three tabs and Transfers... to open the window.
 - Not yet: folder transfers, drag and drop.
 

@@ -1,0 +1,23 @@
+# Use a fresh TransferFixture server on 8392. Beside the exe, create directories named
+# done-test.jsonl and dir-marker to force independent history and .dir failures.
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Name"
+type "Fake"
+click "Remote setup/Endpoint"
+type "http://127.0.0.1:8392"
+click "Remote setup/Bucket"
+type "transfer-bucket"
+click "Remote setup/Save"
+wait drop present
+expect-file remotes-test.ini "[Fake]\nendpoint=http://127.0.0.1:8392\nregion=\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
+expect "0 running, 0 queued" present
+expect Remote present
+click drop
+wait old.txt present
+dialog "remotes-test.ini"
+click Upload...
+wait remotes-test.ini present 10
+expect "0 running, 0 queued" present
+expect "Couldn't queue the folder's .dir." present
+expect "Couldn't read or save transfer history." present
