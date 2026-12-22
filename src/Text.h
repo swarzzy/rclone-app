@@ -11,11 +11,14 @@
 //
 // GLYPH CACHE
 // A glyph is baked the first time it is drawn, as a signed distance field at TEXT_BAKE_SIZE, into one
-// TEXT_ATLAS_SIZE square R8 texture; any size draws from that one bake (the pixel shader turns distance into
-// coverage). Glyphs are cached per font and codepoint. When the atlas or the cache table fills up, glyphs that don't
-// fit are skipped for that frame and the cache starts over empty on the next txtBeginFrame; txtEndFrame returns 1
-// then, so the caller draws once more. txtPrewarm bakes a range of codepoints ahead of time, so their first draw
-// doesn't pay for the bake; after the cache starts over they are baked on demand again.
+// R8 texture; any size draws from that one bake (the pixel shader turns distance into coverage). Glyphs are cached per
+// font and codepoint, until the app exits. txtPrewarm bakes a range of codepoints ahead of time, so their first draw
+// doesn't pay for the bake.
+//
+// The atlas starts at TEXT_ATLAS_SIZE squared. When a glyph doesn't fit, it and every later new glyph are skipped for that
+// frame and txtEndFrame returns 1, so the caller draws once more; the next txtBeginFrame doubles the atlas's width or
+// height, keeping the baked glyphs. The cache closes when the atlas is full at TEXT_MAX_ATLAS_SIZE squared, the cache
+// table is full or a bigger texture can't be created: baked glyphs keep drawing, new ones are skipped for good.
 //
 // LAYOUT
 // Lines break at '\n' and, when the style wraps, before a word that would cross the box's right edge (a word wider
@@ -37,6 +40,7 @@
 #include "Renderer.h"
 
 #define TEXT_ATLAS_SIZE 2048
+#define TEXT_MAX_ATLAS_SIZE 8192 // NOTE: The longest texture side every Direct3D 10 GPU takes.
 #define TEXT_BAKE_SIZE 32.0f // NOTE: Em size in pixels that glyphs are baked at.
 
 typedef enum TextAlign
@@ -94,10 +98,21 @@ TextFont* txtAddFont(TextContext* text, Str8 file);
 // NOTE: Bakes the font's glyphs for codepoints first..last into the cache, as if they were drawn.
 void txtPrewarm(TextContext* text, TextFont* font, u32 first, u32 last);
 
-// NOTE: Call once per frame around the text calls.
+// NOTE: Call once per frame around the text calls. May replace the atlas texture, so a DrawList from before it is stale.
 void txtBeginFrame(TextContext* text);
-// NOTE: Uploads glyphs baked this frame. Returns 1 when some glyphs didn't fit: draw another frame.
+// NOTE: Uploads glyphs baked this frame. Returns 1 when some glyphs didn't fit and the atlas can grow: draw another
+// frame.
 b32 txtEndFrame(TextContext* text);
+
+typedef struct TextCacheInfo
+{
+    u32 glyphCount;
+    u32 atlasWidth;
+    u32 atlasHeight;
+    b32 isClosed; // NOTE: New glyphs are skipped.
+} TextCacheInfo;
+
+TextCacheInfo txtGetCacheInfo(const TextContext* text);
 
 // NOTE: The box sets text position, alignment and line layout in pixels. The clip is the renderer's scissor: it
 // hides pixels outside its edges (for example, in a scroll view) without changing layout or measurements.

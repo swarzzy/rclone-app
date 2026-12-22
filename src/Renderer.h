@@ -109,16 +109,18 @@ b32 rEndFrame(void);
 void rLoseDevice(void);
 // NOTE: Copies pixels, width * height pixels of the format, into the renderer's own blocks, which it uploads again after
 // a device loss; pixels 0 gives zeros. name is a static string, kept with the texture. Returns 0 (the white texture)
-// when all RENDER_MAX_TEXTURES slots are taken, a side is longer than the GPU takes, a row doesn't fit in a block, or the
-// blocks run out.
+// when all RENDER_MAX_TEXTURES slots are taken, a side is longer than the GPU takes, a row doesn't fit in a block, the
+// blocks run out or the GPU is out of memory.
 u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format);
 // NOTE: Frees the texture's blocks and GPU texture; a later rCreateTexture may reuse its slot, so use the id it returns.
-// To grow a texture, destroy it and create a bigger one. Destroying the white texture is a programmer error.
+// To grow a texture, create a bigger one, copy the rows and destroy the old one. Destroying the white texture is a
+// programmer error.
 void rDestroyTexture(u32 texture);
 // NOTE: Row y of the renderer's copy, width pixels of the texture's format. Call rUpdateTexture after changing rows.
 u8* rGetTextureRow(u32 texture, u32 y);
-// NOTE: Uploads the texture's pixels again, after the caller changed its rows.
-void rUpdateTexture(u32 texture);
+// NOTE: Uploads rows firstRow..firstRow + rowCount - 1 again, after the caller changed them. Whole blocks are uploaded, so
+// a few rows around them go too.
+void rUpdateTexture(u32 texture, u32 firstRow, u32 rowCount);
 // NOTE: Textures are slots [0, RENDER_MAX_TEXTURES); 0 for a destroyed or unused slot.
 const RenderTextureInfo* rGetTexture(u32 texture);
 

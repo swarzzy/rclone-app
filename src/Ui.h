@@ -93,7 +93,7 @@
 // Text.h does fonts, layout and the glyph atlas; the UI passes it the DrawList and the clip. Widgets draw their label
 // on one line, cut at the widget's edge. uiText draws a text block: it wraps, aligns and takes markup as its TextStyle
 // says; with height 0 it measures the text first to size itself. uiBegin and uiEnd begin and end the text frame: when
-// the glyph atlas overflowed, uiEnd returns 1 so the next frame draws the glyphs it skipped.
+// a glyph didn't fit the atlas, uiEnd returns 1: the next frame grows the atlas and draws the glyphs this one skipped.
 //
 // TEXT FIELDS
 // The caller's buffer (UiTextBuffer) is UTF-32, so every position is a character index; the field edits it in place,

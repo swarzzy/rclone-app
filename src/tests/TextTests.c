@@ -252,19 +252,242 @@ Test(TextGlyphCache)
     testMeasure(text, Str32Lit("abcabc"), &style, 1000.0f);
     ExpectEq(text->cacheCount, 3);
     ExpectEq(txtEndFrame(text), 0);
-    ExpectEq(text->dirty, 0);
+    ExpectEq(text->dirtyEndRow, 0);
 
-    // NOTE: A full cache skips new glyphs for the frame, asks for another, and starts over empty next frame.
+    // NOTE: Only a new glyph's rows are uploaded: "d" is on the first shelf.
+    g_TestUploadRowCount = 0;
     txtBeginFrame(text);
-    text->cacheCount = TEXT_CACHE_LIMIT;
-    Vector2 skipped = testMeasure(text, Str32Lit("d"), &style, 1000.0f);
-    Expect(skipped.x == 0.0f);
-    ExpectEq(txtEndFrame(text), 1);
-    txtBeginFrame(text);
-    ExpectEq(text->cacheCount, 0);
-    Vector2 drawn = testMeasure(text, Str32Lit("d"), &style, 1000.0f);
-    Expect(drawn.x > 0.0f);
+    testMeasure(text, Str32Lit("abc"), &style, 1000.0f);
     ExpectEq(txtEndFrame(text), 0);
+    ExpectEq(g_TestUploadRowCount, 0);
+    txtBeginFrame(text);
+    testMeasure(text, Str32Lit("d"), &style, 1000.0f);
+    ExpectEq(txtEndFrame(text), 0);
+    ExpectEq(g_TestUploadFirstRow, 0);
+    ExpectEq(g_TestUploadRowCount, txtGetGlyph(text, g_TestRoboto, 'd')->h);
+}
+
+#define TEST_ATLAS_SIZE 128
+#define TEST_MAX_ATLAS_SIZE 512
+
+// NOTE: testText with a small atlas, so a few hundred glyphs walk through every size.
+static TextContext* testTextWithSmallAtlas(void)
+{
+    TextContext* text = testText();
+    if (!text)
+    {
+        return 0;
+    }
+    rDestroyTexture(text->texture);
+    text->texture = rCreateTexture("font atlas", 0, TEST_ATLAS_SIZE, TEST_ATLAS_SIZE, RenderFormat_R8);
+    text->atlasWidth = TEST_ATLAS_SIZE;
+    text->atlasHeight = TEST_ATLAS_SIZE;
+    text->maxAtlasSize = TEST_MAX_ATLAS_SIZE;
+    return text;
+}
+
+// NOTE: Bakes Roboto's glyphs from firstCodepoint on until one doesn't fit, and returns that one's codepoint.
+static u32 testFillAtlas(TextContext* text, u32 firstCodepoint)
+{
+    u32 codepoint = firstCodepoint;
+    while (txtGetGlyph(text, g_TestRoboto, codepoint))
+    {
+        codepoint += 1;
+    }
+    return codepoint;
+}
+
+// NOTE: Grows the atlas to its largest size and fills it. Returns the first codepoint that didn't fit.
+static u32 testFillLargestAtlas(TextContext* text)
+{
+    u32 codepoint = '!';
+    while (!text->isClosed)
+    {
+        txtBeginFrame(text);
+        codepoint = testFillAtlas(text, codepoint);
+        txtEndFrame(text);
+    }
+    return codepoint;
+}
+
+// NOTE: Every cached glyph (all Roboto) has its own pixels in the atlas, apart from the others.
+static void testExpectGlyphsInAtlas(TextContext* text)
+{
+    static u8 isTaken[TEST_MAX_ATLAS_SIZE][TEST_MAX_ATLAS_SIZE];
+    memset(isTaken, 0, sizeof(isTaken));
+    f32 distanceScale = (f32)TEXT_SDF_ON_EDGE / (f32)TEXT_SDF_PADDING;
+    u32 glyphCount = 0;
+    for (u32 slot = 0; slot < TEXT_CACHE_SIZE; slot += 1)
+    {
+        TextGlyph* glyph = &text->cache[slot];
+        if (glyph->key == 0)
+        {
+            continue;
+        }
+        glyphCount += 1;
+        MemoryStackMark mark = _mmStackGetMark(&text->scratch, "Tests", 0);
+        int w = 0;
+        int h = 0;
+        u8* sdf = stbtt_GetGlyphSDF(&g_TestRoboto->info, g_TestRoboto->bakeScale, glyph->index, TEXT_SDF_PADDING,
+                                    TEXT_SDF_ON_EDGE, distanceScale, &w, &h, 0, 0);
+        ExpectEq(glyph->w, w);
+        ExpectEq(glyph->h, h);
+        // NOTE: One pixel more than the glyph: the gap is its own too.
+        Require(glyph->atlasX + w < text->atlasWidth && glyph->atlasY + h < text->atlasHeight);
+        for (i32 y = 0; sdf && y <= h; y += 1)
+        {
+            const u8* row = rGetTextureRow(text->texture, (u32)(glyph->atlasY + y)) + glyph->atlasX;
+            for (i32 x = 0; x <= w; x += 1)
+            {
+                b32 isGap = x == w || y == h;
+                u8 expected = isGap ? 0 : sdf[y * w + x];
+                Require(row[x] == expected);
+                Require(!isTaken[glyph->atlasY + y][glyph->atlasX + x]);
+                isTaken[glyph->atlasY + y][glyph->atlasX + x] = 1;
+            }
+        }
+        mmStackRewind(&text->scratch, mark);
+    }
+    ExpectEq(glyphCount, text->cacheCount);
+}
+
+Test(TextAtlasGrows)
+{
+    TextContext* text = testTextWithSmallAtlas();
+    Require(text);
+    TextStyle style = testTextStyle();
+    TextBox box = testTextBox(1000.0f, 100.0f);
+    const TextGlyph* first = txtGetGlyph(text, g_TestRoboto, '!');
+    Require(first);
+    TextGlyph firstBefore = *first;
+
+    u32 widths[] = {256, 256, 512, 512};
+    u32 heights[] = {128, 256, 256, 512};
+    u32 codepoint = '!';
+    for (u32 i = 0; i < ArrayCount(widths); i += 1)
+    {
+        txtBeginFrame(text);
+        codepoint = testFillAtlas(text, codepoint);
+        // NOTE: Not mid-frame: quads already drawn hold UVs for the old size.
+        u32 oldTexture = text->texture;
+        i32 oldHeight = text->atlasHeight;
+        u32 oldCount = text->cacheCount;
+        ExpectEq(txtEndFrame(text), 1);
+        ExpectEq(text->texture, oldTexture);
+
+        txtBeginFrame(text);
+        TextCacheInfo info = txtGetCacheInfo(text);
+        ExpectEq(info.atlasWidth, widths[i]);
+        ExpectEq(info.atlasHeight, heights[i]);
+        ExpectEq(info.glyphCount, oldCount);
+        Expect(!info.isClosed);
+        ExpectEq(rGetTexture(text->texture)->width, widths[i]);
+        ExpectEq(rGetTexture(text->texture)->height, heights[i]);
+        Expect(!rGetTexture(oldTexture));
+
+        // NOTE: The glyph from before the step keeps its entry; its UVs use the new size.
+        Expect(txtGetGlyph(text, g_TestRoboto, '!') == first);
+        Expect(memcmp(first, &firstBefore, sizeof(TextGlyph)) == 0);
+        Require(testDraw(text, Str32Lit("!"), &style, box) == 1);
+        Expect(testQuad(0)[2].uv.x == (f32)(first->atlasX + first->w) / (f32)widths[i]);
+        Expect(testQuad(0)[2].uv.y == (f32)(first->atlasY + first->h) / (f32)heights[i]);
+
+        // NOTE: The glyph that didn't fit does now, and the old rows are uploaded to the new texture.
+        Expect(txtGetGlyph(text, g_TestRoboto, codepoint));
+        ExpectEq(txtEndFrame(text), 0);
+        ExpectEq(g_TestUploadFirstRow, 0);
+        Expect(g_TestUploadRowCount >= (u32)oldHeight);
+        testExpectGlyphsInAtlas(text);
+    }
+}
+
+static u32 g_TestBakeCount;
+
+static void testCountBakes(const MemoryStack* stack, const char* subsystem, const char* name, uptr used)
+{
+    (void)stack;
+    (void)subsystem;
+    (void)used;
+    if (name && strcmp(name, "glyph scratch") == 0)
+    {
+        g_TestBakeCount += 1;
+    }
+}
+
+// NOTE: After the cache closed: "!" from before draws, a new glyph is skipped without a bake and asks for no frame.
+static void testExpectClosedCache(TextContext* text, Str32 newGlyph)
+{
+    TextStyle style = testTextStyle();
+    TextBox box = testTextBox(1000.0f, 100.0f);
+    Expect(txtGetCacheInfo(text).isClosed);
+    u32 glyphCount = text->cacheCount;
+    u32 texture = text->texture;
+    MemoryScopeHooks oldHooks = g_MemoryScopeHooks;
+    g_MemoryScopeHooks.onMark = testCountBakes;
+    g_TestBakeCount = 0;
+    for (u32 frame = 0; frame < 2; frame += 1)
+    {
+        txtBeginFrame(text);
+        ExpectEq(testDraw(text, Str32Lit("!"), &style, box), 1);
+        ExpectEq(testDraw(text, newGlyph, &style, box), 0);
+        ExpectEq(txtEndFrame(text), 0);
+    }
+    g_MemoryScopeHooks = oldHooks;
+    ExpectEq(g_TestBakeCount, 0);
+    ExpectEq(text->cacheCount, glyphCount);
+    ExpectEq(text->texture, texture);
+}
+
+Test(TextFullAtlasClosesCache)
+{
+    TextContext* text = testTextWithSmallAtlas();
+    Require(text);
+    u32 skipped = testFillLargestAtlas(text);
+    ExpectEq(text->atlasWidth, TEST_MAX_ATLAS_SIZE);
+    ExpectEq(text->atlasHeight, TEST_MAX_ATLAS_SIZE);
+    Str32 newGlyph =
+    {
+        .data = &skipped,
+        .size = 1,
+    };
+    testExpectClosedCache(text, newGlyph);
+    testExpectGlyphsInAtlas(text);
+}
+
+Test(TextFullTableClosesCache)
+{
+    TextContext* text = testText();
+    Require(text);
+    Require(txtGetGlyph(text, g_TestRoboto, '!'));
+    text->cacheCount = TEXT_CACHE_LIMIT;
+    txtBeginFrame(text);
+    Expect(!txtGetGlyph(text, g_TestRoboto, 'd'));
+    ExpectEq(txtEndFrame(text), 0);
+    ExpectEq(text->atlasWidth, TEXT_ATLAS_SIZE);
+    testExpectClosedCache(text, Str32Lit("d"));
+}
+
+Test(TextFailedGrowthClosesCache)
+{
+    TextContext* text = testTextWithSmallAtlas();
+    Require(text);
+    txtBeginFrame(text);
+    u32 skipped = testFillAtlas(text, '!');
+    ExpectEq(txtEndFrame(text), 1);
+
+    // NOTE: No texture slot is left for the bigger atlas.
+    while (rCreateTexture("pixel", 0, 1, 1, RenderFormat_R8) != RENDER_WHITE_TEXTURE)
+    {
+    }
+    Str32 newGlyph =
+    {
+        .data = &skipped,
+        .size = 1,
+    };
+    txtBeginFrame(text);
+    ExpectEq(txtEndFrame(text), 0);
+    ExpectEq(text->atlasWidth, TEST_ATLAS_SIZE);
+    testExpectClosedCache(text, newGlyph);
 }
 
 Test(TextPrewarm)
@@ -273,7 +496,7 @@ Test(TextPrewarm)
     Require(text);
     txtPrewarm(text, g_TestRoboto, ' ', '~');
     ExpectEq(text->cacheCount, 95);
-    Expect(text->dirty);
+    Expect(text->dirtyEndRow > 0);
 
     // NOTE: Drawing prewarmed characters bakes nothing new.
     TextStyle style = testTextStyle();

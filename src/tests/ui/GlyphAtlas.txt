@@ -1,0 +1,17 @@
+# Fills the glyph atlas up to its largest size with Chinese glyphs of two Windows fonts. Slow (README.md, UI test scripts):
+# run it only when a change touches the glyph cache, the atlas, or texture creation and upload. From the repo root:
+#   playground.exe --ui-script src/tests/ui/GlyphAtlas.txt --ui-dump build/ui-dump.txt --ui-timeout 600
+#   cmp build/glyph-atlas-full.png build/glyph-atlas-rebuilt.png
+# Both must succeed: exit code 0, and the two shots the same bytes (the full atlas was uploaded to a new device). In the
+# shots the first line of Chinese text is drawn and the second one is empty.
+click "Fill atlas"
+wait "Atlas size" text "4096 x 2048" 60
+shot build/glyph-atlas-grown.png
+wait "Glyph cache" text "closed" 540
+expect "Atlas size" text "8192 x 8192"
+expect "一丁丂七丄丅丆万丈三上下丌不与丏" value 320
+expect "䶦䶧䶨䶩䶪䶫䶬䶭䶮䶯䶰䶱䶲䶳䶴䶵" value 0
+shot build/glyph-atlas-full.png
+lose-device
+shot build/glyph-atlas-rebuilt.png
+dump

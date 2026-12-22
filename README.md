@@ -81,6 +81,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `TextField.txt` | `playground.exe` | text fields: typing, editing keys, selection, clipboard, password, multiline |
 | `DebugOverlay.txt` | `playground.exe --ui-overlay` | the debug overlay |
 | `DeviceLoss.txt` | `playground.exe` | GPU drop rebuilds the device; then `cmp build/device-before.png build/device-after.png` must succeed |
+| `GlyphAtlas.txt` | `playground.exe`, `--ui-timeout 600` | **slow** (2 to 6 minutes): run it only when a change touches the glyph cache or atlas (`Text.c`) or texture creation and upload (`TextureStore.c`, `D3D11Renderer.c`). Fills the glyph atlas to 8192x8192, then drops the GPU; then `cmp build/glyph-atlas-full.png build/glyph-atlas-rebuilt.png` must succeed |
 
 `FileList.txt` needs the delayed [fake S3 server](#fake-s3-server) over `UiFixture.txt`, which the build writes beside the exe (`fake-bucket/` with `sub/`, `many` (300 files), `huge` (10,050)): copy the build folder, run `s3-fake-server.exe UiFixture.txt 8091 300` in the copy and wait for its "Serving" line (seeding 10,359 objects takes about a minute). `Transfers.txt` needs `s3-fake-server.exe TransferFixture.txt 8092 300` in another fresh copy, with no `downloads` folder. Use a clean app folder too. Run `TransfersRestart.txt` in a second launch against the same server.
 

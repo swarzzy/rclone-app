@@ -7,6 +7,7 @@
 #include "Strings.h"
 #include "Utf8.h"
 
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -38,6 +39,26 @@ typedef enum AppFont
     AppFont_Neucha,
     AppFont_Count
 } AppFont;
+
+// NOTE: "Fill atlas" bakes the Chinese codepoints of two Windows fonts, both blocks of one font, then of the next: more
+// glyphs than the largest atlas holds.
+#define FILL_FONT_COUNT 2
+#define FILL_FIRST_IDEOGRAPH 0x4E00u // NOTE: CJK Unified Ideographs, up to 9FA5.
+#define FILL_IDEOGRAPH_COUNT 20902u
+#define FILL_FIRST_EXTENSION_IDEOGRAPH 0x3400u // NOTE: CJK Extension A, up to 4DB5.
+#define FILL_EXTENSION_IDEOGRAPH_COUNT 6582u
+#define FILL_FONT_GLYPH_COUNT (FILL_IDEOGRAPH_COUNT + FILL_EXTENSION_IDEOGRAPH_COUNT)
+#define FILL_GLYPHS_PER_UPDATE 8
+#define FILL_SAMPLE_LENGTH 16
+
+typedef enum AtlasFillState
+{
+    AtlasFillState_NotStarted,
+    AtlasFillState_Baking,
+    AtlasFillState_Done, // NOTE: The cache closed, or the fonts ran out of glyphs.
+    AtlasFillState_NoFonts,
+    AtlasFillState_Count
+} AtlasFillState;
 
 typedef struct AppState
 {
@@ -76,6 +97,9 @@ typedef struct AppState
     UiTextBuffer name;
     UiTextBuffer secret;
     UiTextBuffer notes;
+    AtlasFillState atlasFillState;
+    TextFont* atlasFillFonts[FILL_FONT_COUNT];
+    u32 atlasFillNextGlyph; // NOTE: 0..FILL_FONT_COUNT * FILL_FONT_GLYPH_COUNT.
 } AppState;
 
 static AppState g_App;
@@ -141,6 +165,39 @@ static void appLoadFonts(Str8 exeDirectory)
         }
         mmStackRewind(&g_App.frame, mark);
     }
+}
+
+// NOTE: From the Windows fonts folder: we don't ship Chinese fonts. Returns 0 when one is missing.
+static b32 appLoadAtlasFillFonts(void)
+{
+    static const char* names[FILL_FONT_COUNT] = {"msyh.ttc", "simsun.ttc"};
+    const char* windowsDirectory = getenv("WINDIR");
+    if (!windowsDirectory)
+    {
+        LogError("can't fill the atlas: WINDIR isn't set");
+        return 0;
+    }
+    for (u32 i = 0; i < FILL_FONT_COUNT; i += 1)
+    {
+        char pathBuffer[512];
+        int pathSize = stbsp_snprintf(pathBuffer, sizeof(pathBuffer), "%s/Fonts/%s", windowsDirectory, names[i]);
+        Str8 path =
+        {
+            .data = (u8*)pathBuffer,
+            .size = (uptr)pathSize,
+        };
+        SysReadFileResult file = sysReadFile(&g_App.permanent, path);
+        if (file.wasRead)
+        {
+            g_App.atlasFillFonts[i] = txtAddFont(g_App.text, file.data);
+        }
+        if (!g_App.atlasFillFonts[i])
+        {
+            LogError("can't fill the atlas: can't load the font %s", pathBuffer);
+            return 0;
+        }
+    }
+    return 1;
 }
 
 b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount, b32 isOverlayScript)
@@ -358,6 +415,88 @@ static void appTextPlayground(UiContext* ui)
     uiEndScroll(ui);
 }
 
+static u32 appGetAtlasFillCodepoint(u32 glyphInFont)
+{
+    if (glyphInFont < FILL_IDEOGRAPH_COUNT)
+    {
+        return FILL_FIRST_IDEOGRAPH + glyphInFont;
+    }
+    return FILL_FIRST_EXTENSION_IDEOGRAPH + (glyphInFont - FILL_IDEOGRAPH_COUNT);
+}
+
+static void appBakeAtlasFillGlyphs(void)
+{
+    // NOTE: Glyphs skipped in the update before a growth step stay unbaked: a few less don't matter here.
+    for (u32 i = 0; i < FILL_GLYPHS_PER_UPDATE && g_App.atlasFillState == AtlasFillState_Baking; i += 1)
+    {
+        u32 fontIndex = g_App.atlasFillNextGlyph / FILL_FONT_GLYPH_COUNT;
+        u32 codepoint = appGetAtlasFillCodepoint(g_App.atlasFillNextGlyph % FILL_FONT_GLYPH_COUNT);
+        txtPrewarm(g_App.text, g_App.atlasFillFonts[fontIndex], codepoint, codepoint);
+        g_App.atlasFillNextGlyph += 1;
+        if (txtGetCacheInfo(g_App.text).isClosed || g_App.atlasFillNextGlyph == FILL_FONT_COUNT * FILL_FONT_GLYPH_COUNT)
+        {
+            g_App.atlasFillState = AtlasFillState_Done;
+        }
+    }
+}
+
+// NOTE: FILL_SAMPLE_LENGTH glyphs of the fill from firstGlyphInFont on, as one line of text.
+static void appAtlasFillSample(UiContext* ui, TextFont* font, u32 firstGlyphInFont)
+{
+    u32 codepoints[FILL_SAMPLE_LENGTH];
+    for (u32 i = 0; i < FILL_SAMPLE_LENGTH; i += 1)
+    {
+        codepoints[i] = appGetAtlasFillCodepoint(firstGlyphInFont + i);
+    }
+    Str32 sample =
+    {
+        .data = codepoints,
+        .size = FILL_SAMPLE_LENGTH,
+    };
+    TextStyle style =
+    {
+        .font = font,
+        .size = 20.0f,
+        .color = DrawColor(225, 227, 232, 255),
+    };
+    uiText(ui, sample, &style, 0, 28.0f);
+}
+
+PrintfFormat(1, 2)
+static Str32 appFormatStr32(const char* format, ...)
+{
+    char buffer[64];
+    va_list args;
+    va_start(args, format);
+    int size = stbsp_vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+    Str8 formatted =
+    {
+        .data = (u8*)buffer,
+        .size = (uptr)size,
+    };
+    return utf8ToStr32(&g_App.frame, formatted);
+}
+
+// NOTE: Bakes glyphs until the largest atlas is full, to check the glyph cache on the real renderer.
+static void appAtlasFill(UiContext* ui)
+{
+    appBakeAtlasFillGlyphs();
+    TextCacheInfo info = txtGetCacheInfo(g_App.text);
+    uiLabelValue(ui, Str32Lit("Glyphs"), appFormatStr32("%u", info.glyphCount));
+    uiLabelValue(ui, Str32Lit("Atlas size"), appFormatStr32("%u x %u", info.atlasWidth, info.atlasHeight));
+    uiLabelValue(ui, Str32Lit("Glyph cache"), info.isClosed ? Str32Lit("closed") : Str32Lit("open"));
+
+    // NOTE: The first glyphs baked must draw right through every growth step.
+    appAtlasFillSample(ui, g_App.atlasFillFonts[0], 0);
+    if (info.isClosed)
+    {
+        // NOTE: The last glyphs of the fill, which it never reached: they must stay empty. Drawn earlier, they would be baked.
+        u32 lastFont = FILL_FONT_COUNT - 1;
+        appAtlasFillSample(ui, g_App.atlasFillFonts[lastFont], FILL_FONT_GLYPH_COUNT - FILL_SAMPLE_LENGTH);
+    }
+}
+
 // NOTE: The playground screen uses every widget, so it doubles as the target for UI test scripts.
 static void appPlayground(UiContext* ui)
 {
@@ -374,7 +513,20 @@ static void appPlayground(UiContext* ui)
         g_App.choice = 0;
     }
     uiIcon(ui, Str32Lit("Status"), g_App.icons[g_App.toggled ? AppIcon_Arrows : AppIcon_File]);
+    if (g_App.atlasFillState != AtlasFillState_NotStarted)
+    {
+        uiDisabledButton(ui, Str32Lit("Fill atlas"), 120);
+    }
+    else if (uiButton(ui, Str32Lit("Fill atlas"), 120))
+    {
+        g_App.atlasFillState = appLoadAtlasFillFonts() ? AtlasFillState_Baking : AtlasFillState_NoFonts;
+    }
     uiEndRow(ui);
+
+    if (g_App.atlasFillState == AtlasFillState_Baking || g_App.atlasFillState == AtlasFillState_Done)
+    {
+        appAtlasFill(ui);
+    }
 
     UiItem choices[] =
     {
@@ -468,7 +620,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     srunEndUpdate(&g_App.runner, &g_App.frame);
     sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
     mmStackRewind(&g_App.frame, (MemoryStackMark){0});
-    return changed || scriptRunning;
+    return changed || scriptRunning || g_App.atlasFillState == AtlasFillState_Baking;
 }
 
 void appRender(void)
