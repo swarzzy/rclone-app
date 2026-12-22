@@ -45,6 +45,8 @@ PR review cycle:
 
 Owner says `/interactive-pr`: follow [.claude/skills/interactive-pr/SKILL.md](.claude/skills/interactive-pr/SKILL.md) until they end it.
 
+Owner says `/learn` or "save knowledge": follow [.claude/skills/learn/SKILL.md](.claude/skills/learn/SKILL.md).
+
 ## 4. When the owner says you got something wrong
 
 Any correction counts: in chat, a PR review comment, or a changed decision.
