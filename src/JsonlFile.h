@@ -31,6 +31,8 @@ JsonlRecordId jslAppend(SysFile* file, Str8 line, b32 flush);
 b32 jslReplaceAfterPrefix(SysFile* file, JsonlRecordId id, Str8 prefix, Str8 value);
 // A zero lineCount reads the entire file. Otherwise scan backwards to the newest lineCount records.
 b32 jslBeginRead(JsonlReader* reader, MemoryStack* stack, SysFile* file, u32 lineCount, uptr chunkSize);
+b32 jslBeginAt(JsonlReader* reader, MemoryStack* stack, SysFile* file, JsonlRecordId id);
+JsonlRecordId jslNextId(const JsonlReader* reader);
 b32 jslNextLine(JsonlReader* reader);
 b32 jslTrimTornLine(JsonlReader* reader);
 b32 jslClear(SysFile* file);

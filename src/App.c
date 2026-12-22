@@ -90,8 +90,6 @@ typedef struct AppState
     MemoryStack permanent;
     MemoryStack frame;
     MemoryStack secondFrame; // NOTE: Scratch beside frame, for results left while frame is scratch (Scratch).
-    // NOTE: General-purpose 64 KB blocks that live as long as the app.
-    BlockAllocator blocks;
     TextContext* text;
     TextFont* font;
     UiContext* ui;
@@ -1218,23 +1216,9 @@ static void appDrawTransfers(UiContext* ui)
     TransferRow canceledRow = {0};
     b32 isCancelPressed = 0;
     UiList list = uiBeginList(ui, rowCount, APP_BUTTON_HEIGHT);
-    TransferRowIterator rows = {0};
-    if (!history)
-    {
-        rows = xferBeginRows(queue, list.first);
-    }
-    TransferRow row;
     for (u32 i = list.first; i < list.end; i += 1)
     {
-        if (history)
-        {
-            row = xferGetHistoryRow(history, i);
-        }
-        else if (!xferNextRow(&rows, &row))
-        {
-            break;
-        }
-
+        TransferRow row = history ? xferGetHistoryRow(history, i) : xferGetRow(queue, i);
         TransferRow* transfer = &row;
         b32 isDownload = transfer->direction == TransferDirection_Download;
         b32 hasFailed = transfer->state == TransferState_Failed;
@@ -1282,6 +1266,11 @@ static void appDrawTransfers(UiContext* ui)
     if (uiButton(ui, Str32Lit("Close"), 72.0f))
     {
         g_App.areTransfersShown = 0;
+    }
+    if (!history && queue->pending.entryCount > queue->pending.visibleCount)
+    {
+        Str32 note = Str32Lit("First 2048 queued files shown. Cancel all includes the rest.");
+        appDrawRowText(ui, note, TextAlign_Left, 0, APP_BUTTON_HEIGHT, APP_TEXT_COLOR);
     }
     uiEndRow(ui);
     uiEndScroll(ui);
@@ -1521,12 +1510,11 @@ static UiIcon appLoadIcon(Str8 exeDirectory, Str8 name)
 
 b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount, b32 isOverlayScript)
 {
-    // NOTE: Address space only; pages are committed as the stacks grow and blocks are allocated.
+    // NOTE: Address space only; pages are committed as the stacks grow.
     g_App.permanent = mmStackReserve(Gigabytes(1));
     g_App.frame = mmStackReserve(Gigabytes(1));
     g_App.secondFrame = mmStackReserve(Gigabytes(1));
-    g_App.blocks = mmCreateBlockAllocator(Kilobytes(64), Gigabytes(128), systemInfo->pageSize);
-    if (!g_App.permanent.memory || !g_App.frame.memory || !g_App.secondFrame.memory || !g_App.blocks.base)
+    if (!g_App.permanent.memory || !g_App.frame.memory || !g_App.secondFrame.memory)
     {
         return 0;
     }
@@ -1591,19 +1579,12 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         .first = &g_App.frame,
         .second = &g_App.secondFrame,
     };
-    Str8 pendingName = g_App.isScript ? Str8Lit("pending-test.jsonl") : Str8Lit("pending.jsonl");
-    Str8 pendingPath = str8Concat(&g_App.permanent, exeDirectory, pendingName);
-    Str8 doneName = g_App.isScript ? Str8Lit("done-test.jsonl") : Str8Lit("done.jsonl");
-    Str8 failedName = g_App.isScript ? Str8Lit("failed-test.jsonl") : Str8Lit("failed.jsonl");
-    Str8 donePath = str8Concat(&g_App.permanent, exeDirectory, doneName);
-    Str8 failedPath = str8Concat(&g_App.permanent, exeDirectory, failedName);
     Str32 names[APP_MAX_REMOTES];
     for (u32 i = 0; i < g_App.remoteCount; i += 1)
     {
         names[i] = appGetRemoteField(&g_App.remotes[i], AppRemoteField_Name);
     }
-    if (!pendingPath.data || !donePath.data || !failedPath.data ||
-        !xferCreate(&g_App.transferManager, &g_App.blocks, scratch, &g_App.permanent, pendingPath, donePath, failedPath) ||
+    if (!xferCreate(&g_App.transferManager, scratch, &g_App.permanent, exeDirectory, g_App.isScript) ||
         !xferLoadPending(&g_App.transferManager, names, g_App.remoteCount, &g_App.selectedRemote))
     {
         // TODO: Show startup errors in an in-app error window.

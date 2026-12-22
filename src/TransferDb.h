@@ -32,7 +32,7 @@ typedef struct PendingMetadata
     u64 modifiedTime;
 } PendingMetadata;
 
-b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 pendingPath, Str8 donePath, Str8 failedPath);
+b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 directory, b32 isScript);
 TransferDbId tdbAppendPending(TransferDb* db, MemoryStack* scratch, const TransferRow* row, PendingMetadata metadata);
 TransferDbId tdbAppendDone(TransferDb* db, MemoryStack* scratch, const TransferRow* row);
 TransferDbId tdbAppendFailed(TransferDb* db, MemoryStack* scratch, const TransferRow* row);
@@ -47,7 +47,9 @@ b32 tdbReadPending(TransferReader* reader, TransferRow* row, PendingMetadata* me
 b32 tdbReadDone(TransferReader* reader, TransferRow* row);
 b32 tdbReadFailed(TransferReader* reader, TransferRow* row);
 
-b32 tdbTrimTornLine(TransferReader* reader);
-b32 tdbClearPending(TransferDb* db);
+// End only a successful scan. Discard an empty queue after startup validation.
+b32 tdbEndRead(TransferReader* reader);
+b32 tdbEndPendingRead(TransferReader* reader, b32 hasPending);
+b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferDbId* cursor, TransferRow* row);
 b32 tdbClearDone(TransferDb* db);
 b32 tdbClearFailed(TransferDb* db);

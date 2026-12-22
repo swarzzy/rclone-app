@@ -80,7 +80,8 @@
 // click; the widgets until uiEndItem lay out left to right over it, their ids under the item's. The caller keeps the
 // selection and passes it in: a selected item is drawn highlighted and dumps value 1.
 // Every widget in a list row must be the row's height: uiBeginList assumes one height. The app's Transfers window uses
-// widget-high rows (text, bar, Cancel on Pending, read-only on Done and Failed). History warnings get their own
+// widget-high rows (text, bar, Cancel on Pending, read-only on Done and Failed). Pending shows running jobs and
+// the first 2048 waiting files. Cancel all includes files outside that window. History warnings get their own
 // row above the transfers bar so queue errors stay visible.
 //
 // DROPDOWN POPUP

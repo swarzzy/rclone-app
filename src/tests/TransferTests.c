@@ -3,7 +3,7 @@
 typedef struct TestTransfers
 {
     TransferManager queue;
-    BlockAllocator blocks;
+    wchar_t* directory;
     Str32 sourcePath;
     wchar_t* pendingPath;
     wchar_t* donePath;
@@ -24,44 +24,30 @@ static TransferManager* testCreateTransfers(void)
     TestTransfers* transfers = &g_TestTransfers;
     transfers->scratch = mmStackReserve(Megabytes(1));
     transfers->secondScratch = mmStackReserve(Megabytes(1));
-    transfers->blocks = mmCreateBlockAllocator(XFER_BLOCK_SIZE, Megabytes(16), testPageSize());
     Scratch scratch =
     {
         .first = &transfers->scratch,
         .second = &transfers->secondScratch,
     };
-    transfers->permanent = mmStackReserve(Megabytes(64));
-    char pending[128];
-    char done[128];
-    char failed[128];
-    u32 processId = GetCurrentProcessId();
-    unsigned long long tick = GetTickCount64();
-    stbsp_snprintf(pending, sizeof(pending), "test-pending-%u-%llu.jsonl", processId, tick);
-    Str8 pendingPath =
+    transfers->permanent = mmStackReserve(Megabytes(256));
+    char name[128];
+    i32 length = stbsp_snprintf(name, sizeof(name), "test-transfers-%u-%llu\\", GetCurrentProcessId(), GetTickCount64());
+    Str8 directory =
     {
-        .data = (u8*)pending,
-        .size = strlen(pending),
+        .data = (u8*)name,
+        .size = (uptr)length,
     };
-    transfers->pendingPath = win32ToWide(&transfers->permanent, pendingPath, 0);
-    Expect(GetFileAttributesW(transfers->pendingPath) == INVALID_FILE_ATTRIBUTES);
-    stbsp_snprintf(done, sizeof(done), "test-done-%u-%llu.jsonl", processId, tick);
-    stbsp_snprintf(failed, sizeof(failed), "test-failed-%u-%llu.jsonl", processId, tick);
-    Str8 donePath =
-    {
-        .data = (u8*)done,
-        .size = strlen(done),
-    };
-    Str8 failedPath =
-    {
-        .data = (u8*)failed,
-        .size = strlen(failed),
-    };
-    transfers->sourcePath = utf8ToStr32(&transfers->permanent, donePath);
-    transfers->donePath = win32ToWide(&transfers->permanent, donePath, 0);
-    transfers->failedPath = win32ToWide(&transfers->permanent, failedPath, 0);
-    Expect(GetFileAttributesW(transfers->donePath) == INVALID_FILE_ATTRIBUTES);
-    Expect(GetFileAttributesW(transfers->failedPath) == INVALID_FILE_ATTRIBUTES);
-    Expect(xferCreate(&transfers->queue, &transfers->blocks, scratch, &transfers->permanent, pendingPath, donePath, failedPath));
+    MemoryStack* permanent = &transfers->permanent;
+    transfers->directory = win32ToWide(permanent, directory, 0);
+    Expect(CreateDirectoryW(transfers->directory, 0));
+    Str8 pending = str8Concat(permanent, directory, Str8Lit("pending.jsonl"));
+    Str8 done = str8Concat(permanent, directory, Str8Lit("done.jsonl"));
+    Str8 failed = str8Concat(permanent, directory, Str8Lit("failed.jsonl"));
+    transfers->sourcePath = utf8ToStr32(permanent, done);
+    transfers->pendingPath = win32ToWide(permanent, pending, 0);
+    transfers->donePath = win32ToWide(permanent, done, 0);
+    transfers->failedPath = win32ToWide(permanent, failed, 0);
+    Expect(xferCreate(&transfers->queue, scratch, permanent, directory, 0));
     transfers->queue.remoteName = Str32Lit("Fake");
     Expect(!transfers->queue.done.entryCount && !transfers->queue.failed.entryCount);
 
@@ -89,10 +75,10 @@ static void testFreeTransfers(void)
     Expect(DeleteFileW(g_TestTransfers.pendingPath));
     Expect(DeleteFileW(g_TestTransfers.donePath));
     Expect(DeleteFileW(g_TestTransfers.failedPath));
+    Expect(RemoveDirectoryW(g_TestTransfers.directory));
     sysFreePages(g_TestTransfers.permanent.memory);
     sysFreePages(g_TestTransfers.scratch.memory);
     sysFreePages(g_TestTransfers.secondScratch.memory);
-    mmReleaseBlockAllocator(&g_TestTransfers.blocks);
 }
 
 static u32 testCountTransfers(TransferManager* queue, TransferState state)
@@ -102,11 +88,9 @@ static u32 testCountTransfers(TransferManager* queue, TransferState state)
         return queue->done.entryCount;
     }
     u32 count = 0;
-    TransferRowIterator rows = xferBeginRows(queue, 0);
-    TransferRow row;
-    while (xferNextRow(&rows, &row))
+    for (u32 i = 0; i < xferGetRowCount(queue); i += 1)
     {
-        count += row.state == state;
+        count += xferGetRow(queue, i).state == state;
     }
     return count;
 }
@@ -122,10 +106,7 @@ static TransferRow testGetTransferRow(TransferManager* queue, u32 index)
         }
         return xferGetHistoryRow(&queue->done, index - queue->failed.entryCount);
     }
-    TransferRowIterator rows = xferBeginRows(queue, index);
-    TransferRow row;
-    Expect(xferNextRow(&rows, &row));
-    return row;
+    return xferGetRow(queue, index);
 }
 
 // NOTE: A path of length characters, ending in its digit so rows can be told apart.
@@ -186,7 +167,6 @@ Test(TransferQueueRunsFourAtATime)
 
     xferClearFinished(queue);
     ExpectEq(xferGetRowCount(queue), 0);
-    ExpectEq(queue->pending.blockCount, 0);
     testFreeTransfers();
 }
 
@@ -262,8 +242,7 @@ Test(TransferQueueReportsUploadsWhenLastIsCanceled)
     testFreeTransfers();
 }
 
-// NOTE: Two long transfers fill a block: pending gives each block back once its entries left.
-Test(TransferQueueFreesPendingBlocks)
+Test(TransferQueueKeepsFullPaths)
 {
     TransferManager* queue = testCreateTransfers();
     g_RcloneStub.copyUnfinishedPollCount = 5;
@@ -271,9 +250,7 @@ Test(TransferQueueFreesPendingBlocks)
     {
         Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(8000, i), Str32Lit("C:\\dl\\a.txt"), 10));
     }
-    ExpectEq(queue->pending.blockCount, 3);
     testUpdateTransfers(1.0);
-    ExpectEq(queue->pending.blockCount, 1);
     ExpectEq(queue->pending.entryCount, 2);
     // NOTE: Started in the order added; the slots keep the whole path.
     TransferRow firstRow = testGetTransferRow(queue, 0);
@@ -282,13 +259,10 @@ Test(TransferQueueFreesPendingBlocks)
     TransferRow pendingRow = testGetTransferRow(queue, 4);
     Expect(pendingRow.state == TransferState_Queued && pendingRow.remotePath.data[7999] == '4');
 
-    // NOTE: A canceled pending transfer leaves a hole; its block goes with the last entry.
     xferCancel(queue, &pendingRow);
-    ExpectEq(queue->pending.blockCount, 1);
     pendingRow = testGetTransferRow(queue, 4);
     Expect(pendingRow.state == TransferState_Queued && pendingRow.remotePath.data[7999] == '5');
     xferCancel(queue, &pendingRow);
-    Expect(!queue->pending.blockCount && !queue->pending.firstBlock && !queue->pending.lastBlock);
     TransferRow canceledRow = testGetTransferRow(queue, 4);
     ExpectEq(canceledRow.state, TransferState_Canceled);
     ExpectEq(canceledRow.remotePath.size, XFER_REMOTE_LENGTH);
@@ -299,11 +273,10 @@ Test(TransferQueueFreesPendingBlocks)
     ExpectEq(g_RcloneStub.runningCopyCount, 0);
     xferClearFinished(queue);
     ExpectEq(xferGetRowCount(queue), 0);
-    ExpectEq(queue->pending.blockCount, 0);
     testFreeTransfers();
 }
 
-// NOTE: Both paths fit in one block or the transfer isn't queued; history limits each field separately.
+// NOTE: Both paths fit in one slot or the transfer isn't queued; history limits each field separately.
 Test(TransferQueueRejectsTooLongPaths)
 {
     TransferManager* queue = testCreateTransfers();
@@ -318,30 +291,6 @@ Test(TransferQueueRejectsTooLongPaths)
     Expect(row.state == TransferState_Failed && row.remotePath.size == XFER_REMOTE_LENGTH && row.error.size);
     g_RcloneStub.copyError = 0;
     xferClearFinished(queue);
-    testFreeTransfers();
-}
-
-Test(TransferHistoryNeedsNoBlocks)
-{
-    TransferManager* queue = testCreateTransfers();
-    mmReleaseBlockAllocator(&g_TestTransfers.blocks);
-    g_TestTransfers.blocks = mmCreateBlockAllocator(XFER_BLOCK_SIZE, XFER_BLOCK_SIZE, testPageSize());
-    g_RcloneStub.copyUnfinishedPollCount = 1;
-    // NOTE: Over half a block each: one entry per block, and the one block goes back as a transfer starts.
-    Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(9000, 1), Str32Lit("C:\\a"), 10));
-    testUpdateTransfers(1.0);
-    Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(9000, 2), Str32Lit("C:\\b"), 10));
-    testUpdateTransfers(1.25);
-    ExpectEq(queue->runningCount, 2);
-    Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(9000, 3), Str32Lit("C:\\c"), 10));
-    Expect(!xferAdd(queue, TransferDirection_Download, testMakeLongPath(9000, 4), Str32Lit("C:\\d"), 10));
-
-    // NOTE: The first job ends done, with the block held by the pending one.
-    TransferUpdateResult result = testUpdateTransfers(1.5);
-    Expect(result.isActive);
-    ExpectEq(queue->done.entryCount, 1);
-    xferCancelAll(queue);
-    ExpectEq(queue->failed.entryCount, 2);
     testFreeTransfers();
 }
 
@@ -559,15 +508,50 @@ Test(TransferHistoryOversizedAppend)
 
 static void testReloadPending(TransferManager* queue)
 {
-    while (queue->pending.firstBlock)
-    {
-        xferPopBlock(queue, &queue->pending);
-    }
-    xferCreateChain(&queue->pending);
+    xferResetPending(&queue->pending);
     Str32 names[] = {Str32Lit("Other"), Str32Lit("Fake")};
     u32 selected = 0;
     Expect(xferLoadPending(queue, names, ArrayCount(names), &selected));
     ExpectEq(selected, queue->pending.entryCount ? 1 : 0);
+}
+
+Test(TransferPendingWindow)
+{
+    TransferManager* queue = testCreateTransfers();
+    u32 count = XFER_PENDING_SLOT_COUNT + 8;
+    for (u32 i = 0; i < count; i += 1)
+    {
+        Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), i));
+    }
+    ExpectEq(xferGetRowCount(queue), XFER_PENDING_SLOT_COUNT);
+    testReloadPending(queue);
+    ExpectEq(queue->pending.entryCount, count);
+    ExpectEq(queue->pending.size, count * (count - 1) / 2);
+    ExpectEq(xferGetRowCount(queue), XFER_PENDING_SLOT_COUNT);
+
+    TransferRow middle = testGetTransferRow(queue, 17);
+    xferCancel(queue, &middle);
+    ExpectEq(testGetTransferRow(queue, 17).size, 18);
+    ExpectEq(testGetTransferRow(queue, XFER_PENDING_SLOT_COUNT - 1).size, XFER_PENDING_SLOT_COUNT);
+
+    g_RcloneStub.copyUnfinishedPollCount = 5;
+    testUpdateTransfers(1.0);
+    ExpectEq(queue->runningCount, 4);
+    ExpectEq(testGetTransferRow(queue, 4).size, 4);
+    ExpectEq(testGetTransferRow(queue, xferGetRowCount(queue) - 1).size, XFER_PENDING_SLOT_COUNT + 4);
+    Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/last"), Str32Lit("last"), count));
+    xferCancelAll(queue);
+    ExpectEq(queue->pending.entryCount, 0);
+    ExpectEq(queue->pending.size, 0);
+    ExpectEq(queue->runningCount, 0);
+    Require(queue->failed.entryCount == XFER_FAILED_SLOT_COUNT);
+    TransferRow last = xferGetHistoryRow(&queue->failed, 0);
+    ExpectEq(last.state, TransferState_Canceled);
+    ExpectEq(last.size, count);
+    testReloadPending(queue);
+    ExpectEq(queue->db.pending.size, 0);
+    ExpectEq(xferGetRowCount(queue), 0);
+    testFreeTransfers();
 }
 
 Test(TransferPendingDecodeMemory)
@@ -610,7 +594,7 @@ Test(TransferPendingReload)
             canceledOffset = file->size;
         }
         Expect(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), i));
-        ids[i] = testGetTransferRow(queue, i).entry->dbId;
+        ids[i] = testGetTransferRow(queue, i).dbId;
         Require(ids[i].value);
     }
     testReloadPending(queue);
@@ -618,7 +602,7 @@ Test(TransferPendingReload)
     for (u32 i = 0; i < ArrayCount(ids); i += 1)
     {
         TransferRow row = testGetTransferRow(queue, i);
-        ExpectEq(row.entry->dbId.value, ids[i].value);
+        ExpectEq(row.dbId.value, ids[i].value);
         ExpectEq(row.size, i);
         Expect(str32Equals(row.localPath, Str32Lit("C:\\a")));
     }
@@ -653,7 +637,7 @@ Test(TransferPendingReload)
     Require(queue->pending.entryCount == 3);
     ExpectEq(testGetTransferRow(queue, 0).size, 0);
     ExpectEq(testGetTransferRow(queue, 1).size, 4);
-    ExpectEq(testGetTransferRow(queue, 2).entry->dbId.value, ids[5].value);
+    ExpectEq(testGetTransferRow(queue, 2).dbId.value, ids[5].value);
     xferCancelAll(queue);
     testReloadPending(queue);
     ExpectEq(file->size, 0);
@@ -672,7 +656,7 @@ Test(TransferPendingReload)
     Expect(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("a"), 1));
     testReloadPending(queue);
     Require(queue->pending.entryCount == 1);
-    ExpectEq(testGetTransferRow(queue, 0).entry->dbId.value, sizeof(padding) + 1);
+    ExpectEq(testGetTransferRow(queue, 0).dbId.value, sizeof(padding) + 1);
 
     // NOTE: An oversized pending line must not clear other outstanding work.
     u8* data = mmStackPush(&g_TestTransfers.permanent, JSL_MAX_LINE_SIZE);
@@ -692,7 +676,7 @@ Test(TransferPendingReload)
     Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/b"), Str32Lit("b"), 2));
     testReloadPending(queue);
     Require(queue->pending.entryCount == 2);
-    ExpectEq(testGetTransferRow(queue, 1).entry->dbId.value, nextOffset + 1);
+    ExpectEq(testGetTransferRow(queue, 1).dbId.value, nextOffset + 1);
     testFreeTransfers();
 }
 

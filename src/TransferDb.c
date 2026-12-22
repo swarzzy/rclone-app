@@ -7,18 +7,21 @@
 
 #include <string.h>
 
-b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 pendingPath, Str8 donePath, Str8 failedPath)
+b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 directory, b32 isScript)
 {
-    db->pending = sysOpenFile(scratch, pendingPath);
-    if (!db->pending.handle)
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    Str8 pending = isScript ? Str8Lit("pending-test.jsonl") : Str8Lit("pending.jsonl");
+    Str8 done = isScript ? Str8Lit("done-test.jsonl") : Str8Lit("done.jsonl");
+    Str8 failed = isScript ? Str8Lit("failed-test.jsonl") : Str8Lit("failed.jsonl");
+    db->pending = sysOpenFile(scratch, str8Concat(scratch, directory, pending));
+    if (db->pending.handle)
     {
-        return 0;
+        // NOTE: The app can still start with an unavailable history file.
+        db->done = sysOpenFile(scratch, str8Concat(scratch, directory, done));
+        db->failed = sysOpenFile(scratch, str8Concat(scratch, directory, failed));
     }
-
-    // NOTE: The app can still start with an unavailable history file.
-    db->done = sysOpenFile(scratch, donePath);
-    db->failed = sysOpenFile(scratch, failedPath);
-    return 1;
+    mmStackRewind(scratch, mark);
+    return db->pending.handle != 0;
 }
 
 static void tdbSetCommonFields(JsonField* fields, const TransferRow* row)
@@ -168,6 +171,7 @@ b32 tdbReadPending(TransferReader* reader, TransferRow* row, PendingMetadata* me
 
     TransferFields fields = {0};
     if (!tdbReadFields(reader, row, &fields) || !fields.remoteName.size ||
+        row->remotePath.size + row->localPath.size > XFER_MAX_TEXT_LENGTH ||
         (row->direction == TransferDirection_Upload && fields.modifiedTime < 0))
     {
         return 0;
@@ -175,6 +179,7 @@ b32 tdbReadPending(TransferReader* reader, TransferRow* row, PendingMetadata* me
 
     metadata->remoteName = fields.remoteName;
     metadata->modifiedTime = row->direction == TransferDirection_Upload ? (u64)fields.modifiedTime : 0;
+    row->dbId = reader->id;
     row->state = TransferState_Queued;
     return 1;
 }
@@ -253,14 +258,41 @@ b32 tdbNextLine(TransferReader* reader)
     return jslNextLine(reader);
 }
 
-b32 tdbTrimTornLine(TransferReader* reader)
+b32 tdbEndRead(TransferReader* reader)
 {
     return jslTrimTornLine(reader);
 }
 
-b32 tdbClearPending(TransferDb* db)
+b32 tdbEndPendingRead(TransferReader* reader, b32 hasPending)
 {
-    return jslClear(&db->pending);
+    if (reader->failed)
+    {
+        return 0;
+    }
+    return hasPending ? tdbEndRead(reader) : jslClear(reader->file);
+}
+
+b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferDbId* cursor, TransferRow* row)
+{
+    TransferReader reader = {0};
+    if (!jslBeginAt(&reader, scratch, &db->pending, *cursor))
+    {
+        return 0;
+    }
+    while (jslNextLine(&reader))
+    {
+        MemoryStackMark mark = mmStackGetMarkNamed(scratch, "pending text");
+        TransferRow entry = {0};
+        PendingMetadata metadata;
+        if (tdbReadPending(&reader, &entry, &metadata))
+        {
+            *cursor = jslNextId(&reader);
+            *row = entry;
+            return 1;
+        }
+        mmStackRewind(scratch, mark);
+    }
+    return 0;
 }
 
 b32 tdbClearDone(TransferDb* db)

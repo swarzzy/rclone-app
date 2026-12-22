@@ -152,6 +152,28 @@ b32 jslBeginRead(JsonlReader* reader, MemoryStack* stack, SysFile* file, u32 lin
     return start.chunk && start.line.data;
 }
 
+b32 jslBeginAt(JsonlReader* reader, MemoryStack* stack, SysFile* file, JsonlRecordId id)
+{
+    if (!id.value || id.value > file->size || !jslBeginRead(reader, stack, file, 0, 0))
+    {
+        return 0;
+    }
+
+    reader->at = id.value - 1;
+    reader->chunkStart = reader->at;
+    reader->completeSize = reader->at;
+    return 1;
+}
+
+JsonlRecordId jslNextId(const JsonlReader* reader)
+{
+    JsonlRecordId id =
+    {
+        .value = reader->completeSize + 1,
+    };
+    return id;
+}
+
 b32 jslNextLine(JsonlReader* reader)
 {
     while (!reader->failed && reader->at < reader->file->size)
@@ -177,7 +199,7 @@ b32 jslNextLine(JsonlReader* reader)
         reader->at += 1;
         if (byte == '\n')
         {
-            reader->id.value = reader->completeSize + 1;
+            reader->id = jslNextId(reader);
             reader->completeSize = reader->at;
             if (length < JSL_MAX_LINE_SIZE)
             {
