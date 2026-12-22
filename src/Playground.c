@@ -155,7 +155,7 @@ static void appLoadFonts(Str8 exeDirectory)
             SysReadFileResult file = sysReadFile(&g_App.permanent, path);
             if (file.wasRead)
             {
-                g_App.fonts[i] = txtAddFont(g_App.text, file.data);
+                g_App.fonts[i] = txtAddFont(g_App.text, file.data, &g_App.permanent, &g_App.frame);
             }
         }
         if (!g_App.fonts[i])
@@ -189,7 +189,7 @@ static b32 appLoadAtlasFillFonts(void)
         SysReadFileResult file = sysReadFile(&g_App.permanent, path);
         if (file.wasRead)
         {
-            g_App.atlasFillFonts[i] = txtAddFont(g_App.text, file.data);
+            g_App.atlasFillFonts[i] = txtAddFont(g_App.text, file.data, &g_App.permanent, &g_App.frame);
         }
         if (!g_App.atlasFillFonts[i])
         {

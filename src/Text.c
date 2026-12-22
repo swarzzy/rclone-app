@@ -15,6 +15,7 @@
 #define TEXT_MAX_CHARS 4096 // NOTE: Characters per txtDraw; the rest is cut off.
 #define TEXT_MAX_LINES 1024
 #define TEXT_MAX_TAG_DEPTH 16
+#define TEXT_MAX_KERN_GLYPHS 4096 // NOTE: Glyphs in a font with kerning: its temporary grid takes 32 MB.
 #define TEXT_SDF_PADDING 4 // NOTE: Pixels of distance field around each glyph, at TEXT_BAKE_SIZE.
 #define TEXT_SDF_ON_EDGE 128 // NOTE: The SDF value at the outline; the shader expects 128 / 255.
 #define TEXT_SCRATCH_SIZE Megabytes(1) // NOTE: stb_truetype's allocations while baking one glyph.
@@ -48,6 +49,13 @@ struct TextFont
     f32 ascent;
     f32 descent; // NOTE: Positive, below the baseline.
     f32 lineHeight; // NOTE: Ascent, descent and line gap.
+
+    // NOTE: Kerning. Glyphs that kern alike as the left glyph of a pair share a left class, and as the right one a right
+    // class. All 0 in a font without kerning.
+    u16* kernLeftClasses; // NOTE: By glyph index.
+    u16* kernRightClasses; // NOTE: By glyph index.
+    i16* kernValues; // NOTE: Font units, a row per left class, a column per right class.
+    u32 kernRightClassCount;
 };
 
 // NOTE: A baked glyph. Sizes are pixels at TEXT_BAKE_SIZE, y down; x0, y0 is the SDF's top-left from the pen on the
@@ -155,8 +163,139 @@ TextContext* txtCreate(MemoryStack* stack)
     return text;
 }
 
+// NOTE: Gives identical grid rows one class and moves each class's row to the top, in class order. Returns the class
+// count.
+static u32 txtMergeKernRows(i16* grid, u32 glyphCount, u16* leftClasses)
+{
+    uptr rowSize = glyphCount * sizeof(i16);
+    u32 classCount = 0;
+    for (u32 glyph = 0; glyph < glyphCount; glyph += 1)
+    {
+        const i16* glyphRow = grid + glyph * glyphCount;
+        u32 class = 0;
+        while (class < classCount && memcmp(grid + class * glyphCount, glyphRow, rowSize) != 0)
+        {
+            class += 1;
+        }
+
+        if (class == classCount)
+        {
+            // NOTE: classCount <= glyph, so this overwrites only rows already merged, or the row with itself.
+            memmove(grid + class * glyphCount, glyphRow, rowSize);
+            classCount += 1;
+        }
+        leftClasses[glyph] = (u16)class;
+    }
+    return classCount;
+}
+
+static b32 txtAreKernColumnsEqual(const i16* grid, u32 glyphCount, u32 rowCount, u32 firstColumn, u32 secondColumn)
+{
+    for (u32 row = 0; row < rowCount; row += 1)
+    {
+        const i16* values = grid + row * glyphCount;
+        if (values[firstColumn] != values[secondColumn])
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// NOTE: The same for the columns of the grid's first rowCount rows; each class's column moves to the left.
+static u32 txtMergeKernColumns(i16* grid, u32 glyphCount, u32 rowCount, u16* rightClasses)
+{
+    u32 classCount = 0;
+    for (u32 glyph = 0; glyph < glyphCount; glyph += 1)
+    {
+        u32 class = 0;
+        while (class < classCount && !txtAreKernColumnsEqual(grid, glyphCount, rowCount, class, glyph))
+        {
+            class += 1;
+        }
+
+        if (class == classCount)
+        {
+            for (u32 row = 0; row < rowCount; row += 1)
+            {
+                i16* values = grid + row * glyphCount;
+                values[class] = values[glyph];
+            }
+            classCount += 1;
+        }
+        rightClasses[glyph] = (u16)class;
+    }
+    return classCount;
+}
+
+// NOTE: Asks stb_truetype for every glyph pair once, so layout doesn't search the font's bytes. The font stays without
+// kerning when it has too many glyphs or a stack is full.
+static void txtBuildKerning(TextFont* font, MemoryStack* permanent, MemoryStack* temporary)
+{
+    u32 glyphCount = (u32)font->info.numGlyphs;
+    // TODO: Grid rows and columns only for the glyphs the kerning data lists. That lifts the limit for fonts with Chinese
+    // and Latin glyphs.
+    if (glyphCount > TEXT_MAX_KERN_GLYPHS)
+    {
+        LogError("a font draws without kerning: it has %u glyphs, the limit is %u", glyphCount, TEXT_MAX_KERN_GLYPHS);
+        return;
+    }
+
+    MemoryStackMark permanentMark = mmStackGetMarkNamed(permanent, "kerning");
+    MemoryStackMark temporaryMark = mmStackGetMarkNamed(temporary, "kerning grid");
+    u16* leftClasses = mmStackPush(permanent, glyphCount * sizeof(u16));
+    u16* rightClasses = mmStackPush(permanent, glyphCount * sizeof(u16));
+    i16* grid = mmStackPush(temporary, (uptr)glyphCount * glyphCount * sizeof(i16));
+    i16* values = 0;
+    u32 leftClassCount = 0;
+    u32 rightClassCount = 0;
+    if (leftClasses && rightClasses && grid)
+    {
+        for (u32 left = 0; left < glyphCount; left += 1)
+        {
+            for (u32 right = 0; right < glyphCount; right += 1)
+            {
+                grid[left * glyphCount + right] = (i16)stbtt_GetGlyphKernAdvance(&font->info, (int)left, (int)right);
+            }
+        }
+        leftClassCount = txtMergeKernRows(grid, glyphCount, leftClasses);
+        rightClassCount = txtMergeKernColumns(grid, glyphCount, leftClassCount, rightClasses);
+        values = mmStackPush(permanent, (uptr)leftClassCount * rightClassCount * sizeof(i16));
+    }
+
+    if (values)
+    {
+        for (u32 leftClass = 0; leftClass < leftClassCount; leftClass += 1)
+        {
+            memcpy(values + leftClass * rightClassCount, grid + leftClass * glyphCount, rightClassCount * sizeof(i16));
+        }
+        font->kernLeftClasses = leftClasses;
+        font->kernRightClasses = rightClasses;
+        font->kernValues = values;
+        font->kernRightClassCount = rightClassCount;
+    }
+    else
+    {
+        LogError("a font draws without kerning: no memory for its table");
+        mmStackRewind(permanent, permanentMark);
+    }
+    mmStackRewind(temporary, temporaryMark);
+}
+
+// NOTE: Font units to add between two neighbouring glyphs.
+static i32 txtGetKernUnits(const TextFont* font, i32 leftGlyph, i32 rightGlyph)
+{
+    if (!font->kernValues)
+    {
+        return 0;
+    }
+    u32 leftClass = font->kernLeftClasses[leftGlyph];
+    u32 rightClass = font->kernRightClasses[rightGlyph];
+    return font->kernValues[leftClass * font->kernRightClassCount + rightClass];
+}
+
 // NOTE: stb_truetype doesn't check offsets against the file size, so this is for trusted fonts (ones we ship).
-TextFont* txtAddFont(TextContext* text, Str8 file)
+TextFont* txtAddFont(TextContext* text, Str8 file, MemoryStack* permanent, MemoryStack* temporary)
 {
     if (text->fontCount == TEXT_MAX_FONTS || file.size < 12)
     {
@@ -179,6 +318,10 @@ TextFont* txtAddFont(TextContext* text, Str8 file)
     font->ascent = (f32)ascent * em;
     font->descent = -(f32)descent * em;
     font->lineHeight = (f32)(ascent - descent + lineGap) * em;
+    if (font->info.gpos || font->info.kern)
+    {
+        txtBuildKerning(font, permanent, temporary);
+    }
     text->fontCount += 1;
     return font;
 }
@@ -522,7 +665,7 @@ static void txtAddChar(TextContext* text, u32* count, u32 codepoint, f32 size, u
         if (previous && previous->glyph && previous->size == ch.size)
         {
             TextFont* font = style->font;
-            int units = stbtt_GetGlyphKernAdvance(&font->info, previous->glyph->index, ch.glyph->index);
+            i32 units = txtGetKernUnits(font, previous->glyph->index, ch.glyph->index);
             previous->advance += (f32)units * font->bakeScale * k;
         }
     }

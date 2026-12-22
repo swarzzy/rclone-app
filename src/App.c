@@ -1527,7 +1527,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         SysReadFileResult fontFile = sysReadFile(&g_App.permanent, fontPath);
         if (fontFile.wasRead)
         {
-            g_App.font = txtAddFont(g_App.text, fontFile.data);
+            g_App.font = txtAddFont(g_App.text, fontFile.data, &g_App.permanent, &g_App.frame);
         }
     }
     if (g_App.font)

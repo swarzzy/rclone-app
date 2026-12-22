@@ -266,7 +266,7 @@ b32 ovlInit(void)
         .data = (u8*)g_ProggyFont,
         .size = sizeof(g_ProggyFont),
     };
-    g_Overlay.font = text ? txtAddFont(text, fontBytes) : 0;
+    g_Overlay.font = text ? txtAddFont(text, fontBytes, &g_Overlay.permanent, &g_Overlay.frame) : 0;
     if (!g_Overlay.font)
     {
         return 0;
