@@ -71,6 +71,7 @@ f64 sysGetSeconds(void)
 #include "Rclone.c"
 #include "RemoteFileSource.c"
 #include "FileIndex.c"
+#include "JsonlFile.c"
 #include "TransferDb.c"
 #include "Transfer.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.

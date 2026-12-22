@@ -14,6 +14,7 @@
 //     while (xferNextRow(&rows, &row)) { ... pressedRow = row; }   // the last call clears row
 //     xferCancel(&queue, &pressedRow);   xferClearFinished(&queue);
 //
+// Record IDs belong to one file and survive a restart. The UI transferId is independent.
 // A transfer lives in one of four collections and moves between them by copy:
 // - Pending: a FIFO in a chain of blocks. A transfer starts from its head; a block goes back to the allocator once
 //   every entry in it has left.
@@ -43,16 +44,6 @@ typedef enum TransferDirection
     TransferDirection_Count
 } TransferDirection;
 
-typedef enum TransferState
-{
-    TransferState_Queued,
-    TransferState_Running,
-    TransferState_Done,
-    TransferState_Failed,
-    TransferState_Canceled,
-    TransferState_Count
-} TransferState;
-
 typedef struct TransferEntry TransferEntry;
 
 // NOTE: A list of entries in blocks.
@@ -68,7 +59,7 @@ typedef struct TransferChain
 
 typedef struct ActiveTransfer
 {
-    uptr lineOffset;
+    TransferDbId dbId;
     b32 isUsed;
     TransferDirection direction;
     uptr size;
@@ -84,7 +75,7 @@ typedef struct TransferSlot TransferSlot;
 
 typedef struct TransferRing
 {
-    uptr windowOffset;
+    TransferDbId firstRecordId;
     TransferSlot* slots;
     u32 (*errors)[XFER_ERROR_LENGTH]; // NOTE: Failed only.
     u32 capacity;

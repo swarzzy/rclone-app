@@ -367,8 +367,9 @@ Test(TransferHistoryReload)
         row.bytesDone = i;
         xferRecord(queue, row);
     }
-    uptr offset = done->windowOffset;
-    Require(offset > 0);
+    TransferDbId first = done->firstRecordId;
+    Require(first.value);
+    ExpectEq(sizeof(TransferDbId), sizeof(uptr));
     for (u32 pass = 0; pass < 2; pass += 1)
     {
         Require(done->entryCount == XFER_DONE_SLOT_COUNT);
@@ -382,7 +383,7 @@ Test(TransferHistoryReload)
             Expect(str32Equals(row.localPath, loaded.localPath));
         }
         Require(xferLoadHistory(queue, done, 127));
-        ExpectEq(done->windowOffset, offset);
+        ExpectEq(done->firstRecordId.value, first.value);
     }
 
     row.state = TransferState_Failed;
@@ -395,8 +396,8 @@ Test(TransferHistoryReload)
     uptr completeSize = before - Str8Lit("{\"torn").size;
     u8 memory[1024];
     MemoryStack stack = mmStackCreate(memory, sizeof(memory));
-    TransferDbWindow window = {0};
-    Expect(tdbGetWindow(&queue->db.failed, &stack, failed->capacity, 5, &window));
+    JsonlWindow window = {0};
+    Expect(jslGetWindow(&queue->db.failed, &stack, failed->capacity, 5, &window));
     ExpectEq(queue->db.failed.size, before);
     ExpectEq(window.completeSize, completeSize);
     LARGE_INTEGER diskSize;
@@ -444,7 +445,7 @@ Test(TransferHistoryDecodeMemory)
     Require(sysAppendFile(&queue->db.done, Str8Lit("torn")));
 
     // NOTE: Room for the shared reader, but no room for decoded text.
-    uptr size = TDB_MAX_LINE_SIZE + Kilobytes(64);
+    uptr size = JSL_MAX_LINE_SIZE + Kilobytes(64);
     MemoryStack small = mmStackCreate(mmStackPush(&g_TestTransfers.permanent, size), size);
     queue->scratch.first = &small;
     Expect(!xferLoadHistory(queue, done, 8));
@@ -461,30 +462,30 @@ Test(TransferHistoryLineLimit)
 {
     TransferManager* queue = testCreateTransfers();
     TransferRing* done = &queue->done;
-    u8* data = mmStackPush(&g_TestTransfers.permanent, TDB_MAX_LINE_SIZE + 1);
+    u8* data = mmStackPush(&g_TestTransfers.permanent, JSL_MAX_LINE_SIZE + 1);
     Require(data);
-    memset(data, ' ', TDB_MAX_LINE_SIZE + 1);
+    memset(data, ' ', JSL_MAX_LINE_SIZE + 1);
     Str8 row = Str8Lit("{\"direction\":\"upload\",\"remote\":\"bucket/a\",\"local\":\"a\",\"size\":3}");
     memcpy(data, row.data, row.size);
-    data[TDB_MAX_LINE_SIZE - 1] = '\n';
+    data[JSL_MAX_LINE_SIZE - 1] = '\n';
     Str8 line =
     {
         .data = data,
-        .size = TDB_MAX_LINE_SIZE,
+        .size = JSL_MAX_LINE_SIZE,
     };
     Require(sysAppendFile(&queue->db.done, line));
     Expect(xferLoadHistory(queue, done, 127));
     ExpectEq(done->entryCount, 1);
-    ExpectEq(queue->db.done.size, TDB_MAX_LINE_SIZE);
+    ExpectEq(queue->db.done.size, JSL_MAX_LINE_SIZE);
 
-    data[TDB_MAX_LINE_SIZE - 1] = ' ';
-    data[TDB_MAX_LINE_SIZE] = '\n';
+    data[JSL_MAX_LINE_SIZE - 1] = ' ';
+    data[JSL_MAX_LINE_SIZE] = '\n';
     line.size += 1;
     Require(sysAppendFile(&queue->db.done, line));
-    TransferDbWindow window = {0};
-    Expect(!tdbGetWindow(&queue->db.done, queue->scratch.first, done->capacity, 127, &window));
+    JsonlWindow window = {0};
+    Expect(!jslGetWindow(&queue->db.done, queue->scratch.first, done->capacity, 127, &window));
     Expect(window.exceedsLimit);
-    ExpectEq(queue->db.done.size, 2 * TDB_MAX_LINE_SIZE + 1);
+    ExpectEq(queue->db.done.size, 2 * JSL_MAX_LINE_SIZE + 1);
     ExpectEq(queue->scratch.first->used, 0);
 
     Require(sysAppendFile(&queue->db.failed, Str8Lit("{}\n")));
@@ -501,7 +502,7 @@ Test(TransferHistoryLineLimit)
     ExpectEq(done->entryCount, 1);
 
     // NOTE: No newline anywhere in this suffix. Stop scanning at the same limit.
-    data[TDB_MAX_LINE_SIZE] = ' ';
+    data[JSL_MAX_LINE_SIZE] = ' ';
     Require(sysAppendFile(&queue->db.done, line));
     Expect(xferLoadHistory(queue, done, 127));
     Expect(done->wasClearedAsCorrupt);
@@ -517,13 +518,13 @@ Test(TransferHistoryWindowLimit)
 
     // NOTE: Only the last two complete lines count against the window limit.
     u8 chunk[3];
-    TransferDbWindow exact = {0};
-    Expect(tdbFindWindow(*file, 2, chunk, sizeof(chunk), 7, &exact));
+    JsonlWindow exact = {0};
+    Expect(jslFindWindow(*file, 2, chunk, sizeof(chunk), 7, &exact));
     ExpectEq(exact.offset, 4);
     ExpectEq(exact.completeSize, 11);
 
-    TransferDbWindow over = {0};
-    Expect(!tdbFindWindow(*file, 2, chunk, sizeof(chunk), 6, &over));
+    JsonlWindow over = {0};
+    Expect(!jslFindWindow(*file, 2, chunk, sizeof(chunk), 6, &over));
     Expect(over.exceedsLimit);
     ExpectEq(file->size, 14);
     testFreeTransfers();
@@ -534,7 +535,7 @@ Test(TransferHistoryOversizedAppend)
     TransferManager* queue = testCreateTransfers();
     TransferRing* failed = &queue->failed;
     // NOTE: Shorter than the limit in memory, longer after JSON escaping.
-    uptr length = TDB_MAX_LINE_SIZE / JSON_ESCAPED_MAX + 1;
+    uptr length = JSL_MAX_LINE_SIZE / JSON_ESCAPED_MAX + 1;
     u32* text = mmStackPush(&g_TestTransfers.permanent, length * sizeof(u32));
     Require(text);
     memset(text, 0, length * sizeof(u32));
@@ -578,7 +579,7 @@ Test(TransferPendingDecodeMemory)
     Require(sysAppendFile(file, line));
 
     // NOTE: Room for the scan buffers only. Failure to decode must preserve even the torn tail.
-    uptr size = TDB_MAX_LINE_SIZE + Kilobytes(64);
+    uptr size = JSL_MAX_LINE_SIZE + Kilobytes(64);
     MemoryStack small = mmStackCreate(mmStackPush(&g_TestTransfers.permanent, size), size);
     queue->scratch.first = &small;
     u32 selected = 0;
@@ -600,18 +601,24 @@ Test(TransferPendingReload)
     SysFile* file = &queue->db.pending;
     testReloadPending(queue);
     ExpectEq(file->size, 0);
-    uptr offsets[6];
-    for (u32 i = 0; i < ArrayCount(offsets); i += 1)
+    TransferDbId ids[6];
+    uptr canceledOffset = 0;
+    for (u32 i = 0; i < ArrayCount(ids); i += 1)
     {
-        offsets[i] = file->size;
+        if (i == 3)
+        {
+            canceledOffset = file->size;
+        }
         Expect(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), i));
+        ids[i] = testGetTransferRow(queue, i).entry->dbId;
+        Require(ids[i].value);
     }
     testReloadPending(queue);
     Require(queue->pending.entryCount == 6);
-    for (u32 i = 0; i < ArrayCount(offsets); i += 1)
+    for (u32 i = 0; i < ArrayCount(ids); i += 1)
     {
         TransferRow row = testGetTransferRow(queue, i);
-        ExpectEq(row.entry->lineOffset, offsets[i]);
+        ExpectEq(row.entry->dbId.value, ids[i].value);
         ExpectEq(row.size, i);
         Expect(str32Equals(row.localPath, Str32Lit("C:\\a")));
     }
@@ -624,15 +631,19 @@ Test(TransferPendingReload)
     TransferRow canceled = testGetTransferRow(queue, 3);
     xferCancel(queue, &canceled);
     Require(sysReadAt(*file, 0, after, size));
-    memcpy(before + offsets[3] + 10, "CANC", 4);
+    memcpy(before + canceledOffset + 10, "CANC", 4);
     ExpectEq(file->size, size);
     Expect(!memcmp(before, after, size));
 
-    TransferRow finished = {0};
-    finished.state = TransferState_Done;
-    Expect(tdbSetState(&queue->db, offsets[1], &finished));
-    finished.state = TransferState_Failed;
-    Expect(tdbSetState(&queue->db, offsets[2], &finished));
+    TransferDbId invalid = {0};
+    Expect(!tdbSetState(&queue->db, invalid, TransferState_Done));
+    invalid.value = UINT64_MAX;
+    Expect(!tdbSetState(&queue->db, invalid, TransferState_Done));
+    invalid.value = ids[1].value + 1;
+    Expect(!tdbSetState(&queue->db, invalid, TransferState_Done));
+    Expect(!tdbSetState(&queue->db, ids[1], TransferState_Running));
+    Expect(tdbSetState(&queue->db, ids[1], TransferState_Done));
+    Expect(tdbSetState(&queue->db, ids[2], TransferState_Failed));
     TransferRow done = testGetTransferRow(queue, 0);
     done.state = TransferState_Done;
     xferRecord(queue, done);
@@ -642,7 +653,7 @@ Test(TransferPendingReload)
     Require(queue->pending.entryCount == 3);
     ExpectEq(testGetTransferRow(queue, 0).size, 0);
     ExpectEq(testGetTransferRow(queue, 1).size, 4);
-    ExpectEq(testGetTransferRow(queue, 2).entry->lineOffset, offsets[5]);
+    ExpectEq(testGetTransferRow(queue, 2).entry->dbId.value, ids[5].value);
     xferCancelAll(queue);
     testReloadPending(queue);
     ExpectEq(file->size, 0);
@@ -661,19 +672,19 @@ Test(TransferPendingReload)
     Expect(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("a"), 1));
     testReloadPending(queue);
     Require(queue->pending.entryCount == 1);
-    ExpectEq(testGetTransferRow(queue, 0).entry->lineOffset, sizeof(padding));
+    ExpectEq(testGetTransferRow(queue, 0).entry->dbId.value, sizeof(padding) + 1);
 
     // NOTE: An oversized pending line must not clear other outstanding work.
-    u8* data = mmStackPush(&g_TestTransfers.permanent, TDB_MAX_LINE_SIZE);
+    u8* data = mmStackPush(&g_TestTransfers.permanent, JSL_MAX_LINE_SIZE);
     Require(data);
-    memset(data, ' ', TDB_MAX_LINE_SIZE);
+    memset(data, ' ', JSL_MAX_LINE_SIZE);
     uptr validSize = file->size - sizeof(padding) - 1;
-    Require(validSize < TDB_MAX_LINE_SIZE);
+    Require(validSize < JSL_MAX_LINE_SIZE);
     Require(sysReadAt(*file, sizeof(padding), data, validSize));
     Str8 oversized =
     {
         .data = data,
-        .size = TDB_MAX_LINE_SIZE,
+        .size = JSL_MAX_LINE_SIZE,
     };
     Require(sysAppendFile(file, oversized));
     Require(sysAppendFile(file, Str8Lit("\n")));
@@ -681,7 +692,7 @@ Test(TransferPendingReload)
     Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/b"), Str32Lit("b"), 2));
     testReloadPending(queue);
     Require(queue->pending.entryCount == 2);
-    ExpectEq(testGetTransferRow(queue, 1).entry->lineOffset, nextOffset);
+    ExpectEq(testGetTransferRow(queue, 1).entry->dbId.value, nextOffset + 1);
     testFreeTransfers();
 }
 
