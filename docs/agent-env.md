@@ -7,7 +7,9 @@ For Claude and Codex. Private details (machine names, paths, bucket) are in the 
 Throwaway Windows VM for builds, tests and the debugger; anything goes, installs included. Has .NET 10, VS 2022 Build Tools, llvm-mingw, git with GitHub access, the Codex CLI (0.177+, signed in). Reach it through Remote Control.
 
 - Its shell doesn't search the current directory: `.\build.bat`, not `build.bat`.
+- The main repo is `rclone-app-main-repo`, inside the folder threads start in. Make worktrees from it, beside it. Every other folder there is another thread's worktree or a leftover.
 - Every build prints a harmless "'vswhere.exe' is not recognized" from vcvars64.bat.
+- UI scripts on the fake server (README.md, UI test scripts): the three servers (ports 8091, 8092, 8392) can run at once, each in its own copy of the build folder. Start them together, wait for every "Serving" line, then run the four scripts one after another.
 - Claude: Remote Control blocks force-push; after a rebase, push to a new `claude/*` branch.
 
 ### cdb tips
