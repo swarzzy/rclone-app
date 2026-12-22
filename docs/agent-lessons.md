@@ -18,3 +18,4 @@
 - 2026-12-22: Asked to drop stb for kerning, Claude designed our own font parser; the owner meant not calling stb while rendering. Ask which use of a dependency should go before designing its replacement.
 - 2026-12-22: Proposed separate reserved stacks for the glyph cache. Subsystems don't create memory stacks: use the permanent and temporary stacks they are given, and size tables for them.
 - 2026-12-22: #114: read "can't we just start pack over?" as emptying the glyph cache and changed the task; the owner wanted the cache kept. When a short question can mean two designs, say which one you read before changing the task.
+- 2026-12-22: `/learn` proposed test-running tips for README.md. Tips for agents go in docs/agent-env.md; README.md only describes the project.
