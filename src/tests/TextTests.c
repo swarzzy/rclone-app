@@ -2,43 +2,52 @@
 // runner must start in the repo root (build.bat does).
 
 static u8 g_TestTextMemory[Megabytes(8)];
+static MemoryStack g_TestTextStack; // NOTE: Over g_TestTextMemory.
+static u8 g_TestTemporaryMemory[Megabytes(4)]; // NOTE: Roboto's kerning grid takes 3.3 MB.
 static u8 g_TestFontBytes[Megabytes(1)];
 static uptr g_TestFontUsed;
 static DrawList g_TestTextList;
 static TextFont* g_TestRoboto;
 static TextFont* g_TestNeucha;
 
-static TextFont* testLoadFont(TextContext* text, const char* path)
+// NOTE: Returns no data when the file can't be opened.
+static Str8 testReadFont(const char* path)
 {
+    Str8 bytes = {0};
     FILE* file = fopen(path, "rb");
     if (!file)
     {
-        return 0;
+        return bytes;
     }
     u8* data = g_TestFontBytes + g_TestFontUsed;
     uptr size = fread(data, 1, sizeof(g_TestFontBytes) - g_TestFontUsed, file);
     fclose(file);
     g_TestFontUsed += size;
-    Str8 bytes =
-    {
-        .data = data,
-        .size = size,
-    };
-    return txtAddFont(text, bytes);
+    bytes.data = data;
+    bytes.size = size;
+    return bytes;
+}
+
+static TextFont* testAddFont(TextContext* text, Str8 bytes)
+{
+    MemoryStack temporary = mmStackCreate(g_TestTemporaryMemory, sizeof(g_TestTemporaryMemory));
+    TextFont* font = txtAddFont(text, bytes, &g_TestTextStack, &temporary);
+    ExpectEq(temporary.used, 0);
+    return font;
 }
 
 // NOTE: A new context with Roboto and Neucha for every test.
 static TextContext* testText(void)
 {
-    MemoryStack stack = mmStackCreate(g_TestTextMemory, sizeof(g_TestTextMemory));
-    TextContext* text = txtCreate(&stack);
+    g_TestTextStack = mmStackCreate(g_TestTextMemory, sizeof(g_TestTextMemory));
+    TextContext* text = txtCreate(&g_TestTextStack);
     g_TestFontUsed = 0;
     if (!text)
     {
         return 0;
     }
-    g_TestRoboto = testLoadFont(text, "assets/fonts/Roboto-Medium.ttf");
-    g_TestNeucha = testLoadFont(text, "assets/fonts/Neucha-Regular.ttf");
+    g_TestRoboto = testAddFont(text, testReadFont("assets/fonts/Roboto-Medium.ttf"));
+    g_TestNeucha = testAddFont(text, testReadFont("assets/fonts/Neucha-Regular.ttf"));
     if (!g_TestRoboto || !g_TestNeucha)
     {
         return 0;
@@ -533,6 +542,130 @@ Test(TextFonts)
     // NOTE: No font draws nothing.
     style.font = 0;
     Expect(testMeasure(text, Str32Lit("hello"), &style, 1000.0f).x == 0.0f);
+}
+
+// NOTE: Every glyph pair kerns as stb_truetype says. Returns how many pairs kern at all.
+static u32 testExpectKerningMatches(TextFont* font)
+{
+    u32 kernedPairCount = 0;
+    u32 wrongPairCount = 0;
+    for (i32 left = 0; left < font->info.numGlyphs; left += 1)
+    {
+        for (i32 right = 0; right < font->info.numGlyphs; right += 1)
+        {
+            i32 expected = stbtt_GetGlyphKernAdvance(&font->info, left, right);
+            kernedPairCount += expected != 0;
+            wrongPairCount += txtGetKernUnits(font, left, right) != expected;
+        }
+    }
+    ExpectEq(wrongPairCount, 0);
+    return kernedPairCount;
+}
+
+Test(TextKerningMatchesFont)
+{
+    TextContext* text = testText();
+    Require(text);
+    Expect(testExpectKerningMatches(g_TestRoboto) > 0);
+    Expect(testExpectKerningMatches(g_TestNeucha) > 0);
+
+    // NOTE: The layout applies it, with the pair the right way round: "LT" kerns differently from "TL".
+    TextStyle style = testTextStyle();
+    const TextGlyph* l = txtGetGlyph(text, g_TestRoboto, 'L');
+    const TextGlyph* t = txtGetGlyph(text, g_TestRoboto, 'T');
+    Require(l && t);
+    i32 units = stbtt_GetGlyphKernAdvance(&g_TestRoboto->info, l->index, t->index);
+    Expect(units != stbtt_GetGlyphKernAdvance(&g_TestRoboto->info, t->index, l->index));
+    f32 bakedWidth = l->advance + t->advance + (f32)units * g_TestRoboto->bakeScale;
+    Expect(testNear(txtWidth(text, Str32Lit("LT"), &style), bakedWidth * style.size / TEXT_BAKE_SIZE));
+}
+
+// NOTE: The table directory entry of a font file: tag, checksum, offset, length. 0 when the font lacks the table.
+static u8* testFindFontTable(Str8 font, const char* tag)
+{
+    u32 tableCount = (u32)font.data[4] << 8 | font.data[5];
+    for (u32 i = 0; i < tableCount; i += 1)
+    {
+        u8* entry = font.data + 12 + i * 16;
+        if (memcmp(entry, tag, 4) == 0)
+        {
+            return entry;
+        }
+    }
+    return 0;
+}
+
+// NOTE: The font has no kerning table and took no permanent memory, but "LT" draws, as wide as its two advances.
+static void testExpectNoKerning(TextContext* text, TextFont* font, uptr permanentUsedBefore)
+{
+    Expect(!font->kernLeftClasses && !font->kernRightClasses && !font->kernValues);
+    ExpectEq(g_TestTextStack.used, permanentUsedBefore);
+    TextStyle style = testTextStyle();
+    style.font = font;
+    ExpectEq(testDraw(text, Str32Lit("LT"), &style, testTextBox(1000.0f, 100.0f)), 2);
+    f32 advances = txtWidth(text, Str32Lit("L"), &style) + txtWidth(text, Str32Lit("T"), &style);
+    Expect(testNear(txtWidth(text, Str32Lit("LT"), &style), advances));
+}
+
+Test(TextKerningGlyphLimit)
+{
+    TextContext* text = testText();
+    Require(text);
+    Str8 roboto = testReadFont("assets/fonts/Roboto-Medium.ttf");
+    Require(roboto.data);
+    u8* entry = testFindFontTable(roboto, "maxp");
+    Require(entry);
+    // NOTE: maxp holds the glyph count, big-endian, 4 bytes in.
+    u32 tableOffset = (u32)entry[8] << 24 | (u32)entry[9] << 16 | (u32)entry[10] << 8 | entry[11];
+    u32 glyphCount = TEXT_MAX_KERN_GLYPHS + 1;
+    roboto.data[tableOffset + 4] = (u8)(glyphCount >> 8);
+    roboto.data[tableOffset + 5] = (u8)glyphCount;
+
+    uptr permanentUsed = g_TestTextStack.used;
+    TextFont* font = testAddFont(text, roboto);
+    Require(font);
+    ExpectEq(font->info.numGlyphs, glyphCount);
+    testExpectNoKerning(text, font, permanentUsed);
+}
+
+Test(TextKerningNoTables)
+{
+    TextContext* text = testText();
+    Require(text);
+    Str8 roboto = testReadFont("assets/fonts/Roboto-Medium.ttf");
+    Require(roboto.data);
+    u8* entry = testFindFontTable(roboto, "GPOS");
+    Require(entry);
+    entry[0] = 'X';
+
+    uptr permanentUsed = g_TestTextStack.used;
+    TextFont* font = testAddFont(text, roboto);
+    Require(font);
+    testExpectNoKerning(text, font, permanentUsed);
+}
+
+Test(TextKerningOutOfMemory)
+{
+    TextContext* text = testText();
+    Require(text);
+    Str8 neucha = testReadFont("assets/fonts/Neucha-Regular.ttf");
+    Require(neucha.data);
+
+    // NOTE: No room for the grid.
+    MemoryStack smallTemporary = mmStackCreate(g_TestTemporaryMemory, Kilobytes(64));
+    uptr permanentUsed = g_TestTextStack.used;
+    TextFont* font = txtAddFont(text, neucha, &g_TestTextStack, &smallTemporary);
+    Require(font);
+    ExpectEq(smallTemporary.used, 0);
+    testExpectNoKerning(text, font, permanentUsed);
+
+    // NOTE: Room for the classes (285 glyphs, 570 bytes each) but not for the values.
+    uptr stackSize = g_TestTextStack.size;
+    g_TestTextStack.size = g_TestTextStack.used + Kilobytes(2);
+    font = testAddFont(text, neucha);
+    g_TestTextStack.size = stackSize;
+    Require(font);
+    testExpectNoKerning(text, font, permanentUsed);
 }
 
 Test(TextLines)
