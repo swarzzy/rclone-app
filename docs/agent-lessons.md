@@ -15,3 +15,5 @@
 - 2026-12-19: #104 missed JSON branches despite full line coverage. Measure branch coverage with the JSON tests alone and check both sides of each input limit.
 - 2026-12-19: #104 assembled JSON punctuation and escapes in transfer history. Keep object writing in Json.c and pass fields from TransferDb.
 - 2026-12-20: #104 hid truncation in a read helper and let history warnings mask queue failures. Separate scanning from repair and keep queue errors visible.
+- 2026-12-22: Asked to drop stb for kerning, Claude designed our own font parser; the owner meant not calling stb while rendering. Ask which use of a dependency should go before designing its replacement.
+- 2026-12-22: Proposed separate reserved stacks for the glyph cache. Subsystems don't create memory stacks: use the permanent and temporary stacks they are given, and size tables for them.
