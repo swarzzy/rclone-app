@@ -45,6 +45,12 @@ PR review cycle:
 
 Owner says `/interactive-pr`: follow [.claude/skills/interactive-pr/SKILL.md](.claude/skills/interactive-pr/SKILL.md) until they end it.
 
+Owner says `/learn` or "save knowledge": follow [.claude/skills/learn/SKILL.md](.claude/skills/learn/SKILL.md).
+
+Owner says `/wrong` or rejects your approach, or you are repeating a failed one: follow [.claude/skills/wrong/SKILL.md](.claude/skills/wrong/SKILL.md). Not for routine corrections.
+
+Owner says `/dialectic`, or asks to stress test a claim or argue both sides: follow [.claude/skills/dialectic/SKILL.md](.claude/skills/dialectic/SKILL.md). Its two subagents only gather evidence.
+
 ## 4. When the owner says you got something wrong
 
 Any correction counts: in chat, a PR review comment, or a changed decision.
