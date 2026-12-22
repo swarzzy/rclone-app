@@ -75,9 +75,9 @@ Review the current session and identify strategic knowledge worth preserving:
 
 Classify each item by what it is about:
 
-- architecture, build, tests: `README.md`
+- tips for agents (building, testing, debugging, VM, cdb, Codex): `docs/agent-env.md`
+- description of the project (architecture, build and test commands, file formats), never tips: `README.md`
 - code style: `STYLE.md`
-- VM, cdb, Codex: `docs/agent-env.md`
 - how agents work: `AGENTS.md`
 - private details (machine names, paths, bucket): never in the repo, because it's public
 
@@ -90,7 +90,7 @@ Present only genuinely new discoveries and show where each one would be saved.
 Example format:
 
 ```markdown
-## Build and verification -> README.md
+## Build and verification -> docs/agent-env.md
 - Run `pnpm lint` before `pnpm test` because lint catches generated-file drift first.
 
 ## Local environment note -> project-defined local memory
