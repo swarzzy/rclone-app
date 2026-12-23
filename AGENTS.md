@@ -32,7 +32,7 @@ Rules for every agent. One agent per thread, Claude or Codex, picked by the owne
 1. **Check first.** Unit tests wherever possible; where impossible or hard, another check (`--ui-script`, dump, debugger). Write the check; see it fail. No way to check yet: add the hook first.
 2. **Implement** until the check passes. Then break the feature once on purpose; see the check fail.
 3. **Build** debug and release (`build.bat`, `build.bat release`), no warnings.
-4. **Test:** `build.bat tests` and every UI script (README.md, UI test scripts).
+4. **Test:** `build.bat tests` and every UI script except those README.md marks as slow (UI test scripts).
 5. **Docs.** UI change: the comment at the top of `src/Ui.h`. Build, tests, test channel or architecture change: README.md.
 6. **Review** the diff: correctness bugs, STYLE.md. Fix the real issues, then redo 3-4.
 7. **Debugger, only where tests can't see the state:** platform and input, GPU, timing and threads, build config; also when a test passes suspiciously or a bug can't be explained. Step the new code once with cdb on the debug build, walking the paths no test covers.
@@ -44,6 +44,12 @@ PR review cycle:
 - Once, after the review cycle and before merge: the clang builds (`build.bat clang`, `build.bat release clang`), no warnings.
 
 Owner says `/interactive-pr`: follow [.claude/skills/interactive-pr/SKILL.md](.claude/skills/interactive-pr/SKILL.md) until they end it.
+
+Owner says `/learn` or "save knowledge": follow [.claude/skills/learn/SKILL.md](.claude/skills/learn/SKILL.md).
+
+Owner says `/wrong` or rejects your approach, or you are repeating a failed one: follow [.claude/skills/wrong/SKILL.md](.claude/skills/wrong/SKILL.md). Not for routine corrections.
+
+Owner says `/dialectic`, or asks to stress test a claim or argue both sides: follow [.claude/skills/dialectic/SKILL.md](.claude/skills/dialectic/SKILL.md). Its two subagents only gather evidence.
 
 ## 4. When the owner says you got something wrong
 

@@ -229,27 +229,31 @@ static b32 d3d11CreatePipeline(void)
     return ok;
 }
 
-// NOTE: One copy per block of the store: its rows are one contiguous run.
-static void d3d11UploadTexture(u32 texture)
+// NOTE: Uploads the store's blocks that hold any row of firstRow..endRow - 1. One copy per block: its rows are one
+// contiguous run.
+static void d3d11UploadTextureRows(u32 texture, u32 firstRow, u32 endRow)
 {
     TextureSlot* slot = &g_TextureStore.slots[texture];
     ID3D11Resource* resource = NULL;
     ID3D11ShaderResourceView_GetResource(g_D3D11.textures[texture], &resource);
-    u32 firstRow = 0;
-    for (TextureBlock* block = slot->firstBlock; block; block = block->nextBlock)
+    u32 blockFirstRow = 0;
+    for (TextureBlock* block = slot->firstBlock; block && blockFirstRow < endRow; block = block->nextBlock)
     {
-        u32 rowCount = texGetBlockRowCount(slot, firstRow);
-        D3D11_BOX rows =
+        u32 blockEndRow = blockFirstRow + texGetBlockRowCount(slot, blockFirstRow);
+        if (blockEndRow > firstRow)
         {
-            .left = 0,
-            .top = firstRow,
-            .front = 0,
-            .right = slot->info.width,
-            .bottom = firstRow + rowCount,
-            .back = 1,
-        };
-        ID3D11DeviceContext_UpdateSubresource(g_D3D11.context, resource, 0, &rows, texGetBlockRows(block), (UINT)slot->rowSize, 0);
-        firstRow += rowCount;
+            D3D11_BOX rows =
+            {
+                .left = 0,
+                .top = blockFirstRow,
+                .front = 0,
+                .right = slot->info.width,
+                .bottom = blockEndRow,
+                .back = 1,
+            };
+            ID3D11DeviceContext_UpdateSubresource(g_D3D11.context, resource, 0, &rows, texGetBlockRows(block), (UINT)slot->rowSize, 0);
+        }
+        blockFirstRow = blockEndRow;
     }
     ID3D11Resource_Release(resource);
 }
@@ -284,7 +288,7 @@ static b32 d3d11CreateTexture(u32 texture)
     {
         return 0;
     }
-    d3d11UploadTexture(texture);
+    d3d11UploadTextureRows(texture, 0, info->height);
     return 1;
 }
 
@@ -512,9 +516,15 @@ u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, 
         return RENDER_WHITE_TEXTURE;
     }
     u32 texture = texCreate(&g_TextureStore, name, pixels, width, height, format);
-    // NOTE: A failure here is a lost device; the rebuild in rBeginFrame creates every texture again.
     if (texture != RENDER_WHITE_TEXTURE && !g_D3D11.lost && !d3d11CreateTexture(texture))
     {
+        if (ID3D11Device_GetDeviceRemovedReason(g_D3D11.device) == S_OK)
+        {
+            // NOTE: The device works, so it is out of memory. A rebuild would fail on this texture too.
+            texDestroy(&g_TextureStore, texture);
+            return RENDER_WHITE_TEXTURE;
+        }
+        // NOTE: The rebuild in rBeginFrame creates every texture again.
         g_D3D11.lost = 1;
     }
     return texture;
@@ -556,7 +566,7 @@ void rWaitForFrame(void)
     }
 }
 
-void rUpdateTexture(u32 texture)
+void rUpdateTexture(u32 texture, u32 firstRow, u32 rowCount)
 {
     Assert(rGetTexture(texture));
     // NOTE: A lost device has no texture to update; the rebuild uploads the pixels anyway.
@@ -564,7 +574,7 @@ void rUpdateTexture(u32 texture)
     {
         return;
     }
-    d3d11UploadTexture(texture);
+    d3d11UploadTextureRows(texture, firstRow, firstRow + rowCount);
 }
 
 b32 rReadPixels(u32* pixels, u32 width, u32 height)

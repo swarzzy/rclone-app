@@ -104,9 +104,15 @@ void rDestroyTexture(u32 texture)
     texDestroy(&g_TestTextureStore, texture);
 }
 
-void rUpdateTexture(u32 texture)
+// NOTE: The rows of the last upload.
+static u32 g_TestUploadFirstRow;
+static u32 g_TestUploadRowCount;
+
+void rUpdateTexture(u32 texture, u32 firstRow, u32 rowCount)
 {
     (void)texture;
+    g_TestUploadFirstRow = firstRow;
+    g_TestUploadRowCount = rowCount;
 }
 
 u8* rGetTextureRow(u32 texture, u32 y)
@@ -217,8 +223,16 @@ static const TestCase g_Tests[] =
     TestEntry(TextMarkup),
     TestEntry(TextMarkupNesting),
     TestEntry(TextGlyphCache),
+    TestEntry(TextAtlasGrows),
+    TestEntry(TextFullAtlasClosesCache),
+    TestEntry(TextFullTableClosesCache),
+    TestEntry(TextFailedGrowthClosesCache),
     TestEntry(TextPrewarm),
     TestEntry(TextFonts),
+    TestEntry(TextKerningMatchesFont),
+    TestEntry(TextKerningGlyphLimit),
+    TestEntry(TextKerningNoTables),
+    TestEntry(TextKerningOutOfMemory),
     TestEntry(TextLines),
     TestEntry(TextAlign),
     TestEntry(TextWidth),

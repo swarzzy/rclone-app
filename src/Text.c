@@ -1,19 +1,21 @@
 #define MM_SCOPE_NAME "Text"
 
 #include "Text.h"
+#include "Platform.h"
 #include "Strings.h"
 
 #include <string.h>
 
 #define TEXT_MAX_FONTS 8
-// NOTE: The glyph cache is a hash table of 2^12 = 4096 slots, open addressing. A key's slot is the top 12 bits of
+// NOTE: The glyph cache is a hash table of 2^16 = 65536 slots, open addressing. A key's slot is the top 16 bits of
 // its hash, which is why the size is given in bits.
-#define TEXT_CACHE_BITS 12
+#define TEXT_CACHE_BITS 16
 #define TEXT_CACHE_SIZE (1u << TEXT_CACHE_BITS)
 #define TEXT_CACHE_LIMIT (TEXT_CACHE_SIZE / 4 * 3) // NOTE: Open addressing slows down near full, so stop at 3/4.
 #define TEXT_MAX_CHARS 4096 // NOTE: Characters per txtDraw; the rest is cut off.
 #define TEXT_MAX_LINES 1024
 #define TEXT_MAX_TAG_DEPTH 16
+#define TEXT_MAX_KERN_GLYPHS 4096 // NOTE: Glyphs in a font with kerning: its temporary grid takes 32 MB.
 #define TEXT_SDF_PADDING 4 // NOTE: Pixels of distance field around each glyph, at TEXT_BAKE_SIZE.
 #define TEXT_SDF_ON_EDGE 128 // NOTE: The SDF value at the outline; the shader expects 128 / 255.
 #define TEXT_SCRATCH_SIZE Megabytes(1) // NOTE: stb_truetype's allocations while baking one glyph.
@@ -47,6 +49,13 @@ struct TextFont
     f32 ascent;
     f32 descent; // NOTE: Positive, below the baseline.
     f32 lineHeight; // NOTE: Ascent, descent and line gap.
+
+    // NOTE: Kerning. Glyphs that kern alike as the left glyph of a pair share a left class, and as the right one a right
+    // class. All 0 in a font without kerning.
+    u16* kernLeftClasses; // NOTE: By glyph index.
+    u16* kernRightClasses; // NOTE: By glyph index.
+    i16* kernValues; // NOTE: Font units, a row per left class, a column per right class.
+    u32 kernRightClassCount;
 };
 
 // NOTE: A baked glyph. Sizes are pixels at TEXT_BAKE_SIZE, y down; x0, y0 is the SDF's top-left from the pen on the
@@ -106,14 +115,21 @@ struct TextContext
     TextFont fonts[TEXT_MAX_FONTS];
     u32 fontCount;
 
-    // NOTE: The atlas, TEXT_ATLAS_SIZE squared, R8, its pixels kept by the renderer. Glyphs are packed in shelves: rows as
-    // tall as their tallest glyph.
+    // NOTE: The atlas, R8, its pixels kept by the renderer. Glyphs are packed in shelves: rows as tall as their tallest
+    // glyph, from shelfLeft to the atlas's right edge. After a growth step they fill only the half it added.
     u32 texture;
+    i32 atlasWidth;
+    i32 atlasHeight;
+    i32 maxAtlasSize; // NOTE: TEXT_MAX_ATLAS_SIZE; the tests set a smaller one.
+    i32 shelfLeft;
     i32 shelfX;
     i32 shelfY;
     i32 shelfHeight;
-    b32 dirty; // NOTE: Glyphs were baked since the last upload.
-    b32 full; // NOTE: A glyph didn't fit this frame; the cache starts over next frame.
+    // NOTE: Atlas rows changed since the last upload, first to end - 1. Both 0 when none did.
+    i32 dirtyFirstRow;
+    i32 dirtyEndRow;
+    b32 shouldGrow; // NOTE: A glyph didn't fit this frame; the atlas grows on the next txtBeginFrame.
+    b32 isClosed; // NOTE: No new glyphs until the app restarts.
     TextGlyph cache[TEXT_CACHE_SIZE];
     u32 cacheCount;
     MemoryStack scratch;
@@ -140,12 +156,146 @@ TextContext* txtCreate(MemoryStack* stack)
     }
     memset(text, 0, sizeof(TextContext));
     text->texture = texture;
+    text->atlasWidth = TEXT_ATLAS_SIZE;
+    text->atlasHeight = TEXT_ATLAS_SIZE;
+    text->maxAtlasSize = TEXT_MAX_ATLAS_SIZE;
     text->scratch = mmStackCreate(scratch, TEXT_SCRATCH_SIZE);
     return text;
 }
 
+// NOTE: Gives identical grid rows one class and moves each class's row to the top, in class order. Returns the class
+// count.
+static u32 txtMergeKernRows(i16* grid, u32 glyphCount, u16* leftClasses)
+{
+    uptr rowSize = glyphCount * sizeof(i16);
+    u32 classCount = 0;
+    for (u32 glyph = 0; glyph < glyphCount; glyph += 1)
+    {
+        const i16* glyphRow = grid + glyph * glyphCount;
+        u32 class = 0;
+        while (class < classCount && memcmp(grid + class * glyphCount, glyphRow, rowSize) != 0)
+        {
+            class += 1;
+        }
+
+        if (class == classCount)
+        {
+            // NOTE: classCount <= glyph, so this overwrites only rows already merged, or the row with itself.
+            memmove(grid + class * glyphCount, glyphRow, rowSize);
+            classCount += 1;
+        }
+        leftClasses[glyph] = (u16)class;
+    }
+    return classCount;
+}
+
+static b32 txtAreKernColumnsEqual(const i16* grid, u32 glyphCount, u32 rowCount, u32 firstColumn, u32 secondColumn)
+{
+    for (u32 row = 0; row < rowCount; row += 1)
+    {
+        const i16* values = grid + row * glyphCount;
+        if (values[firstColumn] != values[secondColumn])
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// NOTE: The same for the columns of the grid's first rowCount rows; each class's column moves to the left.
+static u32 txtMergeKernColumns(i16* grid, u32 glyphCount, u32 rowCount, u16* rightClasses)
+{
+    u32 classCount = 0;
+    for (u32 glyph = 0; glyph < glyphCount; glyph += 1)
+    {
+        u32 class = 0;
+        while (class < classCount && !txtAreKernColumnsEqual(grid, glyphCount, rowCount, class, glyph))
+        {
+            class += 1;
+        }
+
+        if (class == classCount)
+        {
+            for (u32 row = 0; row < rowCount; row += 1)
+            {
+                i16* values = grid + row * glyphCount;
+                values[class] = values[glyph];
+            }
+            classCount += 1;
+        }
+        rightClasses[glyph] = (u16)class;
+    }
+    return classCount;
+}
+
+// NOTE: Asks stb_truetype for every glyph pair once, so layout doesn't search the font's bytes. The font stays without
+// kerning when it has too many glyphs or a stack is full.
+static void txtBuildKerning(TextFont* font, MemoryStack* permanent, MemoryStack* temporary)
+{
+    u32 glyphCount = (u32)font->info.numGlyphs;
+    // TODO: Grid rows and columns only for the glyphs the kerning data lists. That lifts the limit for fonts with Chinese
+    // and Latin glyphs.
+    if (glyphCount > TEXT_MAX_KERN_GLYPHS)
+    {
+        LogError("a font draws without kerning: it has %u glyphs, the limit is %u", glyphCount, TEXT_MAX_KERN_GLYPHS);
+        return;
+    }
+
+    MemoryStackMark permanentMark = mmStackGetMarkNamed(permanent, "kerning");
+    MemoryStackMark temporaryMark = mmStackGetMarkNamed(temporary, "kerning grid");
+    u16* leftClasses = mmStackPush(permanent, glyphCount * sizeof(u16));
+    u16* rightClasses = mmStackPush(permanent, glyphCount * sizeof(u16));
+    i16* grid = mmStackPush(temporary, (uptr)glyphCount * glyphCount * sizeof(i16));
+    i16* values = 0;
+    u32 leftClassCount = 0;
+    u32 rightClassCount = 0;
+    if (leftClasses && rightClasses && grid)
+    {
+        for (u32 left = 0; left < glyphCount; left += 1)
+        {
+            for (u32 right = 0; right < glyphCount; right += 1)
+            {
+                grid[left * glyphCount + right] = (i16)stbtt_GetGlyphKernAdvance(&font->info, (int)left, (int)right);
+            }
+        }
+        leftClassCount = txtMergeKernRows(grid, glyphCount, leftClasses);
+        rightClassCount = txtMergeKernColumns(grid, glyphCount, leftClassCount, rightClasses);
+        values = mmStackPush(permanent, (uptr)leftClassCount * rightClassCount * sizeof(i16));
+    }
+
+    if (values)
+    {
+        for (u32 leftClass = 0; leftClass < leftClassCount; leftClass += 1)
+        {
+            memcpy(values + leftClass * rightClassCount, grid + leftClass * glyphCount, rightClassCount * sizeof(i16));
+        }
+        font->kernLeftClasses = leftClasses;
+        font->kernRightClasses = rightClasses;
+        font->kernValues = values;
+        font->kernRightClassCount = rightClassCount;
+    }
+    else
+    {
+        LogError("a font draws without kerning: no memory for its table");
+        mmStackRewind(permanent, permanentMark);
+    }
+    mmStackRewind(temporary, temporaryMark);
+}
+
+// NOTE: Font units to add between two neighbouring glyphs.
+static i32 txtGetKernUnits(const TextFont* font, i32 leftGlyph, i32 rightGlyph)
+{
+    if (!font->kernValues)
+    {
+        return 0;
+    }
+    u32 leftClass = font->kernLeftClasses[leftGlyph];
+    u32 rightClass = font->kernRightClasses[rightGlyph];
+    return font->kernValues[leftClass * font->kernRightClassCount + rightClass];
+}
+
 // NOTE: stb_truetype doesn't check offsets against the file size, so this is for trusted fonts (ones we ship).
-TextFont* txtAddFont(TextContext* text, Str8 file)
+TextFont* txtAddFont(TextContext* text, Str8 file, MemoryStack* permanent, MemoryStack* temporary)
 {
     if (text->fontCount == TEXT_MAX_FONTS || file.size < 12)
     {
@@ -168,37 +318,103 @@ TextFont* txtAddFont(TextContext* text, Str8 file)
     font->ascent = (f32)ascent * em;
     font->descent = -(f32)descent * em;
     font->lineHeight = (f32)(ascent - descent + lineGap) * em;
+    if (font->info.gpos || font->info.kern)
+    {
+        txtBuildKerning(font, permanent, temporary);
+    }
     text->fontCount += 1;
     return font;
 }
 
-void txtBeginFrame(TextContext* text)
+static void txtMarkRowsDirty(TextContext* text, i32 firstRow, i32 endRow)
 {
-    if (!text->full)
+    if (text->dirtyEndRow == 0)
     {
+        text->dirtyFirstRow = firstRow;
+        text->dirtyEndRow = endRow;
         return;
     }
-    memset(text->cache, 0, sizeof(text->cache));
-    for (u32 y = 0; y < TEXT_ATLAS_SIZE; y += 1)
+    text->dirtyFirstRow = iMin(text->dirtyFirstRow, firstRow);
+    text->dirtyEndRow = iMax(text->dirtyEndRow, endRow);
+}
+
+static void txtCloseCache(TextContext* text, const char* reason)
+{
+    text->isClosed = 1;
+    LogError("glyph cache closed at %u glyphs, new ones won't draw: %s", text->cacheCount, reason);
+}
+
+// NOTE: Doubles the atlas's width when it is square, else its height. Glyph positions are in pixels, so cached glyphs
+// stay valid.
+static void txtGrowAtlas(TextContext* text)
+{
+    i32 oldWidth = text->atlasWidth;
+    i32 oldHeight = text->atlasHeight;
+    b32 isWidthDoubled = oldWidth == oldHeight;
+    i32 newWidth = oldWidth;
+    i32 newHeight = oldHeight;
+    if (isWidthDoubled)
     {
-        memset(rGetTextureRow(text->texture, y), 0, TEXT_ATLAS_SIZE);
+        newWidth *= 2;
     }
-    text->cacheCount = 0;
-    text->shelfX = 0;
-    text->shelfY = 0;
+    else
+    {
+        newHeight *= 2;
+    }
+
+    u32 newTexture = rCreateTexture("font atlas", 0, (u32)newWidth, (u32)newHeight, RenderFormat_R8);
+    if (newTexture == RENDER_WHITE_TEXTURE)
+    {
+        txtCloseCache(text, "can't create a bigger atlas");
+        return;
+    }
+    for (u32 y = 0; y < (u32)oldHeight; y += 1)
+    {
+        memcpy(rGetTextureRow(newTexture, y), rGetTextureRow(text->texture, y), (uptr)oldWidth);
+    }
+    rDestroyTexture(text->texture);
+
+    text->texture = newTexture;
+    text->atlasWidth = newWidth;
+    text->atlasHeight = newHeight;
+    text->shelfLeft = isWidthDoubled ? oldWidth : 0;
+    text->shelfX = text->shelfLeft;
+    text->shelfY = isWidthDoubled ? 0 : oldHeight;
     text->shelfHeight = 0;
-    text->full = 0;
-    text->dirty = 1;
+    txtMarkRowsDirty(text, 0, oldHeight);
+}
+
+void txtBeginFrame(TextContext* text)
+{
+    if (text->shouldGrow)
+    {
+        text->shouldGrow = 0;
+        txtGrowAtlas(text);
+    }
 }
 
 b32 txtEndFrame(TextContext* text)
 {
-    if (text->dirty)
+    if (text->dirtyEndRow > 0)
     {
-        rUpdateTexture(text->texture);
-        text->dirty = 0;
+        u32 rowCount = (u32)(text->dirtyEndRow - text->dirtyFirstRow);
+        rUpdateTexture(text->texture, (u32)text->dirtyFirstRow, rowCount);
+        text->dirtyFirstRow = 0;
+        text->dirtyEndRow = 0;
     }
-    return text->full;
+    return text->shouldGrow;
+}
+
+TextCacheInfo txtGetCacheInfo(const TextContext* text)
+{
+    TextCacheInfo info =
+    {
+        .glyphCount = text->cacheCount,
+        .atlasWidth = (u32)text->atlasWidth,
+        .atlasHeight = (u32)text->atlasHeight,
+        .isClosed = text->isClosed,
+    };
+    return info;
 }
 
 static b32 txtParseSize(Str32 digits, f32* size)
@@ -326,14 +542,15 @@ static b32 txtBakeGlyph(TextContext* text, TextFont* font, u32 codepoint, TextGl
     b32 fits = 1;
     if (sdf)
     {
-        // NOTE: A pixel of gap between glyphs, so bilinear filtering at a quad's edge doesn't pick up the neighbour.
-        if (text->shelfX + w > TEXT_ATLAS_SIZE)
+        // NOTE: A pixel of gap right of and below every glyph, so bilinear filtering at a quad's edge doesn't pick up the
+        // neighbour. Also at the atlas's edges: a growth step puts glyphs there.
+        if (text->shelfX + w >= text->atlasWidth)
         {
             text->shelfY += text->shelfHeight + 1;
-            text->shelfX = 0;
+            text->shelfX = text->shelfLeft;
             text->shelfHeight = 0;
         }
-        fits = text->shelfY + h <= TEXT_ATLAS_SIZE;
+        fits = text->shelfX + w < text->atlasWidth && text->shelfY + h < text->atlasHeight;
     }
     if (sdf && fits)
     {
@@ -350,7 +567,7 @@ static b32 txtBakeGlyph(TextContext* text, TextFont* font, u32 codepoint, TextGl
         glyph->atlasY = text->shelfY;
         text->shelfX += w + 1;
         text->shelfHeight = iMax(text->shelfHeight, h);
-        text->dirty = 1;
+        txtMarkRowsDirty(text, text->shelfY, text->shelfY + h);
     }
     mmStackRewind(&text->scratch, mark);
     return fits;
@@ -362,7 +579,7 @@ static u32 txtGlyphKey(TextFont* font, u32 codepoint)
     return (codepoint | (font->index << 21)) + 1;
 }
 
-// NOTE: The cached glyph, baked now if it is new. 0 when the cache or the atlas is full.
+// NOTE: The cached glyph, baked now if it is new. 0 when it doesn't fit, or an earlier one didn't.
 static const TextGlyph* txtGetGlyph(TextContext* text, TextFont* font, u32 codepoint)
 {
     u32 key = txtGlyphKey(font, codepoint);
@@ -376,9 +593,14 @@ static const TextGlyph* txtGetGlyph(TextContext* text, TextFont* font, u32 codep
         }
         slot = (slot + 1) & (TEXT_CACHE_SIZE - 1);
     }
+    // NOTE: Before the bake: it is the slow part.
+    if (text->isClosed || text->shouldGrow)
+    {
+        return 0;
+    }
     if (text->cacheCount >= TEXT_CACHE_LIMIT)
     {
-        text->full = 1;
+        txtCloseCache(text, "its table is full");
         return 0;
     }
     TextGlyph glyph =
@@ -387,7 +609,14 @@ static const TextGlyph* txtGetGlyph(TextContext* text, TextFont* font, u32 codep
     };
     if (!txtBakeGlyph(text, font, codepoint, &glyph))
     {
-        text->full = 1;
+        if (text->atlasWidth == text->maxAtlasSize && text->atlasHeight == text->maxAtlasSize)
+        {
+            txtCloseCache(text, "the atlas is full");
+        }
+        else
+        {
+            text->shouldGrow = 1;
+        }
         return 0;
     }
     text->cache[slot] = glyph;
@@ -436,7 +665,7 @@ static void txtAddChar(TextContext* text, u32* count, u32 codepoint, f32 size, u
         if (previous && previous->glyph && previous->size == ch.size)
         {
             TextFont* font = style->font;
-            int units = stbtt_GetGlyphKernAdvance(&font->info, previous->glyph->index, ch.glyph->index);
+            i32 units = txtGetKernUnits(font, previous->glyph->index, ch.glyph->index);
             previous->advance += (f32)units * font->bakeScale * k;
         }
     }
@@ -622,7 +851,7 @@ static u32 txtBreakLines(TextContext* text, u32 charCount, const TextStyle* styl
     return lineCount;
 }
 
-static void txtPushGlyph(DrawList* list, const TextChar* ch, f32 x, f32 baseline)
+static void txtPushGlyph(const TextContext* text, DrawList* list, const TextChar* ch, f32 x, f32 baseline)
 {
     const TextGlyph* glyph = ch->glyph;
     f32 k = ch->size / TEXT_BAKE_SIZE;
@@ -630,11 +859,12 @@ static void txtPushGlyph(DrawList* list, const TextChar* ch, f32 x, f32 baseline
     f32 y0 = baseline + (f32)glyph->y0 * k;
     f32 x1 = x0 + (f32)glyph->w * k;
     f32 y1 = y0 + (f32)glyph->h * k;
-    f32 texel = 1.0f / TEXT_ATLAS_SIZE;
-    f32 u0 = (f32)glyph->atlasX * texel;
-    f32 v0 = (f32)glyph->atlasY * texel;
-    f32 u1 = (f32)(glyph->atlasX + glyph->w) * texel;
-    f32 v1 = (f32)(glyph->atlasY + glyph->h) * texel;
+    f32 texelWidth = 1.0f / (f32)text->atlasWidth;
+    f32 texelHeight = 1.0f / (f32)text->atlasHeight;
+    f32 u0 = (f32)glyph->atlasX * texelWidth;
+    f32 v0 = (f32)glyph->atlasY * texelHeight;
+    f32 u1 = (f32)(glyph->atlasX + glyph->w) * texelWidth;
+    f32 v1 = (f32)(glyph->atlasY + glyph->h) * texelHeight;
     DrawVertex vertices[4] =
     {
         {.position = MakeVector2(x0, y0), .uv = MakeVector2(u0, v0), .color = ch->color},
@@ -706,7 +936,7 @@ static Vector2 txtLayout(TextContext* text, DrawList* list, DrawRect clip, u32 c
             TextChar* ch = &text->chars[j];
             if (ch->glyph->w > 0)
             {
-                txtPushGlyph(list, ch, x, baseline);
+                txtPushGlyph(text, list, ch, x, baseline);
             }
             x += ch->advance;
             if (ch->codepoint == ' ')

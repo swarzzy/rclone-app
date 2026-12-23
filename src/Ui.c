@@ -524,7 +524,7 @@ b32 uiEnd(UiContext* ui)
     {
         uiDrawPopup(ui);
     }
-    // NOTE: Glyphs that didn't fit the atlas were skipped; the atlas starts over next frame, so draw one more.
+    // NOTE: Glyphs that didn't fit the atlas were skipped; the atlas grows next frame, so draw one more.
     if (ui->text && txtEndFrame(ui->text))
     {
         ui->changed = 1;
