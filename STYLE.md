@@ -92,7 +92,7 @@ No `malloc` or `free`. Memory is `VirtualAlloc` pages carved by stacks and block
 
 - The main tool is a stack: a bump allocator over reserved pages, committed as it grows, with mark and rewind. One permanent stack, one frame stack rewound every frame, one per rclone job that dies with it. Scratch work is a mark and rewind on the frame stack.
 - Every `.c` file that takes stack marks defines `MM_SCOPE_NAME` at the top and undefines it at the end. Use the same subsystem name across related files. Use `mmStackGetMark` for small allocations (shown as "uncategorized") and `mmStackGetMarkNamed` for allocations above roughly 1 KB.
-- Create memory structs (stacks and block allocators) only at the app root (appInit in App.c, or in the test for tests) and pass them down to the modules that use them, so every allocation is easy to trace. A module never reserves its own. The platform layer's startup stack is exempt.
+- Create memory structs (stacks and block allocators) only at the app root (appInit in App.c, or in the test for tests) and pass them down to the modules that use them, so every allocation is easy to trace. A module never reserves its own. Exempt: the platform layer's startup stack, and the texture store, which reserves one range per growable atlas.
 - A zeroed struct is a valid empty state, so `= {0}` is all most things need.
 - Prefer fixed-capacity arrays where a hard limit makes sense (jobs, remotes). No container library.
 - Strings have a length, no NUL terminator.
