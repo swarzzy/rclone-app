@@ -10,11 +10,13 @@ Throwaway Windows VM for builds, tests and the debugger; anything goes, installs
 - The main repo is `rclone-app-main-repo`, inside the folder threads start in. Make worktrees from it, beside it. Every other folder there is another thread's worktree or a leftover.
 - Every build prints a harmless "'vswhere.exe' is not recognized" from vcvars64.bat.
 - UI scripts on the fake server (README.md, UI test scripts): the three servers (ports 8091, 8092, 8392) can run at once, each in its own copy of the build folder. Start them together, wait for every "Serving" line, then run the four scripts one after another.
+- Threads share the VM's ports. Before starting fake S3 servers, check that 8091, 8092 and 8392 are free; stop yours by process id when done.
 - Claude: Remote Control blocks force-push; after a rebase, push to a new `claude/*` branch.
 
 ### cdb tips
 
 - cdb can hang on the test exe; kill it.
+- Tests exit with 0xC0000028: likely an `Assert` fired after the memory tests ran. Run the test after the last `PASS` line alone (its name as the filter): it then stops at the assert.
 - Big `--ui-timeout`: a stopped app still burns wall-clock time.
 - `dx` a by-value struct arg through `->` (x64 passes it by reference).
 - Locals are unavailable on a function's first instruction; break a line later.
