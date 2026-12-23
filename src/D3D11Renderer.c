@@ -229,38 +229,35 @@ static b32 d3d11CreatePipeline(void)
     return ok;
 }
 
-// NOTE: Uploads the store's blocks that hold any row of firstRow..endRow - 1. One copy per block: its rows are one
-// contiguous run.
-static void d3d11UploadTextureRows(u32 texture, u32 firstRow, u32 endRow)
+// NOTE: Uploads the store's blocks, one copy per block: its rows are one contiguous run.
+static void d3d11UploadTextureBlocks(u32 texture)
 {
     TextureSlot* slot = &g_TextureStore.slots[texture];
     ID3D11Resource* resource = NULL;
     ID3D11ShaderResourceView_GetResource(g_D3D11.textures[texture], &resource);
-    u32 blockFirstRow = 0;
-    for (TextureBlock* block = slot->firstBlock; block && blockFirstRow < endRow; block = block->nextBlock)
+    u32 firstRow = 0;
+    for (TextureBlock* block = slot->firstBlock; block; block = block->nextBlock)
     {
-        u32 blockEndRow = blockFirstRow + texGetBlockRowCount(slot, blockFirstRow);
-        if (blockEndRow > firstRow)
+        u32 endRow = firstRow + texGetBlockRowCount(slot, firstRow);
+        D3D11_BOX rows =
         {
-            D3D11_BOX rows =
-            {
-                .left = 0,
-                .top = blockFirstRow,
-                .front = 0,
-                .right = slot->info.width,
-                .bottom = blockEndRow,
-                .back = 1,
-            };
-            ID3D11DeviceContext_UpdateSubresource(g_D3D11.context, resource, 0, &rows, texGetBlockRows(block), (UINT)slot->rowSize, 0);
-        }
-        blockFirstRow = blockEndRow;
+            .left = 0,
+            .top = firstRow,
+            .front = 0,
+            .right = slot->info.width,
+            .bottom = endRow,
+            .back = 1,
+        };
+        ID3D11DeviceContext_UpdateSubresource(g_D3D11.context, resource, 0, &rows, texGetBlockRows(block), (UINT)slot->rowSize, 0);
+        firstRow = endRow;
     }
     ID3D11Resource_Release(resource);
 }
 
 static b32 d3d11CreateTexture(u32 texture)
 {
-    const RenderTextureInfo* info = &g_TextureStore.slots[texture].info;
+    const TextureSlot* slot = &g_TextureStore.slots[texture];
+    const RenderTextureInfo* info = &slot->info;
     D3D11_TEXTURE2D_DESC desc = {0};
     desc.Width = info->width;
     desc.Height = info->height;
@@ -272,12 +269,24 @@ static b32 d3d11CreateTexture(u32 texture)
         desc.Format = DXGI_FORMAT_R8_UNORM;
     }
     desc.SampleDesc.Count = 1;
-    // NOTE: DEFAULT, not IMMUTABLE: created empty, then filled block by block, and rUpdateTexture changes it.
+    // NOTE: DEFAULT, not IMMUTABLE: created empty, then filled block by block, and rUpdateAtlas changes it.
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 
+    // NOTE: An atlas is one contiguous run, so it is filled here.
+    D3D11_SUBRESOURCE_DATA atlasData =
+    {
+        .pSysMem = slot->atlasPixels,
+        .SysMemPitch = (UINT)slot->rowSize,
+    };
+    const D3D11_SUBRESOURCE_DATA* initialData = NULL;
+    if (slot->atlasPixels)
+    {
+        initialData = &atlasData;
+    }
+
     ID3D11Texture2D* gpuTexture = NULL;
-    if (FAILED(ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, NULL, &gpuTexture)))
+    if (FAILED(ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, initialData, &gpuTexture)))
     {
         return 0;
     }
@@ -288,7 +297,7 @@ static b32 d3d11CreateTexture(u32 texture)
     {
         return 0;
     }
-    d3d11UploadTextureRows(texture, 0, info->height);
+    d3d11UploadTextureBlocks(texture);
     return 1;
 }
 
@@ -509,13 +518,10 @@ void rSubmit(const DrawList* list)
     }
 }
 
-u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format)
+// NOTE: Creates the GPU texture of a texture the store just made, and returns its id. Destroys it and returns the white
+// texture when the GPU is out of memory.
+static u32 d3d11CreateStoredTexture(u32 texture)
 {
-    if (width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
-    {
-        return RENDER_WHITE_TEXTURE;
-    }
-    u32 texture = texCreate(&g_TextureStore, name, pixels, width, height, format);
     if (texture != RENDER_WHITE_TEXTURE && !g_D3D11.lost && !d3d11CreateTexture(texture))
     {
         if (ID3D11Device_GetDeviceRemovedReason(g_D3D11.device) == S_OK)
@@ -530,6 +536,60 @@ u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, 
     return texture;
 }
 
+u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format)
+{
+    if (width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+    {
+        return RENDER_WHITE_TEXTURE;
+    }
+    u32 texture = texCreate(&g_TextureStore, name, pixels, width, height, format);
+    return d3d11CreateStoredTexture(texture);
+}
+
+u32 rCreateGrowableAtlas(const char* name, u32 width, u32 height, u32 maxHeight)
+{
+    if (width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || maxHeight > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+    {
+        return RENDER_WHITE_TEXTURE;
+    }
+    u32 texture = texCreateAtlas(&g_TextureStore, name, width, height, maxHeight);
+    return d3d11CreateStoredTexture(texture);
+}
+
+b32 rGrowAtlas(u32 texture, u32 height)
+{
+    Assert(rGetTexture(texture));
+    u32 oldHeight = g_TextureStore.slots[texture].info.height;
+    if (!texGrowAtlas(&g_TextureStore, texture, height))
+    {
+        return 0;
+    }
+    // NOTE: A lost device has no texture to replace; the rebuild creates it at the new height.
+    if (g_D3D11.lost)
+    {
+        return 1;
+    }
+
+    ID3D11ShaderResourceView* oldView = g_D3D11.textures[texture];
+    g_D3D11.textures[texture] = NULL;
+    if (d3d11CreateTexture(texture))
+    {
+        ID3D11ShaderResourceView_Release(oldView);
+        return 1;
+    }
+
+    // NOTE: The old view goes back: the atlas keeps drawing with it, or the rebuild releases it.
+    g_D3D11.textures[texture] = oldView;
+    if (ID3D11Device_GetDeviceRemovedReason(g_D3D11.device) != S_OK)
+    {
+        g_D3D11.lost = 1;
+        return 1;
+    }
+    // NOTE: The new rows stay committed, unused.
+    g_TextureStore.slots[texture].info.height = oldHeight;
+    return 0;
+}
+
 void rDestroyTexture(u32 texture)
 {
     Assert(texture != RENDER_WHITE_TEXTURE);
@@ -540,11 +600,6 @@ void rDestroyTexture(u32 texture)
         g_D3D11.textures[texture] = NULL;
     }
     texDestroy(&g_TextureStore, texture);
-}
-
-u8* rGetTextureRow(u32 texture, u32 y)
-{
-    return texGetRow(&g_TextureStore, texture, y);
 }
 
 const RenderTextureInfo* rGetTexture(u32 texture)
@@ -566,15 +621,30 @@ void rWaitForFrame(void)
     }
 }
 
-void rUpdateTexture(u32 texture, u32 firstRow, u32 rowCount)
+void rUpdateAtlas(u32 texture, DrawRect rect, const u8* pixels)
 {
     Assert(rGetTexture(texture));
+    texWriteAtlas(&g_TextureStore, texture, rect, pixels);
     // NOTE: A lost device has no texture to update; the rebuild uploads the pixels anyway.
-    if (g_D3D11.lost || texture >= RENDER_MAX_TEXTURES || !g_D3D11.textures[texture])
+    if (g_D3D11.lost)
     {
         return;
     }
-    d3d11UploadTextureRows(texture, firstRow, firstRow + rowCount);
+
+    ID3D11Resource* resource = NULL;
+    ID3D11ShaderResourceView_GetResource(g_D3D11.textures[texture], &resource);
+    D3D11_BOX box =
+    {
+        .left = (UINT)rect.x0,
+        .top = (UINT)rect.y0,
+        .front = 0,
+        .right = (UINT)rect.x1,
+        .bottom = (UINT)rect.y1,
+        .back = 1,
+    };
+    UINT rectRowSize = (UINT)(rect.x1 - rect.x0);
+    ID3D11DeviceContext_UpdateSubresource(g_D3D11.context, resource, 0, &box, pixels, rectRowSize, 0);
+    ID3D11Resource_Release(resource);
 }
 
 b32 rReadPixels(u32* pixels, u32 width, u32 height)

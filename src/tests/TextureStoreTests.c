@@ -22,6 +22,17 @@ static void testFreeTextureStore(BlockAllocator* blocks)
     mmReleaseBlockAllocator(blocks);
 }
 
+static u8* testGetTextureRow(u32 texture, u32 y)
+{
+    TextureSlot* slot = &g_TestStore.slots[texture];
+    TextureBlock* block = slot->firstBlock;
+    for (u32 blockIndex = y / slot->rowsPerBlock; blockIndex > 0; blockIndex -= 1)
+    {
+        block = block->nextBlock;
+    }
+    return texGetBlockRows(block) + (uptr)(y % slot->rowsPerBlock) * slot->rowSize;
+}
+
 static u8 testGetTexturePixel(u32 x, u32 y)
 {
     return (u8)(x * 7 + y * 13);
@@ -42,7 +53,7 @@ static void testExpectTextureRowsInBlocks(u32 texture)
             rowInBlock = 0;
         }
         Require(block);
-        u8* row = texGetRow(&g_TestStore, texture, y);
+        u8* row = testGetTextureRow(texture, y);
         uptr rowOffset = (uptr)(row - texGetBlockRows(block));
         Require(rowOffset + slot->rowSize <= blockRowsSize);
         ExpectEq(rowOffset, (uptr)rowInBlock * slot->rowSize);
@@ -63,7 +74,7 @@ Test(TextureStoreWhite)
     TextureSlot* white = &g_TestStore.slots[RENDER_WHITE_TEXTURE];
     Expect(white->isLive && strcmp(white->info.name, "white") == 0);
     ExpectEq(white->info.blockCount, 1);
-    ExpectEq(*(u32*)texGetRow(&g_TestStore, RENDER_WHITE_TEXTURE, 0), 0xFFFFFFFF);
+    ExpectEq(*(u32*)testGetTextureRow(RENDER_WHITE_TEXTURE, 0), 0xFFFFFFFF);
     testFreeTextureStore(&blocks);
 }
 
@@ -79,14 +90,14 @@ Test(TextureStoreCopiesPixels)
     u32 texture = texCreate(&g_TestStore, "icon", pixels, 16, 16, RenderFormat_Rgba8);
     Require(texture != RENDER_WHITE_TEXTURE);
     memset(pixels, 0, sizeof(pixels));
-    const u32* row = (const u32*)texGetRow(&g_TestStore, texture, 5);
+    const u32* row = (const u32*)testGetTextureRow(texture, 5);
     ExpectEq(row[3], 5 * 16 + 3);
 
     // NOTE: No pixels gives zeros, also in a reused block that held pixels.
     texDestroy(&g_TestStore, texture);
     texture = texCreate(&g_TestStore, "zeros", 0, 16, 16, RenderFormat_Rgba8);
     Require(texture != RENDER_WHITE_TEXTURE);
-    row = (const u32*)texGetRow(&g_TestStore, texture, 5);
+    row = (const u32*)testGetTextureRow(texture, 5);
     ExpectEq(row[3], 0);
     testFreeTextureStore(&blocks);
 }
@@ -145,20 +156,90 @@ Test(TextureStoreDestroyFreesBlocks)
     testFreeTextureStore(&blocks);
 }
 
-Test(TextureStoreGrowAtlas)
+Test(TextureStoreAtlasGrows)
 {
     BlockAllocator blocks = testInitTextureStore();
     Require(texInit(&g_TestStore, &blocks));
-    u32 atlas = texCreate(&g_TestStore, "font atlas", 0, 1024, 1024, RenderFormat_R8);
+    u32 atlas = texCreateAtlas(&g_TestStore, "atlas", 8192, 2, 8);
     Require(atlas != RENDER_WHITE_TEXTURE);
-    texGetRow(&g_TestStore, atlas, 1023)[1023] = 9;
+    TextureSlot* slot = &g_TestStore.slots[atlas];
+    ExpectEq(slot->info.width, 8192);
+    ExpectEq(slot->info.height, 2);
+    ExpectEq(slot->info.format, RenderFormat_R8);
+    ExpectEq(slot->info.blockCount, 0);
+    ExpectEq(slot->info.allocatedSize, 2 * 8192);
+
+    // NOTE: The rect touches the last pixel of the first two rows.
+    u8 pixels[] = {1, 2, 3, 4, 5, 6};
+    DrawRect rect =
+    {
+        .x0 = 8189,
+        .y0 = 0,
+        .x1 = 8192,
+        .y1 = 2,
+    };
+    texWriteAtlas(&g_TestStore, atlas, rect, pixels);
+    u8* oldPixels = slot->atlasPixels;
+    for (u32 height = 4; height <= 8; height *= 2)
+    {
+        Require(texGrowAtlas(&g_TestStore, atlas, height));
+        ExpectEq(slot->info.height, height);
+        ExpectEq(slot->info.allocatedSize, (uptr)height * 8192);
+        Expect(slot->atlasPixels == oldPixels);
+
+        // NOTE: Every pixel: the rect's kept, all others, old and new rows, 0.
+        for (u32 i = 0; i < height * 8192; i += 1)
+        {
+            u32 x = i % 8192;
+            u32 y = i / 8192;
+            u8 expected = 0;
+            if (x >= 8189 && y < 2)
+            {
+                expected = pixels[y * 3 + x - 8189];
+            }
+            Require(slot->atlasPixels[i] == expected);
+        }
+    }
+
+    // NOTE: A destroyed atlas gives its slot and its address space back.
     texDestroy(&g_TestStore, atlas);
-    u32 bigger = texCreate(&g_TestStore, "font atlas", 0, 2048, 2048, RenderFormat_R8);
-    ExpectEq(bigger, atlas);
-    ExpectEq(g_TestStore.slots[bigger].info.width, 2048);
-    ExpectEq(g_TestStore.slots[bigger].info.blockCount, 67);
-    ExpectEq(blocks.blockCount, 1 + 67);
-    ExpectEq(texGetRow(&g_TestStore, bigger, 2047)[2047], 0);
+    Expect(!texGetInfo(&g_TestStore, atlas));
+    MEMORY_BASIC_INFORMATION memoryInfo = {0};
+    Require(VirtualQuery(oldPixels, &memoryInfo, sizeof(memoryInfo)) != 0);
+    ExpectEq(memoryInfo.State, MEM_FREE);
+    ExpectEq(texCreate(&g_TestStore, "icon", 0, 16, 16, RenderFormat_Rgba8), atlas);
+    testFreeTextureStore(&blocks);
+}
+
+Test(TextureStoreAtlasFailures)
+{
+    BlockAllocator blocks = testInitTextureStore();
+    Require(texInit(&g_TestStore, &blocks));
+    g_TestFailPageCommit = 1;
+    u32 failed = texCreateAtlas(&g_TestStore, "atlas", 8192, 2, 4);
+    g_TestFailPageCommit = 0;
+    ExpectEq(failed, RENDER_WHITE_TEXTURE);
+    ExpectEq(g_TestStore.slotCount, 1);
+
+    u32 atlas = texCreateAtlas(&g_TestStore, "atlas", 8192, 2, 4);
+    Require(atlas != RENDER_WHITE_TEXTURE);
+    g_TestFailPageCommit = 1;
+    b32 isGrown = texGrowAtlas(&g_TestStore, atlas, 4);
+    g_TestFailPageCommit = 0;
+    Expect(!isGrown);
+    ExpectEq(g_TestStore.slots[atlas].info.height, 2);
+    ExpectEq(g_TestStore.slots[atlas].info.allocatedSize, 2 * 8192);
+
+    // NOTE: Past the largest height.
+    Expect(!texGrowAtlas(&g_TestStore, atlas, 8));
+    ExpectEq(g_TestStore.slots[atlas].info.height, 2);
+    Expect(texGrowAtlas(&g_TestStore, atlas, 4));
+    texDestroy(&g_TestStore, atlas);
+
+    while (texCreate(&g_TestStore, "pixel", 0, 1, 1, RenderFormat_R8) != RENDER_WHITE_TEXTURE)
+    {
+    }
+    ExpectEq(texCreateAtlas(&g_TestStore, "atlas", 8192, 2, 4), RENDER_WHITE_TEXTURE);
     testFreeTextureStore(&blocks);
 }
 

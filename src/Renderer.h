@@ -12,9 +12,9 @@
 #define RENDER_MAX_TEXTURES 64
 // NOTE: Texture 0 is a built-in white pixel, so untextured shapes use it with any UV.
 #define RENDER_WHITE_TEXTURE 0
-// NOTE: The renderer keeps every texture's pixels in blocks of this allocation size (minus a
-// link to the next block). A row never crosses blocks: 4 KB blocks would waste half of each on 2048-byte atlas rows and
-// hold no RGBA row wider than 1022 pixels. 64 KB ones hold rows up to 16382 RGBA pixels.
+// NOTE: The renderer keeps every texture's pixels, except a growable atlas's, in blocks of this allocation size (minus a
+// link to the next block). A row never crosses blocks: 4 KB blocks would hold no RGBA row wider than 1022 pixels. 64 KB
+// ones hold rows up to 16382 RGBA pixels.
 #define RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE Kilobytes(64)
 
 // NOTE: Byte order R, G, B, A in memory, which the backend reads as R8G8B8A8_UNORM.
@@ -55,7 +55,7 @@ typedef struct RenderTextureInfo
     u32 height;
     RenderFormat format;
     u32 blockCount;
-    uptr allocatedSize; // NOTE: Bytes the texture's blocks take, unused space and links included.
+    uptr allocatedSize; // NOTE: Bytes the texture's blocks take, unused space and links included, or an atlas's pixels.
 } RenderTextureInfo;
 
 // NOTE: The pixel shader a command draws with.
@@ -89,7 +89,7 @@ typedef struct DrawList
     DrawCommand commands[DRAW_MAX_COMMANDS];
 } DrawList;
 
-// NOTE: window is the platform's window handle (an HWND on Windows). textureBlocks holds the CPU copy of every texture;
+// NOTE: window is the platform's window handle (an HWND on Windows). textureBlocks holds the CPU copy of every texture but the atlases;
 // its blocks are RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE. Returns 0 when no device could be created.
 b32 rInit(void* window, BlockAllocator* textureBlocks);
 // NOTE: Resizes the back buffer when the size changed, then clears it. Rebuilds the device first if it was lost;
@@ -113,14 +113,17 @@ void rLoseDevice(void);
 // blocks run out or the GPU is out of memory.
 u32 rCreateTexture(const char* name, const void* pixels, u32 width, u32 height, RenderFormat format);
 // NOTE: Frees the texture's blocks and GPU texture; a later rCreateTexture may reuse its slot, so use the id it returns.
-// To grow a texture, create a bigger one, copy the rows and destroy the old one. Destroying the white texture is a
-// programmer error.
+// Destroying the white texture is a programmer error.
 void rDestroyTexture(u32 texture);
-// NOTE: Row y of the renderer's copy, width pixels of the texture's format. Call rUpdateTexture after changing rows.
-u8* rGetTextureRow(u32 texture, u32 y);
-// NOTE: Uploads rows firstRow..firstRow + rowCount - 1 again, after the caller changed them. Whole blocks are uploaded, so
-// a few rows around them go too.
-void rUpdateTexture(u32 texture, u32 firstRow, u32 rowCount);
+// NOTE: An R8 texture of zeros that starts at height rows and can grow to maxHeight. The renderer's copy reserves address
+// space for maxHeight and commits only the rows in use. Returns 0 (the white texture) when all slots are taken, a side
+// is longer than the GPU takes, or the OS or the GPU is out of memory.
+u32 rCreateGrowableAtlas(const char* name, u32 width, u32 height, u32 maxHeight);
+// NOTE: Adds rows of zeros below, keeping the id and the pixels. UVs change, so a DrawList from before it is stale.
+// Returns 0 past maxHeight or when the OS or the GPU is out of memory; the atlas then keeps its old height.
+b32 rGrowAtlas(u32 texture, u32 height);
+// NOTE: Copies pixels, the rect's rows one after another, into the atlas and uploads them.
+void rUpdateAtlas(u32 texture, DrawRect rect, const u8* pixels);
 // NOTE: Textures are slots [0, RENDER_MAX_TEXTURES); 0 for a destroyed or unused slot.
 const RenderTextureInfo* rGetTexture(u32 texture);
 
