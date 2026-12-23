@@ -3,7 +3,6 @@
 #include "Platform.h"
 
 #define JSL_MAX_LINE_SIZE Kilobytes(256) // NOTE: Includes the newline.
-#define JSL_MAX_WINDOW_SIZE Megabytes(256)
 #define JSL_CHUNK_SIZE Kilobytes(64)
 
 // File-local. Zero is invalid. Clearing the file invalidates all its IDs.

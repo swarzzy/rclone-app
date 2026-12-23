@@ -12,24 +12,6 @@ b32 xferDoPathsFit(Str32 remotePath, Str32 localPath)
     return utf8GetEncodedSize(remotePath) + utf8GetEncodedSize(localPath) <= XFER_MAX_PATHS_SIZE;
 }
 
-// NOTE: Stops before the first character that doesn't fit. Returns the bytes written.
-static u32 xferEncodeText(u8* buffer, uptr capacity, Str32 text)
-{
-    uptr size = 0;
-    for (uptr i = 0; i < text.size; i += 1)
-    {
-        u8 bytes[UTF8_MAX_BYTES];
-        u32 count = utf8Encode(text.data[i], bytes);
-        if (size + count > capacity)
-        {
-            break;
-        }
-        memcpy(buffer + size, bytes, count);
-        size += count;
-    }
-    return (u32)size;
-}
-
 // NOTE: Only history loaded from disk can have paths over the limit: they are cut, the local one first.
 static void xferWriteRecord(TransferRecord* record, const TransferRow* row)
 {
@@ -42,11 +24,13 @@ static void xferWriteRecord(TransferRecord* record, const TransferRow* row)
     record->direction = row->direction;
     record->transferId = row->transferId;
 
-    record->remotePathSize = xferEncodeText(record->text, XFER_MAX_PATHS_SIZE, row->remotePath);
+    record->remotePathSize = (u32)utf8EncodeTruncated(record->text, XFER_MAX_PATHS_SIZE, row->remotePath);
     u8* localPath = record->text + record->remotePathSize;
-    record->localPathSize = xferEncodeText(localPath, XFER_MAX_PATHS_SIZE - record->remotePathSize, row->localPath);
+    uptr localPathCapacity = XFER_MAX_PATHS_SIZE - record->remotePathSize;
+    record->localPathSize = (u32)utf8EncodeTruncated(localPath, localPathCapacity, row->localPath);
     uptr pathsSize = record->remotePathSize + record->localPathSize;
-    record->errorSize = xferEncodeText(record->text + pathsSize, XFER_RECORD_TEXT_SIZE - pathsSize, row->error);
+    uptr errorCapacity = XFER_RECORD_TEXT_SIZE - pathsSize;
+    record->errorSize = (u32)utf8EncodeTruncated(record->text + pathsSize, errorCapacity, row->error);
 }
 
 static TransferRow xferReadRecord(TransferRecord* record, MemoryStack* stack)
@@ -100,8 +84,6 @@ static void xferPushHistory(TransferRing* history, TransferRow row, TransferDbId
     history->size += row.size;
     history->bytesDone += row.bytesDone;
     history->nextSlot = (index + 1) % history->capacity;
-    u32 first = history->entryCount == history->capacity ? history->nextSlot : 0;
-    history->firstRecordId = history->slots[first].dbId;
 }
 
 TransferRow xferGetHistoryRow(TransferRing* history, u32 index, MemoryStack* stack)
@@ -111,7 +93,8 @@ TransferRow xferGetHistoryRow(TransferRing* history, u32 index, MemoryStack* sta
     return xferReadRecord(&history->slots[slot], stack);
 }
 
-static void xferRecord(TransferManager* queue, TransferRow row)
+// NOTE: Returns 0 when the history file is missing the row. The ring always gets it.
+static b32 xferRecord(TransferManager* queue, TransferRow row)
 {
     b32 isDone = row.state == TransferState_Done;
     TransferRing* history = isDone ? &queue->done : &queue->failed;
@@ -129,13 +112,12 @@ static void xferRecord(TransferManager* queue, TransferRow row)
         history->hasFileError = !id.value;
     }
     xferPushHistory(history, row, id);
+    return !history->hasFileError;
 }
 
 static void xferFinish(TransferManager* queue, TransferRow row)
 {
-    xferRecord(queue, row);
-    TransferRing* history = row.state == TransferState_Done ? &queue->done : &queue->failed;
-    if (history->hasFileError || !tdbSetState(&queue->db, row.dbId, row.state))
+    if (!xferRecord(queue, row) || !tdbSetState(&queue->db, row.dbId, row.state))
     {
         queue->hasPendingFileError = 1;
     }
@@ -145,7 +127,6 @@ static void xferResetHistory(TransferRing* history)
 {
     history->entryCount = 0;
     history->nextSlot = 0;
-    history->firstRecordId.value = 0;
     history->wasClearedAsCorrupt = 0;
     history->size = 0;
     history->bytesDone = 0;
@@ -197,46 +178,28 @@ static b32 xferCreateHistory(TransferManager* queue, TransferRing* history, Memo
     {
         return 0;
     }
-    history->hasFileError = !xferLoadHistory(queue, history, Kilobytes(64));
+    history->hasFileError = !xferLoadHistory(queue, history, JSL_CHUNK_SIZE);
     return 1;
-}
-
-static void xferResetPending(PendingTransfers* pending)
-{
-    pending->entryCount = 0;
-    pending->visibleCount = 0;
-    pending->size = 0;
-    pending->uploadCount = 0;
 }
 
 b32 xferCreate(TransferManager* queue, Scratch scratch, MemoryStack* permanent, Str8 directory, b32 isScript)
 {
+    memset(queue, 0, sizeof(*queue));
     if (!tdbOpen(&queue->db, scratch.first, directory, isScript))
     {
         return 0;
     }
 
     queue->scratch = scratch;
-    queue->hasPendingFileError = 0;
-    queue->lastPollTime = 0.0;
-    queue->hasUploadSucceeded = 0;
-    queue->runningCount = 0;
-    queue->nextTransferId = 0;
-
     mmStackGetMarkNamed(permanent, "pending slots");
     TransferRecord* records = mmStackPush(permanent, sizeof(TransferRecord) * XFER_PENDING_SLOT_COUNT);
     if (!records)
     {
         return 0;
     }
-    xferResetPending(&queue->pending);
     for (u32 i = 0; i < XFER_PENDING_SLOT_COUNT; i += 1)
     {
         queue->pending.slots[i] = &records[i];
-    }
-    for (u32 i = 0; i < XFER_MAX_RUNNING_COUNT; i += 1)
-    {
-        queue->active[i].isUsed = 0;
     }
     mmStackGetMarkNamed(permanent, "history slots");
     return xferCreateHistory(queue, &queue->done, permanent, XFER_DONE_SLOT_COUNT) &&
@@ -298,9 +261,10 @@ static void xferRemovePending(TransferManager* queue, u32 index)
     }
 }
 
-b32 xferAdd(TransferManager* queue, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size)
+b32 xferAdd(TransferManager* queue, Str32 remoteName, TransferDirection direction, Str32 remotePath, Str32 localPath,
+    uptr size)
 {
-    if (queue->hasPendingFileError || !queue->remoteName.size || !remotePath.size || !localPath.size ||
+    if (queue->hasPendingFileError || !remoteName.size || !remotePath.size || !localPath.size ||
         !xferDoPathsFit(remotePath, localPath))
     {
         return 0;
@@ -318,7 +282,7 @@ b32 xferAdd(TransferManager* queue, TransferDirection direction, Str32 remotePat
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "pending line");
     PendingMetadata metadata =
     {
-        .remoteName = queue->remoteName,
+        .remoteName = remoteName,
     };
     if (direction == TransferDirection_Upload)
     {
@@ -366,7 +330,6 @@ static b32 xferRestoreEntry(TransferManager* queue, TransferRow row, PendingMeta
     if (row.error.size)
     {
         row.state = TransferState_Failed;
-        row.bytesDone = 0;
         row.transferId = queue->nextTransferId++;
         xferFinish(queue, row);
         return !queue->hasPendingFileError;
@@ -587,16 +550,16 @@ void xferCancelAll(TransferManager* queue)
 
 void xferClearFinished(TransferManager* queue)
 {
-    TransferRing* histories[] = {&queue->done, &queue->failed};
-    for (u32 i = 0; i < ArrayCount(histories); i += 1)
+    queue->done.hasFileError = !tdbClearDone(&queue->db);
+    if (!queue->done.hasFileError)
     {
-        TransferRing* history = histories[i];
-        b32 ok = history == &queue->done ? tdbClearDone(&queue->db) : tdbClearFailed(&queue->db);
-        history->hasFileError = !ok;
-        if (!history->hasFileError)
-        {
-            xferResetHistory(history);
-        }
+        xferResetHistory(&queue->done);
+    }
+
+    queue->failed.hasFileError = !tdbClearFailed(&queue->db);
+    if (!queue->failed.hasFileError)
+    {
+        xferResetHistory(&queue->failed);
     }
 }
 

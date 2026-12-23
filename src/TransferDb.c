@@ -64,12 +64,6 @@ TransferDbId tdbAppendDone(TransferDb* db, MemoryStack* scratch, const TransferR
 
 TransferDbId tdbAppendFailed(TransferDb* db, MemoryStack* scratch, const TransferRow* row)
 {
-    if (row->error.size > JSL_MAX_LINE_SIZE)
-    {
-        TransferDbId invalid = {0};
-        return invalid;
-    }
-
     Str32 state = row->state == TransferState_Canceled ? Str32Lit("canceled") : Str32Lit("failed");
     JsonField fields[7];
     tdbSetCommonFields(fields, row);

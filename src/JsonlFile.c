@@ -4,6 +4,8 @@
 
 #include <string.h>
 
+#define JSL_MAX_WINDOW_SIZE Megabytes(256)
+
 // NOTE: Store the line start plus one so zero means no record, even for an empty file.
 JsonlRecordId jslAppend(SysFile* file, Str8 line, b32 flush)
 {
@@ -118,8 +120,6 @@ static b32 jslGetWindow(SysFile* file, MemoryStack* stack, u32 lineCount, uptr c
     Assert(chunkSize);
     MemoryStackMark mark = mmStackGetMarkNamed(stack, "history scan");
     u8* chunk = mmStackPush(stack, chunkSize);
-    JsonlWindow empty = {0};
-    *window = empty;
     b32 ok = file->handle && chunk &&
         jslFindWindow(*file, lineCount, chunk, chunkSize, JSL_MAX_WINDOW_SIZE, window);
     mmStackRewind(stack, mark);

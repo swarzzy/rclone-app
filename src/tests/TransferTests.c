@@ -48,7 +48,6 @@ static TransferManager* testCreateTransfers(void)
     transfers->donePath = win32ToWide(permanent, done, 0);
     transfers->failedPath = win32ToWide(permanent, failed, 0);
     Expect(xferCreate(&transfers->queue, scratch, permanent, directory, 0));
-    transfers->queue.remoteName = Str32Lit("Fake");
     Expect(!transfers->queue.done.entryCount && !transfers->queue.failed.entryCount);
 
     RemoteConnection connection =
@@ -132,7 +131,7 @@ Test(TransferQueueRunsFourAtATime)
     g_RcloneStub.copyUnfinishedPollCount = 2;
     for (u32 i = 0; i < 6; i += 1)
     {
-        Expect(xferAdd(queue, TransferDirection_Download, Str32Lit("fake-bucket/a&b.txt"),
+        Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, Str32Lit("fake-bucket/a&b.txt"),
             Str32Lit("C:\\dl\\a&b.txt"), 100));
     }
     TransferUpdateResult result = testUpdateTransfers(1.0);
@@ -180,9 +179,9 @@ Test(TransferQueueCancelError)
     TransferManager* queue = testCreateTransfers();
     g_RcloneStub.copyUnfinishedPollCount = 1;
     g_RcloneStub.copyError = "AccessDenied: Access Denied";
-    Expect(xferAdd(queue, TransferDirection_Upload, Str32Lit("fake-bucket/sub/up.txt"),
+    Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Upload, Str32Lit("fake-bucket/sub/up.txt"),
         Str32Lit("C:\\src\\up.txt"), 50));
-    Expect(xferAdd(queue, TransferDirection_Upload, Str32Lit("fake-bucket/sub/up2.txt"),
+    Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Upload, Str32Lit("fake-bucket/sub/up2.txt"),
         Str32Lit("C:\\src\\up2.txt"), 50));
     testUpdateTransfers(1.0);
     Expect(strstr(g_RcloneStub.lastCopyInput, "{\"srcFs\": \"C:\\\\src\\\\\", \"srcRemote\": \"up2.txt\", \"dstFs\": {"));
@@ -208,7 +207,7 @@ Test(TransferQueueCancelError)
     Expect(str32Equals(failedRow.error, Str32Lit("AccessDenied: Access Denied")));
 
     g_RcloneStub.copyError = 0;
-    Expect(xferAdd(queue, TransferDirection_Upload, Str32Lit("bucket/a"), Str32Lit("C:\\a"), 1));
+    Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Upload, Str32Lit("bucket/a"), Str32Lit("C:\\a"), 1));
     RcloneLibrary none = {0};
     MemoryStack scratch = mmStackReserve(Kilobytes(64));
     rcInit(&scratch, &none, Str8Lit(""));
@@ -229,10 +228,10 @@ Test(TransferQueueReportsUploadsWhenLastIsCanceled)
 {
     TransferManager* queue = testCreateTransfers();
     g_RcloneStub.copyUnfinishedPollCount = 1;
-    Expect(xferAdd(queue, TransferDirection_Upload, Str32Lit("fake-bucket/a.txt"),
+    Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Upload, Str32Lit("fake-bucket/a.txt"),
         Str32Lit("C:\\src\\a.txt"), 5));
     testUpdateTransfers(1.0);
-    Expect(xferAdd(queue, TransferDirection_Upload, Str32Lit("fake-bucket/b.txt"),
+    Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Upload, Str32Lit("fake-bucket/b.txt"),
         Str32Lit("C:\\src\\b.txt"), 5));
     testUpdateTransfers(1.25);
     TransferUpdateResult result = testUpdateTransfers(1.5);
@@ -255,7 +254,7 @@ Test(TransferQueueKeepsFullPaths)
     uptr remoteLength = XFER_MAX_PATHS_SIZE - localPath.size;
     for (u32 i = 0; i < 6; i += 1)
     {
-        Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(remoteLength, i), localPath, 10));
+        Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, testMakeLongPath(remoteLength, i), localPath, 10));
     }
     testUpdateTransfers(1.0);
     ExpectEq(queue->pending.entryCount, 2);
@@ -288,11 +287,11 @@ Test(TransferQueueKeepsFullPaths)
 Test(TransferQueueRejectsTooLongPaths)
 {
     TransferManager* queue = testCreateTransfers();
-    Expect(!xferAdd(queue, TransferDirection_Download, testMakeLongPath(XFER_MAX_PATHS_SIZE - 3, 1), Str32Lit("C:\\a"), 10));
+    Expect(!xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, testMakeLongPath(XFER_MAX_PATHS_SIZE - 3, 1), Str32Lit("C:\\a"), 10));
     ExpectEq(xferGetRowCount(queue), 0);
     ExpectEq(queue->db.pending.size, 0);
     Expect(!queue->hasPendingFileError);
-    Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(XFER_MAX_PATHS_SIZE - 4, 1), Str32Lit("C:\\a"), 10));
+    Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, testMakeLongPath(XFER_MAX_PATHS_SIZE - 4, 1), Str32Lit("C:\\a"), 10));
 
     // NOTE: A quarter of the characters fills the same space.
     ExpectEq(XFER_MAX_PATHS_SIZE % 4, 0);
@@ -306,10 +305,10 @@ Test(TransferQueueRejectsTooLongPaths)
         remotePath.data[i] = 0x1F600;
     }
     uptr pendingFileSize = queue->db.pending.size;
-    Expect(!xferAdd(queue, TransferDirection_Download, remotePath, Str32Lit("C:\\ab"), 10));
+    Expect(!xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, remotePath, Str32Lit("C:\\ab"), 10));
     ExpectEq(xferGetRowCount(queue), 1);
     ExpectEq(queue->db.pending.size, pendingFileSize);
-    Expect(xferAdd(queue, TransferDirection_Download, remotePath, Str32Lit("C:\\a"), 10));
+    Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, remotePath, Str32Lit("C:\\a"), 10));
     TransferRow row = testGetTransferRow(queue, 1);
     Expect(str32Equals(row.remotePath, remotePath));
     Expect(str32Equals(row.localPath, Str32Lit("C:\\a")));
@@ -333,7 +332,7 @@ Test(TransferQueueKeepsUnicodePaths)
     Str32 remotePath = Str32Lit("bucket/\u00e9\u20ac\U0001f600.txt");
     Str32 localPath = Str32Lit("C:\\\U0001f601\u20ac\\\u00e9.txt");
     g_RcloneStub.copyUnfinishedPollCount = 1;
-    Require(xferAdd(queue, TransferDirection_Download, remotePath, localPath, 10));
+    Require(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, remotePath, localPath, 10));
     testExpectRowPaths(testGetTransferRow(queue, 0), TransferState_Queued, remotePath, localPath);
     testReloadPending(queue);
     Require(xferGetRowCount(queue) == 1);
@@ -347,7 +346,7 @@ Test(TransferQueueKeepsUnicodePaths)
     testExpectRowPaths(testGetHistoryRow(&queue->done, 0), TransferState_Done, remotePath, localPath);
 
     g_RcloneStub.copyError = "Denied \xe2\x82\xac";
-    Require(xferAdd(queue, TransferDirection_Download, remotePath, localPath, 10));
+    Require(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, remotePath, localPath, 10));
     testUpdateTransfers(2.0);
     testUpdateTransfers(2.25);
     testUpdateTransfers(2.5);
@@ -482,7 +481,7 @@ Test(TransferHistoryReload)
         row.bytesDone = i;
         xferRecord(queue, row);
     }
-    TransferDbId first = done->firstRecordId;
+    TransferDbId first = testGetHistoryRow(done, done->entryCount - 1).dbId;
     Require(first.value);
     ExpectEq(sizeof(TransferDbId), sizeof(uptr));
     for (u32 pass = 0; pass < 2; pass += 1)
@@ -498,7 +497,7 @@ Test(TransferHistoryReload)
             Expect(str32Equals(row.localPath, loaded.localPath));
         }
         Require(xferLoadHistory(queue, done, 127));
-        ExpectEq(done->firstRecordId.value, first.value);
+        ExpectEq(testGetHistoryRow(done, done->entryCount - 1).dbId.value, first.value);
     }
 
     row.state = TransferState_Failed;
@@ -552,7 +551,7 @@ Test(TransferHistoryDecodeMemory)
     Require(sysAppendFile(&queue->db.done, Str8Lit("torn")));
 
     // NOTE: Room for the shared reader, but no room for decoded text.
-    uptr size = JSL_MAX_LINE_SIZE + Kilobytes(64);
+    uptr size = JSL_MAX_LINE_SIZE + JSL_CHUNK_SIZE;
     MemoryStack small = mmStackCreate(mmStackPush(&g_TestTransfers.permanent, size), size);
     queue->scratch.first = &small;
     Expect(!xferLoadHistory(queue, done, 8));
@@ -666,7 +665,10 @@ Test(TransferHistoryOversizedAppend)
 
 static void testReloadPending(TransferManager* queue)
 {
-    xferResetPending(&queue->pending);
+    queue->pending.entryCount = 0;
+    queue->pending.visibleCount = 0;
+    queue->pending.size = 0;
+    queue->pending.uploadCount = 0;
     Str32 names[] = {Str32Lit("Other"), Str32Lit("Fake")};
     u32 selected = 0;
     Expect(xferLoadPending(queue, names, ArrayCount(names), &selected));
@@ -679,7 +681,7 @@ Test(TransferPendingWindow)
     u32 count = XFER_PENDING_SLOT_COUNT + 8;
     for (u32 i = 0; i < count; i += 1)
     {
-        Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), i));
+        Require(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), i));
     }
     ExpectEq(xferGetRowCount(queue), XFER_PENDING_SLOT_COUNT);
     testReloadPending(queue);
@@ -697,7 +699,7 @@ Test(TransferPendingWindow)
     ExpectEq(queue->runningCount, 4);
     ExpectEq(testGetTransferRow(queue, 4).size, 4);
     ExpectEq(testGetTransferRow(queue, xferGetRowCount(queue) - 1).size, XFER_PENDING_SLOT_COUNT + 4);
-    Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/last"), Str32Lit("last"), count));
+    Require(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, Str32Lit("bucket/last"), Str32Lit("last"), count));
     xferCancelAll(queue);
     ExpectEq(queue->pending.entryCount, 0);
     ExpectEq(queue->pending.size, 0);
@@ -730,10 +732,10 @@ Test(TransferPendingSkipsTooLongPaths)
     Require(tdbAppendPending(&queue->db, queue->scratch.first, &tooLong, metadata).value);
     for (u32 i = 0; i < XFER_PENDING_SLOT_COUNT; i += 1)
     {
-        Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), 1));
+        Require(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), 1));
     }
     Require(tdbAppendPending(&queue->db, queue->scratch.first, &tooLong, metadata).value);
-    Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/last"), Str32Lit("C:\\last"), 2));
+    Require(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, Str32Lit("bucket/last"), Str32Lit("C:\\last"), 2));
 
     testReloadPending(queue);
     ExpectEq(queue->pending.entryCount, XFER_PENDING_SLOT_COUNT + 1);
@@ -762,7 +764,7 @@ Test(TransferPendingDecodeMemory)
     Require(sysAppendFile(file, line));
 
     // NOTE: Room for the scan buffers only. Failure to decode must preserve even the torn tail.
-    uptr size = JSL_MAX_LINE_SIZE + Kilobytes(64);
+    uptr size = JSL_MAX_LINE_SIZE + JSL_CHUNK_SIZE;
     MemoryStack small = mmStackCreate(mmStackPush(&g_TestTransfers.permanent, size), size);
     queue->scratch.first = &small;
     u32 selected = 0;
@@ -792,7 +794,7 @@ Test(TransferPendingReload)
         {
             canceledOffset = file->size;
         }
-        Expect(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), i));
+        Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), i));
         ids[i] = testGetTransferRow(queue, i).dbId;
         Require(ids[i].value);
     }
@@ -842,7 +844,7 @@ Test(TransferPendingReload)
     ExpectEq(file->size, 0);
 
     // NOTE: Start a valid entry just before the next read, after a malformed PEND.
-    static u8 padding[Kilobytes(64) - 8];
+    static u8 padding[JSL_CHUNK_SIZE - 8];
     Str8 prefix = Str8Lit("{\"state\":\"PEND\",");
     memcpy(padding, prefix.data, prefix.size);
     padding[sizeof(padding) - 1] = '\n';
@@ -852,7 +854,7 @@ Test(TransferPendingReload)
         .size = sizeof(padding),
     };
     Expect(sysAppendFile(file, malformed));
-    Expect(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("a"), 1));
+    Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("a"), 1));
     testReloadPending(queue);
     Require(queue->pending.entryCount == 1);
     ExpectEq(testGetTransferRow(queue, 0).dbId.value, sizeof(padding) + 1);
@@ -872,7 +874,7 @@ Test(TransferPendingReload)
     Require(sysAppendFile(file, oversized));
     Require(sysAppendFile(file, Str8Lit("\n")));
     uptr nextOffset = file->size;
-    Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/b"), Str32Lit("b"), 2));
+    Require(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, Str32Lit("bucket/b"), Str32Lit("b"), 2));
     testReloadPending(queue);
     Require(queue->pending.entryCount == 2);
     ExpectEq(testGetTransferRow(queue, 1).dbId.value, nextOffset + 1);
@@ -882,11 +884,9 @@ Test(TransferPendingReload)
 Test(TransferPendingValidation)
 {
     TransferManager* queue = testCreateTransfers();
-    queue->remoteName = Str32Lit("Gone");
-    Expect(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), 1));
-    queue->remoteName = Str32Lit("Fake");
+    Expect(xferAdd(queue, Str32Lit("Gone"), TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), 1));
     Str32 source = Str32Lit("missing\\absent.txt");
-    Expect(xferAdd(queue, TransferDirection_Upload, Str32Lit("bucket/b"), source, 1));
+    Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Upload, Str32Lit("bucket/b"), source, 1));
     testReloadPending(queue);
     ExpectEq(queue->pending.entryCount, 0);
     Require(queue->failed.entryCount == 2);
@@ -894,8 +894,8 @@ Test(TransferPendingValidation)
     Expect(str32Equals(testGetHistoryRow(&queue->failed, 0).error, Str32Lit("Source changed")));
 
     source = g_TestTransfers.sourcePath;
-    Expect(xferAdd(queue, TransferDirection_Upload, Str32Lit("bucket/c"), source, 0));
-    Expect(xferAdd(queue, TransferDirection_Upload, Str32Lit("bucket/d"), source, 1));
+    Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Upload, Str32Lit("bucket/c"), source, 0));
+    Expect(xferAdd(queue, Str32Lit("Fake"), TransferDirection_Upload, Str32Lit("bucket/d"), source, 1));
     testReloadPending(queue);
     Require(queue->pending.entryCount == 1);
     ExpectEq(queue->failed.entryCount, 3);
@@ -917,7 +917,7 @@ Test(TransferPendingWriteError)
     TransferManager* queue = testCreateTransfers();
     void* handle = queue->db.pending.handle;
     queue->db.pending.handle = 0;
-    Expect(!xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("a"), 1));
+    Expect(!xferAdd(queue, Str32Lit("Fake"), TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("a"), 1));
     Expect(queue->hasPendingFileError);
     ExpectEq(queue->pending.entryCount, 0);
     queue->db.pending.handle = handle;

@@ -949,7 +949,7 @@ static void appContinuePendingTransfers(void)
     }
     g_App.isOverwritePromptShown = 0;
     AppRemote* remote = &g_App.remotes[g_App.selectedRemote];
-    g_App.transferManager.remoteName = appGetRemoteField(remote, AppRemoteField_Name);
+    Str32 remoteName = appGetRemoteField(remote, AppRemoteField_Name);
     b32 isAnyQueued = 0;
     for (u32 i = 0; i < g_App.pendingTransferCount; i += 1)
     {
@@ -958,7 +958,8 @@ static void appContinuePendingTransfers(void)
         {
             continue;
         }
-        if (xferAdd(&g_App.transferManager, pending->direction, pending->remotePath, pending->localPath, pending->size))
+        if (xferAdd(&g_App.transferManager, remoteName, pending->direction, pending->remotePath, pending->localPath,
+            pending->size))
         {
             isAnyQueued = 1;
         }
@@ -975,7 +976,7 @@ static void appContinuePendingTransfers(void)
         SysFileInfo marker = sysGetFileInfo(frame, g_App.dirMarkerPath);
         b32 needsMarker = !marker.doesExist || marker.size != 0;
         if ((needsMarker && !sysWriteFile(frame, g_App.dirMarkerPath, noBytes)) ||
-            !xferAdd(&g_App.transferManager, TransferDirection_Upload, g_App.pendingDirMarkerPath,
+            !xferAdd(&g_App.transferManager, remoteName, TransferDirection_Upload, g_App.pendingDirMarkerPath,
                 utf8ToStr32(frame, g_App.dirMarkerPath), 0))
         {
             g_App.transferError = Str32Lit("Couldn't queue the folder's .dir.");

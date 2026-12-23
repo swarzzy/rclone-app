@@ -5,8 +5,7 @@
 //
 //     xferCreate(&queue, scratch, permanent, exeDirectory, isScript);
 //     xferLoadPending(&queue, names, nameCount, &selected);
-//     queue.remoteName = names[selected];
-//     xferAdd(&queue, TransferDirection_Download, Str32Lit("bucket/a.txt"), localPath, size);
+//     xferAdd(&queue, names[selected], TransferDirection_Download, Str32Lit("bucket/a.txt"), localPath, size);
 //     TransferUpdateResult result = xferUpdate(&queue, &connection, sysGetSeconds());   // starts and polls the jobs
 //     TransferRow row = xferGetRow(&queue, index, frame);
 //     xferCancel(&queue, &row);   xferClearFinished(&queue);
@@ -69,7 +68,6 @@ typedef struct PendingTransfers
 
 typedef struct TransferRing
 {
-    TransferDbId firstRecordId;
     TransferRecord* slots;
     u32 capacity;
     u32 entryCount;
@@ -89,7 +87,6 @@ typedef struct TransferManager
     u32 nextTransferId;
     TransferDb db;
     b32 hasPendingFileError;
-    Str32 remoteName; // NOTE: Borrowed from the selected remote while adding transfers.
     PendingTransfers pending;
     TransferRing failed;
     TransferRing done;
@@ -123,8 +120,10 @@ b32 xferCreate(TransferManager* queue, Scratch scratch, MemoryStack* permanent, 
 b32 xferLoadPending(TransferManager* queue, Str32* names, u32 nameCount, u32* selected);
 // 1 when a record holds both paths whole.
 b32 xferDoPathsFit(Str32 remotePath, Str32 localPath);
-// Set remoteName before adding. Returns 0 when the paths don't fit, or on allocation or file failure.
-b32 xferAdd(TransferManager* queue, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size);
+// remoteName is saved with the transfer to select its remote on restart. Returns 0 when a text is empty, the paths don't
+// fit, or on allocation or file failure.
+b32 xferAdd(TransferManager* queue, Str32 remoteName, TransferDirection direction, Str32 remotePath, Str32 localPath,
+    uptr size);
 // Polls the running jobs every XFER_POLL_INTERVAL seconds (now, from sysGetSeconds) and starts pending ones in free
 // slots, on connection.
 TransferUpdateResult xferUpdate(TransferManager* queue, const RemoteConnection* connection, f64 now);

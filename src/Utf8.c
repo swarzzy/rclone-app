@@ -1,5 +1,7 @@
 #include "Utf8.h"
 
+#include <string.h>
+
 u32 utf8Decode(Str8 s, uptr* at)
 {
     Assert(*at < s.size);
@@ -155,24 +157,27 @@ Str8 utf8FromStr32(MemoryStack* stack, Str32 s)
     return result;
 }
 
-Utf8Text utf8Text(Str32 s)
+uptr utf8EncodeTruncated(u8* buffer, uptr capacity, Str32 s)
 {
-    Utf8Text result = {0};
     uptr size = 0;
     for (uptr i = 0; i < s.size; i += 1)
     {
         u8 bytes[UTF8_MAX_BYTES];
         u32 count = utf8Encode(s.data[i], bytes);
-        // NOTE: The last byte stays 0.
-        if (size + count >= UTF8_TEXT_MAX)
+        if (size + count > capacity)
         {
             break;
         }
-        for (u32 j = 0; j < count; j += 1)
-        {
-            result.data[size] = (char)bytes[j];
-            size += 1;
-        }
+        memcpy(buffer + size, bytes, count);
+        size += count;
     }
+    return size;
+}
+
+Utf8Text utf8Text(Str32 s)
+{
+    Utf8Text result = {0};
+    // NOTE: The last byte stays 0.
+    utf8EncodeTruncated((u8*)result.data, UTF8_TEXT_MAX - 1, s);
     return result;
 }
