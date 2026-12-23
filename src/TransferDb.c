@@ -4,68 +4,101 @@
 #include "Transfer.h"
 #include "Json.h"
 #include "Strings.h"
+#include "Utf8.h"
 
 #include <string.h>
 
-TransferDb tdbOpen(MemoryStack* scratch, Str8 path, b32 isFailedHistory)
+b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 directory, b32 isScript)
 {
-    TransferDb db =
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    Str8 pending = isScript ? Str8Lit("pending-test.jsonl") : Str8Lit("pending.jsonl");
+    Str8 done = isScript ? Str8Lit("done-test.jsonl") : Str8Lit("done.jsonl");
+    Str8 failed = isScript ? Str8Lit("failed-test.jsonl") : Str8Lit("failed.jsonl");
+    db->pending = sysOpenFile(scratch, str8Concat(scratch, directory, pending));
+    if (db->pending.handle)
     {
-        .file = sysOpenFile(scratch, path),
-        .isFailedHistory = isFailedHistory,
-    };
-    return db;
-}
-
-b32 tdbClear(TransferDb* db)
-{
-    return sysTruncateFile(&db->file, 0);
-}
-
-b32 tdbAppend(TransferDb* db, MemoryStack* scratch, const TransferRow* row, uptr* offset)
-{
-    // NOTE: Do not create a line that would cause the next startup to discard the file.
-    if (row->error.size > TDB_MAX_LINE_SIZE)
-    {
-        return 0;
+        // NOTE: The app can still start with an unavailable history file.
+        db->done = sysOpenFile(scratch, str8Concat(scratch, directory, done));
+        db->failed = sysOpenFile(scratch, str8Concat(scratch, directory, failed));
     }
-
-    Str32 direction = row->direction == TransferDirection_Upload ? Str32Lit("upload") : Str32Lit("download");
-    JsonField fields[7]; // NOTE: Four common fields and three for failures.
-    uptr count = 0;
-    fields[count++] = jsonMakeTextField("direction", direction);
-    fields[count++] = jsonMakeTextField("remote", row->remotePath);
-    fields[count++] = jsonMakeTextField("local", row->localPath);
-    fields[count++] = jsonMakeNumberField("size", row->size);
-    if (db->isFailedHistory)
-    {
-        Str32 state = row->state == TransferState_Canceled ? Str32Lit("canceled") : Str32Lit("failed");
-        fields[count++] = jsonMakeTextField("state", state);
-        fields[count++] = jsonMakeNumberField("bytesDone", row->bytesDone);
-        fields[count++] = jsonMakeTextField("error", row->error);
-    }
-
-    *offset = db->file.size;
-    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "history line");
-    Str8 line = jsonWriteObjectLine(scratch, fields, count);
-    b32 ok = line.size && line.size <= TDB_MAX_LINE_SIZE && sysAppendFile(&db->file, line);
     mmStackRewind(scratch, mark);
-    return ok;
+    return db->pending.handle != 0;
 }
 
-static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferDbWindow* window, TransferRow* row)
+static void tdbSetCommonFields(JsonField* fields, const TransferRow* row)
 {
+    Str32 direction = row->direction == TransferDirection_Upload ? Str32Lit("upload") : Str32Lit("download");
+    fields[0] = jsonMakeTextField("direction", direction);
+    fields[1] = jsonMakeTextField("remote", row->remotePath);
+    fields[2] = jsonMakeTextField("local", row->localPath);
+    fields[3] = jsonMakeNumberField("size", row->size);
+}
+
+static TransferDbId tdbAppendLine(SysFile* file, MemoryStack* scratch, JsonField* fields, uptr count, b32 flush)
+{
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer line");
+    Str8 line = jsonWriteObjectLine(scratch, fields, count);
+    TransferDbId id = jslAppend(file, line, flush);
+    mmStackRewind(scratch, mark);
+    return id;
+}
+
+TransferDbId tdbAppendPending(TransferDb* db, MemoryStack* scratch, const TransferRow* row, PendingMetadata metadata)
+{
+    JsonField fields[7];
+    fields[0] = jsonMakeTextField("state", Str32Lit("PEND"));
+    fields[1] = jsonMakeTextField("remoteName", metadata.remoteName);
+    fields[2] = jsonMakeNumberField("mtime", metadata.modifiedTime);
+    tdbSetCommonFields(fields + 3, row);
+
+    // NOTE: Each successful add must survive a crash even halfway through a multi-file selection.
+    return tdbAppendLine(&db->pending, scratch, fields, ArrayCount(fields), 1);
+}
+
+TransferDbId tdbAppendDone(TransferDb* db, MemoryStack* scratch, const TransferRow* row)
+{
+    JsonField fields[4];
+    tdbSetCommonFields(fields, row);
+    return tdbAppendLine(&db->done, scratch, fields, ArrayCount(fields), 0);
+}
+
+TransferDbId tdbAppendFailed(TransferDb* db, MemoryStack* scratch, const TransferRow* row)
+{
+    if (row->error.size > JSL_MAX_LINE_SIZE)
+    {
+        TransferDbId invalid = {0};
+        return invalid;
+    }
+
+    Str32 state = row->state == TransferState_Canceled ? Str32Lit("canceled") : Str32Lit("failed");
+    JsonField fields[7];
+    tdbSetCommonFields(fields, row);
+    fields[4] = jsonMakeTextField("state", state);
+    fields[5] = jsonMakeNumberField("bytesDone", row->bytesDone);
+    fields[6] = jsonMakeTextField("error", row->error);
+    return tdbAppendLine(&db->failed, scratch, fields, ArrayCount(fields), 0);
+}
+
+typedef struct TransferFields
+{
+    Str32 remoteName;
+    Str32 state;
+    i64 modifiedTime;
+    i64 bytesDone;
+    b32 hasError;
+} TransferFields;
+
+static b32 tdbReadFields(TransferReader* reader, TransferRow* row, TransferFields* fields)
+{
+    MemoryStack* scratch = reader->stack;
     JsonReader json =
     {
-        .at = line.data,
-        .end = line.data + line.size,
+        .at = reader->line.data,
+        .end = reader->line.data + reader->line.size,
     };
-    b32 isFailed = window->isFailedHistory;
     Str32 direction = {0};
-    Str32 state = {0};
     i64 size = -1;
-    i64 bytesDone = 0;
-    b32 hasErrorField = 0;
+    fields->modifiedTime = -1;
     Str8 key;
     while (jsonNextMember(&json, &key))
     {
@@ -85,28 +118,35 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferDbWindow* windo
         {
             size = jsonInteger(&json);
         }
-        else if (isFailed && jsonKeyIs(key, "state"))
+        else if (jsonKeyIs(key, "remoteName"))
         {
-            state = jsonString(scratch, &json);
+            fields->remoteName = jsonString(scratch, &json);
         }
-        else if (isFailed && jsonKeyIs(key, "bytesDone"))
+        else if (jsonKeyIs(key, "mtime"))
         {
-            bytesDone = jsonInteger(&json);
+            fields->modifiedTime = jsonInteger(&json);
         }
-        else if (isFailed && jsonKeyIs(key, "error"))
+        else if (jsonKeyIs(key, "state"))
+        {
+            fields->state = jsonString(scratch, &json);
+        }
+        else if (jsonKeyIs(key, "bytesDone"))
+        {
+            fields->bytesDone = jsonInteger(&json);
+        }
+        else if (jsonKeyIs(key, "error"))
         {
             row->error = jsonString(scratch, &json);
-            hasErrorField = 1;
+            fields->hasError = 1;
         }
         else
         {
             jsonSkipValue(&json);
         }
     }
-    window->hasAllocationError = json.hasAllocationError;
+    reader->failed = json.hasAllocationError;
     jsonPeek(&json);
-    if (json.failed || json.at != json.end || !row->remotePath.size || !row->localPath.size ||
-        size < 0 || bytesDone < 0 || bytesDone > size)
+    if (json.failed || json.at != json.end || !row->remotePath.size || !row->localPath.size || size < 0)
     {
         return 0;
     }
@@ -118,114 +158,156 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferDbWindow* windo
     }
     row->direction = isUpload ? TransferDirection_Upload : TransferDirection_Download;
     row->size = (uptr)size;
-    row->bytesDone = isFailed ? (uptr)bytesDone : row->size;
+    return 1;
+}
+
+b32 tdbReadPending(TransferReader* reader, TransferRow* row, PendingMetadata* metadata)
+{
+    // NOTE: Only a fixed prefix can be updated in place by tdbSetState.
+    Str8 prefix = Str8Lit("{\"state\":\"PEND\"");
+    if (reader->line.size < prefix.size || memcmp(reader->line.data, prefix.data, prefix.size))
+    {
+        return 0;
+    }
+
+    TransferFields fields = {0};
+    if (!tdbReadFields(reader, row, &fields) || !fields.remoteName.size ||
+        (row->direction == TransferDirection_Upload && fields.modifiedTime < 0))
+    {
+        return 0;
+    }
+    if (!xferDoPathsFit(row->remotePath, row->localPath))
+    {
+        LogError("Skipped a queued transfer, its paths are too long: %s", utf8Text(row->remotePath).data);
+        return 0;
+    }
+
+    metadata->remoteName = fields.remoteName;
+    metadata->modifiedTime = row->direction == TransferDirection_Upload ? (u64)fields.modifiedTime : 0;
+    row->dbId = reader->id;
+    row->state = TransferState_Queued;
+    return 1;
+}
+
+b32 tdbReadDone(TransferReader* reader, TransferRow* row)
+{
+    TransferFields fields = {0};
+    if (!tdbReadFields(reader, row, &fields))
+    {
+        return 0;
+    }
     row->state = TransferState_Done;
-    if (isFailed)
-    {
-        b32 isCanceled = str32Equals(state, Str32Lit("canceled"));
-        if (!hasErrorField || (!isCanceled && !str32Equals(state, Str32Lit("failed"))))
-        {
-            return 0;
-        }
-        row->state = isCanceled ? TransferState_Canceled : TransferState_Failed;
-    }
+    row->bytesDone = row->size;
     return 1;
 }
 
-b32 tdbTrimTornLine(TransferDb* db, uptr completeSize)
+b32 tdbReadFailed(TransferReader* reader, TransferRow* row)
 {
-    return sysTruncateFile(&db->file, completeSize);
-}
-
-static b32 tdbFindWindow(SysFile file, u32 lineCount, u8* chunk, uptr chunkSize, uptr maxWindowSize, TransferDbWindow* window)
-{
-    uptr end = file.size;
-    uptr lineEnd = file.size;
-    u32 newlineCount = 0;
-    while (end)
-    {
-        uptr size = end < chunkSize ? end : chunkSize;
-        end -= size;
-        if (!sysReadAt(file, end, chunk, size))
-        {
-            return 0;
-        }
-        for (uptr i = size; i; i -= 1)
-        {
-            uptr offset = end + i;
-            if (chunk[i - 1] == '\n')
-            {
-                if (!newlineCount)
-                {
-                    window->completeSize = offset;
-                }
-                lineEnd = offset;
-                newlineCount += 1;
-                if (newlineCount > lineCount)
-                {
-                    window->offset = offset;
-                    return 1;
-                }
-            }
-
-            // NOTE: Count the newline with its line. Bound an unterminated suffix too.
-            uptr start = offset - 1;
-            if (lineEnd - start > TDB_MAX_LINE_SIZE ||
-                (newlineCount && window->completeSize - start > maxWindowSize))
-            {
-                window->exceedsLimit = 1;
-                return 0;
-            }
-        }
-    }
-    return 1;
-}
-
-b32 tdbGetWindow(TransferDb* db, MemoryStack* stack, u32 lineCount, uptr chunkSize, TransferDbWindow* window)
-{
-    Assert(chunkSize);
-    MemoryStackMark mark = mmStackGetMarkNamed(stack, "history scan");
-    u8* chunk = mmStackPush(stack, chunkSize);
-    TransferDbWindow empty = {0};
-    *window = empty;
-    b32 ok = db->file.handle && chunk &&
-        tdbFindWindow(db->file, lineCount, chunk, chunkSize, TDB_MAX_WINDOW_SIZE, window);
-    mmStackRewind(stack, mark);
-    if (!ok)
+    TransferFields fields = {0};
+    if (!tdbReadFields(reader, row, &fields) || !fields.hasError ||
+        fields.bytesDone < 0 || (uptr)fields.bytesDone > row->size)
     {
         return 0;
     }
 
-    window->hasTornLine = window->completeSize < db->file.size;
-    window->isFailedHistory = db->isFailedHistory;
-    window->remaining.size = window->completeSize - window->offset;
-    if (!window->remaining.size)
+    b32 isCanceled = str32Equals(fields.state, Str32Lit("canceled"));
+    if (!isCanceled && !str32Equals(fields.state, Str32Lit("failed")))
     {
-        return 1;
+        return 0;
     }
-
-    window->remaining.data = mmStackPush(stack, window->remaining.size);
-    return window->remaining.data && sysReadAt(db->file, window->offset, window->remaining.data, window->remaining.size);
+    row->state = isCanceled ? TransferState_Canceled : TransferState_Failed;
+    row->bytesDone = (uptr)fields.bytesDone;
+    return 1;
 }
 
-b32 tdbReadRow(TransferDbWindow* window, MemoryStack* stack, TransferRow* row)
+b32 tdbSetState(TransferDb* db, TransferDbId id, TransferState state)
 {
-    Str8 line = window->remaining;
-    u8* newline = memchr(line.data, '\n', line.size);
-    if (!newline)
+    Str8 value;
+    if (state == TransferState_Done)
     {
-        window->remaining.size = 0;
+        value = Str8Lit("DONE");
+    }
+    else if (state == TransferState_Failed)
+    {
+        value = Str8Lit("FAIL");
+    }
+    else if (state == TransferState_Canceled)
+    {
+        value = Str8Lit("CANC");
+    }
+    else
+    {
         return 0;
     }
 
-    line.size = (uptr)(newline - line.data);
-    window->remaining.data = newline + 1;
-    window->remaining.size -= line.size + 1;
-    window->offset += line.size + 1;
+    return jslReplaceAfterPrefix(&db->pending, id, Str8Lit("{\"state\":\""), value);
+}
 
-    TransferRow empty = {0};
-    *row = empty;
-    return tdbParseLine(stack, line, window, row);
+b32 tdbBeginPendingRead(TransferDb* db, TransferReader* reader, MemoryStack* stack)
+{
+    return jslBeginRead(reader, stack, &db->pending, 0, 0);
+}
+
+b32 tdbBeginDoneRead(TransferDb* db, TransferReader* reader, MemoryStack* stack, u32 count, uptr chunkSize)
+{
+    return jslBeginRead(reader, stack, &db->done, count, chunkSize);
+}
+
+b32 tdbBeginFailedRead(TransferDb* db, TransferReader* reader, MemoryStack* stack, u32 count, uptr chunkSize)
+{
+    return jslBeginRead(reader, stack, &db->failed, count, chunkSize);
+}
+
+b32 tdbNextLine(TransferReader* reader)
+{
+    return jslNextLine(reader);
+}
+
+b32 tdbEndRead(TransferReader* reader)
+{
+    return jslTrimTornLine(reader);
+}
+
+b32 tdbEndPendingRead(TransferReader* reader, b32 hasPending)
+{
+    if (reader->failed)
+    {
+        return 0;
+    }
+    return hasPending ? tdbEndRead(reader) : jslClear(reader->file);
+}
+
+b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferDbId* cursor, TransferRow* row)
+{
+    TransferReader reader = {0};
+    if (!jslBeginAt(&reader, scratch, &db->pending, *cursor))
+    {
+        return 0;
+    }
+    while (jslNextLine(&reader))
+    {
+        MemoryStackMark mark = mmStackGetMarkNamed(scratch, "pending text");
+        TransferRow entry = {0};
+        PendingMetadata metadata;
+        if (tdbReadPending(&reader, &entry, &metadata))
+        {
+            *cursor = jslNextId(&reader);
+            *row = entry;
+            return 1;
+        }
+        mmStackRewind(scratch, mark);
+    }
+    return 0;
+}
+
+b32 tdbClearDone(TransferDb* db)
+{
+    return jslClear(&db->done);
+}
+
+b32 tdbClearFailed(TransferDb* db)
+{
+    return jslClear(&db->failed);
 }
 
 #undef MM_SCOPE_NAME

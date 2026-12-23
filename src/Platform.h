@@ -83,6 +83,7 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data);
 
 typedef struct SysFileInfo
 {
+    u64 modifiedTime; // NOTE: File system ticks, for equality only.
     b32 doesExist; // NOTE: A file is there; a folder isn't one.
     uptr size; // NOTE: Bytes.
 } SysFileInfo;
@@ -192,5 +193,7 @@ typedef struct SysFile
 
 SysFile sysOpenFile(MemoryStack* scratch, Str8 path);
 b32 sysReadAt(SysFile file, uptr offset, void* data, uptr size);
+b32 sysWriteFileAt(SysFile file, uptr offset, Str8 data);
+b32 sysFlushFile(SysFile file);
 b32 sysAppendFile(SysFile* file, Str8 data);
 b32 sysTruncateFile(SysFile* file, uptr size);

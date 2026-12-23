@@ -15,6 +15,8 @@
 - 2026-12-19: #104 missed JSON branches despite full line coverage. Measure branch coverage with the JSON tests alone and check both sides of each input limit.
 - 2026-12-19: #104 assembled JSON punctuation and escapes in transfer history. Keep object writing in Json.c and pass fields from TransferDb.
 - 2026-12-20: #104 hid truncation in a read helper and let history warnings mask queue failures. Separate scanning from repair and keep queue errors visible.
+- 2026-12-20: #106 mixed three file formats behind flags and put queue UI in Win32. Give one transfer manager a shared DB, explicit per-format operations and a common scan core. Keep app errors in App.c and document flush boundaries.
+- 2026-12-22: #106 exposed JSONL recovery and filenames and kept every pending path in blocks. Keep storage details in TransferDb and use a fixed pending window with file-wide cancellation.
 - 2026-12-22: Asked to drop stb for kerning, Claude designed our own font parser; the owner meant not calling stb while rendering. Ask which use of a dependency should go before designing its replacement.
 - 2026-12-22: Proposed separate reserved stacks for the glyph cache. Subsystems don't create memory stacks: use the permanent and temporary stacks they are given, and size tables for them.
 - 2026-12-22: #114: read "can't we just start pack over?" as emptying the glyph cache and changed the task; the owner wanted the cache kept. When a short question can mean two designs, say which one you read before changing the task.

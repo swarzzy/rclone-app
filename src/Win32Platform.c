@@ -345,22 +345,6 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
     return ok;
 }
 
-SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path)
-{
-    SysFileInfo info = {0};
-    MemoryStackMark mark = mmStackGetMark(scratch);
-    wchar_t* widePath = win32ToWide(scratch, path, 0);
-    WIN32_FILE_ATTRIBUTE_DATA attributes = {0};
-    if (widePath && GetFileAttributesExW(widePath, GetFileExInfoStandard, &attributes) &&
-        !(attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-    {
-        info.doesExist = 1;
-        info.size = ((uptr)attributes.nFileSizeHigh << 32) | attributes.nFileSizeLow;
-    }
-    mmStackRewind(scratch, mark);
-    return info;
-}
-
 static b32 win32GetShellItemPath(MemoryStack* stack, IShellItem* item, Str8* path)
 {
     wchar_t* widePath = 0;

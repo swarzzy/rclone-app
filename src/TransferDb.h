@@ -1,36 +1,55 @@
 #pragma once
 
-// One JSONL file of finished transfers. The failed file also stores cancellations and partial progress.
-#include "Platform.h"
+// One writer holds all three files. Open pending first as the single-instance guard.
+#include "JsonlFile.h"
 
-#define TDB_MAX_LINE_SIZE Kilobytes(256) // NOTE: Includes the newline.
-#define TDB_MAX_WINDOW_SIZE Megabytes(256)
+typedef JsonlRecordId TransferDbId;
+typedef JsonlReader TransferReader;
+
+typedef enum TransferState
+{
+    TransferState_Queued,
+    TransferState_Running,
+    TransferState_Done,
+    TransferState_Failed,
+    TransferState_Canceled,
+    TransferState_Count
+} TransferState;
 
 typedef struct TransferRow TransferRow;
 
 typedef struct TransferDb
 {
-    SysFile file;
-    b32 isFailedHistory;
+    SysFile pending;
+    SysFile done;
+    SysFile failed;
 } TransferDb;
 
-typedef struct TransferDbWindow
+// Saved with pending rows to select the remote and detect changed upload sources on restart.
+typedef struct PendingMetadata
 {
-    Str8 remaining;
-    uptr offset; // NOTE: File offset of the next line.
-    uptr completeSize; // NOTE: File size through the last newline.
-    b32 exceedsLimit;
-    b32 hasTornLine;
-    b32 hasAllocationError;
-    b32 isFailedHistory;
-} TransferDbWindow;
+    Str32 remoteName;
+    u64 modifiedTime;
+} PendingMetadata;
 
-TransferDb tdbOpen(MemoryStack* scratch, Str8 path, b32 isFailedHistory);
-b32 tdbAppend(TransferDb* db, MemoryStack* scratch, const TransferRow* row, uptr* offset);
-b32 tdbClear(TransferDb* db);
+b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 directory, b32 isScript);
+TransferDbId tdbAppendPending(TransferDb* db, MemoryStack* scratch, const TransferRow* row, PendingMetadata metadata);
+TransferDbId tdbAppendDone(TransferDb* db, MemoryStack* scratch, const TransferRow* row);
+TransferDbId tdbAppendFailed(TransferDb* db, MemoryStack* scratch, const TransferRow* row);
+b32 tdbSetState(TransferDb* db, TransferDbId id, TransferState state);
 
-// Reads the last lineCount complete lines onto stack without changing the file.
-b32 tdbGetWindow(TransferDb* db, MemoryStack* stack, u32 lineCount, uptr chunkSize, TransferDbWindow* window);
-b32 tdbTrimTornLine(TransferDb* db, uptr completeSize);
-// Consumes one line. Skip malformed lines, stop on hasAllocationError. Row text lives on stack.
-b32 tdbReadRow(TransferDbWindow* window, MemoryStack* stack, TransferRow* row);
+b32 tdbBeginPendingRead(TransferDb* db, TransferReader* reader, MemoryStack* stack);
+b32 tdbBeginDoneRead(TransferDb* db, TransferReader* reader, MemoryStack* stack, u32 count, uptr chunkSize);
+b32 tdbBeginFailedRead(TransferDb* db, TransferReader* reader, MemoryStack* stack, u32 count, uptr chunkSize);
+b32 tdbNextLine(TransferReader* reader);
+// Decode the current line. Skip malformed lines, stop on reader.failed.
+b32 tdbReadPending(TransferReader* reader, TransferRow* row, PendingMetadata* metadata);
+b32 tdbReadDone(TransferReader* reader, TransferRow* row);
+b32 tdbReadFailed(TransferReader* reader, TransferRow* row);
+
+// End only a successful scan. Discard an empty queue after startup validation.
+b32 tdbEndRead(TransferReader* reader);
+b32 tdbEndPendingRead(TransferReader* reader, b32 hasPending);
+b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferDbId* cursor, TransferRow* row);
+b32 tdbClearDone(TransferDb* db);
+b32 tdbClearFailed(TransferDb* db);
