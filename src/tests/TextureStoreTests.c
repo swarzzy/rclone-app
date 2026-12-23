@@ -216,21 +216,21 @@ Test(TextureStoreAtlasFailures)
     BlockAllocator blocks = testInitTextureStore();
     Require(texInit(&g_TestStore, &blocks));
     g_TestFailPageCommit = 1;
-    u32 failed = texCreateAtlas(&g_TestStore, "atlas", 8192, 2, 4);
+    u32 failed = texCreateAtlas(&g_TestStore, "atlas", 16, 2, 4);
     g_TestFailPageCommit = 0;
     ExpectEq(failed, RENDER_WHITE_TEXTURE);
     ExpectEq(g_TestStore.slotCount, 1);
 
-    u32 atlas = texCreateAtlas(&g_TestStore, "atlas", 8192, 2, 4);
+    u32 atlas = texCreateAtlas(&g_TestStore, "atlas", 16, 2, 4);
     Require(atlas != RENDER_WHITE_TEXTURE);
     g_TestFailPageCommit = 1;
     b32 isGrown = texGrowAtlas(&g_TestStore, atlas, 4);
     g_TestFailPageCommit = 0;
     Expect(!isGrown);
     ExpectEq(g_TestStore.slots[atlas].info.height, 2);
-    ExpectEq(g_TestStore.slots[atlas].info.allocatedSize, 2 * 8192);
+    ExpectEq(g_TestStore.slots[atlas].info.allocatedSize, 2 * 16);
 
-    // NOTE: Past the largest height.
+    // NOTE: Past the largest height, but inside the reserved page: committing it alone would succeed.
     Expect(!texGrowAtlas(&g_TestStore, atlas, 8));
     ExpectEq(g_TestStore.slots[atlas].info.height, 2);
     Expect(texGrowAtlas(&g_TestStore, atlas, 4));
@@ -239,7 +239,7 @@ Test(TextureStoreAtlasFailures)
     while (texCreate(&g_TestStore, "pixel", 0, 1, 1, RenderFormat_R8) != RENDER_WHITE_TEXTURE)
     {
     }
-    ExpectEq(texCreateAtlas(&g_TestStore, "atlas", 8192, 2, 4), RENDER_WHITE_TEXTURE);
+    ExpectEq(texCreateAtlas(&g_TestStore, "atlas", 16, 2, 4), RENDER_WHITE_TEXTURE);
     testFreeTextureStore(&blocks);
 }
 
