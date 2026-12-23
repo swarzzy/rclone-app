@@ -5,7 +5,7 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 ## Architecture
 
 - **UI**: custom immediate mode, like Dear ImGui. Documented at the top of `src/Ui.h`.
-- **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later. The renderer copies every texture's pixels into its own blocks (`TextureStore.c`, shared by the backend and the tests): callers free theirs right after `rCreateTexture`, and a lost device is rebuilt from the copy.
+- **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later. The renderer keeps every texture's pixels in `TextureStore.c`, shared by the backend and the tests: in blocks, or for the growable text atlas in one reserved range. So callers free theirs right after `rCreateTexture`, and a lost device is rebuilt from the copy.
 - **rclone**: librclone (Go, built as a C shared library), loaded by the platform layer at startup; calls go through rclone's rc API.
 - **Main loop**: game-style update/render loop; when idle it renders only on change and otherwise sleeps.
 - **Debug overlay**: F1 toggles it. Movable, resizable window: frame and render counters, permanent and frame stack treemaps with selectable scopes, the last app frame's widget hierarchy, every live texture with a preview. Own UI, draw list and embedded ProggyForever font.

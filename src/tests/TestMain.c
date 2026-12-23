@@ -103,20 +103,24 @@ void rDestroyTexture(u32 texture)
     texDestroy(&g_TestTextureStore, texture);
 }
 
-// NOTE: The rows of the last upload.
-static u32 g_TestUploadFirstRow;
-static u32 g_TestUploadRowCount;
-
-void rUpdateTexture(u32 texture, u32 firstRow, u32 rowCount)
+u32 rCreateGrowableAtlas(const char* name, u32 width, u32 height, u32 maxHeight)
 {
-    (void)texture;
-    g_TestUploadFirstRow = firstRow;
-    g_TestUploadRowCount = rowCount;
+    return texCreateAtlas(&g_TestTextureStore, name, width, height, maxHeight);
 }
 
-u8* rGetTextureRow(u32 texture, u32 y)
+b32 rGrowAtlas(u32 texture, u32 height)
 {
-    return texGetRow(&g_TestTextureStore, texture, y);
+    return texGrowAtlas(&g_TestTextureStore, texture, height);
+}
+
+static DrawRect g_TestUploadRect;
+static u32 g_TestUploadCount;
+
+void rUpdateAtlas(u32 texture, DrawRect rect, const u8* pixels)
+{
+    texWriteAtlas(&g_TestTextureStore, texture, rect, pixels);
+    g_TestUploadRect = rect;
+    g_TestUploadCount += 1;
 }
 
 const RenderTextureInfo* rGetTexture(u32 texture)
@@ -197,7 +201,8 @@ static const TestCase g_Tests[] =
     TestEntry(TextureStoreCopiesPixels),
     TestEntry(TextureStoreRowsStayInBlocks),
     TestEntry(TextureStoreDestroyFreesBlocks),
-    TestEntry(TextureStoreGrowAtlas),
+    TestEntry(TextureStoreAtlasGrows),
+    TestEntry(TextureStoreAtlasFailures),
     TestEntry(TextureStoreRowTooWide),
     TestEntry(TextureStoreSlotsRunOut),
     TestEntry(InputPressAndReleaseInOneUpdate),

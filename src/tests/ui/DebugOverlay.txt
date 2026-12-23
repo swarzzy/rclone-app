@@ -52,10 +52,10 @@ expect "Texture list/white" present
 scroll "Texture list" -3
 click "Texture list/font atlas"
 wait "Texture list/font atlas" value 1
-expect Size text "2048 x 2048"
+expect Size text "8192 x 512"
 expect Format text "R8"
-expect Blocks text "67"
-expect Allocated text "4.2 MB"
+expect Blocks text "0"
+expect Allocated text "4.0 MB"
 shot build/debug-overlay-textures.png
 dump
 

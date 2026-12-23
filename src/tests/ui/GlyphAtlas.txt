@@ -5,7 +5,7 @@
 # Both must succeed: exit code 0, and the two shots the same bytes (the full atlas was uploaded to a new device). In the
 # shots the first line of Chinese text is drawn and the second one is empty.
 click "Fill atlas"
-wait "Atlas size" text "4096 x 2048" 60
+wait "Atlas size" text "8192 x 1024" 60
 shot build/glyph-atlas-grown.png
 wait "Glyph cache" text "closed" 540
 expect "Atlas size" text "8192 x 8192"

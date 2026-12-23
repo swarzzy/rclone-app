@@ -116,18 +116,13 @@ struct TextContext
     u32 fontCount;
 
     // NOTE: The atlas, R8, its pixels kept by the renderer. Glyphs are packed in shelves: rows as tall as their tallest
-    // glyph, from shelfLeft to the atlas's right edge. After a growth step they fill only the half it added.
+    // glyph, one below the other. Growing adds room below them.
     u32 texture;
     i32 atlasWidth;
     i32 atlasHeight;
-    i32 maxAtlasSize; // NOTE: TEXT_MAX_ATLAS_SIZE; the tests set a smaller one.
-    i32 shelfLeft;
     i32 shelfX;
     i32 shelfY;
     i32 shelfHeight;
-    // NOTE: Atlas rows changed since the last upload, first to end - 1. Both 0 when none did.
-    i32 dirtyFirstRow;
-    i32 dirtyEndRow;
     b32 shouldGrow; // NOTE: A glyph didn't fit this frame; the atlas grows on the next txtBeginFrame.
     b32 isClosed; // NOTE: No new glyphs until the app restarts.
     TextGlyph cache[TEXT_CACHE_SIZE];
@@ -147,7 +142,7 @@ TextContext* txtCreate(MemoryStack* stack)
     u32 texture = RENDER_WHITE_TEXTURE;
     if (text && scratch)
     {
-        texture = rCreateTexture("font atlas", 0, TEXT_ATLAS_SIZE, TEXT_ATLAS_SIZE, RenderFormat_R8);
+        texture = rCreateGrowableAtlas("font atlas", TEXT_ATLAS_WIDTH, TEXT_ATLAS_HEIGHT, TEXT_MAX_ATLAS_HEIGHT);
     }
     if (texture == RENDER_WHITE_TEXTURE)
     {
@@ -156,9 +151,8 @@ TextContext* txtCreate(MemoryStack* stack)
     }
     memset(text, 0, sizeof(TextContext));
     text->texture = texture;
-    text->atlasWidth = TEXT_ATLAS_SIZE;
-    text->atlasHeight = TEXT_ATLAS_SIZE;
-    text->maxAtlasSize = TEXT_MAX_ATLAS_SIZE;
+    text->atlasWidth = TEXT_ATLAS_WIDTH;
+    text->atlasHeight = TEXT_ATLAS_HEIGHT;
     text->scratch = mmStackCreate(scratch, TEXT_SCRATCH_SIZE);
     return text;
 }
@@ -326,62 +320,22 @@ TextFont* txtAddFont(TextContext* text, Str8 file, MemoryStack* permanent, Memor
     return font;
 }
 
-static void txtMarkRowsDirty(TextContext* text, i32 firstRow, i32 endRow)
-{
-    if (text->dirtyEndRow == 0)
-    {
-        text->dirtyFirstRow = firstRow;
-        text->dirtyEndRow = endRow;
-        return;
-    }
-    text->dirtyFirstRow = iMin(text->dirtyFirstRow, firstRow);
-    text->dirtyEndRow = iMax(text->dirtyEndRow, endRow);
-}
-
 static void txtCloseCache(TextContext* text, const char* reason)
 {
     text->isClosed = 1;
     LogError("glyph cache closed at %u glyphs, new ones won't draw: %s", text->cacheCount, reason);
 }
 
-// NOTE: Doubles the atlas's width when it is square, else its height. Glyph positions are in pixels, so cached glyphs
-// stay valid.
+// NOTE: Doubles the atlas's height. Glyph positions are in pixels, so cached glyphs stay valid.
 static void txtGrowAtlas(TextContext* text)
 {
-    i32 oldWidth = text->atlasWidth;
-    i32 oldHeight = text->atlasHeight;
-    b32 isWidthDoubled = oldWidth == oldHeight;
-    i32 newWidth = oldWidth;
-    i32 newHeight = oldHeight;
-    if (isWidthDoubled)
+    i32 newHeight = text->atlasHeight * 2;
+    if (!rGrowAtlas(text->texture, (u32)newHeight))
     {
-        newWidth *= 2;
-    }
-    else
-    {
-        newHeight *= 2;
-    }
-
-    u32 newTexture = rCreateTexture("font atlas", 0, (u32)newWidth, (u32)newHeight, RenderFormat_R8);
-    if (newTexture == RENDER_WHITE_TEXTURE)
-    {
-        txtCloseCache(text, "can't create a bigger atlas");
+        txtCloseCache(text, "the atlas is full or out of memory");
         return;
     }
-    for (u32 y = 0; y < (u32)oldHeight; y += 1)
-    {
-        memcpy(rGetTextureRow(newTexture, y), rGetTextureRow(text->texture, y), (uptr)oldWidth);
-    }
-    rDestroyTexture(text->texture);
-
-    text->texture = newTexture;
-    text->atlasWidth = newWidth;
     text->atlasHeight = newHeight;
-    text->shelfLeft = isWidthDoubled ? oldWidth : 0;
-    text->shelfX = text->shelfLeft;
-    text->shelfY = isWidthDoubled ? 0 : oldHeight;
-    text->shelfHeight = 0;
-    txtMarkRowsDirty(text, 0, oldHeight);
 }
 
 void txtBeginFrame(TextContext* text)
@@ -395,13 +349,6 @@ void txtBeginFrame(TextContext* text)
 
 b32 txtEndFrame(TextContext* text)
 {
-    if (text->dirtyEndRow > 0)
-    {
-        u32 rowCount = (u32)(text->dirtyEndRow - text->dirtyFirstRow);
-        rUpdateTexture(text->texture, (u32)text->dirtyFirstRow, rowCount);
-        text->dirtyFirstRow = 0;
-        text->dirtyEndRow = 0;
-    }
     return text->shouldGrow;
 }
 
@@ -543,22 +490,25 @@ static b32 txtBakeGlyph(TextContext* text, TextFont* font, u32 codepoint, TextGl
     if (sdf)
     {
         // NOTE: A pixel of gap right of and below every glyph, so bilinear filtering at a quad's edge doesn't pick up the
-        // neighbour. Also at the atlas's edges: a growth step puts glyphs there.
+        // neighbour. Also at the atlas's bottom edge: a growth step puts glyphs below it.
         if (text->shelfX + w >= text->atlasWidth)
         {
             text->shelfY += text->shelfHeight + 1;
-            text->shelfX = text->shelfLeft;
+            text->shelfX = 0;
             text->shelfHeight = 0;
         }
         fits = text->shelfX + w < text->atlasWidth && text->shelfY + h < text->atlasHeight;
     }
     if (sdf && fits)
     {
-        for (i32 y = 0; y < h; y += 1)
+        DrawRect rect =
         {
-            u8* row = rGetTextureRow(text->texture, (u32)(text->shelfY + y)) + text->shelfX;
-            memcpy(row, sdf + y * w, (uptr)w);
-        }
+            .x0 = text->shelfX,
+            .y0 = text->shelfY,
+            .x1 = text->shelfX + w,
+            .y1 = text->shelfY + h,
+        };
+        rUpdateAtlas(text->texture, rect, sdf);
         glyph->x0 = x0;
         glyph->y0 = y0;
         glyph->w = w;
@@ -567,7 +517,6 @@ static b32 txtBakeGlyph(TextContext* text, TextFont* font, u32 codepoint, TextGl
         glyph->atlasY = text->shelfY;
         text->shelfX += w + 1;
         text->shelfHeight = iMax(text->shelfHeight, h);
-        txtMarkRowsDirty(text, text->shelfY, text->shelfY + h);
     }
     mmStackRewind(&text->scratch, mark);
     return fits;
@@ -609,14 +558,7 @@ static const TextGlyph* txtGetGlyph(TextContext* text, TextFont* font, u32 codep
     };
     if (!txtBakeGlyph(text, font, codepoint, &glyph))
     {
-        if (text->atlasWidth == text->maxAtlasSize && text->atlasHeight == text->maxAtlasSize)
-        {
-            txtCloseCache(text, "the atlas is full");
-        }
-        else
-        {
-            text->shouldGrow = 1;
-        }
+        text->shouldGrow = 1;
         return 0;
     }
     text->cache[slot] = glyph;

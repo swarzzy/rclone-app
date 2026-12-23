@@ -19,10 +19,11 @@
 // font and codepoint, until the app exits. txtPrewarm bakes a range of codepoints ahead of time, so their first draw
 // doesn't pay for the bake.
 //
-// The atlas starts at TEXT_ATLAS_SIZE squared. When a glyph doesn't fit, it and every later new glyph are skipped for that
-// frame and txtEndFrame returns 1, so the caller draws once more; the next txtBeginFrame doubles the atlas's width or
-// height, keeping the baked glyphs. The cache closes when the atlas is full at TEXT_MAX_ATLAS_SIZE squared, the cache
-// table is full or a bigger texture can't be created: baked glyphs keep drawing, new ones are skipped for good.
+// The atlas is TEXT_ATLAS_WIDTH wide and starts TEXT_ATLAS_HEIGHT high. When a glyph doesn't fit, it and every later new
+// glyph are skipped for that frame and txtEndFrame returns 1, so the caller draws once more; the next txtBeginFrame
+// doubles the atlas's height, keeping the baked glyphs. The cache closes when the atlas can't grow (it is
+// TEXT_MAX_ATLAS_HEIGHT high, or memory runs out) or the cache table is full: baked glyphs keep drawing, new ones are
+// skipped for good.
 //
 // LAYOUT
 // Lines break at '\n' and, when the style wraps, before a word that would cross the box's right edge (a word wider
@@ -43,8 +44,9 @@
 #include "Memory.h"
 #include "Renderer.h"
 
-#define TEXT_ATLAS_SIZE 2048
-#define TEXT_MAX_ATLAS_SIZE 8192 // NOTE: The longest texture side every Direct3D 10 GPU takes.
+#define TEXT_ATLAS_WIDTH 8192 // NOTE: The longest texture side every Direct3D 10 GPU takes.
+#define TEXT_ATLAS_HEIGHT 512
+#define TEXT_MAX_ATLAS_HEIGHT 8192
 #define TEXT_BAKE_SIZE 32.0f // NOTE: Em size in pixels that glyphs are baked at.
 
 typedef enum TextAlign
@@ -103,10 +105,9 @@ TextFont* txtAddFont(TextContext* text, Str8 file, MemoryStack* permanent, Memor
 // NOTE: Bakes the font's glyphs for codepoints first..last into the cache, as if they were drawn.
 void txtPrewarm(TextContext* text, TextFont* font, u32 first, u32 last);
 
-// NOTE: Call once per frame around the text calls. May replace the atlas texture, so a DrawList from before it is stale.
+// NOTE: Call once per frame around the text calls. May grow the atlas, so a DrawList from before it is stale.
 void txtBeginFrame(TextContext* text);
-// NOTE: Uploads glyphs baked this frame. Returns 1 when some glyphs didn't fit and the atlas can grow: draw another
-// frame.
+// NOTE: Returns 1 when some glyphs didn't fit: draw another frame.
 b32 txtEndFrame(TextContext* text);
 
 typedef struct TextCacheInfo
