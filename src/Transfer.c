@@ -7,81 +7,108 @@
 
 #include <string.h>
 
-static Str32 xferGetRemotePath(TransferItem* active)
+b32 xferDoPathsFit(Str32 remotePath, Str32 localPath)
 {
-    Str32 path =
-    {
-        .data = active->text,
-        .size = active->remotePathLength,
-    };
-    return path;
+    return utf8GetEncodedSize(remotePath) + utf8GetEncodedSize(localPath) <= XFER_MAX_PATHS_SIZE;
 }
 
-static Str32 xferGetLocalPath(TransferItem* active)
+// NOTE: Stops before the first character that doesn't fit. Returns the bytes written.
+static u32 xferEncodeText(u8* buffer, uptr capacity, Str32 text)
 {
-    Str32 path =
+    uptr size = 0;
+    for (uptr i = 0; i < text.size; i += 1)
     {
-        .data = active->text + active->remotePathLength,
-        .size = active->localPathLength,
-    };
-    return path;
-}
-
-struct TransferSlot
-{
-    TransferRow row;
-    u32 remote[XFER_REMOTE_LENGTH];
-    u32 local[XFER_LOCAL_LENGTH];
-};
-
-static Str32 xferCopyText(u32* buffer, uptr capacity, Str32 text)
-{
-    Str32 result =
-    {
-        .data = buffer,
-        .size = text.size < capacity ? text.size : capacity,
-    };
-    if (result.size)
-    {
-        memcpy(buffer, text.data, result.size * sizeof(u32));
+        u8 bytes[UTF8_MAX_BYTES];
+        u32 count = utf8Encode(text.data[i], bytes);
+        if (size + count > capacity)
+        {
+            break;
+        }
+        memcpy(buffer + size, bytes, count);
+        size += count;
     }
-    return result;
+    return (u32)size;
+}
+
+// NOTE: Only history loaded from disk can have paths over the limit: they are cut, the local one first.
+static void xferWriteRecord(TransferRecord* record, const TransferRow* row)
+{
+    record->dbId = row->dbId;
+    record->size = row->size;
+    record->bytesDone = row->bytesDone;
+    record->jobId = 0;
+    record->isUsed = 0;
+    record->state = row->state;
+    record->direction = row->direction;
+    record->transferId = row->transferId;
+
+    record->remotePathSize = xferEncodeText(record->text, XFER_MAX_PATHS_SIZE, row->remotePath);
+    u8* localPath = record->text + record->remotePathSize;
+    record->localPathSize = xferEncodeText(localPath, XFER_MAX_PATHS_SIZE - record->remotePathSize, row->localPath);
+    uptr pathsSize = record->remotePathSize + record->localPathSize;
+    record->errorSize = xferEncodeText(record->text + pathsSize, XFER_RECORD_TEXT_SIZE - pathsSize, row->error);
+}
+
+static TransferRow xferReadRecord(TransferRecord* record, MemoryStack* stack)
+{
+    Str8 remotePath =
+    {
+        .data = record->text,
+        .size = record->remotePathSize,
+    };
+    Str8 localPath =
+    {
+        .data = remotePath.data + remotePath.size,
+        .size = record->localPathSize,
+    };
+    Str8 error =
+    {
+        .data = localPath.data + localPath.size,
+        .size = record->errorSize,
+    };
+    TransferRow row =
+    {
+        .state = record->state,
+        .direction = record->direction,
+        .remotePath = utf8ToStr32(stack, remotePath),
+        .localPath = utf8ToStr32(stack, localPath),
+        .error = utf8ToStr32(stack, error),
+        .size = record->size,
+        .bytesDone = record->bytesDone,
+        .transferId = record->transferId,
+        .dbId = record->dbId,
+    };
+    return row;
 }
 
 static void xferPushHistory(TransferRing* history, TransferRow row, TransferDbId id)
 {
     u32 index = history->nextSlot;
-    TransferSlot* slot = &history->slots[index];
+    TransferRecord* slot = &history->slots[index];
     if (history->entryCount == history->capacity)
     {
-        history->size -= slot->row.size;
-        history->bytesDone -= slot->row.bytesDone;
+        history->size -= slot->size;
+        history->bytesDone -= slot->bytesDone;
     }
     else
     {
         history->entryCount += 1;
     }
 
-    row.remotePath = xferCopyText(slot->remote, ArrayCount(slot->remote), row.remotePath);
-    row.localPath = xferCopyText(slot->local, ArrayCount(slot->local), row.localPath);
-    if (history->errors)
-    {
-        row.error = xferCopyText(history->errors[index], XFER_ERROR_LENGTH, row.error);
-    }
     row.dbId = id;
-    slot->row = row;
+    xferWriteRecord(slot, &row);
     history->size += row.size;
     history->bytesDone += row.bytesDone;
     history->nextSlot = (index + 1) % history->capacity;
     u32 first = history->entryCount == history->capacity ? history->nextSlot : 0;
-    history->firstRecordId = history->slots[first].row.dbId;
+    history->firstRecordId = history->slots[first].dbId;
 }
 
-TransferRow xferGetHistoryRow(TransferRing* history, u32 index)
+TransferRow xferGetHistoryRow(TransferRing* history, u32 index, MemoryStack* stack)
 {
     Assert(index < history->entryCount);
     u32 slot = (history->nextSlot + history->capacity - 1 - index) % history->capacity;
-    return history->slots[slot].row;
+    return xferReadRecord(&history->slots[slot], stack);
 }
 
 static void xferRecord(TransferManager* queue, TransferRow row)
@@ -165,16 +192,7 @@ static b32 xferLoadHistory(TransferManager* queue, TransferRing* history, uptr c
 static b32 xferCreateHistory(TransferManager* queue, TransferRing* history, MemoryStack* permanent, u32 capacity)
 {
     history->capacity = capacity;
-    history->slots = mmStackPush(permanent, sizeof(TransferSlot) * capacity);
-    history->errors = 0;
-    if (history == &queue->failed)
-    {
-        history->errors = mmStackPush(permanent, sizeof(*history->errors) * capacity);
-        if (!history->errors)
-        {
-            return 0;
-        }
-    }
+    history->slots = mmStackPush(permanent, sizeof(TransferRecord) * capacity);
     if (!history->slots)
     {
         return 0;
@@ -206,15 +224,15 @@ b32 xferCreate(TransferManager* queue, Scratch scratch, MemoryStack* permanent, 
     queue->nextTransferId = 0;
 
     mmStackGetMarkNamed(permanent, "pending slots");
-    TransferItem* items = mmStackPush(permanent, sizeof(TransferItem) * XFER_PENDING_SLOT_COUNT);
-    if (!items)
+    TransferRecord* records = mmStackPush(permanent, sizeof(TransferRecord) * XFER_PENDING_SLOT_COUNT);
+    if (!records)
     {
         return 0;
     }
     xferResetPending(&queue->pending);
     for (u32 i = 0; i < XFER_PENDING_SLOT_COUNT; i += 1)
     {
-        queue->pending.slots[i] = &items[i];
+        queue->pending.slots[i] = &records[i];
     }
     for (u32 i = 0; i < XFER_MAX_RUNNING_COUNT; i += 1)
     {
@@ -228,16 +246,9 @@ b32 xferCreate(TransferManager* queue, Scratch scratch, MemoryStack* permanent, 
 static void xferShowPending(TransferManager* queue, TransferRow row)
 {
     PendingTransfers* pending = &queue->pending;
-    TransferItem* item = pending->slots[pending->visibleCount];
+    row.transferId = queue->nextTransferId++;
+    xferWriteRecord(pending->slots[pending->visibleCount], &row);
     pending->visibleCount += 1;
-    item->dbId = row.dbId;
-    item->direction = row.direction;
-    item->size = row.size;
-    item->transferId = queue->nextTransferId++;
-    item->remotePathLength = (u32)row.remotePath.size;
-    item->localPathLength = (u32)row.localPath.size;
-    memcpy(item->text, row.remotePath.data, row.remotePath.size * sizeof(u32));
-    memcpy(item->text + row.remotePath.size, row.localPath.data, row.localPath.size * sizeof(u32));
 }
 
 static void xferEnqueue(TransferManager* queue, TransferRow row)
@@ -259,16 +270,16 @@ static void xferEnqueue(TransferManager* queue, TransferRow row)
 static void xferRemovePending(TransferManager* queue, u32 index)
 {
     PendingTransfers* pending = &queue->pending;
-    TransferItem* item = pending->slots[index];
+    TransferRecord* record = pending->slots[index];
     pending->entryCount -= 1;
-    pending->uploadCount -= item->direction == TransferDirection_Upload;
-    pending->size -= item->size;
+    pending->uploadCount -= record->direction == TransferDirection_Upload;
+    pending->size -= record->size;
 
     // NOTE: Move pointers only. Reuse the freed slot at the tail.
     pending->visibleCount -= 1;
     uptr count = pending->visibleCount - index;
     memmove(pending->slots + index, pending->slots + index + 1, count * sizeof(*pending->slots));
-    pending->slots[pending->visibleCount] = item;
+    pending->slots[pending->visibleCount] = record;
 
     if (pending->visibleCount < pending->entryCount)
     {
@@ -290,7 +301,7 @@ static void xferRemovePending(TransferManager* queue, u32 index)
 b32 xferAdd(TransferManager* queue, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size)
 {
     if (queue->hasPendingFileError || !queue->remoteName.size || !remotePath.size || !localPath.size ||
-        remotePath.size + localPath.size > XFER_MAX_TEXT_LENGTH)
+        !xferDoPathsFit(remotePath, localPath))
     {
         return 0;
     }
@@ -392,8 +403,8 @@ b32 xferLoadPending(TransferManager* queue, Str32* names, u32 nameCount, u32* se
     return ok;
 }
 
-// NOTE: A finished job moves its transfer to done or failed, with rclone's error copied into the entry.
-static void xferFinishJobCall(TransferManager* queue, TransferItem* active, RcloneCopyJob* job)
+// NOTE: A finished job moves its transfer to done or failed, with rclone's error copied into the record.
+static void xferFinishJobCall(TransferManager* queue, TransferRecord* active, RcloneCopyJob* job)
 {
     if (!job->finished)
     {
@@ -402,20 +413,15 @@ static void xferFinishJobCall(TransferManager* queue, TransferItem* active, Rclo
         return;
     }
 
+    MemoryStack* scratch = queue->scratch.first;
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "finished transfer");
     b32 hasFailed = job->error.size != 0;
-    TransferRow row =
-    {
-        .dbId = active->dbId,
-        .direction = active->direction,
-        .state = hasFailed ? TransferState_Failed : TransferState_Done,
-        .size = active->size,
-        .bytesDone = hasFailed ? active->bytesDone : active->size,
-        .transferId = active->transferId,
-        .remotePath = xferGetRemotePath(active),
-        .localPath = xferGetLocalPath(active),
-        .error = job->error,
-    };
+    TransferRow row = xferReadRecord(active, scratch);
+    row.state = hasFailed ? TransferState_Failed : TransferState_Done;
+    row.bytesDone = hasFailed ? active->bytesDone : active->size;
+    row.error = job->error;
     xferFinish(queue, row);
+    mmStackRewind(scratch, mark);
     active->isUsed = 0;
     queue->runningCount -= 1;
     queue->hasUploadSucceeded |= !hasFailed && row.direction == TransferDirection_Upload;
@@ -424,24 +430,16 @@ static void xferFinishJobCall(TransferManager* queue, TransferItem* active, Rclo
 // NOTE: Moves the head of pending into a free slot and starts its job.
 static void xferStartNext(TransferManager* queue, const RemoteConnection* connection)
 {
-    TransferItem* active = 0;
+    TransferRecord* active = 0;
     for (u32 i = 0; i < XFER_MAX_RUNNING_COUNT && !active; i += 1)
     {
         active = queue->active[i].isUsed ? 0 : &queue->active[i];
     }
     Assert(active);
 
-    TransferItem* entry = queue->pending.slots[0];
-    active->dbId = entry->dbId;
+    *active = *queue->pending.slots[0];
     active->isUsed = 1;
-    active->direction = entry->direction;
-    active->size = entry->size;
-    active->bytesDone = 0;
-    active->jobId = 0;
-    active->remotePathLength = entry->remotePathLength;
-    active->localPathLength = entry->localPathLength;
-    active->transferId = entry->transferId;
-    memcpy(active->text, entry->text, (entry->remotePathLength + entry->localPathLength) * sizeof(u32));
+    active->state = TransferState_Running;
     xferRemovePending(queue, 0);
     queue->runningCount += 1;
 
@@ -453,19 +451,21 @@ static void xferStartNext(TransferManager* queue, const RemoteConnection* connec
         .secretAccessKey = connection->secret,
     };
     RcloneCopyJob job = {0};
+    MemoryStack* scratch = queue->scratch.first;
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "started transfer");
     MemoryStackMark errorMark = mmStackGetMark(queue->scratch.second);
-    Str32 remotePath = xferGetRemotePath(active);
-    Str32 localPath = xferGetLocalPath(active);
+    TransferRow row = xferReadRecord(active, scratch);
     if (active->direction == TransferDirection_Download)
     {
-        rcDownloadStart(queue->scratch.first, queue->scratch.second, &s3, remotePath, localPath, &job);
+        rcDownloadStart(scratch, queue->scratch.second, &s3, row.remotePath, row.localPath, &job);
     }
     else
     {
-        rcUploadStart(queue->scratch.first, queue->scratch.second, &s3, localPath, remotePath, &job);
+        rcUploadStart(scratch, queue->scratch.second, &s3, row.localPath, row.remotePath, &job);
     }
     xferFinishJobCall(queue, active, &job);
     mmStackRewind(queue->scratch.second, errorMark);
+    mmStackRewind(scratch, mark);
 }
 
 TransferUpdateResult xferUpdate(TransferManager* queue, const RemoteConnection* connection, f64 now)
@@ -476,7 +476,7 @@ TransferUpdateResult xferUpdate(TransferManager* queue, const RemoteConnection* 
         queue->lastPollTime = now;
         for (u32 i = 0; i < XFER_MAX_RUNNING_COUNT; i += 1)
         {
-            TransferItem* active = &queue->active[i];
+            TransferRecord* active = &queue->active[i];
             if (active->isUsed)
             {
                 RcloneCopyJob job =
@@ -526,11 +526,10 @@ u32 xferGetRowCount(TransferManager* queue)
     return queue->runningCount + queue->pending.visibleCount;
 }
 
-TransferRow xferGetRow(TransferManager* queue, u32 index)
+TransferRow xferGetRow(TransferManager* queue, u32 index, MemoryStack* stack)
 {
     Assert(index < xferGetRowCount(queue));
-    TransferRow row = {0};
-    TransferItem* item;
+    TransferRow row;
     if (index < queue->runningCount)
     {
         u32 slot = 0;
@@ -539,24 +538,15 @@ TransferRow xferGetRow(TransferManager* queue, u32 index)
             index -= queue->active[slot].isUsed;
             slot += 1;
         }
-        item = &queue->active[slot];
-        row.state = TransferState_Running;
+        row = xferReadRecord(&queue->active[slot], stack);
         row.activeIndex = slot;
-        row.bytesDone = item->bytesDone;
     }
     else
     {
-        row.pendingIndex = index - queue->runningCount;
-        item = queue->pending.slots[row.pendingIndex];
-        row.state = TransferState_Queued;
+        u32 pendingIndex = index - queue->runningCount;
+        row = xferReadRecord(queue->pending.slots[pendingIndex], stack);
+        row.pendingIndex = pendingIndex;
     }
-
-    row.direction = item->direction;
-    row.remotePath = xferGetRemotePath(item);
-    row.localPath = xferGetLocalPath(item);
-    row.size = item->size;
-    row.dbId = item->dbId;
-    row.transferId = item->transferId;
     return row;
 }
 
@@ -570,7 +560,7 @@ void xferCancel(TransferManager* queue, const TransferRow* row)
     canceled.state = TransferState_Canceled;
     if (row->state == TransferState_Running)
     {
-        TransferItem* active = &queue->active[row->activeIndex];
+        TransferRecord* active = &queue->active[row->activeIndex];
         rcJobStop(queue->scratch.first, active->jobId);
         active->isUsed = 0;
         queue->runningCount -= 1;
@@ -585,10 +575,13 @@ void xferCancel(TransferManager* queue, const TransferRow* row)
 void xferCancelAll(TransferManager* queue)
 {
     // NOTE: Removing the head refills the window until the whole file is drained.
+    MemoryStack* scratch = queue->scratch.first;
     while (xferGetRowCount(queue))
     {
-        TransferRow row = xferGetRow(queue, 0);
+        MemoryStackMark mark = mmStackGetMarkNamed(scratch, "canceled transfer");
+        TransferRow row = xferGetRow(queue, 0, scratch);
         xferCancel(queue, &row);
+        mmStackRewind(scratch, mark);
     }
 }
 

@@ -4,6 +4,7 @@
 #include "Transfer.h"
 #include "Json.h"
 #include "Strings.h"
+#include "Utf8.h"
 
 #include <string.h>
 
@@ -171,9 +172,13 @@ b32 tdbReadPending(TransferReader* reader, TransferRow* row, PendingMetadata* me
 
     TransferFields fields = {0};
     if (!tdbReadFields(reader, row, &fields) || !fields.remoteName.size ||
-        row->remotePath.size + row->localPath.size > XFER_MAX_TEXT_LENGTH ||
         (row->direction == TransferDirection_Upload && fields.modifiedTime < 0))
     {
+        return 0;
+    }
+    if (!xferDoPathsFit(row->remotePath, row->localPath))
+    {
+        LogError("Skipped a queued transfer, its paths are too long: %s", utf8Text(row->remotePath).data);
         return 0;
     }
 

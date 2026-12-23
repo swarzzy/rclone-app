@@ -12,7 +12,7 @@ typedef struct TestTransfers
     MemoryStack scratch;
     MemoryStack secondScratch;
     RemoteConnection connection;
-    u32 longPath[XFER_MAX_TEXT_LENGTH];
+    u32 longPath[XFER_MAX_PATHS_SIZE];
 } TestTransfers;
 
 // NOTE: Big: kept off the C stack.
@@ -81,6 +81,11 @@ static void testFreeTransfers(void)
     sysFreePages(g_TestTransfers.secondScratch.memory);
 }
 
+static TransferRow testGetHistoryRow(TransferRing* history, u32 index)
+{
+    return xferGetHistoryRow(history, index, &g_TestTransfers.permanent);
+}
+
 static u32 testCountTransfers(TransferManager* queue, TransferState state)
 {
     if (state == TransferState_Done)
@@ -90,7 +95,7 @@ static u32 testCountTransfers(TransferManager* queue, TransferState state)
     u32 count = 0;
     for (u32 i = 0; i < xferGetRowCount(queue); i += 1)
     {
-        count += xferGetRow(queue, i).state == state;
+        count += xferGetRow(queue, i, &g_TestTransfers.permanent).state == state;
     }
     return count;
 }
@@ -102,14 +107,14 @@ static TransferRow testGetTransferRow(TransferManager* queue, u32 index)
         index -= xferGetRowCount(queue);
         if (index < queue->failed.entryCount)
         {
-            return xferGetHistoryRow(&queue->failed, index);
+            return testGetHistoryRow(&queue->failed, index);
         }
-        return xferGetHistoryRow(&queue->done, index - queue->failed.entryCount);
+        return testGetHistoryRow(&queue->done, index - queue->failed.entryCount);
     }
-    return xferGetRow(queue, index);
+    return xferGetRow(queue, index, &g_TestTransfers.permanent);
 }
 
-// NOTE: A path of length characters, ending in its digit so rows can be told apart.
+// NOTE: A one-byte-per-character path, ending in its digit so rows can be told apart.
 static Str32 testMakeLongPath(uptr length, u32 digit)
 {
     for (uptr i = 0; i < length; i += 1)
@@ -246,26 +251,29 @@ Test(TransferQueueKeepsFullPaths)
 {
     TransferManager* queue = testCreateTransfers();
     g_RcloneStub.copyUnfinishedPollCount = 5;
+    Str32 localPath = Str32Lit("C:\\dl\\a.txt");
+    uptr remoteLength = XFER_MAX_PATHS_SIZE - localPath.size;
     for (u32 i = 0; i < 6; i += 1)
     {
-        Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(8000, i), Str32Lit("C:\\dl\\a.txt"), 10));
+        Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(remoteLength, i), localPath, 10));
     }
     testUpdateTransfers(1.0);
     ExpectEq(queue->pending.entryCount, 2);
     // NOTE: Started in the order added; the slots keep the whole path.
     TransferRow firstRow = testGetTransferRow(queue, 0);
-    Expect(firstRow.remotePath.size == 8000 && firstRow.remotePath.data[7999] == '0');
-    Expect(str32Equals(firstRow.localPath, Str32Lit("C:\\dl\\a.txt")));
+    Expect(firstRow.remotePath.size == remoteLength && firstRow.remotePath.data[remoteLength - 1] == '0');
+    Expect(str32Equals(firstRow.localPath, localPath));
     TransferRow pendingRow = testGetTransferRow(queue, 4);
-    Expect(pendingRow.state == TransferState_Queued && pendingRow.remotePath.data[7999] == '4');
+    Expect(pendingRow.state == TransferState_Queued && pendingRow.remotePath.data[remoteLength - 1] == '4');
 
     xferCancel(queue, &pendingRow);
     pendingRow = testGetTransferRow(queue, 4);
-    Expect(pendingRow.state == TransferState_Queued && pendingRow.remotePath.data[7999] == '5');
+    Expect(pendingRow.state == TransferState_Queued && pendingRow.remotePath.data[remoteLength - 1] == '5');
     xferCancel(queue, &pendingRow);
     TransferRow canceledRow = testGetTransferRow(queue, 4);
     ExpectEq(canceledRow.state, TransferState_Canceled);
-    ExpectEq(canceledRow.remotePath.size, XFER_REMOTE_LENGTH);
+    Expect(str32Equals(canceledRow.remotePath, pendingRow.remotePath));
+    Expect(str32Equals(canceledRow.localPath, localPath));
     ExpectEq(queue->failed.entryCount, 2);
 
     xferCancelAll(queue);
@@ -276,21 +284,179 @@ Test(TransferQueueKeepsFullPaths)
     testFreeTransfers();
 }
 
-// NOTE: Both paths fit in one slot or the transfer isn't queued; history limits each field separately.
+// NOTE: The limit is for both paths together, in UTF-8 bytes. A refused transfer leaves no trace.
 Test(TransferQueueRejectsTooLongPaths)
 {
     TransferManager* queue = testCreateTransfers();
-    Expect(!xferAdd(queue, TransferDirection_Download, testMakeLongPath(XFER_MAX_TEXT_LENGTH - 3, 1), Str32Lit("C:\\a"), 10));
+    Expect(!xferAdd(queue, TransferDirection_Download, testMakeLongPath(XFER_MAX_PATHS_SIZE - 3, 1), Str32Lit("C:\\a"), 10));
     ExpectEq(xferGetRowCount(queue), 0);
-    Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(XFER_MAX_TEXT_LENGTH - 4, 1), Str32Lit("C:\\a"), 10));
-    g_RcloneStub.copyUnfinishedPollCount = 0;
-    g_RcloneStub.copyError = "AccessDenied: Access Denied";
+    ExpectEq(queue->db.pending.size, 0);
+    Expect(!queue->hasPendingFileError);
+    Expect(xferAdd(queue, TransferDirection_Download, testMakeLongPath(XFER_MAX_PATHS_SIZE - 4, 1), Str32Lit("C:\\a"), 10));
+
+    // NOTE: A quarter of the characters fills the same space.
+    ExpectEq(XFER_MAX_PATHS_SIZE % 4, 0);
+    Str32 remotePath =
+    {
+        .data = g_TestTransfers.longPath,
+        .size = XFER_MAX_PATHS_SIZE / 4 - 1,
+    };
+    for (uptr i = 0; i < remotePath.size; i += 1)
+    {
+        remotePath.data[i] = 0x1F600;
+    }
+    uptr pendingFileSize = queue->db.pending.size;
+    Expect(!xferAdd(queue, TransferDirection_Download, remotePath, Str32Lit("C:\\ab"), 10));
+    ExpectEq(xferGetRowCount(queue), 1);
+    ExpectEq(queue->db.pending.size, pendingFileSize);
+    Expect(xferAdd(queue, TransferDirection_Download, remotePath, Str32Lit("C:\\a"), 10));
+    TransferRow row = testGetTransferRow(queue, 1);
+    Expect(str32Equals(row.remotePath, remotePath));
+    Expect(str32Equals(row.localPath, Str32Lit("C:\\a")));
+    xferCancelAll(queue);
+    testFreeTransfers();
+}
+
+static void testExpectRowPaths(TransferRow row, TransferState state, Str32 remotePath, Str32 localPath)
+{
+    ExpectEq(row.state, state);
+    Expect(str32Equals(row.remotePath, remotePath));
+    Expect(str32Equals(row.localPath, localPath));
+}
+
+static void testReloadPending(TransferManager* queue);
+
+// NOTE: Characters of 2, 3 and 4 bytes.
+Test(TransferQueueKeepsUnicodePaths)
+{
+    TransferManager* queue = testCreateTransfers();
+    Str32 remotePath = Str32Lit("bucket/\u00e9\u20ac\U0001f600.txt");
+    Str32 localPath = Str32Lit("C:\\\U0001f601\u20ac\\\u00e9.txt");
+    g_RcloneStub.copyUnfinishedPollCount = 1;
+    Require(xferAdd(queue, TransferDirection_Download, remotePath, localPath, 10));
+    testExpectRowPaths(testGetTransferRow(queue, 0), TransferState_Queued, remotePath, localPath);
+    testReloadPending(queue);
+    Require(xferGetRowCount(queue) == 1);
+    testExpectRowPaths(testGetTransferRow(queue, 0), TransferState_Queued, remotePath, localPath);
+
     testUpdateTransfers(1.0);
+    testExpectRowPaths(testGetTransferRow(queue, 0), TransferState_Running, remotePath, localPath);
     testUpdateTransfers(1.25);
-    TransferRow row = testGetTransferRow(queue, 0);
-    Expect(row.state == TransferState_Failed && row.remotePath.size == XFER_REMOTE_LENGTH && row.error.size);
+    testUpdateTransfers(1.5);
+    Require(queue->done.entryCount == 1);
+    testExpectRowPaths(testGetHistoryRow(&queue->done, 0), TransferState_Done, remotePath, localPath);
+
+    g_RcloneStub.copyError = "Denied \xe2\x82\xac";
+    Require(xferAdd(queue, TransferDirection_Download, remotePath, localPath, 10));
+    testUpdateTransfers(2.0);
+    testUpdateTransfers(2.25);
+    testUpdateTransfers(2.5);
     g_RcloneStub.copyError = 0;
-    xferClearFinished(queue);
+    for (u32 pass = 0; pass < 2; pass += 1)
+    {
+        Require(queue->failed.entryCount == 1);
+        TransferRow failedRow = testGetHistoryRow(&queue->failed, 0);
+        testExpectRowPaths(failedRow, TransferState_Failed, remotePath, localPath);
+        Expect(str32Equals(failedRow.error, Str32Lit("Denied \u20ac")));
+        Require(xferLoadHistory(queue, &queue->failed, Kilobytes(64)));
+    }
+    testFreeTransfers();
+}
+
+// NOTE: The error gets what the paths leave, and is never cut inside a character. The file keeps all of it.
+Test(TransferHistoryCutsLongErrors)
+{
+    TransferManager* queue = testCreateTransfers();
+    TransferRing* failed = &queue->failed;
+    static u32 errorText[5000];
+    for (u32 i = 0; i < ArrayCount(errorText); i += 1)
+    {
+        errorText[i] = 0x20AC;
+    }
+    TransferRow row =
+    {
+        .state = TransferState_Failed,
+        .localPath = Str32Lit("C:\\a"),
+        .error =
+        {
+            .data = errorText,
+            .size = ArrayCount(errorText),
+        },
+    };
+    // NOTE: Three path lengths in a row leave every remainder of a 3-byte character. The last fills the path limit.
+    for (uptr remoteLength = XFER_MAX_PATHS_SIZE - row.localPath.size - 2;
+        remoteLength <= XFER_MAX_PATHS_SIZE - row.localPath.size; remoteLength += 1)
+    {
+        row.remotePath = testMakeLongPath(remoteLength, 1);
+        xferRecord(queue, row);
+        for (u32 pass = 0; pass < 2; pass += 1)
+        {
+            TransferRow stored = testGetHistoryRow(failed, 0);
+            testExpectRowPaths(stored, TransferState_Failed, row.remotePath, row.localPath);
+            ExpectEq(stored.error.size, (XFER_RECORD_TEXT_SIZE - remoteLength - row.localPath.size) / 3);
+            Require(stored.error.size && stored.error.size < row.error.size);
+            row.error.size = stored.error.size;
+            Expect(str32Equals(stored.error, row.error));
+            row.error.size = ArrayCount(errorText);
+            Require(xferLoadHistory(queue, failed, Kilobytes(64)));
+        }
+    }
+    ExpectEq(failed->entryCount, 3);
+
+    MemoryStack* scratch = queue->scratch.first;
+    TransferReader reader = {0};
+    Require(tdbBeginFailedRead(&queue->db, &reader, scratch, 1, Kilobytes(64)));
+    Require(tdbNextLine(&reader));
+    TransferRow saved = {0};
+    Expect(tdbReadFailed(&reader, &saved));
+    Expect(str32Equals(saved.error, row.error));
+    MemoryStackMark empty = {0};
+    mmStackRewind(scratch, empty);
+    testFreeTransfers();
+}
+
+// NOTE: Files from before the limit can hold longer paths: the remote path goes first, the file isn't touched.
+Test(TransferHistoryCutsLongPaths)
+{
+    TransferManager* queue = testCreateTransfers();
+    TransferRing* failed = &queue->failed;
+    static u32 longText[XFER_MAX_PATHS_SIZE + 1000];
+    for (u32 i = 0; i < ArrayCount(longText); i += 1)
+    {
+        longText[i] = 'a';
+    }
+    Str32 remotePath =
+    {
+        .data = longText,
+        .size = 2000,
+    };
+    Str32 localPath =
+    {
+        .data = longText,
+        .size = 3000,
+    };
+    TransferRow row =
+    {
+        .state = TransferState_Failed,
+        .remotePath = remotePath,
+        .localPath = localPath,
+        .error = Str32Lit("denied"),
+    };
+    Require(tdbAppendFailed(&queue->db, queue->scratch.first, &row).value);
+    row.remotePath.size = ArrayCount(longText);
+    Require(tdbAppendFailed(&queue->db, queue->scratch.first, &row).value);
+    uptr fileSize = queue->db.failed.size;
+    Require(xferLoadHistory(queue, failed, Kilobytes(64)));
+    Require(failed->entryCount == 2);
+    TransferRow loaded = testGetHistoryRow(failed, 1);
+    ExpectEq(loaded.remotePath.size, 2000);
+    ExpectEq(loaded.localPath.size, XFER_MAX_PATHS_SIZE - 2000);
+    Expect(str32Equals(loaded.error, row.error));
+    loaded = testGetHistoryRow(failed, 0);
+    ExpectEq(loaded.remotePath.size, XFER_MAX_PATHS_SIZE);
+    ExpectEq(loaded.localPath.size, 0);
+    Expect(str32Equals(loaded.error, row.error));
+    ExpectEq(queue->db.failed.size, fileSize);
     testFreeTransfers();
 }
 
@@ -324,7 +490,7 @@ Test(TransferHistoryReload)
         Require(done->entryCount == XFER_DONE_SLOT_COUNT);
         for (u32 i = 0; i < done->entryCount; i += 1)
         {
-            TransferRow loaded = xferGetHistoryRow(done, i);
+            TransferRow loaded = testGetHistoryRow(done, i);
             ExpectEq(loaded.size, row.size - i);
             ExpectEq(loaded.bytesDone, loaded.size);
             ExpectEq(loaded.direction, row.direction);
@@ -354,15 +520,15 @@ Test(TransferHistoryReload)
     Require(xferLoadHistory(queue, failed, Kilobytes(64)));
     ExpectEq(queue->db.failed.size, completeSize);
     Require(failed->entryCount == 1);
-    TransferRow loaded = xferGetHistoryRow(failed, 0);
+    TransferRow loaded = testGetHistoryRow(failed, 0);
     ExpectEq(loaded.bytesDone, 2);
     Expect(str32Equals(loaded.error, row.error));
     row.state = TransferState_Canceled;
     xferRecord(queue, row);
     Require(xferLoadHistory(queue, failed, 3));
     Require(failed->entryCount == 2);
-    ExpectEq(xferGetHistoryRow(failed, 0).state, TransferState_Canceled);
-    ExpectEq(xferGetHistoryRow(failed, 1).state, TransferState_Failed);
+    ExpectEq(testGetHistoryRow(failed, 0).state, TransferState_Canceled);
+    ExpectEq(testGetHistoryRow(failed, 1).state, TransferState_Failed);
 
     xferClearFinished(queue);
     ExpectEq(queue->db.done.size + queue->db.failed.size, 0);
@@ -374,14 +540,6 @@ Test(TransferHistoryReload)
     Expect(sysAppendFile(&queue->db.failed, Str8Lit("torn")));
     Require(xferLoadHistory(queue, failed, 1));
     ExpectEq(queue->db.failed.size, 0);
-    row.error = testMakeLongPath(3000, 0);
-    row.localPath = row.error;
-    xferRecord(queue, row);
-    Require(xferLoadHistory(queue, failed, 13));
-    Require(failed->entryCount == 1);
-    loaded = xferGetHistoryRow(failed, 0);
-    ExpectEq(loaded.error.size, XFER_ERROR_LENGTH);
-    ExpectEq(loaded.localPath.size, XFER_LOCAL_LENGTH);
     testFreeTransfers();
 }
 
@@ -545,12 +703,53 @@ Test(TransferPendingWindow)
     ExpectEq(queue->pending.size, 0);
     ExpectEq(queue->runningCount, 0);
     Require(queue->failed.entryCount == XFER_FAILED_SLOT_COUNT);
-    TransferRow last = xferGetHistoryRow(&queue->failed, 0);
+    TransferRow last = testGetHistoryRow(&queue->failed, 0);
     ExpectEq(last.state, TransferState_Canceled);
     ExpectEq(last.size, count);
     testReloadPending(queue);
     ExpectEq(queue->db.pending.size, 0);
     ExpectEq(xferGetRowCount(queue), 0);
+    testFreeTransfers();
+}
+
+// NOTE: Files from before the limit can hold longer paths. Load and refill must skip the same lines.
+Test(TransferPendingSkipsTooLongPaths)
+{
+    TransferManager* queue = testCreateTransfers();
+    TransferRow tooLong =
+    {
+        .direction = TransferDirection_Download,
+        .remotePath = testMakeLongPath(XFER_MAX_PATHS_SIZE, 1),
+        .localPath = Str32Lit("a"),
+        .size = 1000,
+    };
+    PendingMetadata metadata =
+    {
+        .remoteName = Str32Lit("Fake"),
+    };
+    Require(tdbAppendPending(&queue->db, queue->scratch.first, &tooLong, metadata).value);
+    for (u32 i = 0; i < XFER_PENDING_SLOT_COUNT; i += 1)
+    {
+        Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/a"), Str32Lit("C:\\a"), 1));
+    }
+    Require(tdbAppendPending(&queue->db, queue->scratch.first, &tooLong, metadata).value);
+    Require(xferAdd(queue, TransferDirection_Download, Str32Lit("bucket/last"), Str32Lit("C:\\last"), 2));
+
+    testReloadPending(queue);
+    ExpectEq(queue->pending.entryCount, XFER_PENDING_SLOT_COUNT + 1);
+    ExpectEq(queue->pending.size, XFER_PENDING_SLOT_COUNT + 2);
+    ExpectEq(xferGetRowCount(queue), XFER_PENDING_SLOT_COUNT);
+
+    TransferRow first = testGetTransferRow(queue, 0);
+    xferCancel(queue, &first);
+    Expect(!queue->hasPendingFileError);
+    ExpectEq(queue->pending.entryCount, XFER_PENDING_SLOT_COUNT);
+    Require(xferGetRowCount(queue) == XFER_PENDING_SLOT_COUNT);
+    TransferRow last = testGetTransferRow(queue, XFER_PENDING_SLOT_COUNT - 1);
+    Expect(str32Equals(last.remotePath, Str32Lit("bucket/last")));
+    xferCancelAll(queue);
+    Expect(!queue->hasPendingFileError);
+    ExpectEq(queue->pending.entryCount, 0);
     testFreeTransfers();
 }
 
@@ -691,8 +890,8 @@ Test(TransferPendingValidation)
     testReloadPending(queue);
     ExpectEq(queue->pending.entryCount, 0);
     Require(queue->failed.entryCount == 2);
-    Expect(str32Equals(xferGetHistoryRow(&queue->failed, 1).error, Str32Lit("Remote missing")));
-    Expect(str32Equals(xferGetHistoryRow(&queue->failed, 0).error, Str32Lit("Source changed")));
+    Expect(str32Equals(testGetHistoryRow(&queue->failed, 1).error, Str32Lit("Remote missing")));
+    Expect(str32Equals(testGetHistoryRow(&queue->failed, 0).error, Str32Lit("Source changed")));
 
     source = g_TestTransfers.sourcePath;
     Expect(xferAdd(queue, TransferDirection_Upload, Str32Lit("bucket/c"), source, 0));
@@ -709,7 +908,7 @@ Test(TransferPendingValidation)
     testReloadPending(queue);
     ExpectEq(queue->pending.entryCount, 0);
     Require(queue->failed.entryCount == 4);
-    Expect(str32Equals(xferGetHistoryRow(&queue->failed, 0).error, Str32Lit("Source changed")));
+    Expect(str32Equals(testGetHistoryRow(&queue->failed, 0).error, Str32Lit("Source changed")));
     testFreeTransfers();
 }
 

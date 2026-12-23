@@ -23,6 +23,8 @@
 u32 utf8Decode(Str8 s, uptr* at);
 // NOTE: Writes 1..4 bytes and returns how many. A surrogate or a value past U+10FFFF writes U+FFFD.
 u32 utf8Encode(u32 codepoint, u8 out[UTF8_MAX_BYTES]);
+// NOTE: Bytes s takes as UTF-8.
+uptr utf8GetEncodedSize(Str32 s);
 
 // NOTE: Stored UTF-8 to UTF-32 to work on, and back (STYLE.md), pushed on stack. Size 0 when the stack is full.
 Str32 utf8ToStr32(MemoryStack* stack, Str8 s);

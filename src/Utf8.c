@@ -129,16 +129,21 @@ Str32 utf8ToStr32(MemoryStack* stack, Str8 s)
     return result;
 }
 
-Str8 utf8FromStr32(MemoryStack* stack, Str32 s)
+uptr utf8GetEncodedSize(Str32 s)
 {
-    Str8 result = {0};
     uptr size = 0;
     for (uptr i = 0; i < s.size; i += 1)
     {
         u8 bytes[UTF8_MAX_BYTES];
         size += utf8Encode(s.data[i], bytes);
     }
-    result.data = mmStackPushAligned(stack, size, 1);
+    return size;
+}
+
+Str8 utf8FromStr32(MemoryStack* stack, Str32 s)
+{
+    Str8 result = {0};
+    result.data = mmStackPushAligned(stack, utf8GetEncodedSize(s), 1);
     if (!result.data)
     {
         return result;

@@ -8,7 +8,7 @@
 //     queue.remoteName = names[selected];
 //     xferAdd(&queue, TransferDirection_Download, Str32Lit("bucket/a.txt"), localPath, size);
 //     TransferUpdateResult result = xferUpdate(&queue, &connection, sysGetSeconds());   // starts and polls the jobs
-//     TransferRow row = xferGetRow(&queue, index);
+//     TransferRow row = xferGetRow(&queue, index, frame);
 //     xferCancel(&queue, &row);   xferClearFinished(&queue);
 //
 // Record IDs belong to one file and survive a restart. The UI transferId is independent.
@@ -16,6 +16,7 @@
 // - Pending: the first 2048 waiting transfers in file order. Refill from disk as slots open.
 // - Active: XFER_MAX_RUNNING_COUNT fixed slots, one per running rclone job.
 // - Done and failed (including canceled): newest first in rings backed by append-only JSON lines.
+// Every one of them holds TransferRecords: 4 KB each, texts in UTF-8. Rows convert to UTF-32 as they are read.
 // Pending rows list active jobs first. Every job runs on the connection xferUpdate gets, so
 // the caller keeps the remote fixed while anything is pending or running.
 
@@ -28,10 +29,9 @@
 #define XFER_PENDING_SLOT_COUNT 2048
 #define XFER_DONE_SLOT_COUNT 2048
 #define XFER_FAILED_SLOT_COUNT 1024
-#define XFER_REMOTE_LENGTH (63 + 1 + 1024) // NOTE: Bucket, slash, key.
-#define XFER_LOCAL_LENGTH 2048
-#define XFER_ERROR_LENGTH 1024
-#define XFER_MAX_TEXT_LENGTH 16352 // NOTE: Combined path limit used by existing pending files.
+#define XFER_RECORD_TEXT_SIZE 4036 // NOTE: Fills a TransferRecord up to 4 KB.
+#define XFER_ERROR_RESERVED_SIZE 512
+#define XFER_MAX_PATHS_SIZE (XFER_RECORD_TEXT_SIZE - XFER_ERROR_RESERVED_SIZE) // NOTE: Both paths, UTF-8.
 
 typedef enum TransferDirection
 {
@@ -40,23 +40,26 @@ typedef enum TransferDirection
     TransferDirection_Count
 } TransferDirection;
 
-typedef struct TransferItem
+typedef struct TransferRecord
 {
     TransferDbId dbId;
-    b32 isUsed;
-    TransferDirection direction;
     uptr size;
     uptr bytesDone;
-    i64 jobId;
-    u32 remotePathLength;
-    u32 localPathLength;
+    i64 jobId; // NOTE: Active slots only.
+    b32 isUsed; // NOTE: Active slots only.
+    TransferState state;
+    TransferDirection direction;
     u32 transferId;
-    u32 text[XFER_MAX_TEXT_LENGTH]; // NOTE: The remote path, then the local path.
-} TransferItem;
+    u32 remotePathSize;
+    u32 localPathSize;
+    u32 errorSize;
+    u8 text[XFER_RECORD_TEXT_SIZE]; // NOTE: UTF-8: the remote path, the local path, the error.
+} TransferRecord;
+_Static_assert(sizeof(TransferRecord) == Kilobytes(4), "XFER_RECORD_TEXT_SIZE must fill the record");
 
 typedef struct PendingTransfers
 {
-    TransferItem* slots[XFER_PENDING_SLOT_COUNT]; // NOTE: FIFO order, followed by free slots.
+    TransferRecord* slots[XFER_PENDING_SLOT_COUNT]; // NOTE: FIFO order, followed by free slots.
     TransferDbId nextRecord;
     u32 visibleCount;
     u32 entryCount; // NOTE: Includes transfers beyond the visible window.
@@ -64,13 +67,10 @@ typedef struct PendingTransfers
     uptr size;
 } PendingTransfers;
 
-typedef struct TransferSlot TransferSlot;
-
 typedef struct TransferRing
 {
     TransferDbId firstRecordId;
-    TransferSlot* slots;
-    u32 (*errors)[XFER_ERROR_LENGTH]; // NOTE: Failed only.
+    TransferRecord* slots;
     u32 capacity;
     u32 entryCount;
     u32 nextSlot;
@@ -93,7 +93,7 @@ typedef struct TransferManager
     PendingTransfers pending;
     TransferRing failed;
     TransferRing done;
-    TransferItem active[XFER_MAX_RUNNING_COUNT];
+    TransferRecord active[XFER_MAX_RUNNING_COUNT];
 } TransferManager;
 
 typedef struct TransferUpdateResult
@@ -102,7 +102,7 @@ typedef struct TransferUpdateResult
     b32 didUploadsFinish; // NOTE: 1 on the first update no upload is pending or running, when one ended done since.
 } TransferUpdateResult;
 
-// NOTE: One row of the transfers list. The texts point into the queue: valid until the queue changes.
+// NOTE: One row of the transfers list, a copy. Read from the queue, its texts are on the stack given to the getter.
 typedef struct TransferRow
 {
     TransferState state;
@@ -121,7 +121,9 @@ typedef struct TransferRow
 // Both scratch stacks outlive the queue.
 b32 xferCreate(TransferManager* queue, Scratch scratch, MemoryStack* permanent, Str8 directory, b32 isScript);
 b32 xferLoadPending(TransferManager* queue, Str32* names, u32 nameCount, u32* selected);
-// Set remoteName before adding. Returns 0 on allocation or file failure.
+// 1 when a record holds both paths whole.
+b32 xferDoPathsFit(Str32 remotePath, Str32 localPath);
+// Set remoteName before adding. Returns 0 when the paths don't fit, or on allocation or file failure.
 b32 xferAdd(TransferManager* queue, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size);
 // Polls the running jobs every XFER_POLL_INTERVAL seconds (now, from sysGetSeconds) and starts pending ones in free
 // slots, on connection.
@@ -130,8 +132,8 @@ TransferUpdateResult xferUpdate(TransferManager* queue, const RemoteConnection* 
 void xferGetBytes(TransferManager* queue, uptr* bytesDone, uptr* size);
 // Running and pending rows. Cancel after iteration.
 u32 xferGetRowCount(TransferManager* queue);
-TransferRow xferGetHistoryRow(TransferRing* history, u32 index);
-TransferRow xferGetRow(TransferManager* queue, u32 index);
+TransferRow xferGetHistoryRow(TransferRing* history, u32 index, MemoryStack* stack);
+TransferRow xferGetRow(TransferManager* queue, u32 index, MemoryStack* stack);
 // A pending or running transfer becomes canceled, in failed; rclone stops its job.
 void xferCancel(TransferManager* queue, const TransferRow* row);
 void xferCancelAll(TransferManager* queue);

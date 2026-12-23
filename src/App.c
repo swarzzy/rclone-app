@@ -1218,7 +1218,7 @@ static void appDrawTransfers(UiContext* ui)
     UiList list = uiBeginList(ui, rowCount, APP_BUTTON_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
-        TransferRow row = history ? xferGetHistoryRow(history, i) : xferGetRow(queue, i);
+        TransferRow row = history ? xferGetHistoryRow(history, i, &g_App.frame) : xferGetRow(queue, i, &g_App.frame);
         TransferRow* transfer = &row;
         b32 isDownload = transfer->direction == TransferDirection_Download;
         b32 hasFailed = transfer->state == TransferState_Failed;
