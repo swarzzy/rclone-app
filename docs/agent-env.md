@@ -10,6 +10,8 @@ Throwaway Windows VM for builds, tests and the debugger; anything goes, installs
 - The main repo is `rclone-app-main-repo`, inside the folder threads start in. Make worktrees from it, beside it. Every other folder there is another thread's worktree or a leftover.
 - Every build prints a harmless "'vswhere.exe' is not recognized" from vcvars64.bat.
 - UI scripts on the fake server (README.md, UI test scripts): the three servers (ports 8091, 8092, 8392) can run at once, each in its own copy of the build folder. Start them together, wait for every "Serving" line, then run the four scripts one after another.
+- If another worktree uses the fake S3 ports, run your servers on free ports. In temporary copies of the scripts, update both the endpoints and the expected INI contents.
+- A failed UI script can leave settings and transfers beside the exe. Retry the affected sequence from the start in a clean app folder, keeping that folder between restart scripts.
 - Claude: Remote Control blocks force-push; after a rebase, push to a new `claude/*` branch.
 
 ### cdb tips
