@@ -1,27 +1,43 @@
 #define MM_SCOPE_NAME "Transfer"
 
 #include "TransferDb.h"
+#include "TransferJson.h"
 #include "Utf8.h"
 
 #include <string.h>
 
-static b32 tdbOpenFile(SysFile* file, MemoryStack* scratch, Str8 path)
+// NOTE: Cuts off a last line with no newline.
+static b32 tdbTrimTornLine(SysFile* file, MemoryStack* scratch, Str8 path)
 {
-    *file = sysOpenFile(scratch, path);
-    if (!file->handle)
+    uptr tailSize = file->size < TJSON_MAX_LINE_SIZE ? file->size : TJSON_MAX_LINE_SIZE;
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer file tail");
+    u8* tail = mmStackPush(scratch, TJSON_MAX_LINE_SIZE);
+    b32 ok = tail && sysReadAt(*file, file->size - tailSize, tail, tailSize);
+    uptr tornSize = 0;
+    while (ok && tornSize < tailSize && tail[tailSize - tornSize - 1] != '\n')
+    {
+        tornSize += 1;
+    }
+    mmStackRewind(scratch, mark);
+
+    // NOTE: No line is that long: the file isn't ours, so leave it alone.
+    if (!ok || tornSize == TJSON_MAX_LINE_SIZE)
     {
         return 0;
     }
-
-    uptr tornSize = file->size % sizeof(TransferRecord);
     if (!tornSize)
     {
         return 1;
     }
-
-    LogError("%.*s ends in a half-written record: cutting off its last %llu bytes", (int)path.size, (char*)path.data,
+    LogError("%.*s ends in a half-written line: cutting off its last %llu bytes", (int)path.size, (char*)path.data,
         (unsigned long long)tornSize);
     return sysTruncateFile(file, file->size - tornSize);
+}
+
+static b32 tdbOpenFile(SysFile* file, MemoryStack* scratch, Str8 path)
+{
+    *file = sysOpenFile(scratch, path);
+    return file->handle && (!file->size || tdbTrimTornLine(file, scratch, path));
 }
 
 b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 pendingPath, Str8 donePath, Str8 failedPath)
@@ -32,84 +48,104 @@ b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 pendingPath, Str8 donePat
         tdbOpenFile(&db->failed, scratch, failedPath);
 }
 
-static Str8 tdbGetRecordBytes(TransferRecord* record)
-{
-    Str8 bytes =
-    {
-        .data = (u8*)record,
-        .size = sizeof(*record),
-    };
-    return bytes;
-}
-
-b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size)
+b32 tdbSetRecordPaths(TransferRecord* record, MemoryStack* scratch, Str32 remotePath, Str32 localPath)
 {
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer paths");
     Str8 remote = utf8FromStr32(scratch, remotePath);
     Str8 local = utf8FromStr32(scratch, localPath);
-    b32 ok = 0;
-    if (remote.size && local.size && remote.size + local.size <= XFER_RECORD_TEXT_SIZE)
+    b32 doPathsFit = remote.size && local.size && remote.size + local.size <= XFER_RECORD_TEXT_SIZE;
+    if (doPathsFit)
     {
-        TransferRecord record =
-        {
-            .size = size,
-            .direction = direction,
-            .remotePathSize = (u32)remote.size,
-            .localPathSize = (u32)local.size,
-        };
-        memcpy(record.text, remote.data, remote.size);
-        memcpy(record.text + remote.size, local.data, local.size);
-
-        ok = sysAppendFile(&db->pending, tdbGetRecordBytes(&record));
+        record->remotePathSize = (u32)remote.size;
+        record->localPathSize = (u32)local.size;
+        memcpy(record->text, remote.data, remote.size);
+        memcpy(record->text + remote.size, local.data, local.size);
     }
+    mmStackRewind(scratch, mark);
+    return doPathsFit;
+}
+
+static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferRecord* record)
+{
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer line");
+    Str8 line = tjsonWriteLine(scratch, record);
+    b32 ok = line.size && sysAppendFile(file, line);
     mmStackRewind(scratch, mark);
     return ok;
 }
 
-b32 tdbReadNextPending(TransferDb* db, TransferRecord* record)
+b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size)
 {
-    while (db->nextReadOffset < db->pending.size)
+    TransferRecord record =
     {
-        if (!sysReadAt(db->pending, db->nextReadOffset, record, sizeof(*record)))
+        .size = size,
+        .direction = direction,
+    };
+    return tdbSetRecordPaths(&record, scratch, remotePath, localPath) && tdbAppendLine(&db->pending, scratch, &record);
+}
+
+// NOTE: The line at nextReadOffset, without its newline, on stack. Empty on a file error.
+static Str8 tdbReadLine(TransferDb* db, MemoryStack* stack)
+{
+    Str8 line = {0};
+    uptr remainingSize = db->pending.size - db->nextReadOffset;
+    uptr readSize = remainingSize < TJSON_MAX_LINE_SIZE ? remainingSize : TJSON_MAX_LINE_SIZE;
+    u8* data = mmStackPush(stack, readSize);
+    if (!data || !sysReadAt(db->pending, db->nextReadOffset, data, readSize))
+    {
+        return line;
+    }
+
+    u8* newline = memchr(data, '\n', readSize);
+    if (newline)
+    {
+        line.data = data;
+        line.size = (uptr)(newline - data);
+    }
+    return line;
+}
+
+b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
+{
+    b32 isFound = 0;
+    while (!isFound && db->nextReadOffset < db->pending.size)
+    {
+        MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer line");
+        Str8 line = tdbReadLine(db, scratch);
+        b32 isValid = line.data && tjsonParseLine(scratch, line, record);
+        mmStackRewind(scratch, mark);
+
+        db->hasReadError |= !isValid;
+        if (!line.data)
         {
-            db->hasReadError = 1;
             return 0;
         }
         record->pendingOffset = db->nextReadOffset;
-        db->nextReadOffset += sizeof(*record);
-        if (record->isFinished)
-        {
-            continue;
-        }
-
-        if (record->remotePathSize <= XFER_RECORD_TEXT_SIZE && record->localPathSize <= XFER_RECORD_TEXT_SIZE - record->remotePathSize)
-        {
-            return 1;
-        }
-        db->hasReadError = 1;
+        db->nextReadOffset += line.size + 1;
+        isFound = isValid && !record->isFinished;
     }
-    return 0;
+    return isFound;
 }
 
 // NOTE: Marked last: a crash in between runs the transfer again instead of losing it.
-static void tdbFinishPending(TransferDb* db, SysFile* finishedFile, TransferRecord* record)
+static void tdbFinishPending(TransferDb* db, SysFile* finishedFile, MemoryStack* scratch, TransferRecord* record)
 {
     record->isFinished = 1;
-    Str8 bytes = tdbGetRecordBytes(record);
-    if (!sysAppendFile(finishedFile, bytes) || !sysWriteAt(db->pending, record->pendingOffset, bytes))
+    if (!tdbAppendLine(finishedFile, scratch, record) ||
+        !sysWriteAt(db->pending, record->pendingOffset + TJSON_FINISHED_OFFSET, Str8Lit("1")))
     {
         db->hasWriteError = 1;
     }
 }
 
-void tdbAppendDone(TransferDb* db, TransferRecord* record)
+void tdbAppendDone(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
 {
-    tdbFinishPending(db, &db->done, record);
+    tdbFinishPending(db, &db->done, scratch, record);
 }
 
-void tdbAppendFailed(TransferDb* db, TransferRecord* record)
+void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
 {
-    tdbFinishPending(db, &db->failed, record);
+    tdbFinishPending(db, &db->failed, scratch, record);
 }
 
 #undef MM_SCOPE_NAME

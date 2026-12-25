@@ -1433,9 +1433,9 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         return 0;
     }
     g_App.pendingStart = mmStackGetMarkNamed(&g_App.pendingStack, "pending transfers");
-    Str8 pendingName = g_App.isScript ? Str8Lit("pending-test.bin") : Str8Lit("pending.bin");
-    Str8 doneName = g_App.isScript ? Str8Lit("done-test.bin") : Str8Lit("done.bin");
-    Str8 failedName = g_App.isScript ? Str8Lit("failed-test.bin") : Str8Lit("failed.bin");
+    Str8 pendingName = g_App.isScript ? Str8Lit("pending-test.jsonl") : Str8Lit("pending.jsonl");
+    Str8 doneName = g_App.isScript ? Str8Lit("done-test.jsonl") : Str8Lit("done.jsonl");
+    Str8 failedName = g_App.isScript ? Str8Lit("failed-test.jsonl") : Str8Lit("failed.jsonl");
     Str8 pendingPath = str8Concat(&g_App.permanent, exeDirectory, pendingName);
     Str8 donePath = str8Concat(&g_App.permanent, exeDirectory, doneName);
     Str8 failedPath = str8Concat(&g_App.permanent, exeDirectory, failedName);
@@ -1468,7 +1468,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     b32 isLoading = fiUpdate(&g_App.fileIndex);
 
     MemoryStackMark frameStart = mmStackGetMarkNamed(&g_App.frame, "file list");
-    b32 isTransferRunning = xferUpdate(&g_App.transferManager, &g_App.transferDb, sysGetSeconds());
+    b32 isTransferRunning = xferUpdate(&g_App.transferManager, &g_App.transferDb, &g_App.frame, sysGetSeconds());
     if (g_App.transferDb.hasReadError)
     {
         g_App.transferError = Str32Lit("Couldn't read every pending transfer.");

@@ -61,7 +61,7 @@ To add a test:
 
 - `playground.exe` and `rclone-app.exe` take the same flags.
 - `--ui-overlay`, first: opens the debug overlay and aims the script and dump at its widgets.
-- Under a script, `rclone-app.exe` uses `remotes-test.ini`, `app-test.ini`, `pending-test.bin`, `done-test.bin` and `failed-test.bin` beside the exe. Normal settings and transfers stay untouched.
+- Under a script, `rclone-app.exe` uses `remotes-test.ini`, `app-test.ini`, `pending-test.jsonl`, `done-test.jsonl` and `failed-test.jsonl` beside the exe. Normal settings and transfers stay untouched.
 - Under a script, file dialogs don't show: the app takes the paths of the script's last `dialog` command (`src/UiScript.h`).
 
 ### UI test scripts
@@ -109,8 +109,8 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - Upload...: the files picked in the Open dialog go into the open folder, plus a `.dir` when the folder has none (from the zero-byte `dir-marker` written beside the exe). Disabled while listing, on a failed listing, at the bucket list and in a listing cut at the 10,000 cap.
 - An existing target (a local file, or a name in the open folder's listing) asks Overwrite / Skip / Cancel all first, with "Apply to remaining" when more exist; nothing is written until every one is answered.
 - Nothing is copied yet: a transfer "runs" for 2 seconds, and every fourth one fails.
-- Chosen files are appended to `pending.bin` beside the exe through [TransferDb](src/TransferDb.h): fixed 4 KB records with UTF-8 paths. Both paths together must fit 4064 bytes.
-- The [transfer manager](src/Transfer.h) is a circular buffer of 128 slots. Pending records enter at its end in file order, and the first one runs. Once finished it leaves for `done.bin` or `failed.bin` and is marked finished in `pending.bin`, so a restart continues with the rest. No file shrinks yet.
+- Chosen files are appended to `pending.jsonl` beside the exe through [TransferDb](src/TransferDb.h), one JSON object per line ([TransferJson](src/TransferJson.h) writes and parses it). Both paths together must fit 4064 bytes of UTF-8.
+- The [transfer manager](src/Transfer.h) is a circular buffer of 128 slots. Pending records enter at its end in file order, and the first one runs. Once finished it leaves for `done.jsonl` or `failed.jsonl` and is marked finished in `pending.jsonl`, so a restart continues with the rest. No file shrinks yet.
 - The bottom bar shows how many slots are filled. Transfers... opens the window that lists them.
 - Not yet: folder transfers, drag and drop.
 
