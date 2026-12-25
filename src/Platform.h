@@ -192,5 +192,7 @@ typedef struct SysFile
 
 SysFile sysOpenFile(MemoryStack* scratch, Str8 path);
 b32 sysReadAt(SysFile file, uptr offset, void* data, uptr size);
+// Overwrites bytes the file already has.
+b32 sysWriteAt(SysFile file, uptr offset, Str8 data);
 b32 sysAppendFile(SysFile* file, Str8 data);
 b32 sysTruncateFile(SysFile* file, uptr size);

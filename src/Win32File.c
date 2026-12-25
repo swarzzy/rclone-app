@@ -75,11 +75,22 @@ b32 sysReadAt(SysFile file, uptr offset, void* data, uptr size)
         ReadFile(file.handle, data, (DWORD)size, &count, NULL) && count == size;
 }
 
-b32 sysAppendFile(SysFile* file, Str8 data)
+static b32 win32WriteAt(SysFile file, uptr offset, Str8 data)
 {
     DWORD count = 0;
-    if (data.size > UINT32_MAX || !win32Seek(*file, file->size) ||
-        !WriteFile(file->handle, data.data, (DWORD)data.size, &count, NULL) || count != data.size)
+    return data.size <= UINT32_MAX && win32Seek(file, offset) &&
+        WriteFile(file.handle, data.data, (DWORD)data.size, &count, NULL) && count == data.size;
+}
+
+b32 sysWriteAt(SysFile file, uptr offset, Str8 data)
+{
+    Assert(offset + data.size <= file.size);
+    return win32WriteAt(file, offset, data);
+}
+
+b32 sysAppendFile(SysFile* file, Str8 data)
+{
+    if (!win32WriteAt(*file, file->size, data))
     {
         return 0;
     }

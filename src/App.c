@@ -1086,14 +1086,8 @@ static void appDrawOverwritePrompt(UiContext* ui)
 // NOTE: Always at the bottom: how many slots are filled and the Transfers button.
 static void appDrawTransfersBar(UiContext* ui)
 {
-    u32 usedSlotCount = 0;
-    for (u32 i = 0; i < XFER_SLOT_COUNT; i += 1)
-    {
-        usedSlotCount += g_App.transferManager.slots[i].isUsed;
-    }
-
     char text[64];
-    i32 length = stbsp_snprintf(text, sizeof(text), "%u of %u transfer slots", usedSlotCount, XFER_SLOT_COUNT);
+    i32 length = stbsp_snprintf(text, sizeof(text), "%u of %u transfer slots", g_App.transferManager.usedSlotCount, XFER_SLOT_COUNT);
     uiBeginRow(ui);
     appDrawRowText(ui, appConvertAsciiToStr32(&g_App.frame, text, length), TextAlign_Left, 180.0f, APP_BUTTON_HEIGHT, APP_TEXT_COLOR);
     // NOTE: Not "Transfers": that is the window's id.
@@ -1108,7 +1102,7 @@ static void appDrawTransfersBar(UiContext* ui)
     uiEndRow(ui);
 }
 
-static void appDrawTransferRow(UiContext* ui, TransferRecord* slot)
+static void appDrawTransferRow(UiContext* ui, TransferRecord* slot, Str32 stateName)
 {
     Str32 remotePath = utf8ToStr32(&g_App.frame, xferGetRemotePath(slot));
     Str32 localPath = utf8ToStr32(&g_App.frame, xferGetLocalPath(slot));
@@ -1116,41 +1110,31 @@ static void appDrawTransferRow(UiContext* ui, TransferRecord* slot)
     uiBeginRow(ui);
     appDrawCell(ui, 0, isDownload ? Str32Lit("Down") : Str32Lit("Up"), TextAlign_Left, 40.0f, APP_BUTTON_HEIGHT);
     appDrawCell(ui, 1, appGetLastPathPart(remotePath), TextAlign_Left, 150.0f, APP_BUTTON_HEIGHT);
-    f32 targetWidth = fMax(uiGetRemainingLayoutWidth(ui) - APP_SIZE_WIDTH - UI_SPACING, 1.0f);
+    f32 targetWidth = fMax(uiGetRemainingLayoutWidth(ui) - APP_SIZE_WIDTH - 70.0f - 2.0f * UI_SPACING, 1.0f);
     appDrawCell(ui, 2, appGetTransferTarget(slot->direction, remotePath, localPath), TextAlign_Left, targetWidth, APP_BUTTON_HEIGHT);
     appDrawCell(ui, 3, appFormatSize(slot->size), TextAlign_Right, APP_SIZE_WIDTH, APP_BUTTON_HEIGHT);
+    appDrawCell(ui, 4, stateName, TextAlign_Left, 70.0f, APP_BUTTON_HEIGHT);
     uiEndRow(ui);
 }
 
 static void appDrawTransfers(UiContext* ui)
 {
-    TransferRecord* usedSlots[XFER_SLOT_COUNT];
-    u32 usedSlotCount = 0;
-    for (u32 i = 0; i < XFER_SLOT_COUNT; i += 1)
-    {
-        TransferRecord* slot = &g_App.transferManager.slots[i];
-        if (slot->isUsed)
-        {
-            usedSlots[usedSlotCount] = slot;
-            usedSlotCount += 1;
-        }
-    }
-
+    TransferManager* manager = &g_App.transferManager;
     uiBeginModal(ui, Str32Lit("Transfers"), 860.0f, 480.0f);
     // NOTE: Inside the padding the body scroll has no height limit to measure: take the panel's.
     f32 footerHeight = APP_BUTTON_HEIGHT + UI_SPACING;
     f32 listHeight = fMax(uiGetRemainingLayoutHeight(ui) - 2.0f * 12.0f - footerHeight, APP_BUTTON_HEIGHT);
     uiBeginScroll(ui, Str32Lit("Transfers body"), &g_App.transfersBodyScroll, 0, 0, 12.0f);
     uiBeginScroll(ui, Str32Lit("Transfer list"), &g_App.transferListScroll, 0, listHeight, 0.0f);
-    if (!usedSlotCount)
+    if (!manager->usedSlotCount)
     {
         appDrawMessage(ui, Str32Lit("No transfers."), APP_TEXT_COLOR);
     }
-    UiList list = uiBeginList(ui, usedSlotCount, APP_BUTTON_HEIGHT);
+    UiList list = uiBeginList(ui, manager->usedSlotCount, APP_BUTTON_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
         uiPushIndex(ui, i);
-        appDrawTransferRow(ui, usedSlots[i]);
+        appDrawTransferRow(ui, xferGetSlot(manager, i), i == 0 ? Str32Lit("running") : Str32Lit("queued"));
         uiPopId(ui);
     }
     uiEndList(ui, list);
@@ -1450,14 +1434,18 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     }
     g_App.pendingStart = mmStackGetMarkNamed(&g_App.pendingStack, "pending transfers");
     Str8 pendingName = g_App.isScript ? Str8Lit("pending-test.bin") : Str8Lit("pending.bin");
+    Str8 doneName = g_App.isScript ? Str8Lit("done-test.bin") : Str8Lit("done.bin");
+    Str8 failedName = g_App.isScript ? Str8Lit("failed-test.bin") : Str8Lit("failed.bin");
     Str8 pendingPath = str8Concat(&g_App.permanent, exeDirectory, pendingName);
-    if (!pendingPath.data)
+    Str8 donePath = str8Concat(&g_App.permanent, exeDirectory, doneName);
+    Str8 failedPath = str8Concat(&g_App.permanent, exeDirectory, failedName);
+    if (!pendingPath.data || !donePath.data || !failedPath.data)
     {
         return 0;
     }
-    if (!tdbOpen(&g_App.transferDb, &g_App.frame, pendingPath))
+    if (!tdbOpen(&g_App.transferDb, &g_App.frame, pendingPath, donePath, failedPath))
     {
-        g_App.transferError = Str32Lit("Couldn't open the pending transfers file.");
+        g_App.transferError = Str32Lit("Couldn't open the transfer files.");
     }
     remoteCreate(&g_App.remoteFileSource, remoteStack, &g_App.frame);
     fiCreate(&g_App.fileIndex, &g_App.remoteFileSource);
@@ -1480,10 +1468,14 @@ b32 appUpdate(SysInput* input, f32 dt)
     b32 isLoading = fiUpdate(&g_App.fileIndex);
 
     MemoryStackMark frameStart = mmStackGetMarkNamed(&g_App.frame, "file list");
-    xferUpdate(&g_App.transferManager, &g_App.transferDb);
+    b32 isTransferRunning = xferUpdate(&g_App.transferManager, &g_App.transferDb, sysGetSeconds());
     if (g_App.transferDb.hasReadError)
     {
         g_App.transferError = Str32Lit("Couldn't read every pending transfer.");
+    }
+    if (g_App.transferDb.hasWriteError)
+    {
+        g_App.transferError = Str32Lit("Couldn't save every finished transfer.");
     }
     if (!g_App.isScript && uiWantsPaste(g_App.ui, &frameInput))
     {
@@ -1562,7 +1554,8 @@ b32 appUpdate(SysInput* input, f32 dt)
     srunEndUpdate(&g_App.runner, &g_App.frame);
     sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
     mmStackRewind(&g_App.frame, frameStart);
-    return uiChanged || scriptRunning || shouldNavigate || shouldEditRemote || isLoading || shouldUpload || shouldDownload;
+    return uiChanged || scriptRunning || shouldNavigate || shouldEditRemote || isLoading || shouldUpload || shouldDownload ||
+        isTransferRunning;
 }
 
 void appRender(void)
