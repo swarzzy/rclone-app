@@ -1,7 +1,10 @@
 #pragma once
 
-// Three files of JSON lines (TransferJson.h): pending, done and failed transfers, each in the order they were added. A
-// finished transfer is appended to done or failed, then marked finished in pending. Nothing removes a line yet.
+// Three files of JSON lines: pending, done and failed transfers, each in the order they were added. A finished transfer
+// is appended to done or failed, then marked finished in pending. Nothing removes a line yet.
+//
+//     {"isFinished":0,"direction":"upload","remote":"bucket/a.txt","local":"C:\\a.txt","size":5}
+
 #include "Platform.h"
 
 #define XFER_RECORD_TEXT_SIZE 4064 // NOTE: Fills a TransferRecord up to 4 KB.

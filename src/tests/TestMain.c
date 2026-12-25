@@ -72,7 +72,6 @@ f64 sysGetSeconds(void)
 #include "RemoteFileSource.c"
 #include "FileIndex.c"
 #include "TransferDb.c"
-#include "TransferJson.c"
 #include "Transfer.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"

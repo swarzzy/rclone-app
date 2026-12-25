@@ -1,17 +1,33 @@
 #define MM_SCOPE_NAME "Transfer"
 
-#include "TransferDb.h"
-#include "TransferJson.h"
+#include "Json.h"
+#include "Strings.h"
+#include "Transfer.h"
 #include "Utf8.h"
 
 #include <string.h>
 
+// NOTE: Paths that fit a TransferRecord take at most JSON_ESCAPED_MAX times their size, and the rest is short.
+#define TDB_MAX_LINE_SIZE Kilobytes(32) // NOTE: Includes the newline.
+// NOTE: isFinished comes first and is one digit, so it can be changed in place.
+#define TDB_FINISHED_OFFSET (sizeof("{\"isFinished\":") - 1)
+
+typedef enum TransferField
+{
+    TransferField_IsFinished,
+    TransferField_Direction,
+    TransferField_Remote,
+    TransferField_Local,
+    TransferField_Size,
+    TransferField_Count
+} TransferField;
+
 // NOTE: Cuts off a last line with no newline.
 static b32 tdbTrimTornLine(SysFile* file, MemoryStack* scratch, Str8 path)
 {
-    uptr tailSize = file->size < TJSON_MAX_LINE_SIZE ? file->size : TJSON_MAX_LINE_SIZE;
+    uptr tailSize = file->size < TDB_MAX_LINE_SIZE ? file->size : TDB_MAX_LINE_SIZE;
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer file tail");
-    u8* tail = mmStackPush(scratch, TJSON_MAX_LINE_SIZE);
+    u8* tail = mmStackPush(scratch, TDB_MAX_LINE_SIZE);
     b32 ok = tail && sysReadAt(*file, file->size - tailSize, tail, tailSize);
     uptr tornSize = 0;
     while (ok && tornSize < tailSize && tail[tailSize - tornSize - 1] != '\n')
@@ -21,7 +37,7 @@ static b32 tdbTrimTornLine(SysFile* file, MemoryStack* scratch, Str8 path)
     mmStackRewind(scratch, mark);
 
     // NOTE: No line is that long: the file isn't ours, so leave it alone.
-    if (!ok || tornSize == TJSON_MAX_LINE_SIZE)
+    if (!ok || tornSize == TDB_MAX_LINE_SIZE)
     {
         return 0;
     }
@@ -65,11 +81,49 @@ b32 tdbSetRecordPaths(TransferRecord* record, MemoryStack* scratch, Str32 remote
     return doPathsFit;
 }
 
+static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
+{
+    Str32 noText = {0};
+    JsonField fields[TransferField_Count] =
+    {
+        [TransferField_IsFinished] = jsonMakeNumberField("isFinished", 0),
+        [TransferField_Direction] = jsonMakeTextField("direction", noText),
+        [TransferField_Remote] = jsonMakeTextField("remote", noText),
+        [TransferField_Local] = jsonMakeTextField("local", noText),
+        [TransferField_Size] = jsonMakeNumberField("size", 0),
+    };
+    if (!jsonReadObjectLine(scratch, line, fields, ArrayCount(fields)))
+    {
+        return 0;
+    }
+
+    b32 isUpload = str32Equals(fields[TransferField_Direction].text, Str32Lit("upload"));
+    if (!isUpload && !str32Equals(fields[TransferField_Direction].text, Str32Lit("download")))
+    {
+        return 0;
+    }
+    record->isFinished = fields[TransferField_IsFinished].number != 0;
+    record->direction = isUpload ? TransferDirection_Upload : TransferDirection_Download;
+    record->size = fields[TransferField_Size].number;
+    return tdbSetRecordPaths(record, scratch, fields[TransferField_Remote].text, fields[TransferField_Local].text);
+}
+
 static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferRecord* record)
 {
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer line");
-    Str8 line = tjsonWriteLine(scratch, record);
-    b32 ok = line.size && sysAppendFile(file, line);
+    Str32 remotePath = utf8ToStr32(scratch, xferGetRemotePath(record));
+    Str32 localPath = utf8ToStr32(scratch, xferGetLocalPath(record));
+    b32 isUpload = record->direction == TransferDirection_Upload;
+    JsonField fields[TransferField_Count] =
+    {
+        [TransferField_IsFinished] = jsonMakeNumberField("isFinished", record->isFinished != 0),
+        [TransferField_Direction] = jsonMakeTextField("direction", isUpload ? Str32Lit("upload") : Str32Lit("download")),
+        [TransferField_Remote] = jsonMakeTextField("remote", remotePath),
+        [TransferField_Local] = jsonMakeTextField("local", localPath),
+        [TransferField_Size] = jsonMakeNumberField("size", record->size),
+    };
+    Str8 line = jsonWriteObjectLine(scratch, fields, ArrayCount(fields));
+    b32 ok = remotePath.size && localPath.size && line.size && sysAppendFile(file, line);
     mmStackRewind(scratch, mark);
     return ok;
 }
@@ -89,7 +143,7 @@ static Str8 tdbReadLine(TransferDb* db, MemoryStack* stack)
 {
     Str8 line = {0};
     uptr remainingSize = db->pending.size - db->nextReadOffset;
-    uptr readSize = remainingSize < TJSON_MAX_LINE_SIZE ? remainingSize : TJSON_MAX_LINE_SIZE;
+    uptr readSize = remainingSize < TDB_MAX_LINE_SIZE ? remainingSize : TDB_MAX_LINE_SIZE;
     u8* data = mmStackPush(stack, readSize);
     if (!data || !sysReadAt(db->pending, db->nextReadOffset, data, readSize))
     {
@@ -112,7 +166,7 @@ b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* rec
     {
         MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer line");
         Str8 line = tdbReadLine(db, scratch);
-        b32 isValid = line.data && tjsonParseLine(scratch, line, record);
+        b32 isValid = line.data && tdbParseLine(scratch, line, record);
         mmStackRewind(scratch, mark);
 
         db->hasReadError |= !isValid;
@@ -132,7 +186,7 @@ static void tdbFinishPending(TransferDb* db, SysFile* finishedFile, MemoryStack*
 {
     record->isFinished = 1;
     if (!tdbAppendLine(finishedFile, scratch, record) ||
-        !sysWriteAt(db->pending, record->pendingOffset + TJSON_FINISHED_OFFSET, Str8Lit("1")))
+        !sysWriteAt(db->pending, record->pendingOffset + TDB_FINISHED_OFFSET, Str8Lit("1")))
     {
         db->hasWriteError = 1;
     }
