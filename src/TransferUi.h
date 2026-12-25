@@ -17,9 +17,10 @@
 
 typedef struct TransferUi TransferUi;
 
-// Lives on permanent and keeps every pointer. frame is rewound by the app after every update; pendingStack becomes its
-// own. Under a script the transfer files get test names. 0 when permanent is full.
-TransferUi* xferuiCreate(MemoryStack* permanent, MemoryStack* frame, MemoryStack pendingStack, ScriptRunner* runner, b32 isScript,
+// Lives on permanent and keeps every pointer. frame is rewound by the app after every update. Picked files stay on
+// permanent until the overwrite prompt is answered, then it is rewound: nothing else may push there meanwhile. Under a
+// script the transfer files get test names. 0 when permanent is full.
+TransferUi* xferuiCreate(MemoryStack* permanent, MemoryStack* frame, ScriptRunner* runner, b32 isScript,
     TextFont* font, Str8 exeDirectory);
 // Returns 1 while a transfer runs: keep updating.
 b32 xferuiUpdate(TransferUi* transferUi, f64 now);

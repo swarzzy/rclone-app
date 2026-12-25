@@ -35,6 +35,7 @@ typedef struct PendingTransfer
 
 struct TransferUi
 {
+    MemoryStack* permanent; // NOTE: Holds the picked files from pendingStart on, while there are any.
     MemoryStack* frame; // NOTE: Rewound by the app after every update.
     ScriptRunner* runner;
     b32 isScript;
@@ -48,7 +49,6 @@ struct TransferUi
     UiScroll transferListScroll;
     UiScroll transfersBodyScroll; // NOTE: Only pads the Transfers window; it never scrolls.
     UiScroll promptScroll; // NOTE: Only pads the overwrite prompt.
-    MemoryStack pendingStack;
     MemoryStackMark pendingStart;
     PendingTransfer* pendingTransfers;
     u32 pendingTransferCount;
@@ -58,7 +58,7 @@ struct TransferUi
     b32 shouldApplyToRemaining;
 };
 
-TransferUi* xferuiCreate(MemoryStack* permanent, MemoryStack* frame, MemoryStack pendingStack, ScriptRunner* runner, b32 isScript,
+TransferUi* xferuiCreate(MemoryStack* permanent, MemoryStack* frame, ScriptRunner* runner, b32 isScript,
     TextFont* font, Str8 exeDirectory)
 {
     mmStackGetMarkNamed(permanent, "transfers");
@@ -73,13 +73,12 @@ TransferUi* xferuiCreate(MemoryStack* permanent, MemoryStack* frame, MemoryStack
     }
 
     memset(transferUi, 0, sizeof(*transferUi));
+    transferUi->permanent = permanent;
     transferUi->frame = frame;
     transferUi->runner = runner;
     transferUi->isScript = isScript;
     transferUi->font = font;
     transferUi->dirMarkerPath = dirMarkerPath;
-    transferUi->pendingStack = pendingStack;
-    transferUi->pendingStart = mmStackGetMarkNamed(&transferUi->pendingStack, "pending transfers");
     if (!tdbOpen(&transferUi->db, frame, pendingPath, donePath, failedPath))
     {
         transferUi->error = Str32Lit("Couldn't open the transfer files.");
@@ -151,28 +150,28 @@ static b32 xferuiShowFolderDialog(TransferUi* transferUi, Str8* path)
     return sysShowFolderDialog(transferUi->frame, path);
 }
 
-// NOTE: Room for a batch of count transfers on the pending stack; a batch the prompt still holds is dropped.
+// NOTE: Room for a batch of count transfers on the permanent stack, until xferuiEndPending.
 static b32 xferuiBeginPending(TransferUi* transferUi, u32 count)
 {
-    mmStackRewind(&transferUi->pendingStack, transferUi->pendingStart);
-    transferUi->pendingTransferCount = 0;
+    Assert(!transferUi->pendingTransferCount); // NOTE: The prompt is modal: no new pick while a batch waits.
+    transferUi->pendingStart = mmStackGetMarkNamed(transferUi->permanent, "picked files");
     transferUi->promptedTransferIndex = 0;
     transferUi->shouldApplyToRemaining = 0;
     Str32 noPath = {0};
     transferUi->pendingDirMarkerPath = noPath;
     transferUi->error = noPath;
-    transferUi->pendingTransfers = mmStackPushAligned(&transferUi->pendingStack, count * sizeof(PendingTransfer), _Alignof(PendingTransfer));
+    transferUi->pendingTransfers = mmStackPushAligned(transferUi->permanent, count * sizeof(PendingTransfer), _Alignof(PendingTransfer));
     return transferUi->pendingTransfers != 0;
 }
 
-// NOTE: Copies the paths onto the pending stack. The caller made room for it with xferuiBeginPending.
+// NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending.
 static void xferuiAddPending(TransferUi* transferUi, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size, b32 doesTargetExist)
 {
     PendingTransfer pending =
     {
         .direction = direction,
-        .remotePath = appJoinText(&transferUi->pendingStack, remotePath, Str32Lit("")),
-        .localPath = appJoinText(&transferUi->pendingStack, localPath, Str32Lit("")),
+        .remotePath = appJoinText(transferUi->permanent, remotePath, Str32Lit("")),
+        .localPath = appJoinText(transferUi->permanent, localPath, Str32Lit("")),
         .size = size,
         .doesTargetExist = doesTargetExist,
     };
@@ -185,6 +184,13 @@ static void xferuiAddPending(TransferUi* transferUi, TransferDirection direction
     {
         transferUi->error = Str32Lit("Couldn't queue every file.");
     }
+}
+
+static void xferuiEndPending(TransferUi* transferUi)
+{
+    transferUi->pendingTransferCount = 0;
+    transferUi->isOverwritePromptShown = 0;
+    mmStackRewind(transferUi->permanent, transferUi->pendingStart);
 }
 
 // NOTE: Shows the overwrite prompt for the next existing target. When none is left, writes the batch to the
@@ -200,7 +206,6 @@ static void xferuiContinuePending(TransferUi* transferUi)
         }
         transferUi->promptedTransferIndex += 1;
     }
-    transferUi->isOverwritePromptShown = 0;
     MemoryStack* frame = transferUi->frame;
     b32 isAnyQueued = 0;
     for (u32 i = 0; i < transferUi->pendingTransferCount; i += 1)
@@ -229,7 +234,7 @@ static void xferuiContinuePending(TransferUi* transferUi)
             transferUi->error = Str32Lit("Couldn't queue the folder's .dir.");
         }
     }
-    transferUi->pendingTransferCount = 0;
+    xferuiEndPending(transferUi);
 }
 
 // NOTE: One selected file goes where the save dialog says; several go into the folder the folder dialog picks.
@@ -311,7 +316,7 @@ void xferuiStartUploads(TransferUi* transferUi, FileIndex* index)
     Str32 dirPrefix = appJoinText(frame, index->dirPath, Str32Lit("/"));
     if (!index->hasDirMarker)
     {
-        transferUi->pendingDirMarkerPath = appJoinText(&transferUi->pendingStack, dirPrefix, Str32Lit(".dir"));
+        transferUi->pendingDirMarkerPath = appJoinText(transferUi->permanent, dirPrefix, Str32Lit(".dir"));
     }
     for (u32 i = 0; i < pathCount; i += 1)
     {
@@ -374,8 +379,7 @@ static void xferuiDrawOverwritePrompt(TransferUi* transferUi, UiContext* ui)
     }
     else if (shouldCancelAll)
     {
-        transferUi->pendingTransferCount = 0;
-        transferUi->isOverwritePromptShown = 0;
+        xferuiEndPending(transferUi);
     }
 }
 

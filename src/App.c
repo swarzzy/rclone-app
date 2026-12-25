@@ -937,12 +937,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     appLoadRemoteSettings();
     g_App.folderIcon = appLoadIcon(exeDirectory, Str8Lit("folder.png"));
     g_App.fileIcon = appLoadIcon(exeDirectory, Str8Lit("file.png"));
-    MemoryStack pendingStack = mmStackReserve(Megabytes(64));
-    if (!pendingStack.memory)
-    {
-        return 0;
-    }
-    g_App.transferUi = xferuiCreate(&g_App.permanent, &g_App.frame, pendingStack, &g_App.runner, g_App.isScript, g_App.font, exeDirectory);
+    g_App.transferUi = xferuiCreate(&g_App.permanent, &g_App.frame, &g_App.runner, g_App.isScript, g_App.font, exeDirectory);
     if (!g_App.transferUi)
     {
         return 0;
