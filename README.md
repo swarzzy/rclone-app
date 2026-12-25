@@ -45,7 +45,7 @@ FAIL BaseArrayCount C:\code\rclone-app\src\tests/BaseTests.c(6): ArrayCount(a) =
 
 - `rclone-app-tests.exe <filter>` runs the tests whose name contains the filter.
 - One `src/tests/<Module>Tests.c` per tested module. UI logic runs headlessly with renderer and platform stubs; the renderer stub keeps textures in the real texture store, emptied before each test.
-- Remote listing tests run on the rclone stub in `src/tests/RemoteFileSourceTests.c`: an in-process `RcloneRPC` answering `operations/list`, `operations/copyfile`, `core/stats`, `job/status` and `job/stop` in rclone's reply shapes, with error and slow-job injection. `src/tests/TransferTests.c` runs the transfer queue on it.
+- Remote listing tests run on the rclone stub in `src/tests/RemoteFileSourceTests.c`: an in-process `RcloneRPC` answering `operations/list`, `operations/copyfile`, `core/stats`, `job/status` and `job/stop` in rclone's reply shapes, with error and slow-job injection.
 - The librclone test lists an in-process S3 server over loopback, anonymous, with in-memory objects from `src/tests/S3Fixture.txt` ([fixture format](#fixture-format)).
 - Never use a function pointer as a test's identity: the link's `/OPT:REF` folds identical functions to one address.
 
@@ -61,7 +61,7 @@ To add a test:
 
 - `playground.exe` and `rclone-app.exe` take the same flags.
 - `--ui-overlay`, first: opens the debug overlay and aims the script and dump at its widgets.
-- Under a script, `rclone-app.exe` uses `remotes-test.ini`, `app-test.ini`, `done-test.jsonl` and `failed-test.jsonl` beside the exe. Normal settings and history stay untouched.
+- Under a script, `rclone-app.exe` uses `remotes-test.ini`, `app-test.ini` and `pending-test.bin` beside the exe. Normal settings and transfers stay untouched.
 - Under a script, file dialogs don't show: the app takes the paths of the script's last `dialog` command (`src/UiScript.h`).
 
 ### UI test scripts
@@ -106,16 +106,11 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 
 - Click selects a file, Ctrl+click adds or removes one, Shift+click selects a range; the status line shows the count and size.
 - Download...: one selected file through the Save dialog, several into the folder the folder dialog picks.
-- Upload...: the files picked in the Open dialog go into the open folder, plus a `.dir` when the folder has none (from the zero-byte `dir-marker` written beside the exe). The folder is listed again when the uploads end. Disabled while listing, on a failed listing, at the bucket list and in a listing cut at the 10,000 cap.
-- An existing target (a local file, or a name in the open folder's listing) asks Overwrite / Skip / Cancel all first, with "Apply to remaining" when more exist; nothing starts until every one is answered.
-- The [transfer queue](src/Transfer.h) runs each file as its own rclone `operations/copyfile` job (`_async`), at most 4 at a time, polling `job/status` and the job's `core/stats` bytes every 0.2 s.
-- Pending shows the four running slots above the FIFO queue in 64 KB blocks. Both paths together must fit a block (about 16K characters). Pending blocks go back as transfers start. Cancel and Cancel all move transfers to Failed.
-- Finished transfers append to `done.jsonl` or `failed.jsonl` beside the exe. They survive restarts and remote changes. Clear truncates both files. The picker, Add remote and Edit remote stay disabled while transfers run or wait.
-- Done and Failed show the newest 2048 and 1024 entries respectively, newest first. Their fixed UTF-32 rings use about 41 MB. Slots clip local paths to 2048 characters, remote paths to 1088 and errors to 1024. The files retain the full text up to the JSON line limit. An oversized append stays in memory and triggers a write error.
-- [TransferDb](src/TransferDb.h) appends and reads history. Startup scans backwards in 64 KB chunks and reads the tail once. After loading, the queue trims any unterminated last line. Malformed lines are skipped.
-- A scanned line over 256 KiB (including its newline), an unterminated suffix over 256 KiB or a startup window over 256 MiB means corrupt history. Startup clears only the affected file and shows a warning. The total file size is unrestricted. I/O or allocation failures preserve the file and show an error separately from queue errors.
-- The JSONL writer and rclone requests share the string escaper. Both history and rclone replies use the streaming reader in `Json.c`.
-- The bottom bar shows running and queued counts, bytes across all three tabs and Transfers... to open the window.
+- Upload...: the files picked in the Open dialog go into the open folder, plus a `.dir` when the folder has none (from the zero-byte `dir-marker` written beside the exe). Disabled while listing, on a failed listing, at the bucket list and in a listing cut at the 10,000 cap.
+- An existing target (a local file, or a name in the open folder's listing) asks Overwrite / Skip / Cancel all first, with "Apply to remaining" when more exist; nothing is written until every one is answered.
+- Nothing is copied yet. Chosen files are appended to `pending.bin` beside the exe through [TransferDb](src/TransferDb.h): fixed 4 KB records with UTF-8 paths. Both paths together must fit 3524 bytes. Nothing removes a record.
+- Every update the [transfer manager](src/Transfer.h) fills its free slots, 128 in all, with the next pending records, in file order. After a restart it reads the file from the start.
+- The bottom bar shows how many slots are filled. Transfers... opens the window that lists them.
 - Not yet: folder transfers, drag and drop.
 
 ### Fake S3 server
