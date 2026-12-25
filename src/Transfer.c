@@ -1,6 +1,7 @@
 #include "Transfer.h"
 
-TransferRecord* xferGetSlot(TransferManager* manager, u32 index)
+// NOTE: index counts from the running transfer.
+static TransferRecord* xferGetSlot(TransferManager* manager, u32 index)
 {
     Assert(index < XFER_SLOT_COUNT);
     return &manager->slots[(manager->firstSlot + index) % XFER_SLOT_COUNT];

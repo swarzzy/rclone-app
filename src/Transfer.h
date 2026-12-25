@@ -5,7 +5,10 @@
 //
 //     tdbAppendPending(&db, scratch, TransferDirection_Download, remotePath, localPath, size);
 //     b32 isActive = xferUpdate(&manager, &db, scratch, sysGetSeconds());   // every update
-//     for (u32 i = 0; i < manager.usedSlotCount; i += 1) { ... xferGetSlot(&manager, i) ... }   // 0 is running
+//     for (u32 i = 0; i < manager.usedSlotCount; i += 1)   // 0 is running
+//     {
+//         TransferRecord* slot = &manager.slots[(manager.firstSlot + i) % XFER_SLOT_COUNT];
+//     }
 
 #include "TransferDb.h"
 
@@ -24,7 +27,5 @@ typedef struct TransferManager
 
 // now is from sysGetSeconds. Returns 1 while a transfer runs: keep updating.
 b32 xferUpdate(TransferManager* manager, TransferDb* db, MemoryStack* scratch, f64 now);
-// index counts from the running transfer.
-TransferRecord* xferGetSlot(TransferManager* manager, u32 index);
 Str8 xferGetRemotePath(const TransferRecord* record);
 Str8 xferGetLocalPath(const TransferRecord* record);

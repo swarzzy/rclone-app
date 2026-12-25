@@ -1133,8 +1133,9 @@ static void appDrawTransfers(UiContext* ui)
     UiList list = uiBeginList(ui, manager->usedSlotCount, APP_BUTTON_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
+        TransferRecord* slot = &manager->slots[(manager->firstSlot + i) % XFER_SLOT_COUNT];
         uiPushIndex(ui, i);
-        appDrawTransferRow(ui, xferGetSlot(manager, i), i == 0 ? Str32Lit("running") : Str32Lit("queued"));
+        appDrawTransferRow(ui, slot, i == 0 ? Str32Lit("running") : Str32Lit("queued"));
         uiPopId(ui);
     }
     uiEndList(ui, list);
