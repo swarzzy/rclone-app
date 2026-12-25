@@ -1113,7 +1113,6 @@ static void appDrawTransferRow(UiContext* ui, TransferRecord* slot)
     Str32 remotePath = utf8ToStr32(&g_App.frame, xferGetRemotePath(slot));
     Str32 localPath = utf8ToStr32(&g_App.frame, xferGetLocalPath(slot));
     b32 isDownload = slot->direction == TransferDirection_Download;
-    uiPushIndex(ui, slot->transferId);
     uiBeginRow(ui);
     appDrawCell(ui, 0, isDownload ? Str32Lit("Down") : Str32Lit("Up"), TextAlign_Left, 40.0f, APP_BUTTON_HEIGHT);
     appDrawCell(ui, 1, appGetLastPathPart(remotePath), TextAlign_Left, 150.0f, APP_BUTTON_HEIGHT);
@@ -1121,7 +1120,6 @@ static void appDrawTransferRow(UiContext* ui, TransferRecord* slot)
     appDrawCell(ui, 2, appGetTransferTarget(slot->direction, remotePath, localPath), TextAlign_Left, targetWidth, APP_BUTTON_HEIGHT);
     appDrawCell(ui, 3, appFormatSize(slot->size), TextAlign_Right, APP_SIZE_WIDTH, APP_BUTTON_HEIGHT);
     uiEndRow(ui);
-    uiPopId(ui);
 }
 
 static void appDrawTransfers(UiContext* ui)
@@ -1151,7 +1149,9 @@ static void appDrawTransfers(UiContext* ui)
     UiList list = uiBeginList(ui, usedSlotCount, APP_BUTTON_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
+        uiPushIndex(ui, i);
         appDrawTransferRow(ui, usedSlots[i]);
+        uiPopId(ui);
     }
     uiEndList(ui, list);
     uiEndScroll(ui);

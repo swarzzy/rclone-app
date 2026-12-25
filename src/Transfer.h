@@ -14,7 +14,6 @@
 typedef struct TransferManager
 {
     TransferRecord slots[XFER_SLOT_COUNT];
-    u32 nextTransferId;
 } TransferManager;
 
 void xferUpdate(TransferManager* manager, TransferDb* db);

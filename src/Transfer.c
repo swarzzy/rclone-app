@@ -16,8 +16,6 @@ void xferUpdate(TransferManager* manager, TransferDb* db)
             return;
         }
         record.isUsed = 1;
-        record.transferId = manager->nextTransferId;
-        manager->nextTransferId += 1;
         *slot = record;
     }
 }

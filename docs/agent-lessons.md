@@ -20,3 +20,4 @@
 - 2026-12-22: #114: read "can't we just start pack over?" as emptying the glyph cache and changed the task; the owner wanted the cache kept. When a short question can mean two designs, say which one you read before changing the task.
 - 2026-12-22: `/learn` proposed test-running tips for README.md. Tips for agents go in docs/agent-env.md; README.md only describes the project.
 - 2026-12-23: The growable atlas plan kept uploading whole rows because the old block storage did. When storage changes, recheck each limit it imposed instead of carrying it over.
+- 2026-12-25: PR 122 copied #109's whole slot layout, including fields nothing used yet, and cut a torn record off the file silently. Keep only the fields the current step uses; log every repair of a file.

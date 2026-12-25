@@ -108,7 +108,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - Download...: one selected file through the Save dialog, several into the folder the folder dialog picks.
 - Upload...: the files picked in the Open dialog go into the open folder, plus a `.dir` when the folder has none (from the zero-byte `dir-marker` written beside the exe). Disabled while listing, on a failed listing, at the bucket list and in a listing cut at the 10,000 cap.
 - An existing target (a local file, or a name in the open folder's listing) asks Overwrite / Skip / Cancel all first, with "Apply to remaining" when more exist; nothing is written until every one is answered.
-- Nothing is copied yet. Chosen files are appended to `pending.bin` beside the exe through [TransferDb](src/TransferDb.h): fixed 4 KB records with UTF-8 paths. Both paths together must fit 3524 bytes. Nothing removes a record.
+- Nothing is copied yet. Chosen files are appended to `pending.bin` beside the exe through [TransferDb](src/TransferDb.h): fixed 4 KB records with UTF-8 paths. Both paths together must fit 4072 bytes. Nothing removes a record.
 - Every update the [transfer manager](src/Transfer.h) fills its free slots, 128 in all, with the next pending records, in file order. After a restart it reads the file from the start.
 - The bottom bar shows how many slots are filled. Transfers... opens the window that lists them.
 - Not yet: folder transfers, drag and drop.

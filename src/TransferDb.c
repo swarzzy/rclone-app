@@ -18,7 +18,13 @@ b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 path)
     }
 
     uptr tornSize = db->file.size % sizeof(TransferRecord);
-    return !tornSize || sysTruncateFile(&db->file, db->file.size - tornSize);
+    if (!tornSize)
+    {
+        return 1;
+    }
+
+    LogError("the pending transfers file ends in a half-written record: cutting off its last %llu bytes", (unsigned long long)tornSize);
+    return sysTruncateFile(&db->file, db->file.size - tornSize);
 }
 
 b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size)
@@ -27,13 +33,11 @@ b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection dir
     Str8 remote = utf8FromStr32(scratch, remotePath);
     Str8 local = utf8FromStr32(scratch, localPath);
     b32 ok = 0;
-    if (remote.size && local.size && remote.size + local.size <= XFER_MAX_PATHS_SIZE)
+    if (remote.size && local.size && remote.size + local.size <= XFER_RECORD_TEXT_SIZE)
     {
         TransferRecord record =
         {
-            .dbId.value = db->file.size / sizeof(TransferRecord) + 1,
             .size = size,
-            .state = TransferState_Queued,
             .direction = direction,
             .remotePathSize = (u32)remote.size,
             .localPathSize = (u32)local.size,
@@ -63,7 +67,7 @@ b32 tdbReadNextPending(TransferDb* db, TransferRecord* record)
         }
         db->nextReadOffset += sizeof(*record);
 
-        if (record->remotePathSize <= XFER_MAX_PATHS_SIZE && record->localPathSize <= XFER_MAX_PATHS_SIZE - record->remotePathSize)
+        if (record->remotePathSize <= XFER_RECORD_TEXT_SIZE && record->localPathSize <= XFER_RECORD_TEXT_SIZE - record->remotePathSize)
         {
             return 1;
         }
