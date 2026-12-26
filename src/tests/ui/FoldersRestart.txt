@@ -11,7 +11,7 @@ wait "1 of 128 transfer slots" present
 wait "0 of 128 transfer slots" present 5
 wait drop present
 click drop
-wait tree present
+wait old.txt present
 click tree
 wait a.txt present
 click a.txt
