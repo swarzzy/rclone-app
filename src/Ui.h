@@ -89,6 +89,10 @@
 // DRAWING
 // Widgets push quads into the caller's DrawList with a clip rect and a texture (slot 0 is plain white, icons are
 // sprites from the UI atlas (UiAtlas.h), glyphs come from the text atlas).
+// uiDrawBox draws a widget's box from a UiBoxStyle: fill, border, corner radius. Any radius comes from one circle sprite cut
+// into nine slices; without the sprite the corners are square. Text fields, dropdowns, their lists and checkboxes have a
+// border; buttons, sliders, progress bars, scrollbar thumbs and a dropdown list's highlight are only rounded; list rows, tabs,
+// splitters, windows and modals are square.
 //
 // TEXT
 // Text.h does fonts, layout and the glyph atlas; the UI passes it the DrawList and the clip. Widgets draw their label
@@ -245,6 +249,17 @@ typedef struct UiWindow
     f32 height;
     b32 maximized;
 } UiWindow;
+
+// NOTE: How a box looks. A border needs an opaque fill: the fill is drawn over a box of the border's color.
+typedef struct UiBoxStyle
+{
+    u32 fill;
+    u32 border; // NOTE: One physical pixel wide, inside the box. 0 draws none.
+    f32 radius; // NOTE: 96-DPI units, at most half the box's shorter side.
+} UiBoxStyle;
+
+// NOTE: Draws a box, rect in window pixels, moved to whole ones so its edges are sharp. No layout, no input.
+void uiDrawBox(UiContext* ui, UiRect rect, const UiBoxStyle* style);
 
 // NOTE: At the root, open a clipped window body. The caller owns restore bounds in 96-DPI units and calls this
 // while shown is true. Close clears shown. Pair with uiEndWindow even if Close was clicked this frame.

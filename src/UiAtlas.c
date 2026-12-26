@@ -72,6 +72,7 @@ static void uiLoadSprites(MemoryStack* stack, MemoryStack* scratch, Str8 exeDire
         [UiSprite_File] = "file.png",
         [UiSprite_Cloud] = "cloud.png",
         [UiSprite_Arrows] = "arrows.png",
+        [UiSprite_Circle] = "circle.png",
     };
     // NOTE: The debug overlay's icons are compiled in. Str8's data pointer is mutable; the decoder only reads.
     const Str8 embeddedPngs[UiSprite_Count] =

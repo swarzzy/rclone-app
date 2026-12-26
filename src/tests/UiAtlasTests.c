@@ -92,6 +92,7 @@ static void testExpectSpritesInAtlas(void)
     testExpectFileSpriteInAtlas(UiSprite_File, Str8Lit("assets/icons/file.png"), isTaken);
     testExpectFileSpriteInAtlas(UiSprite_Cloud, Str8Lit("assets/icons/cloud.png"), isTaken);
     testExpectFileSpriteInAtlas(UiSprite_Arrows, Str8Lit("assets/icons/arrows.png"), isTaken);
+    testExpectFileSpriteInAtlas(UiSprite_Circle, Str8Lit("assets/icons/circle.png"), isTaken);
     testExpectEmbeddedSpriteInAtlas(UiSprite_Maximize, g_DebugWindowMaximizePng, sizeof(g_DebugWindowMaximizePng), isTaken);
     testExpectEmbeddedSpriteInAtlas(UiSprite_Close, g_DebugWindowClosePng, sizeof(g_DebugWindowClosePng), isTaken);
 }
@@ -133,12 +134,138 @@ Test(SpritePush)
     Require(g_TestDrawList.vertexCount == 4);
     // NOTE: 20x40 texels drawn 40x40: the 10 texels of padding are 20 pixels wide and 10 tall.
     DrawVertex topLeft = g_TestDrawList.vertices[0];
-    DrawVertex bottomRight = g_TestDrawList.vertices[2];
+    DrawVertex bottomRight = g_TestDrawList.vertices[3];
     Expect(topLeft.position.x == 80.0f && topLeft.position.y == 190.0f);
     Expect(bottomRight.position.x == 160.0f && bottomRight.position.y == 250.0f);
     Expect(topLeft.uv.x == 10.0f / 128.0f && topLeft.uv.y == 30.0f / 256.0f);
     Expect(bottomRight.uv.x == 50.0f / 128.0f && bottomRight.uv.y == 90.0f / 256.0f);
     ExpectEq(topLeft.color, color);
+}
+
+Test(SpritePushNineSlices)
+{
+    u32 texture = rCreateTexture("sprites", 0, 128, 256, RenderFormat_R8);
+    Require(texture != RENDER_WHITE_TEXTURE);
+    Sprite sprite =
+    {
+        .texture = texture,
+        .rect =
+        {
+            .x0 = 16,
+            .y0 = 64,
+            .x1 = 48,
+            .y1 = 96,
+        },
+        .padding = 8,
+        .cornerSize = 4.0f,
+        .shader = DrawShader_DistanceField,
+    };
+    DrawRect clip = {0};
+    rListReset(&g_TestDrawList, clip);
+    u32 color = DrawColor(1, 2, 3, 4);
+    rListPushSprite(&g_TestDrawList, clip, &sprite, 100.0f, 200.0f, 60.0f, 30.0f, color);
+
+    // NOTE: 16 texels are 4 pixels in a corner, so the 8 texels of padding are 2.
+    static const f32 xs[] = {98.0f, 104.0f, 156.0f, 162.0f};
+    static const f32 ys[] = {198.0f, 204.0f, 226.0f, 232.0f};
+    static const f32 us[] = {8.0f / 128.0f, 32.0f / 128.0f, 32.0f / 128.0f, 56.0f / 128.0f};
+    static const f32 vs[] = {56.0f / 256.0f, 80.0f / 256.0f, 80.0f / 256.0f, 104.0f / 256.0f};
+    ExpectEq(g_TestDrawList.commandCount, 1);
+    ExpectEq(g_TestDrawList.commands[0].shader, DrawShader_DistanceField);
+    Require(g_TestDrawList.vertexCount == 16);
+    for (u32 i = 0; i < 16; i += 1)
+    {
+        DrawVertex vertex = g_TestDrawList.vertices[i];
+        Expect(vertex.position.x == xs[i % 4] && vertex.position.y == ys[i / 4]);
+        Expect(vertex.uv.x == us[i % 4] && vertex.uv.y == vs[i / 4]);
+        ExpectEq(vertex.color, color);
+    }
+
+    // NOTE: Every quad covers its own cell of the grid.
+    Require(g_TestDrawList.indexCount == 54);
+    for (u32 quad = 0; quad < 9; quad += 1)
+    {
+        const u32* indices = g_TestDrawList.indices + 6 * quad;
+        u32 topLeft = quad / 3 * 4 + quad % 3;
+        ExpectEq(indices[0], topLeft);
+        ExpectEq(indices[1], topLeft + 1);
+        ExpectEq(indices[2], topLeft + 5);
+        ExpectEq(indices[3], topLeft);
+        ExpectEq(indices[4], topLeft + 5);
+        ExpectEq(indices[5], topLeft + 4);
+    }
+}
+
+// NOTE: The rounded rect whose 16 vertices start at firstVertex, without the sprite's padding.
+static void testExpectRoundedRect(u32 firstVertex, UiRect rect, f32 radius, u32 color)
+{
+    Require(firstVertex + 16 <= g_TestDrawList.vertexCount);
+    const DrawVertex* vertices = g_TestDrawList.vertices + firstVertex;
+    ExpectEq(vertices[0].color, color);
+    Expect(vertices[5].position.x == rect.x + radius && vertices[5].position.y == rect.y + radius);
+    Expect(vertices[10].position.x == rect.x + rect.w - radius && vertices[10].position.y == rect.y + rect.h - radius);
+    // NOTE: The PNG has 8 texels of padding around 24 texels of radius.
+    Expect(fAbs(vertices[0].position.x - (rect.x - radius / 3.0f)) < 0.001f);
+    Expect(fAbs(vertices[15].position.y - (rect.y + rect.h + radius / 3.0f)) < 0.001f);
+}
+
+Test(UiBox)
+{
+    testLoadSprites(512, 512, Str8Lit(""));
+    UiBoxStyle style =
+    {
+        .fill = DrawColor(1, 2, 3, 255),
+        .border = DrawColor(4, 5, 6, 255),
+        .radius = 4.0f,
+    };
+    static const f32 scales[] = {1.0f, 1.25f, 1.5f};
+    for (u32 i = 0; i < ArrayCount(scales); i += 1)
+    {
+        UiContext* ui = testUiReset();
+        SysInput input = testUiInput(scales[i]);
+        uiBegin(ui, &input, &g_TestDrawList);
+        // NOTE: Edges at 10.5, 20.25, 111.0 and 50.75 go to the nearest whole pixels.
+        uiDrawBox(ui, uiMakeRect(10.5f, 20.25f, 100.5f, 30.5f), &style);
+        ExpectEq(g_TestDrawList.vertexCount, 32);
+        ExpectEq(g_TestDrawList.commandCount, 1);
+        f32 radius = 4.0f * scales[i];
+        testExpectRoundedRect(0, uiMakeRect(11.0f, 20.0f, 100.0f, 31.0f), radius, style.border);
+        testExpectRoundedRect(16, uiMakeRect(12.0f, 21.0f, 98.0f, 29.0f), radius - 1.0f, style.fill);
+        uiEnd(ui);
+    }
+}
+
+Test(UiBoxLimits)
+{
+    testLoadSprites(512, 512, Str8Lit(""));
+    UiContext* ui = testUiReset();
+    SysInput input = testUiInput(1.0f);
+    UiBoxStyle style =
+    {
+        .fill = DrawColor(1, 2, 3, 255),
+        .radius = 40.0f,
+    };
+    uiBegin(ui, &input, &g_TestDrawList);
+    uiDrawBox(ui, uiMakeRect(10.0f, 20.0f, 100.0f, 30.0f), &style);
+    ExpectEq(g_TestDrawList.vertexCount, 16);
+    testExpectRoundedRect(0, uiMakeRect(10.0f, 20.0f, 100.0f, 30.0f), 15.0f, style.fill);
+
+    // NOTE: No room inside the border: only the border's box.
+    style.border = DrawColor(4, 5, 6, 255);
+    uiDrawBox(ui, uiMakeRect(10.0f, 20.0f, 100.0f, 2.0f), &style);
+    ExpectEq(g_TestDrawList.vertexCount, 32);
+
+    // NOTE: Square corners take plain rects, and so does a missing sprite.
+    style.radius = 0.0f;
+    uiDrawBox(ui, uiMakeRect(10.0f, 20.0f, 100.0f, 30.0f), &style);
+    ExpectEq(g_TestDrawList.vertexCount, 40);
+    memset(&g_UiAtlas, 0, sizeof(g_UiAtlas));
+    style.radius = 4.0f;
+    uiDrawBox(ui, uiMakeRect(10.0f, 20.0f, 100.0f, 30.0f), &style);
+    ExpectEq(g_TestDrawList.vertexCount, 48);
+    ExpectEq(g_TestDrawList.commands[g_TestDrawList.commandCount - 1].texture, RENDER_WHITE_TEXTURE);
+    Expect(g_TestDrawList.vertices[44].position.x == 11.0f && g_TestDrawList.vertices[46].position.y == 49.0f);
+    uiEnd(ui);
 }
 
 Test(UiAtlasLoadsIcons)
@@ -161,7 +288,7 @@ Test(UiAtlasGrows)
     const Sprite* sprite = uiGetSprite(UiSprite_Folder);
     rListPushSprite(&g_TestDrawList, clip, sprite, 0.0f, 0.0f, 20.0f, 20.0f, 0);
     Require(g_TestDrawList.vertexCount == 4);
-    Expect(g_TestDrawList.vertices[2].uv.y == (f32)(sprite->rect.y1 + sprite->padding) / 256.0f);
+    Expect(g_TestDrawList.vertices[3].uv.y == (f32)(sprite->rect.y1 + sprite->padding) / 256.0f);
 }
 
 Test(UiAtlasFullOrMissingGivesPlaceholder)

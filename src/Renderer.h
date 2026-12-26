@@ -87,6 +87,7 @@ typedef struct Sprite
     u32 texture;
     DrawRect rect; // NOTE: The visible shape's box, in texels.
     i32 padding; // NOTE: Texels of distance field around rect. They are drawn too: the edge's soft pixels can reach there.
+    f32 cornerSize; // NOTE: Pixels on screen. Above 0: nine slices, cut at the sprite's middle. 0: one stretched quad.
     DrawShader shader;
 } Sprite;
 
@@ -215,25 +216,56 @@ static inline void rListPushSprite(DrawList* list, DrawRect clip, const Sprite* 
     const RenderTextureInfo* info = rGetTexture(sprite->texture);
     Assert(info);
     DrawRect rect = sprite->rect;
+    f32 rectWidth = (f32)(rect.x1 - rect.x0);
+    f32 rectHeight = (f32)(rect.y1 - rect.y0);
     f32 padding = (f32)sprite->padding;
-    f32 paddingX = padding * w / (f32)(rect.x1 - rect.x0);
-    f32 paddingY = padding * h / (f32)(rect.y1 - rect.y0);
-    f32 x0 = x - paddingX;
-    f32 y0 = y - paddingY;
-    f32 x1 = x + w + paddingX;
-    f32 y1 = y + h + paddingY;
-    f32 u0 = ((f32)rect.x0 - padding) / (f32)info->width;
-    f32 v0 = ((f32)rect.y0 - padding) / (f32)info->height;
-    f32 u1 = ((f32)rect.x1 + padding) / (f32)info->width;
-    f32 v1 = ((f32)rect.y1 + padding) / (f32)info->height;
-    DrawVertex vertices[4] =
+    b32 isSliced = sprite->cornerSize > 0.0f;
+    f32 corner = sprite->cornerSize;
+    f32 paddingX = padding * (isSliced ? 2.0f * corner : w) / rectWidth;
+    f32 paddingY = padding * (isSliced ? 2.0f * corner : h) / rectHeight;
+
+    // NOTE: A grid of vertices, 2 on each side, or 4 when sliced. The two in the middle are at the corners' inner ends and both
+    // take the sprite's middle, so what is between them stretches one line of texels.
+    u32 last = isSliced ? 3 : 1;
+    f32 middleU = 0.5f * (f32)(rect.x0 + rect.x1);
+    f32 middleV = 0.5f * (f32)(rect.y0 + rect.y1);
+    f32 xs[4] = {x - paddingX, x + corner, x + w - corner};
+    f32 ys[4] = {y - paddingY, y + corner, y + h - corner};
+    f32 us[4] = {(f32)rect.x0 - padding, middleU, middleU};
+    f32 vs[4] = {(f32)rect.y0 - padding, middleV, middleV};
+    xs[last] = x + w + paddingX;
+    ys[last] = y + h + paddingY;
+    us[last] = (f32)rect.x1 + padding;
+    vs[last] = (f32)rect.y1 + padding;
+
+    DrawVertex vertices[16];
+    u32 vertexCount = 0;
+    u32 indices[54];
+    u32 indexCount = 0;
+    for (u32 row = 0; row <= last; row += 1)
     {
-        {.position = MakeVector2(x0, y0), .uv = MakeVector2(u0, v0), .color = color},
-        {.position = MakeVector2(x1, y0), .uv = MakeVector2(u1, v0), .color = color},
-        {.position = MakeVector2(x1, y1), .uv = MakeVector2(u1, v1), .color = color},
-        {.position = MakeVector2(x0, y1), .uv = MakeVector2(u0, v1), .color = color},
-    };
-    u32 indices[6] = {0, 1, 2, 0, 2, 3};
+        for (u32 column = 0; column <= last; column += 1)
+        {
+            DrawVertex vertex =
+            {
+                .position = MakeVector2(xs[column], ys[row]),
+                .uv = MakeVector2(us[column] / (f32)info->width, vs[row] / (f32)info->height),
+                .color = color,
+            };
+            vertices[vertexCount] = vertex;
+            if (row < last && column < last)
+            {
+                u32 below = vertexCount + last + 1;
+                u32 quad[6] = {vertexCount, vertexCount + 1, below + 1, vertexCount, below + 1, below};
+                for (u32 i = 0; i < ArrayCount(quad); i += 1)
+                {
+                    indices[indexCount + i] = quad[i];
+                }
+                indexCount += ArrayCount(quad);
+            }
+            vertexCount += 1;
+        }
+    }
     rListSetState(list, clip, sprite->texture, sprite->shader);
-    rListPush(list, vertices, 4, indices, 6);
+    rListPush(list, vertices, vertexCount, indices, indexCount);
 }

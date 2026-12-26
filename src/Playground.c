@@ -305,6 +305,27 @@ static void appLabel(UiContext* ui, const char* format, f32 value, f32 width)
     uiText(ui, label, &style, width, 28.0f);
 }
 
+// NOTE: Boxes with radii from square to round, without and with a border.
+static void appBoxes(UiContext* ui)
+{
+    static const f32 radii[] = {0.0f, 2.0f, 4.0f, 8.0f, 14.0f, 40.0f};
+    static const u32 borders[] = {0, DrawColor(225, 227, 232, 255)};
+    for (u32 border = 0; border < ArrayCount(borders); border += 1)
+    {
+        for (u32 radius = 0; radius < ArrayCount(radii); radius += 1)
+        {
+            UiRect rect = uiReserveLayoutRect(ui, 40.0f, 40.0f);
+            UiBoxStyle style =
+            {
+                .fill = DrawColor(48, 110, 200, 255),
+                .border = borders[border],
+                .radius = radii[radius],
+            };
+            uiDrawBox(ui, rect, &style);
+        }
+    }
+}
+
 // NOTE: Controls for every TextStyle field and a sample to try them on.
 static void appTextPlayground(UiContext* ui)
 {
@@ -369,9 +390,12 @@ static void appTextPlayground(UiContext* ui)
     };
     // NOTE: In a scrollview for its background, sized to fit it exactly, so it never scrolls.
     f32 height = 220.0f;
+    uiBeginRow(ui);
     uiBeginScroll(ui, Str32Lit("Preview"), &g_App.textPreview, g_App.textWidth, height, 6.0f);
     uiText(ui, sample, &style, 0, height - 12.0f);
     uiEndScroll(ui);
+    appBoxes(ui);
+    uiEndRow(ui);
 }
 
 static u32 appGetAtlasFillCodepoint(u32 glyphInFont)
@@ -476,7 +500,7 @@ static UiIcon appMakeIcon(UiSprite sprite, f32 size)
     return icon;
 }
 
-// NOTE: Every sprite at the sizes that DPI scales and larger icons give, to look at its edges: scripts run at scale 1.
+// NOTE: Every icon at the sizes that DPI scales and larger icons give, to look at its edges: scripts run at scale 1.
 static void appIconSizes(UiContext* ui)
 {
     static const f32 sizes[] = {10.0f, 20.0f, 30.0f, 40.0f, 80.0f};
@@ -484,7 +508,7 @@ static void appIconSizes(UiContext* ui)
     {
         uiPushIndex(ui, i);
         uiBeginRow(ui);
-        for (u32 sprite = UiSprite_None + 1; sprite < UiSprite_Count; sprite += 1)
+        for (u32 sprite = UiSprite_None + 1; sprite < UiSprite_Circle; sprite += 1)
         {
             uiPushIndex(ui, sprite);
             uiIcon(ui, Str32Lit("Sized icon"), appMakeIcon((UiSprite)sprite, sizes[i]));

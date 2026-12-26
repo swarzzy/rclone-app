@@ -16,6 +16,7 @@ typedef enum UiSprite
     UiSprite_Arrows,
     UiSprite_Maximize,
     UiSprite_Close,
+    UiSprite_Circle, // NOTE: Not an icon: uiDrawBox cuts it into nine slices.
     UiSprite_Count
 } UiSprite;
 
