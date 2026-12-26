@@ -21,3 +21,4 @@
 - 2026-12-22: `/learn` proposed test-running tips for README.md. Tips for agents go in docs/agent-env.md; README.md only describes the project.
 - 2026-12-23: The growable atlas plan kept uploading whole rows because the old block storage did. When storage changes, recheck each limit it imposed instead of carrying it over.
 - 2026-12-26: The stage 1 plan in docs/product.md kept only a summary and lost details agreed in chat. When writing down a discussion, go through every message and keep each agreed point.
+- 2026-12-26: The #126 plan gave the UI atlas a fixed size and its own packing next to the growable font atlas. Before planning a new system, look for an existing one that does the job and reuse it, moving it out of its module if needed.
