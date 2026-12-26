@@ -1,0 +1,10 @@
+# Second launch, same exe and server as TransferCutOff.txt. The download it cut off starts again from zero and completes.
+# Afterwards big.bin is beside the exe and no big.bin.*.partial.
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 30
+click Transfers...
+wait "Transfers/Done" present
+click "Transfers/Done"
+wait "Transfer list/big.bin" present
+click "Transfers/Failed"
+wait "Transfers/No transfers." present

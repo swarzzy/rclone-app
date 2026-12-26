@@ -54,7 +54,7 @@ static void xferTakeJobReply(TransferManager* manager, TransferDb* db, MemorySta
         Str8 error = utf8FromStr32(scratch, job->error);
         LogError("transfer of %.*s failed: %.*s", (int)remotePath.size, (char*)remotePath.data, (int)error.size, (char*)error.data);
         mmStackRewind(scratch, mark);
-        tdbAppendFailed(db, scratch, record);
+        tdbAppendFailed(db, scratch, record, job->error);
     }
     manager->jobId = 0;
     manager->isCanceling = 0;

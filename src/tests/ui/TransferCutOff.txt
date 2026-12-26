@@ -1,0 +1,24 @@
+# Quits while a 300 MB download is running. Needs a fresh CutOffFixture.txt server on 8394 and no big.bin beside the exe.
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Name"
+type "Fake"
+click "Remote setup/Endpoint"
+type "http://127.0.0.1:8394"
+click "Remote setup/Bucket"
+type "transfer-bucket"
+click "Remote setup/Save"
+wait big present
+click big
+wait big.bin present
+click big.bin
+wait "1 selected (286.1 MB) - 1 entry" present
+dialog "big.bin"
+click Download...
+wait "1 of 128 transfer slots" present
+click Transfers...
+wait "Transfer list/running" present
+expect "Transfer list/0 B of 286.1 MB" present
+wait "Transfer list/0 B of 286.1 MB" absent
+expect "Transfer list/running" present
+# TransferCutOffRestart.txt runs next, on the same exe and server.

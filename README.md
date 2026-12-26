@@ -17,10 +17,19 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 
 Needs the .NET 10 SDK and Visual Studio 2022 (or Build Tools) with the C++ workload. Outside a developer prompt, `build.bat` finds `cl.exe` through `vswhere`.
 
-`build.bat [debug|release] [tests] [msvc|clang]`, debug and msvc by default. `tests` builds the unit tests and runs them, instead of the app.
+`build.bat [debug|release] [tests|icons] [msvc|clang]`, debug and msvc by default. `tests` builds the unit tests and runs them, `icons` makes [the icons](#icons) again, both instead of the app.
 
 - Output: `build/rclone-app-<mode>/`: `rclone-app.exe` (the app), `playground.exe` (the UI framework's test screen: every widget, no rclone), `s3-fake-server.exe`; with `tests`, `rclone-app-tests.exe`.
 - The build program calls the compiler once per target and always rebuilds everything. A new source file goes into its task in `src/build/Build.cs`.
+
+### Icons
+
+Each icon is an SVG in `src/icons/`. `build.bat icons` turns them into the distance fields the app draws: `assets/icons/*.png`, and `src/DebugIcons.h` for the debug overlay's two. Both are committed, so a normal build doesn't need it. It builds and runs two tools, which also work alone:
+
+- `svg-to-png.exe <in.svg> <out.png> <height>` renders an SVG to a normal PNG with a transparent background ([nanosvg](https://github.com/memononen/nanosvg): no text, masks, clip paths or `<use>`).
+- `png-to-sdf.exe <in.png> <out.png>` makes the distance field of the shape in a PNG's alpha channel; colors don't matter. The sides must be multiples of 16; the output is 16 times smaller plus 8 pixels of padding on each side, so 768x768 gives a 64x64 icon.
+
+In an SVG, let shapes overlap where they join: edges that only touch can leave a gap.
 
 ### Clang (llvm-mingw)
 
@@ -73,7 +82,9 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `App.txt` | `rclone-app.exe` | no remotes: only the remote picker, no file list |
 | `FileList.txt` | `rclone-app.exe` on the fake server (below) | adds its remote; browsing, `..` while loading, sorting, the 10,000 cap, switching remote, a failed listing; ends with no remotes |
 | `Transfers.txt` | `rclone-app.exe` on the fake server | upload with a missing `.dir`, the three tabs, the file downloaded back and compared, quit with 3 of 4 downloads left |
-| `TransfersRestart.txt` | same exe and server, immediately after `Transfers.txt` | the 3 downloads left run, Done is kept, the overwrite prompt (Skip, Overwrite, Cancel all, Apply to remaining), a failed transfer, Cancel, Cancel all, Clear; ends with no remotes |
+| `TransfersRestart.txt` | same exe and server, immediately after `Transfers.txt` | the 3 downloads left run, Done is kept, the overwrite prompt (Skip, Overwrite, Cancel all, Apply to remaining), a failed transfer with its error, Retry, Retry all, Cancel, Cancel all, Clear; ends with no remotes |
+| `TransferCutOff.txt` | `rclone-app.exe` on a fresh `CutOffFixture.txt` server on 8394, no `big.bin` beside it | quits while a 300 MB download is running |
+| `TransferCutOffRestart.txt` | same exe and server, immediately after `TransferCutOff.txt` | the download starts again and completes; then `big.bin` is there and no `big.bin.*.partial` |
 | `Folders.txt` | `rclone-app.exe` on a fresh `TransferFixture.txt` server on 8093, no folder `folders` beside it | a folder downloaded, uploaded elsewhere and downloaded over the first copy (Skip, Overwrite); uploaded again unchanged and changed; canceled and failed reads queue nothing; quit with 2 changed files waiting |
 | `FoldersRestart.txt` | same exe and server, immediately after `Folders.txt` | asks again about the 2 waiting files (Skip, Overwrite); ends with no remotes |
 | `TransferErrors.txt` | fresh app and `TransferFixture.txt` server on 8392 | create directories `done-test.jsonl` and `dir-marker` beside the exe first. File and queue errors show together |
@@ -120,13 +131,15 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - [FolderTransfer](src/FolderTransfer.h) reads a folder whole with rclone (`operations/list` with `recurse`) behind a "Reading folder" window with Cancel; every file then becomes one transfer. A failed or canceled read queues nothing of it. Uploads send a `.dir` to every folder without one; downloads leave `.dir` out and make every folder with `operations/mkdir`, so empty ones arrive both ways.
 - Downloading onto a folder that exists asks once for all its files. Each record keeps the answer: `overwrite`, `skip` (rclone's `IgnoreExisting`; the transfer ends in Done), or `fail` when nobody was asked (`Immutable`: a file already there that differs fails).
 - rclone writes characters Windows doesn't allow in names as similar ones (`a:b` as `a：b`) and turns them back when it uploads the folder. A folder transfer leaves out names with a `\` and path parts `.` and `..`: the bar shows how many, the log which. rclone skips symlinks and junctions.
-- One transfer runs at a time, as an rclone background job (`operations/copyfile`) polled every 0.05 s. A failed one's error goes to the log. After the last waiting upload the open folder is listed again.
+- One transfer runs at a time, as an rclone background job (`operations/copyfile`) polled every 0.05 s. A failed one's error goes to the log and `failed.jsonl`, there cut to the space the paths leave in the record. After the last waiting upload the open folder is listed again.
 - A transfer keeps its remote's name in a fixed 16-byte field, never its keys: they are looked up when it starts, so the selected remote can change meanwhile. If that remote is gone, the transfer fails.
-- Chosen files are appended to `pending.jsonl` beside the exe through [TransferDb](src/TransferDb.h), one JSON object per line, written and read with `Json.c`. Both paths together must fit 4044 bytes of UTF-8.
+- Chosen files are appended to `pending.jsonl` beside the exe through [TransferDb](src/TransferDb.h), one JSON object per line, written and read with `Json.c`. Both paths together must fit 4040 bytes of UTF-8.
 - The [transfer manager](src/TransferManager.h) is a circular buffer of 128 slots. Pending records enter at its end in file order, and the first one runs. Once finished it leaves for `done.jsonl` or `failed.jsonl` and is marked finished in `pending.jsonl`, so a restart continues with the rest. Finished lines stay in `pending.jsonl`. A half-written last line is cut off at startup; a file that isn't ours is left alone and shows an error.
 - Cancel removes a transfer: it shows in no tab and doesn't come back after a restart. A waiting one leaves its slot at once; the running one keeps it as "canceling" until rclone stopped, and is done if the copy completed first. Cancel all also empties `pending.jsonl`, so those without a slot are gone too.
 - The picks, the overwrite prompt, the bottom bar and the Transfers window live in [TransferUi](src/TransferUi.h), apart from `App.c`.
-- The bottom bar shows how many slots are filled. Transfers... opens the window that lists them in its Pending tab, the running one with its bytes copied and speed. Done and Failed show the newest 128 transfers of their files, read from the last 256 KB when the tab opens or the file changes size. Clear empties the open tab's file.
+- The bottom bar shows how many slots are filled. Transfers... opens the window that lists them in its Pending tab, the running one with its bytes copied and speed. Done and Failed show the newest 128 transfers of their files, read from the last 256 KB when the tab opens or the file changes size. Clear empties the open tab's file. Failed shows each error under its transfer.
+- Retry in Failed appends the transfer to `pending.jsonl` again, with its stored overwrite answer, and marks its line in `failed.jsonl` with `isFinished` 0, which reading skips. Retry all does that for the whole file, also beyond the 128 shown, then empties it.
+- Closing the app cuts the running copy off, and it starts from zero at the next launch. A download's `.partial` file is replaced then. An upload over 200 MB leaves an unfinished multipart upload in the bucket, which takes up space and isn't listed: a lifecycle rule on the bucket can remove those.
 - Not yet: drag and drop.
 
 ### Fake S3 server

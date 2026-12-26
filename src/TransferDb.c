@@ -21,6 +21,7 @@ typedef enum TransferField
     TransferField_Remote,
     TransferField_Local,
     TransferField_Size,
+    TransferField_Error,
     TransferField_Count
 } TransferField;
 
@@ -110,9 +111,33 @@ b32 tdbSetRecordTexts(TransferRecord* record, MemoryStack* scratch, Str32 remote
         record->localPathSize = (u32)local.size;
         memcpy(record->text, remote.data, remote.size);
         memcpy(record->text + remote.size, local.data, local.size);
+        record->errorSize = 0;
     }
     mmStackRewind(scratch, mark);
     return doTextsFit;
+}
+
+static void tdbSetRecordError(TransferRecord* record, MemoryStack* scratch, Str32 error)
+{
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer error");
+    Str8 text = utf8FromStr32(scratch, error);
+    uptr pathsSize = record->remotePathSize + record->localPathSize;
+    uptr size = TDB_RECORD_TEXT_SIZE - pathsSize;
+    if (text.size <= size)
+    {
+        size = text.size;
+    }
+    else
+    {
+        // NOTE: Not in the middle of a character.
+        while (size && (text.data[size] & 0xC0) == 0x80)
+        {
+            size -= 1;
+        }
+    }
+    memcpy(record->text + pathsSize, text.data, size);
+    record->errorSize = (u32)size;
+    mmStackRewind(scratch, mark);
 }
 
 Str8 tdbGetRemoteName(const TransferRecord* record)
@@ -148,6 +173,16 @@ Str8 tdbGetLocalPath(const TransferRecord* record)
     return path;
 }
 
+Str8 tdbGetError(const TransferRecord* record)
+{
+    Str8 error =
+    {
+        .data = (u8*)record->text + record->remotePathSize + record->localPathSize,
+        .size = record->errorSize,
+    };
+    return error;
+}
+
 static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
 {
     Str32 noText = {0};
@@ -160,6 +195,7 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
         [TransferField_Remote] = jsonMakeTextField("remote", noText),
         [TransferField_Local] = jsonMakeTextField("local", noText),
         [TransferField_Size] = jsonMakeNumberField("size", 0),
+        [TransferField_Error] = jsonMakeTextField("error", noText),
     };
     if (!jsonReadObjectLine(scratch, line, fields, ArrayCount(fields)))
     {
@@ -186,8 +222,13 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
     record->existing = existing;
     record->direction = isUpload ? TransferDirection_Upload : TransferDirection_Download;
     record->size = fields[TransferField_Size].number;
-    return tdbSetRecordTexts(record, scratch, fields[TransferField_RemoteName].text, fields[TransferField_Remote].text,
+    b32 doTextsFit = tdbSetRecordTexts(record, scratch, fields[TransferField_RemoteName].text, fields[TransferField_Remote].text,
         fields[TransferField_Local].text);
+    if (doTextsFit)
+    {
+        tdbSetRecordError(record, scratch, fields[TransferField_Error].text);
+    }
+    return doTextsFit;
 }
 
 static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferRecord* record)
@@ -196,6 +237,7 @@ static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferReco
     Str32 remoteName = utf8ToStr32(scratch, tdbGetRemoteName(record));
     Str32 remotePath = utf8ToStr32(scratch, tdbGetRemotePath(record));
     Str32 localPath = utf8ToStr32(scratch, tdbGetLocalPath(record));
+    Str32 error = utf8ToStr32(scratch, tdbGetError(record));
     Str32 existingName = tdbGetExistingName(record->existing);
     b32 isUpload = record->direction == TransferDirection_Upload;
     JsonField fields[TransferField_Count] =
@@ -207,6 +249,7 @@ static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferReco
         [TransferField_Remote] = jsonMakeTextField("remote", remotePath),
         [TransferField_Local] = jsonMakeTextField("local", localPath),
         [TransferField_Size] = jsonMakeNumberField("size", record->size),
+        [TransferField_Error] = jsonMakeTextField("error", error),
     };
     Str8 line = jsonWriteObjectLine(scratch, fields, ArrayCount(fields));
     b32 ok = remoteName.size && remotePath.size && localPath.size && line.size && sysAppendFile(file, line);
@@ -226,14 +269,14 @@ b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection dir
     return tdbSetRecordTexts(&record, scratch, remoteName, remotePath, localPath) && tdbAppendLine(&db->pending, scratch, &record);
 }
 
-// NOTE: The line at nextReadOffset, without its newline, on stack. Empty on a file error.
-static Str8 tdbReadLine(TransferDb* db, MemoryStack* stack)
+// NOTE: The line at offset, without its newline, on stack. Empty on a file error.
+static Str8 tdbReadLine(SysFile file, uptr offset, MemoryStack* stack)
 {
     Str8 line = {0};
-    uptr remainingSize = db->pending.size - db->nextReadOffset;
+    uptr remainingSize = file.size - offset;
     uptr readSize = remainingSize < TDB_MAX_LINE_SIZE ? remainingSize : TDB_MAX_LINE_SIZE;
     u8* data = mmStackPush(stack, readSize);
-    if (!data || !sysReadAt(db->pending, db->nextReadOffset, data, readSize))
+    if (!data || !sysReadAt(file, offset, data, readSize))
     {
         return line;
     }
@@ -247,14 +290,16 @@ static Str8 tdbReadLine(TransferDb* db, MemoryStack* stack)
     return line;
 }
 
-b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
+// NOTE: The record of the first valid line from *offset on, and moves *offset past it. 0 at the end of the file, or on a
+// file error: then *offset stays before the end.
+static b32 tdbReadNext(TransferDb* db, SysFile file, uptr* offset, MemoryStack* scratch, TransferRecord* record)
 {
-    b32 isFound = 0;
-    while (!isFound && db->nextReadOffset < db->pending.size)
+    b32 isValid = 0;
+    while (!isValid && *offset < file.size)
     {
         MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer line");
-        Str8 line = tdbReadLine(db, scratch);
-        b32 isValid = line.data && tdbParseLine(scratch, line, record);
+        Str8 line = tdbReadLine(file, *offset, scratch);
+        isValid = line.data && tdbParseLine(scratch, line, record);
         mmStackRewind(scratch, mark);
 
         db->hasReadError |= !isValid;
@@ -262,9 +307,18 @@ b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* rec
         {
             return 0;
         }
-        record->pendingOffset = db->nextReadOffset;
-        db->nextReadOffset += line.size + 1;
-        isFound = isValid && !record->isFinished;
+        record->lineOffset = *offset;
+        *offset += line.size + 1;
+    }
+    return isValid;
+}
+
+b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
+{
+    b32 isFound = tdbReadNext(db, db->pending, &db->nextReadOffset, scratch, record);
+    while (isFound && record->isFinished)
+    {
+        isFound = tdbReadNext(db, db->pending, &db->nextReadOffset, scratch, record);
     }
     return isFound;
 }
@@ -272,7 +326,7 @@ b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* rec
 void tdbCancelPending(TransferDb* db, TransferRecord* record)
 {
     record->isFinished = 1;
-    if (!sysWriteAt(db->pending, record->pendingOffset + TDB_FINISHED_OFFSET, Str8Lit("1")))
+    if (!sysWriteAt(db->pending, record->lineOffset + TDB_FINISHED_OFFSET, Str8Lit("1")))
     {
         db->hasWriteError = 1;
     }
@@ -313,7 +367,7 @@ static void tdbFinishPending(TransferDb* db, SysFile* finishedFile, MemoryStack*
     {
         db->hasWriteError = 1;
     }
-    else if (!isMarked && !sysWriteAt(db->pending, record->pendingOffset + TDB_FINISHED_OFFSET, Str8Lit("1")))
+    else if (!isMarked && !sysWriteAt(db->pending, record->lineOffset + TDB_FINISHED_OFFSET, Str8Lit("1")))
     {
         db->hasWriteError = 1;
     }
@@ -324,9 +378,44 @@ void tdbAppendDone(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
     tdbFinishPending(db, &db->done, scratch, record);
 }
 
-void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
+void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record, Str32 error)
 {
+    tdbSetRecordError(record, scratch, error);
     tdbFinishPending(db, &db->failed, scratch, record);
+}
+
+// NOTE: Marked last: a crash in between leaves it in both files instead of losing it.
+b32 tdbRetryFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
+{
+    record->isFinished = 0;
+    record->errorSize = 0;
+    b32 isMoved = tdbAppendLine(&db->pending, scratch, record);
+    if (isMoved)
+    {
+        isMoved = sysWriteAt(db->failed, record->lineOffset + TDB_FINISHED_OFFSET, Str8Lit("0"));
+    }
+    db->hasWriteError |= !isMoved;
+    return isMoved;
+}
+
+void tdbRetryAllFailed(TransferDb* db, MemoryStack* scratch)
+{
+    TransferRecord record;
+    uptr offset = 0;
+    b32 isMoved = 1;
+    b32 isFound = tdbReadNext(db, db->failed, &offset, scratch, &record);
+    while (isFound && isMoved)
+    {
+        if (record.isFinished)
+        {
+            isMoved = tdbRetryFailed(db, scratch, &record);
+        }
+        isFound = tdbReadNext(db, db->failed, &offset, scratch, &record);
+    }
+    if (isMoved && offset == db->failed.size)
+    {
+        tdbClearFailed(db);
+    }
 }
 
 static u32 tdbReadLatest(TransferDb* db, SysFile file, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount)
@@ -366,13 +455,13 @@ static u32 tdbReadLatest(TransferDb* db, SysFile file, MemoryStack* scratch, Tra
             .data = tail + lineStart,
             .size = lineEnd - 1 - lineStart,
         };
-        if (tdbParseLine(scratch, line, &records[recordCount]))
+        TransferRecord* record = &records[recordCount];
+        b32 isValid = tdbParseLine(scratch, line, record);
+        db->hasReadError |= !isValid;
+        if (isValid && record->isFinished)
         {
+            record->lineOffset = file.size - tailSize + lineStart;
             recordCount += 1;
-        }
-        else
-        {
-            db->hasReadError = 1;
         }
         lineEnd = lineStart;
     }

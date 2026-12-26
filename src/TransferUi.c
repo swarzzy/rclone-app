@@ -32,7 +32,7 @@ typedef struct PendingTransfer
     RcloneExisting existing;
     b32 doesTargetExist; // NOTE: Cleared once the prompt answers for it.
     b32 isSkipped; // NOTE: Never a folder: skipping one skips only the files that exist in it.
-    uptr pendingOffset; // NOTE: Of an upload an earlier run left waiting.
+    uptr lineOffset; // NOTE: In the pending file, of an upload an earlier run left waiting.
 } PendingTransfer;
 
 typedef enum TransferTab
@@ -47,6 +47,8 @@ typedef enum TransferTab
 #define XFERUI_PROGRESS_WIDTH 140.0f
 #define XFERUI_STATE_WIDTH 70.0f
 #define XFERUI_CANCEL_WIDTH 60.0f
+#define XFERUI_RETRY_WIDTH 60.0f
+#define XFERUI_FAILED_LINE_COUNT 2 // NOTE: List rows per failed transfer: its cells, then its error.
 #define XFERUI_MAX_ERROR_LENGTH 256
 
 struct TransferUi
@@ -337,7 +339,7 @@ static void xferuiFinishWaiting(TransferUi* transferUi)
         {
             TransferRecord record =
             {
-                .pendingOffset = transferUi->pendingTransfers[i].pendingOffset,
+                .lineOffset = transferUi->pendingTransfers[i].lineOffset,
             };
             tdbCancelPending(&transferUi->db, &record);
         }
@@ -472,7 +474,7 @@ static void xferuiAskAboutWaiting(TransferUi* transferUi)
             Str32 localPath = utf8ToStr32(frame, localPathUtf8);
             PendingTransfer* pending = &transferUi->pendingTransfers[transferUi->pendingTransferCount];
             xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, record.size, 0, record.existing, 1);
-            pending->pendingOffset = record.pendingOffset;
+            pending->lineOffset = record.lineOffset;
             mmStackRewind(frame, mark);
         }
         isFound = tdbReadNextPending(db, frame, &record);
@@ -855,19 +857,56 @@ static void xferuiDrawPendingRows(TransferUi* transferUi, UiContext* ui, UiList 
     }
 }
 
-static void xferuiDrawFinishedRows(TransferUi* transferUi, UiContext* ui, UiList list)
+static void xferuiDrawDoneRows(TransferUi* transferUi, UiContext* ui, UiList list)
 {
-    Str32 stateName = transferUi->tab == TransferTab_Done ? Str32Lit("done") : Str32Lit("failed");
     for (u32 i = list.first; i < list.end; i += 1)
     {
         uiPushIndex(ui, i);
         TransferRecord* record = &transferUi->finishedRecords[i];
         uiBeginRow(ui);
         xferuiDrawPathCells(transferUi, ui, record, APP_SIZE_WIDTH + XFERUI_STATE_WIDTH + 2.0f * UI_SPACING);
-        appDrawCell(ui, transferUi->font, 3, appFormatSize(transferUi->frame, record->size), TextAlign_Right, APP_SIZE_WIDTH, APP_BUTTON_HEIGHT);
-        appDrawCell(ui, transferUi->font, 4, stateName, TextAlign_Left, XFERUI_STATE_WIDTH, APP_BUTTON_HEIGHT);
+        Str32 sizeText = appFormatSize(transferUi->frame, record->size);
+        appDrawCell(ui, transferUi->font, 3, sizeText, TextAlign_Right, APP_SIZE_WIDTH, APP_BUTTON_HEIGHT);
+        appDrawCell(ui, transferUi->font, 4, Str32Lit("done"), TextAlign_Left, XFERUI_STATE_WIDTH, APP_BUTTON_HEIGHT);
         uiEndRow(ui);
         uiPopId(ui);
+    }
+}
+
+static void xferuiDrawFailedRows(TransferUi* transferUi, UiContext* ui, UiList list)
+{
+    TransferRecord* retriedRecord = 0;
+    for (u32 i = list.first; i < list.end; i += 1)
+    {
+        uiPushIndex(ui, i);
+        TransferRecord* record = &transferUi->finishedRecords[i / XFERUI_FAILED_LINE_COUNT];
+        uiBeginRow(ui);
+        if (i % XFERUI_FAILED_LINE_COUNT)
+        {
+            Str32 error = utf8ToStr32(transferUi->frame, tdbGetError(record));
+            Str32 noText = {0};
+            appDrawCell(ui, transferUi->font, 0, noText, TextAlign_Left, 40.0f, APP_BUTTON_HEIGHT);
+            appDrawRowText(ui, transferUi->font, error, TextAlign_Left, 0, APP_BUTTON_HEIGHT, APP_ERROR_COLOR);
+        }
+        else
+        {
+            xferuiDrawPathCells(transferUi, ui, record, APP_SIZE_WIDTH + XFERUI_RETRY_WIDTH + 2.0f * UI_SPACING);
+            Str32 sizeText = appFormatSize(transferUi->frame, record->size);
+            appDrawCell(ui, transferUi->font, 3, sizeText, TextAlign_Right, APP_SIZE_WIDTH, APP_BUTTON_HEIGHT);
+            b32 isRetryClicked = uiButton(ui, Str32Lit("Retry"), XFERUI_RETRY_WIDTH);
+            if (isRetryClicked)
+            {
+                retriedRecord = record;
+            }
+        }
+        uiEndRow(ui);
+        uiPopId(ui);
+    }
+    // NOTE: After the rows: it changes the record.
+    if (retriedRecord)
+    {
+        tdbRetryFailed(&transferUi->db, transferUi->frame, retriedRecord);
+        transferUi->finishedTab = TransferTab_Pending; // NOTE: Read again: the file keeps its size.
     }
 }
 
@@ -886,6 +925,7 @@ static void xferuiDrawTransfers(TransferUi* transferUi, UiContext* ui)
     {
         xferuiLoadFinished(transferUi);
         rowCount = transferUi->finishedCount;
+        rowCount *= transferUi->tab == TransferTab_Failed ? XFERUI_FAILED_LINE_COUNT : 1;
     }
 
     // NOTE: Inside the padding the body scroll has no height limit to measure: take the panel's.
@@ -902,9 +942,13 @@ static void xferuiDrawTransfers(TransferUi* transferUi, UiContext* ui)
     {
         xferuiDrawPendingRows(transferUi, ui, list);
     }
+    else if (transferUi->tab == TransferTab_Done)
+    {
+        xferuiDrawDoneRows(transferUi, ui, list);
+    }
     else
     {
-        xferuiDrawFinishedRows(transferUi, ui, list);
+        xferuiDrawFailedRows(transferUi, ui, list);
     }
     uiEndList(ui, list);
     uiEndScroll(ui);
@@ -916,18 +960,31 @@ static void xferuiDrawTransfers(TransferUi* transferUi, UiContext* ui)
             xferCancelAll(&transferUi->manager, &transferUi->db, transferUi->frame);
         }
     }
-    else if (uiButton(ui, Str32Lit("Clear"), 72.0f))
+    else
     {
-        if (transferUi->tab == TransferTab_Done)
+        if (transferUi->tab == TransferTab_Failed)
         {
-            tdbClearDone(&transferUi->db);
+            b32 isRetryAllClicked = uiButton(ui, Str32Lit("Retry all"), 80.0f);
+            if (isRetryAllClicked)
+            {
+                tdbRetryAllFailed(&transferUi->db, transferUi->frame);
+                transferUi->finishedTab = TransferTab_Pending;
+            }
         }
-        else
+        b32 isClearClicked = uiButton(ui, Str32Lit("Clear"), 72.0f);
+        if (isClearClicked)
         {
-            tdbClearFailed(&transferUi->db);
+            if (transferUi->tab == TransferTab_Done)
+            {
+                tdbClearDone(&transferUi->db);
+            }
+            else
+            {
+                tdbClearFailed(&transferUi->db);
+            }
+            // NOTE: Read again even if the file is back at its old size by the next update.
+            transferUi->finishedTab = TransferTab_Pending;
         }
-        // NOTE: Read again even if the file is back at its old size by the next update.
-        transferUi->finishedTab = TransferTab_Pending;
     }
     if (uiButton(ui, Str32Lit("Close"), 72.0f))
     {
