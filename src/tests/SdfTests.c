@@ -3,7 +3,7 @@
 #define TEST_SDF_IMAGE_SIDE 160 // NOTE: 10 texels, 26 with the padding.
 #define TEST_SDF_FIELD_SIDE 26
 #define TEST_SDF_STRAIGHT 0.5 // NOTE: Levels: exact but for rounding.
-#define TEST_SDF_CURVED 2.5 // NOTE: Levels: a texel averages over its area, which differs from its center where the field curves or peaks.
+#define TEST_SDF_CURVED 2.5 // NOTE: Levels: the outline is made of whole image pixels, 2 levels wide.
 
 static u8 g_TestSdfPixels[TEST_SDF_IMAGE_SIDE * TEST_SDF_IMAGE_SIDE * 4];
 
@@ -31,8 +31,8 @@ Test(SdfSquare)
     ExpectEq(width, TEST_SDF_FIELD_SIDE);
     ExpectEq(height, TEST_SDF_FIELD_SIDE);
 
-    // NOTE: Texel centers across the left, right, top and bottom edges, short of the middle, where two edges are as near.
-    for (i32 i = 0; i < 5; i += 1)
+    // NOTE: Texel centers across the left, right, top and bottom edges.
+    for (i32 i = 0; i < 6; i += 1)
     {
         f64 distance = i - 2.5;
         testExpectSdfTexel(field, width, 7 + i, 13, distance, TEST_SDF_STRAIGHT);
@@ -41,7 +41,7 @@ Test(SdfSquare)
         testExpectSdfTexel(field, width, 13, 18 - i, distance, TEST_SDF_STRAIGHT);
     }
     // NOTE: Outside a corner the distance is to the corner itself.
-    testExpectSdfTexel(field, width, 8, 8, -hypot(1.5, 1.5), TEST_SDF_CURVED);
+    testExpectSdfTexel(field, width, 8, 8, -hypot(1.5, 1.5), TEST_SDF_STRAIGHT);
     testExpectSdfTexel(field, width, 0, 0, -10.0, TEST_SDF_STRAIGHT);
     free(field);
 }
