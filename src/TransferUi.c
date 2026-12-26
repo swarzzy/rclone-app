@@ -20,7 +20,7 @@
 #pragma warning(pop)
 #endif
 
-// NOTE: A transfer of the batch the user just chose, held until the overwrite prompt has answered for every
+// NOTE: A file or folder of the batch the user just chose, held until the overwrite prompt has answered for every
 // existing target.
 typedef struct PendingTransfer
 {
@@ -28,8 +28,10 @@ typedef struct PendingTransfer
     Str32 remotePath;
     Str32 localPath;
     uptr size;
+    b32 isFolder;
+    RcloneExisting existing;
     b32 doesTargetExist; // NOTE: Cleared once the prompt answers for it.
-    b32 isSkipped;
+    b32 isSkipped; // NOTE: Never a folder: skipping one skips only the files that exist in it.
 } PendingTransfer;
 
 typedef enum TransferTab
@@ -44,6 +46,7 @@ typedef enum TransferTab
 #define XFERUI_PROGRESS_WIDTH 140.0f
 #define XFERUI_STATE_WIDTH 70.0f
 #define XFERUI_CANCEL_WIDTH 60.0f
+#define XFERUI_MAX_ERROR_LENGTH 256
 
 struct TransferUi
 {
@@ -59,6 +62,7 @@ struct TransferUi
     TransferManager manager;
     Str8 dirMarkerPath; // NOTE: A zero-byte file beside the exe, uploaded as a folder's ".dir".
     Str32 queueError; // NOTE: From the last pick. The next one clears it.
+    u32 queueErrorText[XFERUI_MAX_ERROR_LENGTH]; // NOTE: queueError's characters when they aren't a literal.
     Str32 fileError; // NOTE: Stays until the app exits.
     b32 areTransfersShown;
     u32 tab; // NOTE: A TransferTab.
@@ -74,6 +78,11 @@ struct TransferUi
     PendingTransfer* pendingTransfers;
     u32 pendingTransferCount;
     u32 promptedTransferIndex; // NOTE: The pending transfer the overwrite prompt asks about.
+    u32 queuedTransferIndex; // NOTE: The next pending transfer to queue, after the prompt.
+    b32 isAnyQueued;
+    b32 isReadingFolder; // NOTE: queuedTransferIndex is a folder, and folder is its transfer.
+    FolderTransfer folder;
+    UiScroll readingScroll; // NOTE: Only pads the "Reading folder" window.
     Str32 pendingRemoteName;
     Str32 pendingDirMarkerPath; // NOTE: The ".dir" an upload batch adds to its folder with the first file it sends.
     b32 isOverwritePromptShown;
@@ -107,25 +116,6 @@ TransferUi* xferuiCreate(MemoryStack* permanent, Scratch scratch, ScriptRunner* 
         transferUi->fileError = Str32Lit("Couldn't open the transfer files.");
     }
     return transferUi;
-}
-
-TransferUpdateResult xferuiUpdate(TransferUi* transferUi, const TransferRemote* remotes, u32 remoteCount, f64 now)
-{
-    Scratch scratch =
-    {
-        .first = transferUi->frame,
-        .second = transferUi->secondFrame,
-    };
-    TransferUpdateResult result = xferUpdate(&transferUi->manager, &transferUi->db, scratch, remotes, remoteCount, now);
-    if (transferUi->db.hasReadError)
-    {
-        transferUi->fileError = Str32Lit("Couldn't read every transfer.");
-    }
-    if (transferUi->db.hasWriteError)
-    {
-        transferUi->fileError = Str32Lit("Couldn't update the transfer files.");
-    }
-    return result;
 }
 
 // NOTE: The last part of a local path: "b.txt" of "C:\\a\\b.txt".
@@ -182,6 +172,7 @@ static void xferuiEndPending(TransferUi* transferUi)
 {
     transferUi->pendingTransferCount = 0;
     transferUi->isOverwritePromptShown = 0;
+    transferUi->isReadingFolder = 0;
     mmStackRewind(transferUi->permanent, transferUi->pendingStart);
 }
 
@@ -191,6 +182,8 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
     Assert(!transferUi->pendingTransferCount); // NOTE: The prompt is modal: no new pick while a batch waits.
     transferUi->pendingStart = mmStackGetMarkNamed(transferUi->permanent, "picked files");
     transferUi->promptedTransferIndex = 0;
+    transferUi->queuedTransferIndex = 0;
+    transferUi->isAnyQueued = 0;
     transferUi->shouldApplyToRemaining = 0;
     Str32 noPath = {0};
     transferUi->pendingDirMarkerPath = noPath;
@@ -207,11 +200,14 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
 }
 
 // NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending.
-static void xferuiAddPending(TransferUi* transferUi, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size, b32 doesTargetExist)
+static void xferuiAddPending(TransferUi* transferUi, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size, b32 isFolder, b32 doesTargetExist)
 {
     PendingTransfer pending =
     {
         .direction = direction,
+        .isFolder = isFolder,
+        // NOTE: Nobody is asked about a folder that isn't there: a file that turns up in it anyway isn't replaced.
+        .existing = isFolder && !doesTargetExist ? RcloneExisting_Fail : RcloneExisting_Overwrite,
         .remotePath = appJoinText(transferUi->permanent, remotePath, Str32Lit("")),
         .localPath = appJoinText(transferUi->permanent, localPath, Str32Lit("")),
         .size = size,
@@ -228,10 +224,113 @@ static void xferuiAddPending(TransferUi* transferUi, TransferDirection direction
     }
 }
 
-// NOTE: Shows the overwrite prompt for the next existing target. When none is left, writes the batch to the
-// transfer database, minus the skipped files, and the folder's ".dir" when a file goes.
+static b32 xferuiWriteDirMarker(TransferUi* transferUi)
+{
+    Str8 noBytes = {0};
+    return sysWriteFile(transferUi->frame, transferUi->dirMarkerPath, noBytes);
+}
+
+// NOTE: Writes the batch to the transfer database, minus the skipped files, up to the next folder: that one has to be
+// read first, and xferuiUpdateFolder continues after it. The open folder's ".dir" goes last, when anything went.
+static void xferuiQueuePending(TransferUi* transferUi)
+{
+    MemoryStack* frame = transferUi->frame;
+    while (transferUi->queuedTransferIndex < transferUi->pendingTransferCount)
+    {
+        PendingTransfer* pending = &transferUi->pendingTransfers[transferUi->queuedTransferIndex];
+        if (pending->isFolder)
+        {
+            FolderTransfer folder =
+            {
+                .direction = pending->direction,
+                .existing = pending->existing,
+                .remoteName = transferUi->pendingRemoteName,
+                .remotePath = pending->remotePath,
+                .localPath = pending->localPath,
+                .dirMarkerPath = utf8ToStr32(transferUi->permanent, transferUi->dirMarkerPath),
+            };
+            transferUi->folder = folder;
+            transferUi->isReadingFolder = 1;
+            return;
+        }
+        if (!pending->isSkipped)
+        {
+            if (tdbAppendPending(&transferUi->db, frame, pending->direction, pending->existing, transferUi->pendingRemoteName,
+                    pending->remotePath, pending->localPath, pending->size))
+            {
+                transferUi->isAnyQueued = 1;
+            }
+            else
+            {
+                transferUi->queueError = Str32Lit("Couldn't queue every file.");
+            }
+        }
+        transferUi->queuedTransferIndex += 1;
+    }
+
+    if (transferUi->isAnyQueued && transferUi->pendingDirMarkerPath.size)
+    {
+        if (!xferuiWriteDirMarker(transferUi) ||
+            !tdbAppendPending(&transferUi->db, frame, TransferDirection_Upload, RcloneExisting_Skip, transferUi->pendingRemoteName,
+                transferUi->pendingDirMarkerPath, utf8ToStr32(frame, transferUi->dirMarkerPath), 0))
+        {
+            transferUi->queueError = Str32Lit("Couldn't queue the folder's .dir.");
+        }
+    }
+    xferuiEndPending(transferUi);
+}
+
+// NOTE: Copies the text, cut to XFERUI_MAX_ERROR_LENGTH.
+static void xferuiSetQueueError(TransferUi* transferUi, Str32 text)
+{
+    Str32 error =
+    {
+        .data = transferUi->queueErrorText,
+        .size = text.size < XFERUI_MAX_ERROR_LENGTH ? text.size : XFERUI_MAX_ERROR_LENGTH,
+    };
+    memcpy(error.data, text.data, error.size * sizeof(u32));
+    transferUi->queueError = error;
+}
+
+static void xferuiShowFolderResult(TransferUi* transferUi, const FolderTransferResult* result)
+{
+    if (result->error.size)
+    {
+        Str32 name = xferuiGetLastLocalPathPart(transferUi->folder.localPath);
+        Str32 prefix = appJoinText(transferUi->frame, appJoinText(transferUi->frame, Str32Lit("Couldn't read "), name), Str32Lit(": "));
+        xferuiSetQueueError(transferUi, appJoinText(transferUi->frame, prefix, result->error));
+    }
+    else if (result->failedCount)
+    {
+        transferUi->queueError = Str32Lit("Couldn't queue every file.");
+    }
+    else if (result->badNameCount)
+    {
+        char text[96];
+        i32 length = stbsp_snprintf(text, sizeof(text), "Left out %u with \\, . or .. in the path: see the log.", result->badNameCount);
+        xferuiSetQueueError(transferUi, appConvertAsciiToStr32(transferUi->frame, text, length));
+    }
+}
+
+static void xferuiUpdateFolder(TransferUi* transferUi, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, f64 now)
+{
+    FolderTransferResult result = folderUpdate(&transferUi->folder, &transferUi->db, scratch, remotes, remoteCount, now);
+    if (!result.isFinished)
+    {
+        return;
+    }
+
+    xferuiShowFolderResult(transferUi, &result);
+    transferUi->isAnyQueued |= result.queuedCount != 0;
+    transferUi->isReadingFolder = 0;
+    transferUi->queuedTransferIndex += 1;
+    xferuiQueuePending(transferUi);
+}
+
+// NOTE: Shows the overwrite prompt for the next existing target. When none is left, queues the batch.
 static void xferuiContinuePending(TransferUi* transferUi)
 {
+    transferUi->isOverwritePromptShown = 0;
     while (transferUi->promptedTransferIndex < transferUi->pendingTransferCount)
     {
         if (transferUi->pendingTransfers[transferUi->promptedTransferIndex].doesTargetExist)
@@ -241,39 +340,35 @@ static void xferuiContinuePending(TransferUi* transferUi)
         }
         transferUi->promptedTransferIndex += 1;
     }
-    MemoryStack* frame = transferUi->frame;
-    b32 isAnyQueued = 0;
-    for (u32 i = 0; i < transferUi->pendingTransferCount; i += 1)
-    {
-        PendingTransfer* pending = &transferUi->pendingTransfers[i];
-        if (pending->isSkipped)
-        {
-            continue;
-        }
-        if (tdbAppendPending(&transferUi->db, frame, pending->direction, transferUi->pendingRemoteName, pending->remotePath,
-                pending->localPath, pending->size))
-        {
-            isAnyQueued = 1;
-        }
-        else
-        {
-            transferUi->queueError = Str32Lit("Couldn't queue every file.");
-        }
-    }
-    Str8 noBytes = {0};
-    if (isAnyQueued && transferUi->pendingDirMarkerPath.size)
-    {
-        if (!sysWriteFile(frame, transferUi->dirMarkerPath, noBytes) ||
-            !tdbAppendPending(&transferUi->db, frame, TransferDirection_Upload, transferUi->pendingRemoteName, transferUi->pendingDirMarkerPath,
-                utf8ToStr32(frame, transferUi->dirMarkerPath), 0))
-        {
-            transferUi->queueError = Str32Lit("Couldn't queue the folder's .dir.");
-        }
-    }
-    xferuiEndPending(transferUi);
+    xferuiQueuePending(transferUi);
 }
 
-// NOTE: One selected file goes where the save dialog says; several go into the folder the folder dialog picks.
+TransferUpdateResult xferuiUpdate(TransferUi* transferUi, const TransferRemote* remotes, u32 remoteCount, f64 now)
+{
+    Scratch scratch =
+    {
+        .first = transferUi->frame,
+        .second = transferUi->secondFrame,
+    };
+    TransferUpdateResult result = xferUpdate(&transferUi->manager, &transferUi->db, scratch, remotes, remoteCount, now);
+    if (transferUi->isReadingFolder)
+    {
+        xferuiUpdateFolder(transferUi, scratch, remotes, remoteCount, now);
+        result.isActive = 1;
+    }
+    if (transferUi->db.hasReadError)
+    {
+        transferUi->fileError = Str32Lit("Couldn't read every transfer.");
+    }
+    if (transferUi->db.hasWriteError)
+    {
+        transferUi->fileError = Str32Lit("Couldn't update the transfer files.");
+    }
+    return result;
+}
+
+// NOTE: One selected file goes where the save dialog says; several, or a folder, go into the folder the folder dialog
+// picks.
 void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str32 remoteName)
 {
     MemoryStack* frame = transferUi->frame;
@@ -291,9 +386,10 @@ void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str32 remote
     {
         return;
     }
+    b32 isSingleFile = selectedCount == 1 && !firstSelected->isDir;
     Str8 chosenPath = {0};
     b32 isChosen = 0;
-    if (selectedCount == 1)
+    if (isSingleFile)
     {
         Str32 name = appGetLastPathPart(fiGetEntryPath(index, firstSelected));
         isChosen = xferuiShowSaveDialog(transferUi, utf8FromStr32(frame, name), &chosenPath);
@@ -318,20 +414,21 @@ void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str32 remote
         }
         MemoryStackMark mark = mmStackGetMark(frame);
         Str32 remotePath = fiGetEntryPath(index, entry);
-        Str32 localPath = selectedCount == 1 ? chosen : appJoinText(frame, folder, appGetLastPathPart(remotePath));
-        SysFileInfo localFile = sysGetFileInfo(frame, utf8FromStr32(frame, localPath));
-        xferuiAddPending(transferUi, TransferDirection_Download, remotePath, localPath, entry->size, localFile.doesExist);
+        Str32 localPath = isSingleFile ? chosen : appJoinText(frame, folder, appGetLastPathPart(remotePath));
+        SysFileInfo local = sysGetFileInfo(frame, utf8FromStr32(frame, localPath));
+        b32 doesTargetExist = entry->isDir ? local.isFolder : local.doesExist;
+        xferuiAddPending(transferUi, TransferDirection_Download, remotePath, localPath, entry->size, entry->isDir, doesTargetExist);
         mmStackRewind(frame, mark);
     }
     xferuiContinuePending(transferUi);
 }
 
-static b32 xferuiHasFileNamed(FileIndex* index, Str32 name)
+static b32 xferuiHasEntryNamed(FileIndex* index, Str32 name, b32 isDir)
 {
     for (u32 i = 0; i < index->entryCount; i += 1)
     {
         FileIndexEntry* entry = &index->entries[i];
-        if (!entry->isDir && str32Equals(appGetLastPathPart(fiGetEntryPath(index, entry)), name))
+        if (!entry->isDir == !isDir && str32Equals(appGetLastPathPart(fiGetEntryPath(index, entry)), name))
         {
             return 1;
         }
@@ -360,9 +457,42 @@ void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteNa
         Str32 localPath = utf8ToStr32(frame, paths[i]);
         Str32 name = xferuiGetLastLocalPathPart(localPath);
         SysFileInfo localFile = sysGetFileInfo(frame, paths[i]);
-        xferuiAddPending(transferUi, TransferDirection_Upload, appJoinText(frame, dirPrefix, name), localPath, localFile.size, xferuiHasFileNamed(index, name));
+        xferuiAddPending(transferUi, TransferDirection_Upload, appJoinText(frame, dirPrefix, name), localPath, localFile.size, 0, xferuiHasEntryNamed(index, name, 0));
         mmStackRewind(frame, mark);
     }
+    xferuiContinuePending(transferUi);
+}
+
+// NOTE: The chosen folder goes into the open folder under its own name.
+void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str32 remoteName)
+{
+    MemoryStack* frame = transferUi->frame;
+    Str8 path = {0};
+    if (!xferuiShowFolderDialog(transferUi, &path) || !xferuiBeginPending(transferUi, 1, remoteName))
+    {
+        return;
+    }
+    Str32 localPath = utf8ToStr32(frame, path);
+    Str32 name = xferuiGetLastLocalPathPart(localPath);
+    if (!name.size)
+    {
+        xferuiEndPending(transferUi);
+        transferUi->queueError = Str32Lit("Can't upload a whole drive.");
+        return;
+    }
+    if (!xferuiWriteDirMarker(transferUi))
+    {
+        xferuiEndPending(transferUi);
+        transferUi->queueError = Str32Lit("Couldn't write the .dir file to upload.");
+        return;
+    }
+
+    Str32 dirPrefix = appJoinText(frame, index->dirPath, Str32Lit("/"));
+    if (!index->hasDirMarker)
+    {
+        transferUi->pendingDirMarkerPath = appJoinText(transferUi->permanent, dirPrefix, Str32Lit(".dir"));
+    }
+    xferuiAddPending(transferUi, TransferDirection_Upload, appJoinText(frame, dirPrefix, name), localPath, 0, 1, xferuiHasEntryNamed(index, name, 1));
     xferuiContinuePending(transferUi);
 }
 
@@ -382,9 +512,11 @@ static void xferuiDrawOverwritePrompt(TransferUi* transferUi, UiContext* ui)
     }
     // NOTE: Room for the title, two lines of text, the buttons and the padding; the checkbox row adds one more.
     f32 promptHeight = 160.0f + (remainingCount ? APP_BUTTON_HEIGHT + UI_SPACING : 0.0f);
-    uiBeginModal(ui, Str32Lit("File exists"), 520.0f, promptHeight);
+    uiBeginModal(ui, pending->isFolder ? Str32Lit("Folder exists") : Str32Lit("File exists"), 520.0f, promptHeight);
     uiBeginScroll(ui, Str32Lit("Prompt"), &transferUi->promptScroll, 0, 0, 12.0f);
-    appDrawMessage(ui, transferUi->font, Str32Lit("This file exists already:"), APP_TEXT_COLOR);
+    Str32 message = pending->isFolder ? Str32Lit("This folder exists already. Overwrite the files that exist in it?") :
+        Str32Lit("This file exists already:");
+    appDrawMessage(ui, transferUi->font, message, APP_TEXT_COLOR);
     appDrawMessage(ui, transferUi->font, xferuiGetTarget(transferUi, pending->direction, pending->remotePath, pending->localPath), APP_TEXT_COLOR);
     if (remainingCount)
     {
@@ -408,13 +540,33 @@ static void xferuiDrawOverwritePrompt(TransferUi* transferUi, UiContext* ui)
         for (u32 i = transferUi->promptedTransferIndex; i < answeredEnd; i += 1)
         {
             PendingTransfer* answered = &transferUi->pendingTransfers[i];
-            answered->isSkipped = answered->doesTargetExist && shouldSkip;
+            b32 isSkipped = answered->doesTargetExist && shouldSkip;
+            answered->isSkipped = isSkipped && !answered->isFolder;
+            answered->existing = isSkipped ? RcloneExisting_Skip : answered->existing;
             answered->doesTargetExist = 0;
         }
         xferuiContinuePending(transferUi);
     }
     else if (shouldCancelAll)
     {
+        xferuiEndPending(transferUi);
+    }
+}
+
+static void xferuiDrawReadingFolder(TransferUi* transferUi, UiContext* ui)
+{
+    const FolderTransfer* folder = &transferUi->folder;
+    Str32 path = folder->direction == TransferDirection_Upload ? folder->localPath :
+        appJoinText(transferUi->frame, Str32Lit("s3:"), folder->remotePath);
+    uiBeginModal(ui, Str32Lit("Reading folder"), 520.0f, 130.0f);
+    uiBeginScroll(ui, Str32Lit("Reading"), &transferUi->readingScroll, 0, 0, 12.0f);
+    appDrawMessage(ui, transferUi->font, path, APP_TEXT_COLOR);
+    b32 shouldCancel = uiButton(ui, Str32Lit("Cancel"), 72.0f);
+    uiEndScroll(ui);
+    uiEndModal(ui);
+    if (shouldCancel)
+    {
+        folderCancel(&transferUi->folder, transferUi->frame);
         xferuiEndPending(transferUi);
     }
 }
@@ -598,7 +750,7 @@ static void xferuiDrawTransfers(TransferUi* transferUi, UiContext* ui)
 
 b32 xferuiIsWindowOpen(const TransferUi* transferUi)
 {
-    return transferUi->isOverwritePromptShown || transferUi->areTransfersShown;
+    return transferUi->isOverwritePromptShown || transferUi->isReadingFolder || transferUi->areTransfersShown;
 }
 
 void xferuiDrawWindow(TransferUi* transferUi, UiContext* ui)
@@ -606,6 +758,10 @@ void xferuiDrawWindow(TransferUi* transferUi, UiContext* ui)
     if (transferUi->isOverwritePromptShown)
     {
         xferuiDrawOverwritePrompt(transferUi, ui);
+    }
+    else if (transferUi->isReadingFolder)
+    {
+        xferuiDrawReadingFolder(transferUi, ui);
     }
     else
     {

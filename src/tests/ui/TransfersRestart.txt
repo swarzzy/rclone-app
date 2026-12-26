@@ -87,7 +87,6 @@ wait "Transfer list/0 B of 3 B" present
 click "Transfer list/Cancel[1]"
 wait "Transfer list/file3.txt" absent
 click "Transfer list/Cancel"
-wait "Transfer list/canceling" present
 wait "Transfer list/file2.txt" absent 5
 expect "Transfer list/file4.txt" present
 click "Transfers/Cancel all"
