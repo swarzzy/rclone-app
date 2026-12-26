@@ -37,6 +37,53 @@ static wchar_t* win32ToWide(MemoryStack* stack, Str8 s, u32 extraChars)
     return wide;
 }
 
+// TODO: Paths over MAX_PATH need a \\?\ prefix or a longPathAware manifest.
+SysReadFileResult sysReadFile(MemoryStack* stack, Str8 path)
+{
+    SysReadFileResult result = {0};
+    MemoryStackMark mark = mmStackGetMark(stack);
+    wchar_t* widePath = win32ToWide(stack, path, 0);
+    if (!widePath)
+    {
+        return result;
+    }
+
+    // NOTE: Share everything, so a file another process is writing (an rclone log) can still be read.
+    HANDLE file = CreateFileW(widePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        DWORD error = GetLastError();
+        result.isMissing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    }
+    mmStackRewind(stack, mark);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        return result;
+    }
+
+    LARGE_INTEGER size;
+    if (GetFileSizeEx(file, &size) && size.QuadPart >= 0 && size.QuadPart <= 0xFFFFFFFF)
+    {
+        uptr fileSize = (uptr)size.QuadPart;
+        mmStackGetMarkNamed(stack, "file buffer");
+        u8* data = mmStackPushAligned(stack, fileSize, 1);
+        DWORD bytesRead = 0;
+        if (!fileSize || (data && ReadFile(file, data, (DWORD)fileSize, &bytesRead, NULL) && bytesRead == fileSize))
+        {
+            result.data.data = data;
+            result.data.size = fileSize;
+            result.wasRead = 1;
+        }
+    }
+    CloseHandle(file);
+    if (!result.wasRead)
+    {
+        mmStackRewind(stack, mark);
+    }
+    return result;
+}
+
 SysFile sysOpenFile(MemoryStack* scratch, Str8 path)
 {
     SysFile result = {0};

@@ -5,7 +5,7 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 ## Architecture
 
 - **UI**: custom immediate mode, like Dear ImGui. Documented at the top of `src/Ui.h`.
-- **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later. The renderer keeps every texture's pixels in `TextureStore.c`, shared by the backend and the tests: in blocks, or for the growable text atlas in one reserved range. So callers free theirs right after `rCreateTexture`, and a lost device is rebuilt from the copy.
+- **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later. The renderer keeps every texture's pixels in `TextureStore.c`, shared by the backend and the tests: in blocks, or for a growable atlas (text, UI icons: `Atlas.c`) in one reserved range. So callers free theirs right after `rCreateTexture`, and a lost device is rebuilt from the copy.
 - **rclone**: librclone (Go, built as a C shared library), loaded by the platform layer at startup; calls go through rclone's rc API.
 - **Main loop**: game-style update/render loop; when idle it renders only on change and otherwise sleeps.
 - **Debug overlay**: F1 toggles it. Movable, resizable window: frame and render counters, permanent and frame stack treemaps with selectable scopes, the last app frame's widget hierarchy, every live texture with a preview. Own UI, draw list and embedded ProggyForever font.
@@ -80,11 +80,12 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `RemoteKeysRestart.txt` | same exe, immediately after `RemoteKeys.txt` | reads the keys back; ends empty |
 | `RemoteKeysLost.txt` | `rclone-app.exe` | copy `src/tests/ui/RemoteKeysLost.ini` beside the exe as `remotes-test.ini` first. Keys that don't decrypt load empty with a message; the file changes only on save; ends empty |
 | `Playground.txt` | `playground.exe` | every playground widget |
+| `Icons.txt` | `playground.exe` | a shot of every icon at 10 to 80 px, to look at |
 | `Text.txt` | `playground.exe` | text alignment, line height, letter spacing, box width, markup |
 | `TextField.txt` | `playground.exe` | text fields: typing, editing keys, selection, clipboard, password, multiline |
 | `DebugOverlay.txt` | `playground.exe --ui-overlay` | the debug overlay |
 | `DeviceLoss.txt` | `playground.exe` | GPU drop rebuilds the device; then `cmp build/device-before.png build/device-after.png` must succeed |
-| `GlyphAtlas.txt` | `playground.exe`, `--ui-timeout 600` | **slow** (2 to 6 minutes): run it only when a change touches the glyph cache or atlas (`Text.c`) or texture creation and upload (`TextureStore.c`, `D3D11Renderer.c`). Fills the glyph atlas to 8192x8192, then drops the GPU; then `cmp build/glyph-atlas-full.png build/glyph-atlas-rebuilt.png` must succeed |
+| `GlyphAtlas.txt` | `playground.exe`, `--ui-timeout 600` | **slow** (2 to 6 minutes): run it only when a change touches the glyph cache or atlas (`Text.c`, `Atlas.c`) or texture creation and upload (`TextureStore.c`, `D3D11Renderer.c`). Fills the glyph atlas to 8192x8192, then drops the GPU; then `cmp build/glyph-atlas-full.png build/glyph-atlas-rebuilt.png` must succeed |
 
 `FileList.txt` needs the delayed [fake S3 server](#fake-s3-server) over `UiFixture.txt`, which the build writes beside the exe (`fake-bucket/` with `sub/`, `many` (300 files), `huge` (10,050)): copy the build folder, run `s3-fake-server.exe UiFixture.txt 8091 300` in the copy and wait for its "Serving" line (seeding 10,359 objects takes about a minute). `Transfers.txt` needs `s3-fake-server.exe TransferFixture.txt 8092 300` in another fresh copy. Run `TransfersRestart.txt` in a second launch against the same server.
 

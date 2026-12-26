@@ -79,6 +79,15 @@ typedef struct DrawCommand
     u32 indexCount;
 } DrawCommand;
 
+// NOTE: A part of a texture and how to draw it.
+typedef struct Sprite
+{
+    u32 texture;
+    DrawRect rect; // NOTE: The visible shape's box, in texels.
+    i32 padding; // NOTE: Texels of distance field around rect. They are drawn too: the edge's soft pixels can reach there.
+    DrawShader shader;
+} Sprite;
+
 typedef struct DrawList
 {
     u32 vertexCount;
@@ -193,4 +202,33 @@ static inline void rListPush(DrawList* list, const DrawVertex* vertices, u32 ver
     list->vertexCount += vertexCount;
     list->indexCount += indexCount;
     list->commands[list->commandCount - 1].indexCount += indexCount;
+}
+
+// NOTE: Draws the sprite's box at x, y, w, h; its padding goes around that.
+static inline void rListPushSprite(DrawList* list, DrawRect clip, const Sprite* sprite, f32 x, f32 y, f32 w, f32 h, u32 color)
+{
+    const RenderTextureInfo* info = rGetTexture(sprite->texture);
+    Assert(info);
+    DrawRect rect = sprite->rect;
+    f32 padding = (f32)sprite->padding;
+    f32 paddingX = padding * w / (f32)(rect.x1 - rect.x0);
+    f32 paddingY = padding * h / (f32)(rect.y1 - rect.y0);
+    f32 x0 = x - paddingX;
+    f32 y0 = y - paddingY;
+    f32 x1 = x + w + paddingX;
+    f32 y1 = y + h + paddingY;
+    f32 u0 = ((f32)rect.x0 - padding) / (f32)info->width;
+    f32 v0 = ((f32)rect.y0 - padding) / (f32)info->height;
+    f32 u1 = ((f32)rect.x1 + padding) / (f32)info->width;
+    f32 v1 = ((f32)rect.y1 + padding) / (f32)info->height;
+    DrawVertex vertices[4] =
+    {
+        {.position = MakeVector2(x0, y0), .uv = MakeVector2(u0, v0), .color = color},
+        {.position = MakeVector2(x1, y0), .uv = MakeVector2(u1, v0), .color = color},
+        {.position = MakeVector2(x1, y1), .uv = MakeVector2(u1, v1), .color = color},
+        {.position = MakeVector2(x0, y1), .uv = MakeVector2(u0, v1), .color = color},
+    };
+    u32 indices[6] = {0, 1, 2, 0, 2, 3};
+    rListSetState(list, clip, sprite->texture, sprite->shader);
+    rListPush(list, vertices, 4, indices, 6);
 }
