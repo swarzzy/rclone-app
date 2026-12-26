@@ -76,7 +76,8 @@ static void testExpectSpritesInAtlas(void)
 
 Test(SpritePush)
 {
-    u32 texture = rCreateTexture("sprites", 0, 100, 200, RenderFormat_R8);
+    // NOTE: Powers of two, so the UVs are exact in release too (/fp:fast).
+    u32 texture = rCreateTexture("sprites", 0, 128, 256, RenderFormat_R8);
     Require(texture != RENDER_WHITE_TEXTURE);
     Sprite sprite =
     {
@@ -113,8 +114,8 @@ Test(SpritePush)
     DrawVertex bottomRight = g_TestDrawList.vertices[2];
     Expect(topLeft.position.x == 80.0f && topLeft.position.y == 190.0f);
     Expect(bottomRight.position.x == 160.0f && bottomRight.position.y == 250.0f);
-    Expect(topLeft.uv.x == 10.0f / 100.0f && topLeft.uv.y == 30.0f / 200.0f);
-    Expect(bottomRight.uv.x == 50.0f / 100.0f && bottomRight.uv.y == 90.0f / 200.0f);
+    Expect(topLeft.uv.x == 10.0f / 128.0f && topLeft.uv.y == 30.0f / 256.0f);
+    Expect(bottomRight.uv.x == 50.0f / 128.0f && bottomRight.uv.y == 90.0f / 256.0f);
     ExpectEq(topLeft.color, color);
 }
 
