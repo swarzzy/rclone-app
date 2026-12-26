@@ -58,12 +58,14 @@ typedef struct RenderTextureInfo
     uptr allocatedSize; // NOTE: Bytes the texture's blocks take, unused space and links included, or an atlas's pixels.
 } RenderTextureInfo;
 
+#define RENDER_DISTANCE_PER_TEXEL 32 // NOTE: In every distance field; psDistanceField has the same number.
+
 // NOTE: The pixel shader a command draws with.
 typedef enum DrawShader
 {
     DrawShader_Textured, // NOTE: Texture times vertex color.
-    // NOTE: A distance field in the texture's R channel, 128 on the outline and more inside: the shape is filled with
-    // the vertex color and its edge antialiased at any scale.
+    // NOTE: A distance field in the texture's R channel, 128 on the outline and more inside, changing by
+    // RENDER_DISTANCE_PER_TEXEL: the shape is filled with the vertex color and its edge antialiased at any scale.
     DrawShader_DistanceField,
     DrawShader_Count
 } DrawShader;
@@ -108,6 +110,9 @@ b32 rInit(void* window, BlockAllocator* textureBlocks);
 void rWaitForFrame(void);
 b32 rBeginFrame(u32 width, u32 height, u32 clearColor);
 void rSubmit(const DrawList* list);
+// NOTE: For the debug overlay: 0 draws distance fields with the shader from before the UV edge width and gamma correction. On at
+// start; takes effect from the next rSubmit.
+void rSetImprovedDistanceFields(b32 isEnabled);
 // NOTE: Copies the back buffer, as drawn so far this frame, into pixels: RGBA8 in DrawColor byte order, alpha 255. Call
 // between rSubmit and rEndFrame. Returns 0 when width and height aren't the back buffer's or the copy failed.
 b32 rReadPixels(u32* pixels, u32 width, u32 height);

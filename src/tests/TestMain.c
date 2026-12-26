@@ -157,6 +157,13 @@ void rSubmit(const DrawList* list)
     (void)list;
 }
 
+static b32 g_TestImprovedDistanceFields = 1;
+
+void rSetImprovedDistanceFields(b32 isEnabled)
+{
+    g_TestImprovedDistanceFields = isEnabled;
+}
+
 // Tests.
 enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/BaseTests.c"

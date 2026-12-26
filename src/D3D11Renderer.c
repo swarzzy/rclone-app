@@ -12,6 +12,7 @@
 #include "shaders/BasicVS.h"
 #include "shaders/BasicPS.h"
 #include "shaders/DistanceFieldPS.h"
+#include "shaders/DistanceFieldOldPS.h"
 
 // NOTE: ResizeBuffers must get the same flags the swap chain was created with.
 #define SWAP_CHAIN_FLAGS DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
@@ -26,6 +27,7 @@ typedef struct D3D11State
     ID3D11VertexShader* vertexShader;
     ID3D11PixelShader* pixelShader;
     ID3D11PixelShader* distanceFieldPixelShader;
+    ID3D11PixelShader* oldDistanceFieldPixelShader;
     ID3D11InputLayout* inputLayout;
     ID3D11Buffer* vertexBuffer;
     ID3D11Buffer* indexBuffer;
@@ -46,6 +48,8 @@ typedef struct D3D11State
 static D3D11State g_D3D11;
 // NOTE: Outside g_D3D11, which a device rebuild clears: the rebuild uploads every texture again from here.
 static TextureStore g_TextureStore;
+// NOTE: Outside g_D3D11 too, so a device rebuild keeps the choice.
+static b32 g_UseImprovedDistanceFields = 1;
 
 static b32 d3d11TryCreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverType)
 {
@@ -173,6 +177,7 @@ static b32 d3d11CreatePipeline(void)
     ok &= SUCCEEDED(ID3D11Device_CreateVertexShader(device, g_BasicVS, sizeof(g_BasicVS), NULL, &g_D3D11.vertexShader));
     ok &= SUCCEEDED(ID3D11Device_CreatePixelShader(device, g_BasicPS, sizeof(g_BasicPS), NULL, &g_D3D11.pixelShader));
     ok &= SUCCEEDED(ID3D11Device_CreatePixelShader(device, g_DistanceFieldPS, sizeof(g_DistanceFieldPS), NULL, &g_D3D11.distanceFieldPixelShader));
+    ok &= SUCCEEDED(ID3D11Device_CreatePixelShader(device, g_DistanceFieldOldPS, sizeof(g_DistanceFieldOldPS), NULL, &g_D3D11.oldDistanceFieldPixelShader));
 
     D3D11_INPUT_ELEMENT_DESC layout[] =
     {
@@ -347,7 +352,7 @@ static void d3d11Release(void)
         (IUnknown*)g_D3D11.samplerState, (IUnknown*)g_D3D11.blendState, (IUnknown*)g_D3D11.rasterizerState,
         (IUnknown*)g_D3D11.constantBuffer, (IUnknown*)g_D3D11.indexBuffer,
         (IUnknown*)g_D3D11.vertexBuffer, (IUnknown*)g_D3D11.inputLayout, (IUnknown*)g_D3D11.pixelShader,
-        (IUnknown*)g_D3D11.distanceFieldPixelShader, (IUnknown*)g_D3D11.vertexShader, (IUnknown*)g_D3D11.backBufferView, (IUnknown*)g_D3D11.swapChain,
+        (IUnknown*)g_D3D11.distanceFieldPixelShader, (IUnknown*)g_D3D11.oldDistanceFieldPixelShader, (IUnknown*)g_D3D11.vertexShader, (IUnknown*)g_D3D11.backBufferView, (IUnknown*)g_D3D11.swapChain,
         (IUnknown*)g_D3D11.context, (IUnknown*)g_D3D11.device,
     };
     // NOTE: Each release must free its object: a nonzero count means something still holds it (a leaked
@@ -510,7 +515,7 @@ void rSubmit(const DrawList* list)
         ID3D11PixelShader* pixelShader = g_D3D11.pixelShader;
         if (command->shader == DrawShader_DistanceField)
         {
-            pixelShader = g_D3D11.distanceFieldPixelShader;
+            pixelShader = g_UseImprovedDistanceFields ? g_D3D11.distanceFieldPixelShader : g_D3D11.oldDistanceFieldPixelShader;
         }
         ID3D11DeviceContext_PSSetShader(context, pixelShader, NULL, 0);
         ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &g_D3D11.textures[texture]);
@@ -605,6 +610,11 @@ void rDestroyTexture(u32 texture)
 const RenderTextureInfo* rGetTexture(u32 texture)
 {
     return texGetInfo(&g_TextureStore, texture);
+}
+
+void rSetImprovedDistanceFields(b32 isEnabled)
+{
+    g_UseImprovedDistanceFields = isEnabled;
 }
 
 void rLoseDevice(void)

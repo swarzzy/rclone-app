@@ -23,6 +23,7 @@ namespace RcloneApp
             ("src/shaders/Basic.hlsl", "vsMain", "vs_4_0", "BasicVS"),
             ("src/shaders/Basic.hlsl", "psMain", "ps_4_0", "BasicPS"),
             ("src/shaders/Basic.hlsl", "psDistanceField", "ps_4_0", "DistanceFieldPS"),
+            ("src/shaders/Basic.hlsl", "psDistanceFieldOld", "ps_4_0", "DistanceFieldOldPS"),
         };
 
         // Usage: build.bat [debug|release] [tests] [msvc|clang]. Debug and msvc by default.

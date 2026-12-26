@@ -4,6 +4,11 @@ expect Stats value 1
 expect FPS present
 expect "Draw calls" present
 shot build/debug-overlay-stats.png
+click "Improved SDF edges"
+wait "Improved SDF edges" value 0
+shot build/debug-overlay-old-sdf.png
+click "Improved SDF edges"
+wait "Improved SDF edges" value 1
 
 click Maximize
 wait "Debug overlay" value 1
