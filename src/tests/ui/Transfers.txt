@@ -1,4 +1,4 @@
-# Real app on the delayed s3-fake-server over TransferFixture.txt, which the build writes beside the exe: start
+# Real app on the delayed s3-fake-server over TransferFixture.txt, which the build copies beside the exe: start
 # s3-fake-server.exe TransferFixture.txt 8092 300 in a copy of the build folder. Uploads a file with the missing ".dir",
 # downloads it back and compares it, then queues 4 downloads and quits after the first one. Continue with
 # TransfersRestart.txt.

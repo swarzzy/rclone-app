@@ -142,17 +142,7 @@ namespace RcloneApp
             }
 
             // NOTE: src/tests/ui/Transfers.txt and Folders.txt copy to and from this one; drop/ has no ".dir".
-            using (var fixture = File.CreateText(Path.Combine(outputBuildDirectory, "TransferFixture.txt")))
-            {
-                fixture.WriteLine("3 count=12 transfer-bucket/batch/file{n}.txt");
-                fixture.WriteLine("0 transfer-bucket/batch/.dir");
-                fixture.WriteLine("5 transfer-bucket/drop/old.txt");
-                fixture.WriteLine("4 transfer-bucket/tree/a.txt");
-                fixture.WriteLine("0 transfer-bucket/tree/.dir");
-                fixture.WriteLine("6 transfer-bucket/tree/sub/b.txt");
-                fixture.WriteLine("0 transfer-bucket/tree/sub/.dir");
-                fixture.WriteLine("0 transfer-bucket/tree/empty/.dir");
-            }
+            File.Copy("src/tests/TransferFixture.txt", Path.Combine(outputBuildDirectory, "TransferFixture.txt"), true);
 
             if (!tests)
             {
