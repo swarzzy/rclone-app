@@ -73,6 +73,7 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
 #include "Utf8.c"
 #include "Strings.c"
 #include "Image.c"
+#include "Sdf.c"
 #include "Atlas.c"
 #include "Text.c"
 #include "UiAtlas.c"
@@ -177,6 +178,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/TextTests.c"
 #include "tests/UiTests.c"
 #include "tests/UiAtlasTests.c"
+#include "tests/SdfTests.c"
 #include "tests/JsonTests.c"
 #include "tests/IniTests.c"
 #include "tests/Win32FileTests.c"
@@ -268,6 +270,9 @@ static const TestCase g_Tests[] =
     TestEntry(UiAtlasLoadsIcons),
     TestEntry(UiAtlasGrows),
     TestEntry(UiAtlasFullOrMissingGivesPlaceholder),
+    TestEntry(SdfSquare),
+    TestEntry(SdfCircle),
+    TestEntry(SdfNotSquare),
     TestEntry(UiHashKnownValues),
     TestEntry(UiIdsDependOnScope),
     TestEntry(UiLayoutColumnAndRow),

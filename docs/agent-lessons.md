@@ -28,6 +28,10 @@
 - 2026-12-26: PR 127 converted old plain-text keys at startup. The app has one user, who can re-enter them: no migration of old files unless the owner asks for it.
 - 2026-12-26: #132: Claude put canceled transfers in the Failed tab. The owner wants them just removed. When the user drops something themselves, don't keep a record of it unless asked.
 - 2026-12-26: Cancel all cut `pending.jsonl` at a file offset passed in by the caller. Empty the whole file when nothing in it is needed any more; don't expose offsets.
+- 2026-12-26: The SDF tool plan put SVG rendering and the distance field in one tool, over two PRs. The owner wanted two tools (SVG to PNG, PNG to SDF) in one PR: one tool per conversion, related small parts together.
+- 2026-12-26: PR 137's tools used memory stacks and parts of the platform layer, and moved app code to share it. Memory rules are for the app only: write a dev tool as a small stdlib program with `malloc`.
 - 2026-12-26: #133 nested calls in arguments (`folderCountQueued(result, tdbAppendPending(...))`) and in `if`/`while` conditions. Put each call's result in a named local first (STYLE.md, Formatting).
 - 2026-12-26: the no-nested-calls rule was applied to small utility functions too. `str32Equals` and the like may stay in arguments and conditions (STYLE.md, Formatting).
 - 2026-12-26: PR 136 wrote a small fixed test fixture line by line from Build.cs. Commit fixed test data as a file and copy it in the build.
+- 2026-12-26: PR 137 added a disabled-warnings list to the build program for one warning in nanosvg.h. Silence a vendored header's warning in the pragma block around its include.
+- 2026-12-26: PR 137 used a linear-time distance transform for 64x64 fields. Try the plain nested-loop search first; keep a clever algorithm only when the plain one is measured too slow.
