@@ -249,6 +249,9 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
     u32 parentRowCount = index->dirPath.size > index->rootPathLength;
     u32 rowCount = index->entryCount + parentRowCount;
     UiList list = uiBeginList(ui, rowCount, APP_ROW_HEIGHT);
+    b32 isCtrlDown = sysGetKeyDown(input, Key_Ctrl);
+    b32 isShiftDown = sysGetKeyDown(input, Key_Shift);
+    b32 isSelecting = isCtrlDown || isShiftDown;
     for (u32 i = list.first; i < list.end; i += 1)
     {
         // NOTE: Rows are "..", then the entries: directories first.
@@ -257,14 +260,15 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
         Str32 entryPath = entry ? fiGetEntryPath(index, entry) : Str32Lit("");
         Str32 name = entry ? appGetLastPathPart(entryPath) : Str32Lit("..");
         uiPushIndex(ui, i);
-        if (uiBeginItem(ui, name, APP_ROW_HEIGHT, entry && entry->isSelected))
+        b32 isClicked = uiBeginItem(ui, name, APP_ROW_HEIGHT, entry && entry->isSelected);
+        if (isClicked)
         {
             if (isParentRow)
             {
                 *targetDirPath = str32GetParentPath(index->dirPath);
                 *shouldNavigate = 1;
             }
-            else if (entry->isDir && !sysGetKeyDown(input, Key_Ctrl) && !sysGetKeyDown(input, Key_Shift))
+            else if (entry->isDir && !isSelecting)
             {
                 *targetDirPath = entryPath;
                 *shouldNavigate = 1;
@@ -392,7 +396,8 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
     if (selectedCount && isFolderSelected)
     {
         i32 length = stbsp_snprintf(text, sizeof(text), "%u selected - ", selectedCount);
-        status = appJoinText(&g_App.frame, appConvertAsciiToStr32(&g_App.frame, text, length), status);
+        Str32 selected = appConvertAsciiToStr32(&g_App.frame, text, length);
+        status = appJoinText(&g_App.frame, selected, status);
     }
     else if (selectedCount)
     {

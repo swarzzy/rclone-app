@@ -21,7 +21,9 @@ static b32 folderIsPathUsable(Str32 path)
                 .data = path.data + partStart,
                 .size = i - partStart,
             };
-            if (!part.size || str32Equals(part, Str32Lit(".")) || str32Equals(part, Str32Lit("..")))
+            b32 isSameFolder = str32Equals(part, Str32Lit("."));
+            b32 isParentFolder = str32Equals(part, Str32Lit(".."));
+            if (!part.size || isSameFolder || isParentFolder)
             {
                 return 0;
             }
@@ -68,9 +70,11 @@ static void folderCountQueued(FolderTransferResult* result, b32 isQueued)
 static void folderQueueDirMarker(const FolderTransfer* folder, TransferDb* db, MemoryStack* scratch, Str32 path, FolderTransferResult* result)
 {
     MemoryStackMark mark = mmStackGetMark(scratch);
-    Str32 remotePath = folderJoinPath(scratch, folder->remotePath, '/', path, path.size ? Str32Lit("/.dir") : Str32Lit(".dir"));
-    folderCountQueued(result, tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Skip, folder->remoteName,
-        remotePath, folder->dirMarkerPath, 0));
+    Str32 suffix = path.size ? Str32Lit("/.dir") : Str32Lit(".dir");
+    Str32 remotePath = folderJoinPath(scratch, folder->remotePath, '/', path, suffix);
+    b32 isQueued = tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Skip, folder->remoteName, remotePath,
+        folder->dirMarkerPath, 0);
+    folderCountQueued(result, isQueued);
     mmStackRewind(scratch, mark);
 }
 
@@ -79,8 +83,9 @@ static void folderQueueFile(const FolderTransfer* folder, TransferDb* db, Memory
     MemoryStackMark mark = mmStackGetMark(scratch);
     Str32 remotePath = folderJoinPath(scratch, folder->remotePath, '/', path, Str32Lit(""));
     Str32 localPath = folderJoinPath(scratch, folder->localPath, '\\', path, Str32Lit(""));
-    folderCountQueued(result, tdbAppendPending(db, scratch, folder->direction, folder->existing, folder->remoteName, remotePath,
-        localPath, size > 0 ? (uptr)size : 0));
+    b32 isQueued = tdbAppendPending(db, scratch, folder->direction, folder->existing, folder->remoteName, remotePath, localPath,
+        size > 0 ? (uptr)size : 0);
+    folderCountQueued(result, isQueued);
     mmStackRewind(scratch, mark);
 }
 
@@ -93,10 +98,14 @@ static void folderQueueListing(const FolderTransfer* folder, TransferDb* db, Mem
     {
         folderQueueDirMarker(folder, db, scratch, Str32Lit(""), result);
     }
-    else if (!rcMakeLocalFolder(scratch, folder->localPath, Str32Lit("")))
+    else
     {
-        result->failedCount += 1;
-        return;
+        b32 isFolderMade = rcMakeLocalFolder(scratch, folder->localPath, Str32Lit(""));
+        if (!isFolderMade)
+        {
+            result->failedCount += 1;
+            return;
+        }
     }
 
     for (u32 i = 0; i < job->fileCount; i += 1)
@@ -109,7 +118,9 @@ static void folderQueueListing(const FolderTransfer* folder, TransferDb* db, Mem
             path.size = file->path.size - listedPathLength - 1;
         }
 
-        if (!folderIsPathUsable(path))
+        b32 isPathUsable = folderIsPathUsable(path);
+        b32 isDirMarker = str32Equals(file->name, Str32Lit(".dir"));
+        if (!isPathUsable)
         {
             MemoryStackMark mark = mmStackGetMark(scratch);
             Str8 pathUtf8 = utf8FromStr32(scratch, file->path);
@@ -123,9 +134,10 @@ static void folderQueueListing(const FolderTransfer* folder, TransferDb* db, Mem
         }
         else if (file->isDir)
         {
-            result->failedCount += !rcMakeLocalFolder(scratch, folder->localPath, path);
+            b32 isFolderMade = rcMakeLocalFolder(scratch, folder->localPath, path);
+            result->failedCount += !isFolderMade;
         }
-        else if (!str32Equals(file->name, Str32Lit(".dir")))
+        else if (!isDirMarker)
         {
             folderQueueFile(folder, db, scratch, path, file->size, result);
         }
@@ -168,24 +180,28 @@ static b32 folderIsRemoteNameUsable(Str32 remotePath)
 
 static void folderStartListing(const FolderTransfer* folder, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, RcloneListJob* job)
 {
-    RcloneS3Remote s3 = {0};
     if (folder->direction == TransferDirection_Upload)
     {
         rcListLocalTreeStart(scratch.first, scratch.second, folder->localPath, job);
+        return;
     }
-    else if (!folderIsRemoteNameUsable(folder->remotePath))
+
+    RcloneS3Remote s3 = {0};
+    b32 isNameUsable = folderIsRemoteNameUsable(folder->remotePath);
+    b32 isRemoteFound = xferFindS3Remote(remotes, remoteCount, folder->remoteName, &s3);
+    if (!isNameUsable)
     {
         job->finished = 1;
         job->error = Str32Lit("its name can't be used on this PC");
     }
-    else if (xferFindS3Remote(remotes, remoteCount, folder->remoteName, &s3))
-    {
-        rcListRemoteTreeStart(scratch.first, scratch.second, &s3, folder->remotePath, job);
-    }
-    else
+    else if (!isRemoteFound)
     {
         job->finished = 1;
         job->error = Str32Lit("its remote was removed or renamed");
+    }
+    else
+    {
+        rcListRemoteTreeStart(scratch.first, scratch.second, &s3, folder->remotePath, job);
     }
 }
 
@@ -217,7 +233,8 @@ FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratc
     result.error = job.error;
     if (!job.error.size)
     {
-        folderQueueListing(folder, db, scratch.first, &job, folderGetListedPathLength(folder), &result);
+        uptr listedPathLength = folderGetListedPathLength(folder);
+        folderQueueListing(folder, db, scratch.first, &job, listedPathLength, &result);
     }
     return result;
 }

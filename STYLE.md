@@ -69,6 +69,18 @@ b32 rcJobStart(RcloneJob* job, Str8 src, Str8 dst)
 - Every `if`, `for`, `while`, `switch` case and function body is in braces on its own lines, even one statement.
 - Separate logical steps inside a function with blank lines.
 - No heavy one-liners; split a long expression into named locals.
+- No function call inside another call's arguments, nor in an `if` or `while` condition: put its result in a named local first. Macros such as `Str32Lit` and `ArrayCount` are fine. When the second call may run only if the first succeeded, nest it in an `if`:
+
+```c
+b32 isQueued = tdbAppendPending(db, scratch, ...);
+folderCountQueued(result, isQueued);
+
+b32 isStarted = xferuiShowFolderDialog(transferUi, &path);
+if (isStarted)
+{
+    isStarted = xferuiBeginPending(transferUi, 1, remoteName);
+}
+```
 - No inline compound literals such as `x = (Rect){f(a, b), c, d};`. Use a local with designated initialisers, one field per line:
 
 ```c

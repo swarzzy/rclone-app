@@ -171,10 +171,12 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
     {
         return 0;
     }
-    u32 existing = 0;
-    while (existing < RcloneExisting_Count && !str32Equals(fields[TransferField_Existing].text, tdbGetExistingName(existing)))
+    u32 existing = RcloneExisting_Count;
+    for (u32 i = 0; i < RcloneExisting_Count; i += 1)
     {
-        existing += 1;
+        Str32 name = tdbGetExistingName(i);
+        b32 isSameName = str32Equals(fields[TransferField_Existing].text, name);
+        existing = isSameName ? i : existing;
     }
     if (existing == RcloneExisting_Count)
     {
@@ -194,12 +196,13 @@ static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferReco
     Str32 remoteName = utf8ToStr32(scratch, tdbGetRemoteName(record));
     Str32 remotePath = utf8ToStr32(scratch, tdbGetRemotePath(record));
     Str32 localPath = utf8ToStr32(scratch, tdbGetLocalPath(record));
+    Str32 existingName = tdbGetExistingName(record->existing);
     b32 isUpload = record->direction == TransferDirection_Upload;
     JsonField fields[TransferField_Count] =
     {
         [TransferField_IsFinished] = jsonMakeNumberField("isFinished", record->isFinished != 0),
         [TransferField_Direction] = jsonMakeTextField("direction", isUpload ? Str32Lit("upload") : Str32Lit("download")),
-        [TransferField_Existing] = jsonMakeTextField("existing", tdbGetExistingName(record->existing)),
+        [TransferField_Existing] = jsonMakeTextField("existing", existingName),
         [TransferField_RemoteName] = jsonMakeTextField("remoteName", remoteName),
         [TransferField_Remote] = jsonMakeTextField("remote", remotePath),
         [TransferField_Local] = jsonMakeTextField("local", localPath),

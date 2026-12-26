@@ -304,7 +304,8 @@ SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path)
     MemoryStackMark mark = mmStackGetMark(scratch);
     wchar_t* widePath = win32ToWide(scratch, path, 0);
     WIN32_FILE_ATTRIBUTE_DATA attributes = {0};
-    if (widePath && GetFileAttributesExW(widePath, GetFileExInfoStandard, &attributes))
+    b32 isFound = widePath ? GetFileAttributesExW(widePath, GetFileExInfoStandard, &attributes) : 0;
+    if (isFound)
     {
         info.isFolder = (attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         info.doesExist = !info.isFolder;

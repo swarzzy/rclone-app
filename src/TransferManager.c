@@ -67,12 +67,16 @@ static void xferStartFirst(TransferManager* manager, TransferDb* db, Scratch scr
     MemoryStackMark mark = mmStackGetMarkNamed(scratch.first, "transfer start");
     MemoryStackMark errorMark = mmStackGetMarkNamed(scratch.second, "transfer error");
     const TransferRecord* record = xferGetSlot(manager, 0);
-    Str32 remotePath = utf8ToStr32(scratch.first, tdbGetRemotePath(record));
-    Str32 localPath = utf8ToStr32(scratch.first, tdbGetLocalPath(record));
-    Str32 remoteName = utf8ToStr32(scratch.first, tdbGetRemoteName(record));
+    Str8 remotePathUtf8 = tdbGetRemotePath(record);
+    Str8 localPathUtf8 = tdbGetLocalPath(record);
+    Str8 remoteNameUtf8 = tdbGetRemoteName(record);
+    Str32 remotePath = utf8ToStr32(scratch.first, remotePathUtf8);
+    Str32 localPath = utf8ToStr32(scratch.first, localPathUtf8);
+    Str32 remoteName = utf8ToStr32(scratch.first, remoteNameUtf8);
     RcloneS3Remote s3 = {0};
     RcloneCopyJob job = {0};
-    if (xferFindS3Remote(remotes, remoteCount, remoteName, &s3))
+    b32 isRemoteFound = xferFindS3Remote(remotes, remoteCount, remoteName, &s3);
+    if (isRemoteFound)
     {
         if (record->direction == TransferDirection_Upload)
         {
