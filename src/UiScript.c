@@ -41,6 +41,7 @@ typedef enum UiCommandType
     UiCommandType_Wait,
     UiCommandType_Shot,
     UiCommandType_ExpectFile,
+    UiCommandType_ExpectFileWithout,
     UiCommandType_LoseDevice,
     UiCommandType_Dialog,
     UiCommandType_Count
@@ -345,6 +346,25 @@ static b32 uiScriptTextEq(Str32 raw, Str32 text)
     return raw.size == 0;
 }
 
+// NOTE: raw, a quoted string as written in a script, unescaped is somewhere in text.
+static b32 uiScriptIsTextIn(Str32 raw, Str32 text)
+{
+    for (uptr start = 0; start <= text.size; start += 1)
+    {
+        Str32 rest = raw;
+        uptr at = start;
+        while (rest.size && at < text.size && uiScriptUnescape(&rest) == text.data[at])
+        {
+            at += 1;
+            if (!rest.size)
+            {
+                return 1;
+            }
+        }
+    }
+    return !raw.size;
+}
+
 // NOTE: Unescapes type's text into the input's typed text. Returns 0 when it doesn't fit SYS_INPUT_TEXT_CHARS.
 static b32 uiScriptUnescapeTyped(Str32 raw, u32 out[SYS_INPUT_TEXT_CHARS], u32* count)
 {
@@ -544,6 +564,7 @@ static b32 uiScriptParseLine(Str32 line, UiCommand* command)
         {.name = "expect", .type = UiCommandType_Expect, .minArgs = 2, .maxArgs = 3},
         {.name = "wait", .type = UiCommandType_Wait, .minArgs = 2, .maxArgs = 4},
         {.name = "expect-file", .type = UiCommandType_ExpectFile, .minArgs = 2, .maxArgs = 2},
+        {.name = "expect-file-without", .type = UiCommandType_ExpectFileWithout, .minArgs = 2, .maxArgs = 2},
         {.name = "shot", .type = UiCommandType_Shot, .minArgs = 1, .maxArgs = 1},
         {.name = "lose-device", .type = UiCommandType_LoseDevice, .minArgs = 0, .maxArgs = 0},
         {.name = "dialog", .type = UiCommandType_Dialog, .minArgs = 1, .maxArgs = 1},
@@ -602,6 +623,7 @@ static b32 uiScriptParseLine(Str32 line, UiCommand* command)
                 return uiScriptParseCheck(args, argCount, command);
             }
             case UiCommandType_ExpectFile:
+            case UiCommandType_ExpectFileWithout:
             {
                 command->target = args[0];
                 command->expected = args[1];
@@ -1116,6 +1138,7 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
             return script->shotPending ? UiStepResult_Busy : UiStepResult_Done;
         }
         case UiCommandType_ExpectFile:
+        case UiCommandType_ExpectFileWithout:
         {
             if (step == 0)
             {
@@ -1278,7 +1301,9 @@ Str32 uiScriptTakeFileCheck(UiScript* script)
 void uiScriptFileChecked(UiScript* script, b32 wasRead, Str32 contents)
 {
     UiCommand* command = &script->commands[script->index];
-    if (!wasRead || !uiScriptTextEq(command->expected, contents))
+    b32 isExpected = command->type == UiCommandType_ExpectFileWithout ?
+        !uiScriptIsTextIn(command->expected, contents) : uiScriptTextEq(command->expected, contents);
+    if (!wasRead || !isExpected)
     {
         uiScriptPrint(script, "fail line %u: %s ", command->line, wasRead ? "unexpected contents of" : "can't read");
         uiScriptPrintStr32(script, command->target);

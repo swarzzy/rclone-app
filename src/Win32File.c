@@ -1,6 +1,9 @@
 #define MM_SCOPE_NAME "Platform"
 
 #include <limits.h>
+// NOTE: WIN32_LEAN_AND_MEAN leaves these out of windows.h.
+#include <wincrypt.h>
+#include <dpapi.h>
 
 // Included by Win32Platform.c and the unit tests.
 
@@ -116,6 +119,116 @@ b32 sysTruncateFile(SysFile* file, uptr size)
     }
     file->size = size;
     return 1;
+}
+
+// The app ID, mixed into every protected text (pOptionalEntropy) and needed to read it back. Generated from a seed, so its
+// bytes aren't in the exe. Never change the seed or the generator: every saved key would stop decrypting.
+#define WIN32_APP_ID_SIZE 32
+// NOTE: volatile, so the release compiler can't compute the ID and store it as a constant.
+static volatile u64 g_Win32AppIdSeed = 0xfcae924fb3c8ea33;
+
+static void win32GenerateAppId(u8 appId[WIN32_APP_ID_SIZE])
+{
+    // NOTE: splitmix64.
+    u64 state = g_Win32AppIdSeed;
+    for (u32 offset = 0; offset < WIN32_APP_ID_SIZE; offset += sizeof(u64))
+    {
+        state += 0x9e3779b97f4a7c15;
+        u64 mixed = state;
+        mixed = (mixed ^ (mixed >> 30)) * 0xbf58476d1ce4e5b9;
+        mixed = (mixed ^ (mixed >> 27)) * 0x94d049bb133111eb;
+        mixed ^= mixed >> 31;
+        memcpy(appId + offset, &mixed, sizeof(mixed));
+    }
+}
+
+b32 sysProtectText(MemoryStack* stack, Str8 text, Str8* protectedText)
+{
+    if (!text.size || text.size > UINT32_MAX)
+    {
+        return 0;
+    }
+
+    DATA_BLOB plain =
+    {
+        .cbData = (DWORD)text.size,
+        .pbData = text.data,
+    };
+    u8 appIdBytes[WIN32_APP_ID_SIZE];
+    win32GenerateAppId(appIdBytes);
+    DATA_BLOB appId =
+    {
+        .cbData = sizeof(appIdBytes),
+        .pbData = appIdBytes,
+    };
+    DATA_BLOB encrypted = {0};
+    if (!CryptProtectData(&plain, NULL, &appId, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &encrypted))
+    {
+        LogError("CryptProtectData failed: %u", (u32)GetLastError());
+        return 0;
+    }
+
+    // NOTE: The first call's length includes the NUL, the second's doesn't.
+    DWORD length = 0;
+    DWORD format = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+    b32 ok = CryptBinaryToStringA(encrypted.pbData, encrypted.cbData, format, NULL, &length);
+    char* base64 = ok ? mmStackPush(stack, length) : 0;
+    ok = base64 && CryptBinaryToStringA(encrypted.pbData, encrypted.cbData, format, base64, &length);
+    LocalFree(encrypted.pbData);
+    if (ok)
+    {
+        protectedText->data = (u8*)base64;
+        protectedText->size = length;
+    }
+    return ok;
+}
+
+b32 sysUnprotectText(MemoryStack* stack, Str8 protectedText, Str8* text)
+{
+    // NOTE: CryptStringToBinaryA reads size 0 as "NUL-terminated".
+    if (!protectedText.size || protectedText.size > UINT32_MAX)
+    {
+        return 0;
+    }
+
+    const char* base64 = (const char*)protectedText.data;
+    DWORD base64Length = (DWORD)protectedText.size;
+    DATA_BLOB encrypted = {0};
+    if (!CryptStringToBinaryA(base64, base64Length, CRYPT_STRING_BASE64, NULL, &encrypted.cbData, NULL, NULL))
+    {
+        return 0;
+    }
+    encrypted.pbData = mmStackPush(stack, encrypted.cbData);
+    if (!encrypted.pbData ||
+        !CryptStringToBinaryA(base64, base64Length, CRYPT_STRING_BASE64, encrypted.pbData, &encrypted.cbData, NULL, NULL))
+    {
+        return 0;
+    }
+
+    u8 appIdBytes[WIN32_APP_ID_SIZE];
+    win32GenerateAppId(appIdBytes);
+    DATA_BLOB appId =
+    {
+        .cbData = sizeof(appIdBytes),
+        .pbData = appIdBytes,
+    };
+    DATA_BLOB plain = {0};
+    if (!CryptUnprotectData(&encrypted, NULL, &appId, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &plain))
+    {
+        LogError("CryptUnprotectData failed: %u", (u32)GetLastError());
+        return 0;
+    }
+
+    u8* copy = mmStackPush(stack, plain.cbData);
+    if (copy)
+    {
+        memcpy(copy, plain.pbData, plain.cbData);
+        text->data = copy;
+        text->size = plain.cbData;
+    }
+    SecureZeroMemory(plain.pbData, plain.cbData);
+    LocalFree(plain.pbData);
+    return copy != 0;
 }
 
 #undef MM_SCOPE_NAME

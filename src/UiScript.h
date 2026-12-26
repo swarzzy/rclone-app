@@ -27,6 +27,7 @@
 //     wait <target> <check> [seconds]      re-check every update until it holds; fail after the timeout (5 s default,
 //                                          wall clock, so it also covers real jobs)
 //     expect-file <file> "<text>"        compare the whole UTF-8 file beside the exe, using the text escapes below
+//     expect-file-without <file> "<text>"  fail when the file can't be read or has the text anywhere in it
 //     shot <file.png>                      write the next frame as drawn to a PNG
 //     dialog "<paths>"                     the next native file dialog the app opens returns these instead of showing:
 //                                          one path per line (\n), relative to the exe's folder; "" cancels it
