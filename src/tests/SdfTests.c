@@ -19,13 +19,16 @@ static b32 testCreateSdf(MemoryStack* stack, u32 width, u32 height, Image* field
     return ok;
 }
 
-// NOTE: distance is in texels, positive inside. Up to 2.5 levels off where the field peaks: a texel averages over its area.
-static void testExpectSdfTexel(Image field, u32 x, u32 y, f64 distance)
+#define TEST_SDF_STRAIGHT 0.5 // NOTE: Levels: exact but for rounding.
+#define TEST_SDF_CURVED 2.5 // NOTE: Levels: a texel averages over its area, which differs from its center where the field curves or peaks.
+
+// NOTE: distance is in texels, positive inside.
+static void testExpectSdfTexel(Image field, u32 x, u32 y, f64 distance, f64 tolerance)
 {
     f64 expected = fmax(0.0, fmin(128.0 + distance * RENDER_DISTANCE_PER_TEXEL, 255.0));
     u32 texel = field.pixels[y * field.width + x];
     u32 value = texel & 0xFF;
-    Expect(fabs(value - expected) <= 2.5);
+    Expect(fabs(value - expected) <= tolerance);
     Expect(texel == DrawColor(value, value, value, 255));
 }
 
@@ -50,14 +53,14 @@ Test(SdfSquare)
     for (u32 i = 0; i < 5; i += 1)
     {
         f64 distance = (f64)i - 2.5;
-        testExpectSdfTexel(field, 7 + i, 13, distance);
-        testExpectSdfTexel(field, 18 - i, 13, distance);
-        testExpectSdfTexel(field, 13, 7 + i, distance);
-        testExpectSdfTexel(field, 13, 18 - i, distance);
+        testExpectSdfTexel(field, 7 + i, 13, distance, TEST_SDF_STRAIGHT);
+        testExpectSdfTexel(field, 18 - i, 13, distance, TEST_SDF_STRAIGHT);
+        testExpectSdfTexel(field, 13, 7 + i, distance, TEST_SDF_STRAIGHT);
+        testExpectSdfTexel(field, 13, 18 - i, distance, TEST_SDF_STRAIGHT);
     }
     // NOTE: Outside a corner the distance is to the corner itself.
-    testExpectSdfTexel(field, 8, 8, -hypot(1.5, 1.5));
-    testExpectSdfTexel(field, 0, 0, -10.0);
+    testExpectSdfTexel(field, 8, 8, -hypot(1.5, 1.5), TEST_SDF_CURVED);
+    testExpectSdfTexel(field, 0, 0, -10.0, TEST_SDF_STRAIGHT);
 }
 
 Test(SdfCircle)
@@ -78,7 +81,7 @@ Test(SdfCircle)
         u32 x = i % field.width;
         u32 y = i / field.width;
         f64 centerDistance = hypot((f64)x + 0.5 - 13.0, (f64)y + 0.5 - 13.0);
-        testExpectSdfTexel(field, x, y, 4.0 - centerDistance);
+        testExpectSdfTexel(field, x, y, 4.0 - centerDistance, TEST_SDF_CURVED);
     }
 }
 
@@ -98,6 +101,6 @@ Test(SdfBadImage)
     Require(testCreateSdf(&stack, 32, 16, &field));
     ExpectEq(field.width, 18);
     ExpectEq(field.height, 17);
-    testExpectSdfTexel(field, 7, 8, -0.5);
-    testExpectSdfTexel(field, 8, 7, -0.5);
+    testExpectSdfTexel(field, 7, 8, -0.5, TEST_SDF_STRAIGHT);
+    testExpectSdfTexel(field, 8, 7, -0.5, TEST_SDF_STRAIGHT);
 }

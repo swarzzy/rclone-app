@@ -24,7 +24,7 @@ Needs the .NET 10 SDK and Visual Studio 2022 (or Build Tools) with the C++ workl
 
 ### Icons
 
-Each icon is an SVG in `src/icons/`. `build.bat icons` turns them into the distance fields the app draws: `assets/icons/*.png`, and `src/DebugIcons.h` for the debug overlay's two. Both are committed, so a normal build doesn't need it. It builds and runs two tools, which also work alone:
+Each icon is an SVG in `src/icons/`. `build.bat icons` turns them into the distance fields the app draws: `assets/icons/*.png`, and `src/DebugIcons.h` for the debug overlay's two. Both are committed, so a normal build doesn't need it. It builds and runs two tools, which also work alone (ASCII paths only):
 
 - `svg-to-png.exe <in.svg> <out.png> <height>` renders an SVG to a normal PNG with a transparent background ([nanosvg](https://github.com/memononen/nanosvg): no text, masks, clip paths or `<use>`).
 - `png-to-sdf.exe <in.png> <out.png>` makes the distance field of the shape in a PNG's alpha channel; colors don't matter. The sides must be multiples of 16; the output is 16 times smaller plus 8 pixels of padding on each side, so 768x768 gives a 64x64 icon.
