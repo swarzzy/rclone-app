@@ -9,15 +9,41 @@ Long-term vision, not a plan: build step by step; decide details when a step nee
 
 ## Stage 1 (current)
 
-MVP: a file browser for encrypted S3 storage. No sync. Steps, in order:
+MVP: a file browser for encrypted S3 storage. Encryption comes before the folder work, so everything after it is built and checked on encrypted remotes. Steps, in order:
 
-1. **Transfers** (PR 122): real copies, remote in each record, Cancel, error texts, progress, Retry, restart handling.
-2. **Encryption and remotes:** rclone crypt, password in the remote form, wrong-password check, protected secrets, Test connection.
-3. **File operations** (#86): create folder, delete, rename, multi-select, sorting, refresh, shortcuts.
-4. **Folders:** upload, download, drop from Explorer.
-5. **Versioning:** list a file's versions, restore one by copying it over the current one. Needs versioning turned on for the bucket.
-6. **Final UI:** mockup agreed early, built here.
-7. **Release:** real test pass, icon, version number, error log.
+1. **Transfers** (PR 122)
+   - Real upload and download on the new queue; the remote stored in each record; slots freed when transfers finish.
+   - Progress per transfer: bytes, speed, total.
+   - Cancel, error texts, Retry for failed ones. Transfers cut off by closing the app restart from zero.
+2. **Encryption and remotes**
+   - rclone crypt added to `librclone.dll`; listing and transfers go through it.
+   - Password in the remote form. Bucket required: at the S3 root, crypt encrypts bucket names too.
+   - Wrong-password check of our own: rclone skips names it can't decrypt, so the folder just looks empty.
+   - Changing the password means uploading everything again.
+   - S3 keys and the password protected with Windows DPAPI.
+   - Test connection button.
+3. **File operations** (#86)
+   - Create folder, with its `.dir` file.
+   - Delete files and folders, with a confirmation.
+   - Rename files and folders. S3 has no rename: server-side copy plus delete, for every file in a renamed folder.
+   - List basics: multi-select, sorting by name, size and date, refresh, keyboard shortcuts.
+4. **Folders**
+   - Upload and download a folder with its subfolders; uploads put a `.dir` in each.
+   - Drop files and folders from Explorer to upload.
+5. **Versioning**
+   - List a file's versions; restore one by copying it over the current one, so nothing is lost.
+   - Must be turned on for the bucket; keeps versions only from then on.
+   - Old versions take paid storage: a cleanup is needed at some point.
+   - Versions belong to one file name: a renamed file starts a new history.
+   - rclone and its crypt support versions per docs and source; not tried on IDrive e2 yet.
+6. **Final UI**: mockup agreed early, while transfers are being finished; built here.
+   - Main window layout, toolbar, file list; remote form, dialogs, transfers window.
+   - Empty, loading and error states.
+7. **Release**
+   - Real test pass: a very large file, a folder with thousands of files, long and non-Latin names, a lost connection. Encrypted names are longer, so deep paths reach S3's 1,024-byte key limit sooner.
+   - App icon, version number, error log.
+
+Not in stage 1: sync, dragging out to Explorer, whole-bucket search, file previews, share links (they would give only encrypted data), bandwidth limits.
 
 ## Decisions
 
