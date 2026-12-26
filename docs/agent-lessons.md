@@ -20,3 +20,4 @@
 - 2026-12-22: #114: read "can't we just start pack over?" as emptying the glyph cache and changed the task; the owner wanted the cache kept. When a short question can mean two designs, say which one you read before changing the task.
 - 2026-12-22: `/learn` proposed test-running tips for README.md. Tips for agents go in docs/agent-env.md; README.md only describes the project.
 - 2026-12-23: The growable atlas plan kept uploading whole rows because the old block storage did. When storage changes, recheck each limit it imposed instead of carrying it over.
+- 2026-12-26: The stage 1 plan in docs/product.md kept only a summary and lost details agreed in chat. When writing down a discussion, go through every message and keep each agreed point.
