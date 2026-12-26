@@ -49,7 +49,6 @@ namespace RcloneApp
         public List<string> Defines = new();
         public List<string> IncludeDirectories = new();
         public List<string> ExternalLibs = new();
-        public List<string> DisabledMsvcWarnings = new();
         public string ResultName;
         public string DllExportedProc;
         // NOTE: wWinMain entry and the windows subsystem. cl infers both from the entry point; mingw needs -municode -mwindows.
@@ -118,7 +117,7 @@ namespace RcloneApp
             var exportFlag = string.IsNullOrEmpty(task.DllExportedProc) ? string.Empty : $"/EXPORT:{task.DllExportedProc}";
             var ltcgFlag = BuildMode == BuildMode.Release ? "/LTCG" : string.Empty;
             var linkerFlags = $"/WX {ltcgFlag} /INCREMENTAL:NO /OPT:REF /MACHINE:X64 {Join(task.ExternalLibs, "")} {GetOutTypeFlag(task.OutputType)} {exportFlag} /OUT:{OutputDirectory}/{task.ResultName}.{GetResultExtension(task.OutputType)} /PDB:{OutputDirectory}/{task.ResultName}.pdb";
-            return ("cl", $"{compilerFlags} {Join(task.DisabledMsvcWarnings, "/wd")} {Join(task.Defines, "/D")} {Join(task.IncludeDirectories, "/I")} {Join(task.Sources, "")} /link {linkerFlags}");
+            return ("cl", $"{compilerFlags} {Join(task.Defines, "/D")} {Join(task.IncludeDirectories, "/I")} {Join(task.Sources, "")} /link {linkerFlags}");
         }
 
         // NOTE: llvm-mingw (clang + lld targeting x86_64-w64-mingw32). The target-prefixed driver can't pick up another clang on PATH.

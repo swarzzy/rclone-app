@@ -128,7 +128,7 @@ Layers talk through a few plain functions and structs.
 None. Every target compiles with `/W4 /WX` and links with `/WX` (clang: `-Wall -Wextra -Werror`, `--fatal-warnings`); the C# build program also treats warnings as errors.
 
 - Fix the cause. A warning that is truly noise is disabled in the build program, one at a time (`/wdNNNN`, or a define like `_CRT_SECURE_NO_WARNINGS`).
-- No `#pragma warning(disable)` in our code. Only a vendored header may be wrapped in `#pragma warning(push, 0)` / `pop`.
+- No `#pragma warning(disable)` in our code. Only a vendored header may be wrapped in `#pragma warning(push, 0)` / `pop`, with a `disable` inside for a warning that level 0 leaves on.
 
 ## Dependencies
 

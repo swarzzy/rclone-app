@@ -33,3 +33,4 @@
 - 2026-12-26: #133 nested calls in arguments (`folderCountQueued(result, tdbAppendPending(...))`) and in `if`/`while` conditions. Put each call's result in a named local first (STYLE.md, Formatting).
 - 2026-12-26: the no-nested-calls rule was applied to small utility functions too. `str32Equals` and the like may stay in arguments and conditions (STYLE.md, Formatting).
 - 2026-12-26: PR 136 wrote a small fixed test fixture line by line from Build.cs. Commit fixed test data as a file and copy it in the build.
+- 2026-12-26: PR 137 added a disabled-warnings list to the build program for one warning in nanosvg.h. Silence a vendored header's warning in the pragma block around its include.

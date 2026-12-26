@@ -19,6 +19,7 @@
 #pragma clang diagnostic ignored "-Weverything"
 #else
 #pragma warning(push, 0)
+#pragma warning(disable : 4702) // NOTE: Unreachable code in nanosvg.h; level 0 leaves code generation warnings on.
 #endif
 #include <nanosvg/nanosvg.h>
 #include <nanosvg/nanosvgrast.h>

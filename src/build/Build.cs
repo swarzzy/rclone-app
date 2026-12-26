@@ -121,9 +121,8 @@ namespace RcloneApp
                 }
                 else if (icons)
                 {
-                    // NOTE: 4702, unreachable code: nanosvg.h has some, and the pragma around it doesn't silence code generation warnings.
-                    await BuildToolAsync(compiler, buildMode, SvgToPngName, "src/SvgToPng.c", new[] { "4702" }, CancellationToken.None);
-                    await BuildToolAsync(compiler, buildMode, PngToSdfName, "src/PngToSdf.c", Array.Empty<string>(), CancellationToken.None);
+                    await BuildToolAsync(compiler, buildMode, SvgToPngName, "src/SvgToPng.c", CancellationToken.None);
+                    await BuildToolAsync(compiler, buildMode, PngToSdfName, "src/PngToSdf.c", CancellationToken.None);
                     await MakeIconsAsync(CancellationToken.None);
                 }
                 else
@@ -363,7 +362,7 @@ namespace RcloneApp
             await compiler.CompileAsync(task, token).Unwrap();
         }
 
-        private static async Task BuildToolAsync(Compiler compiler, BuildMode buildMode, string name, string source, string[] disabledMsvcWarnings, CancellationToken token)
+        private static async Task BuildToolAsync(Compiler compiler, BuildMode buildMode, string name, string source, CancellationToken token)
         {
             var task = new BuildTask();
             task.TaskName = $"{name} Executable";
@@ -374,7 +373,6 @@ namespace RcloneApp
             AddCommonDefines(task, buildMode);
             task.IncludeDirectories.Add("src");
             task.IncludeDirectories.Add("ext");
-            task.DisabledMsvcWarnings.AddRange(disabledMsvcWarnings);
 
             // NOTE: Unity build: the source includes what it needs.
             task.Sources.Add(source);
