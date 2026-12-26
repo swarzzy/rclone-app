@@ -1,6 +1,6 @@
-#define MM_SCOPE_NAME "Transfer"
+#define MM_SCOPE_NAME "TransferManager"
 
-#include "Transfer.h"
+#include "TransferManager.h"
 #include "Rclone.h"
 #include "Strings.h"
 #include "Utf8.h"

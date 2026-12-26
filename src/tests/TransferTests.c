@@ -1,4 +1,4 @@
-// Transfer file and slot tests (TransferDb.c, Transfer.c), on real files in the working directory.
+// Transfer file and slot tests (TransferDb.c, TransferManager.c), on real files in the working directory.
 
 typedef enum TestTransferFile
 {
@@ -149,11 +149,11 @@ Test(TransferDbPathLimit)
     Str32 longPath =
     {
         .data = characters,
-        .size = TDB_RECORD_TEXT_SIZE - 5, // NOTE: "Home" and "a" take the rest.
+        .size = TDB_RECORD_TEXT_SIZE - 1,
     };
     Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Home"), longPath, Str32Lit("a"), UINT32_MAX));
     Expect(testReadNext());
-    ExpectEq(g_TestTransfers.record.remotePathSize, TDB_RECORD_TEXT_SIZE - 5);
+    ExpectEq(g_TestTransfers.record.remotePathSize, TDB_RECORD_TEXT_SIZE - 1);
     ExpectEq(g_TestTransfers.record.text[TDB_RECORD_TEXT_SIZE - 1], 'a');
 
     uptr size = db->pending.size;
@@ -163,6 +163,27 @@ Test(TransferDbPathLimit)
     Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Home"), Str32Lit("a"), Str32Lit(""), 0));
     Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit(""), Str32Lit("a"), Str32Lit("a"), 0));
     ExpectEq(db->pending.size, size);
+    testEndTransfers();
+}
+
+Test(TransferDbRemoteName)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    Expect(testOpenTransferFiles());
+    Str32 path = Str32Lit("a");
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("0123456789abcdef"), path, path, 0));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Home 1"), path, path, 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("0123456789abcdefg"), path, path, 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("D\u043eм"), path, path, 0));
+
+    // NOTE: The second one is shorter: nothing of the first one's name is left.
+    Expect(testReadNext());
+    Expect(testStr8Is(tdbGetRemoteName(&g_TestTransfers.record), Str8Lit("0123456789abcdef")));
+    Expect(testReadNext());
+    Expect(testStr8Is(tdbGetRemoteName(&g_TestTransfers.record), Str8Lit("Home 1")));
+    Expect(!testReadNext());
     testEndTransfers();
 }
 

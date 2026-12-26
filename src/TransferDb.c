@@ -78,18 +78,25 @@ b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 pendingPath, Str8 donePat
 b32 tdbSetRecordTexts(TransferRecord* record, MemoryStack* scratch, Str32 remoteName, Str32 remotePath, Str32 localPath)
 {
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer texts");
-    Str8 name = utf8FromStr32(scratch, remoteName);
     Str8 remote = utf8FromStr32(scratch, remotePath);
     Str8 local = utf8FromStr32(scratch, localPath);
-    b32 doTextsFit = name.size && remote.size && local.size && name.size + remote.size + local.size <= TDB_RECORD_TEXT_SIZE;
+    b32 doTextsFit = remoteName.size && remoteName.size <= TDB_REMOTE_NAME_SIZE && remote.size && local.size &&
+        remote.size + local.size <= TDB_RECORD_TEXT_SIZE;
+    for (uptr i = 0; doTextsFit && i < remoteName.size; i += 1)
+    {
+        doTextsFit = remoteName.data[i] && remoteName.data[i] < 0x80;
+    }
     if (doTextsFit)
     {
-        record->remoteNameSize = (u32)name.size;
+        memset(record->remoteName, 0, sizeof(record->remoteName));
+        for (uptr i = 0; i < remoteName.size; i += 1)
+        {
+            record->remoteName[i] = (u8)remoteName.data[i];
+        }
         record->remotePathSize = (u32)remote.size;
         record->localPathSize = (u32)local.size;
-        memcpy(record->text, name.data, name.size);
-        memcpy(record->text + name.size, remote.data, remote.size);
-        memcpy(record->text + name.size + remote.size, local.data, local.size);
+        memcpy(record->text, remote.data, remote.size);
+        memcpy(record->text + remote.size, local.data, local.size);
     }
     mmStackRewind(scratch, mark);
     return doTextsFit;
@@ -99,9 +106,12 @@ Str8 tdbGetRemoteName(const TransferRecord* record)
 {
     Str8 name =
     {
-        .data = (u8*)record->text,
-        .size = record->remoteNameSize,
+        .data = (u8*)record->remoteName,
     };
+    while (name.size < TDB_REMOTE_NAME_SIZE && record->remoteName[name.size])
+    {
+        name.size += 1;
+    }
     return name;
 }
 
@@ -109,7 +119,7 @@ Str8 tdbGetRemotePath(const TransferRecord* record)
 {
     Str8 path =
     {
-        .data = (u8*)record->text + record->remoteNameSize,
+        .data = (u8*)record->text,
         .size = record->remotePathSize,
     };
     return path;
@@ -119,7 +129,7 @@ Str8 tdbGetLocalPath(const TransferRecord* record)
 {
     Str8 path =
     {
-        .data = (u8*)record->text + record->remoteNameSize + record->remotePathSize,
+        .data = (u8*)record->text + record->remotePathSize,
         .size = record->localPathSize,
     };
     return path;

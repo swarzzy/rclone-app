@@ -95,7 +95,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 
 - The Remote dropdown selects a saved remote. Add remote and Edit remote open a centered modal panel that dims the app and blocks background input; the debug overlay is suspended meanwhile. Delete remote is inside Edit remote.
 - Endpoint is required. A blank Name becomes e.g. Remote 1. Secret starts masked; Show reveals it. Test connection is disabled.
-- Two UTF-8 INI files beside the exe. `remotes.ini`: a section per remote, named after it: `endpoint`, `region`, `access_key_id`, `secret`, `bucket`. `app.ini`: `[app]` `selected` = the selected name; missing at startup, the first remote is selected. Up to 16 remotes.
+- Two UTF-8 INI files beside the exe. `remotes.ini`: a section per remote, named after it (1 to 16 printable ASCII characters, no brackets; a section with another name isn't loaded and saving is off until it is fixed): `endpoint`, `region`, `access_key_id`, `secret`, `bucket`. `app.ini`: `[app]` `selected` = the selected name; missing at startup, the first remote is selected. Up to 16 remotes.
 - `access_key_id` and `secret` are saved as base64, encrypted with Windows DPAPI for the current user on this PC. Keys that don't decrypt (another user or PC, plain text) load empty with a message; the next save drops them from the file.
 
 ### Browsing
@@ -114,9 +114,9 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - Upload...: the files picked in the Open dialog go into the open folder, plus a `.dir` when the folder has none (from the zero-byte `dir-marker` written beside the exe). Disabled while listing, on a failed listing, at the bucket list and in a listing cut at the 10,000 cap.
 - An existing target (a local file, or a name in the open folder's listing) asks Overwrite / Skip / Cancel all first, with "Apply to remaining" when more exist; nothing is written until every one is answered.
 - One transfer runs at a time, as an rclone background job (`operations/copyfile`) polled every 0.2 s. A failed one's error goes to the log. After the last waiting upload the open folder is listed again.
-- A transfer keeps its remote's name, never its keys: they are looked up when it starts, so the selected remote can change meanwhile. If that remote is gone, the transfer fails.
-- Chosen files are appended to `pending.jsonl` beside the exe through [TransferDb](src/TransferDb.h), one JSON object per line, written and read with `Json.c`. The remote's name and both paths together must fit 4060 bytes of UTF-8.
-- The [transfer manager](src/Transfer.h) is a circular buffer of 128 slots. Pending records enter at its end in file order, and the first one runs. Once finished it leaves for `done.jsonl` or `failed.jsonl` and is marked finished in `pending.jsonl`, so a restart continues with the rest. No file shrinks yet. A half-written last line is cut off at startup; a file that isn't ours is left alone and shows an error.
+- A transfer keeps its remote's name in a fixed 16-byte field, never its keys: they are looked up when it starts, so the selected remote can change meanwhile. If that remote is gone, the transfer fails.
+- Chosen files are appended to `pending.jsonl` beside the exe through [TransferDb](src/TransferDb.h), one JSON object per line, written and read with `Json.c`. Both paths together must fit 4048 bytes of UTF-8.
+- The [transfer manager](src/TransferManager.h) is a circular buffer of 128 slots. Pending records enter at its end in file order, and the first one runs. Once finished it leaves for `done.jsonl` or `failed.jsonl` and is marked finished in `pending.jsonl`, so a restart continues with the rest. No file shrinks yet. A half-written last line is cut off at startup; a file that isn't ours is left alone and shows an error.
 - The picks, the overwrite prompt, the bottom bar and the Transfers window live in [TransferUi](src/TransferUi.h), apart from `App.c`.
 - The bottom bar shows how many slots are filled. Transfers... opens the window that lists them in its Pending tab. Done and Failed show the newest 128 transfers of their files, read from the last 256 KB when the tab opens or the file grows.
 - Not yet: folder transfers, drag and drop.

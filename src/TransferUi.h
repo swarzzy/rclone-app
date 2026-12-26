@@ -13,7 +13,7 @@
 #include "FileIndex.h"
 #include "Memory.h"
 #include "ScriptRunner.h"
-#include "Transfer.h"
+#include "TransferManager.h"
 #include "Ui.h"
 
 typedef struct TransferUi TransferUi;

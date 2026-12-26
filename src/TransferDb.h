@@ -8,7 +8,8 @@
 #include "Platform.h"
 
 #define TDB_LATEST_READ_SIZE Kilobytes(256)
-#define TDB_RECORD_TEXT_SIZE 4060 // NOTE: Fills a TransferRecord up to 4 KB.
+#define TDB_REMOTE_NAME_SIZE 16
+#define TDB_RECORD_TEXT_SIZE 4048 // NOTE: Fills a TransferRecord up to 4 KB.
 
 typedef enum TransferDirection
 {
@@ -24,10 +25,10 @@ typedef struct TransferRecord
     uptr pendingOffset; // NOTE: Its line in the pending file. Set when read.
     b32 isFinished; // NOTE: Moved to done or failed: reading pending skips it.
     TransferDirection direction;
-    u32 remoteNameSize;
+    u8 remoteName[TDB_REMOTE_NAME_SIZE]; // NOTE: Its name in remotes.ini. ASCII, zeroes after its end.
     u32 remotePathSize;
     u32 localPathSize;
-    u8 text[TDB_RECORD_TEXT_SIZE]; // NOTE: UTF-8: the remote's name in remotes.ini, the remote path, the local path.
+    u8 text[TDB_RECORD_TEXT_SIZE]; // NOTE: UTF-8: the remote path, then the local path.
 } TransferRecord;
 _Static_assert(sizeof(TransferRecord) == Kilobytes(4), "TDB_RECORD_TEXT_SIZE must fill the record");
 
@@ -44,7 +45,8 @@ typedef struct TransferDb
 // Reading starts at the first line. Cuts off lines an earlier run left half-written. 0 when a file couldn't be opened:
 // the others still work, and saving to that one fails.
 b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 pendingPath, Str8 donePath, Str8 failedPath);
-// 0 when a text is empty or all three take more than TDB_RECORD_TEXT_SIZE.
+// 0 when a text is empty, the name isn't ASCII or is longer than TDB_REMOTE_NAME_SIZE, or both paths take more than
+// TDB_RECORD_TEXT_SIZE.
 b32 tdbSetRecordTexts(TransferRecord* record, MemoryStack* scratch, Str32 remoteName, Str32 remotePath, Str32 localPath);
 Str8 tdbGetRemoteName(const TransferRecord* record);
 Str8 tdbGetRemotePath(const TransferRecord* record);

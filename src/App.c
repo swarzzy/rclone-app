@@ -41,7 +41,6 @@
 #define APP_NO_SELECTION_ANCHOR 0xffffffffu
 
 #define APP_MAX_REMOTES 16
-#define APP_REMOTE_NAME_CAPACITY 64
 #define APP_REMOTE_FIELD_CAPACITY 256
 
 typedef enum AppRemoteField
@@ -414,13 +413,13 @@ static b32 appHasFieldText(Str32 value)
 
 static b32 appIsValidRemoteName(Str32 name)
 {
-    if (!appHasFieldText(name))
+    if (!appHasFieldText(name) || name.size > TDB_REMOTE_NAME_SIZE)
     {
         return 0;
     }
     for (uptr i = 0; i < name.size; i += 1)
     {
-        if (name.data[i] < ' ' || name.data[i] == '[' || name.data[i] == ']')
+        if (name.data[i] < ' ' || name.data[i] > '~' || name.data[i] == '[' || name.data[i] == ']')
         {
             return 0;
         }
@@ -483,6 +482,7 @@ static void appLoadRemoteSettings(void)
         AppRemote* remote = 0;
         u32 fieldsSeen = 0;
         b32 hasLostKey = 0;
+        b32 hasInvalidName = 0;
         IniEntry entry = {0};
         while (iniReadNext(&reader, &entry))
         {
@@ -492,8 +492,9 @@ static void appLoadRemoteSettings(void)
                 remote = 0;
                 fieldsSeen = 0;
                 Str32 name = {0};
-                if (g_App.remoteCount < APP_MAX_REMOTES &&
-                    appReadRemoteField(scratch, entry.value, APP_REMOTE_NAME_CAPACITY, &name) && appIsValidRemoteName(name) &&
+                b32 isNameValid = appReadRemoteField(scratch, entry.value, TDB_REMOTE_NAME_SIZE, &name) && appIsValidRemoteName(name);
+                hasInvalidName |= !isNameValid;
+                if (isNameValid && g_App.remoteCount < APP_MAX_REMOTES &&
                     appFindRemote(name) == g_App.remoteCount)
                 {
                     remote = &g_App.remotes[g_App.remoteCount];
@@ -542,7 +543,11 @@ static void appLoadRemoteSettings(void)
         }
         g_App.canWriteRemotes &= !reader.hasInvalidLine;
 
-        if (hasLostKey)
+        if (hasInvalidName)
+        {
+            g_App.remoteError = Str32Lit("remotes.ini has a remote that wasn't loaded: its name must be 1 to 16 ASCII characters, no brackets.");
+        }
+        else if (hasLostKey)
         {
             g_App.remoteError = Str32Lit("Couldn't decrypt some saved keys. Edit the remote and enter them again.");
         }
@@ -574,8 +579,9 @@ static void appLoadRemoteSettings(void)
             else
             {
                 Str32 name = {0};
+                // NOTE: Any length: a name that is no longer allowed is just not found.
                 if (isAppSection && !hasSelection && iniEquals(entry.key, "selected") &&
-                    appReadRemoteField(scratch, entry.value, APP_REMOTE_NAME_CAPACITY, &name))
+                    appReadRemoteField(scratch, entry.value, APP_REMOTE_FIELD_CAPACITY, &name))
                 {
                     u32 index = appFindRemote(name);
                     g_App.selectedRemote = index < g_App.remoteCount ? index : 0;
@@ -656,7 +662,7 @@ static b32 appWriteSelectedRemote(u32 index)
         name = appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name);
     }
     Str8 value = utf8FromStr32(scratch, name);
-    u8 buffer[APP_REMOTE_NAME_CAPACITY * UTF8_MAX_BYTES + 32];
+    u8 buffer[TDB_REMOTE_NAME_SIZE * UTF8_MAX_BYTES + 32];
     IniWriter writer = {.buffer = buffer, .capacity = sizeof(buffer)};
     b32 ok = (!name.size || value.data) && iniWriteSection(&writer, Str8Lit("app")) &&
         iniWriteValue(&writer, Str8Lit("selected"), value);
@@ -736,7 +742,7 @@ static void appSaveRemoteDraft(void)
     }
     if (!appIsValidRemoteName(name))
     {
-        g_App.remoteError = Str32Lit("Use a name without brackets.");
+        g_App.remoteError = Str32Lit("Use a name of up to 16 ASCII characters, without brackets.");
         return;
     }
     u32 index = g_App.editedRemote;
@@ -801,7 +807,7 @@ static void appDrawRemoteSetup(UiContext* ui)
         {
             .data = g_App.remoteDraft.fields[field],
             .size = g_App.remoteDraft.lengths[field],
-            .capacity = field == AppRemoteField_Name ? APP_REMOTE_NAME_CAPACITY : APP_REMOTE_FIELD_CAPACITY,
+            .capacity = field == AppRemoteField_Name ? TDB_REMOTE_NAME_SIZE : APP_REMOTE_FIELD_CAPACITY,
         };
         uiBeginRow(ui);
         Str32 caption = appJoinText(&g_App.frame, labels[field], Str32Lit(":"));
