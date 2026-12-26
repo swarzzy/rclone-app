@@ -41,6 +41,9 @@ typedef enum TransferTab
 } TransferTab;
 
 #define XFERUI_MAX_FINISHED_COUNT 128
+#define XFERUI_PROGRESS_WIDTH 140.0f
+#define XFERUI_STATE_WIDTH 70.0f
+#define XFERUI_CANCEL_WIDTH 60.0f
 
 struct TransferUi
 {
@@ -120,7 +123,7 @@ TransferUpdateResult xferuiUpdate(TransferUi* transferUi, const TransferRemote* 
     }
     if (transferUi->db.hasWriteError)
     {
-        transferUi->fileError = Str32Lit("Couldn't save every finished transfer.");
+        transferUi->fileError = Str32Lit("Couldn't update the transfer files.");
     }
     return result;
 }
@@ -437,22 +440,19 @@ void xferuiDrawBar(TransferUi* transferUi, UiContext* ui)
     uiEndRow(ui);
 }
 
-static void xferuiDrawRow(TransferUi* transferUi, UiContext* ui, TransferRecord* record, Str32 stateName)
+// NOTE: The cells every tab starts a row with. The target takes the width left before the row's other cells.
+static void xferuiDrawPathCells(TransferUi* transferUi, UiContext* ui, TransferRecord* record, f32 otherCellsWidth)
 {
     Str32 remotePath = utf8ToStr32(transferUi->frame, tdbGetRemotePath(record));
     Str32 localPath = utf8ToStr32(transferUi->frame, tdbGetLocalPath(record));
     b32 isDownload = record->direction == TransferDirection_Download;
-    uiBeginRow(ui);
     appDrawCell(ui, transferUi->font, 0, isDownload ? Str32Lit("Down") : Str32Lit("Up"), TextAlign_Left, 40.0f, APP_BUTTON_HEIGHT);
     appDrawCell(ui, transferUi->font, 1, appGetLastPathPart(remotePath), TextAlign_Left, 150.0f, APP_BUTTON_HEIGHT);
-    f32 targetWidth = fMax(uiGetRemainingLayoutWidth(ui) - APP_SIZE_WIDTH - 70.0f - 2.0f * UI_SPACING, 1.0f);
+    f32 targetWidth = fMax(uiGetRemainingLayoutWidth(ui) - otherCellsWidth, 1.0f);
     appDrawCell(ui, transferUi->font, 2, xferuiGetTarget(transferUi, record->direction, remotePath, localPath), TextAlign_Left, targetWidth, APP_BUTTON_HEIGHT);
-    appDrawCell(ui, transferUi->font, 3, appFormatSize(transferUi->frame, record->size), TextAlign_Right, APP_SIZE_WIDTH, APP_BUTTON_HEIGHT);
-    appDrawCell(ui, transferUi->font, 4, stateName, TextAlign_Left, 70.0f, APP_BUTTON_HEIGHT);
-    uiEndRow(ui);
 }
 
-// NOTE: Reads the open tab's file again only when the tab changed or the file grew.
+// NOTE: Reads the open tab's file again only when the tab changed, or the file grew or was cleared.
 static void xferuiLoadFinished(TransferUi* transferUi)
 {
     TransferDb* db = &transferUi->db;
@@ -478,12 +478,38 @@ static void xferuiLoadFinished(TransferUi* transferUi)
 static void xferuiDrawPendingRows(TransferUi* transferUi, UiContext* ui, UiList list)
 {
     TransferManager* manager = &transferUi->manager;
+    TextFont* font = transferUi->font;
+    MemoryStack* frame = transferUi->frame;
+    u32 canceledIndex = manager->usedSlotCount;
     for (u32 i = list.first; i < list.end; i += 1)
     {
         TransferRecord* slot = &manager->slots[(manager->firstSlot + i) % XFER_SLOT_COUNT];
         uiPushIndex(ui, i);
-        xferuiDrawRow(transferUi, ui, slot, i == 0 ? Str32Lit("running") : Str32Lit("queued"));
+        uiBeginRow(ui);
+        xferuiDrawPathCells(transferUi, ui, slot, XFERUI_PROGRESS_WIDTH + APP_SIZE_WIDTH + XFERUI_STATE_WIDTH + XFERUI_CANCEL_WIDTH + 4.0f * UI_SPACING);
+        Str32 sizeText = appFormatSize(frame, slot->size);
+        Str32 speedText = {0};
+        Str32 stateName = Str32Lit("queued");
+        if (!i && manager->jobId)
+        {
+            sizeText = appJoinText(frame, appJoinText(frame, appFormatSize(frame, manager->bytesDone), Str32Lit(" of ")), sizeText);
+            speedText = appJoinText(frame, appFormatSize(frame, manager->bytesPerSecond), Str32Lit("/s"));
+            stateName = manager->isCanceling ? Str32Lit("canceling") : Str32Lit("running");
+        }
+        appDrawCell(ui, font, 3, sizeText, TextAlign_Right, XFERUI_PROGRESS_WIDTH, APP_BUTTON_HEIGHT);
+        appDrawCell(ui, font, 4, speedText, TextAlign_Right, APP_SIZE_WIDTH, APP_BUTTON_HEIGHT);
+        appDrawCell(ui, font, 5, stateName, TextAlign_Left, XFERUI_STATE_WIDTH, APP_BUTTON_HEIGHT);
+        if (uiButton(ui, Str32Lit("Cancel"), XFERUI_CANCEL_WIDTH))
+        {
+            canceledIndex = i;
+        }
+        uiEndRow(ui);
         uiPopId(ui);
+    }
+    // NOTE: After the rows: it moves the ones behind it up.
+    if (canceledIndex < manager->usedSlotCount)
+    {
+        xferCancel(manager, &transferUi->db, frame, canceledIndex);
     }
 }
 
@@ -493,7 +519,12 @@ static void xferuiDrawFinishedRows(TransferUi* transferUi, UiContext* ui, UiList
     for (u32 i = list.first; i < list.end; i += 1)
     {
         uiPushIndex(ui, i);
-        xferuiDrawRow(transferUi, ui, &transferUi->finishedRecords[i], stateName);
+        TransferRecord* record = &transferUi->finishedRecords[i];
+        uiBeginRow(ui);
+        xferuiDrawPathCells(transferUi, ui, record, APP_SIZE_WIDTH + XFERUI_STATE_WIDTH + 2.0f * UI_SPACING);
+        appDrawCell(ui, transferUi->font, 3, appFormatSize(transferUi->frame, record->size), TextAlign_Right, APP_SIZE_WIDTH, APP_BUTTON_HEIGHT);
+        appDrawCell(ui, transferUi->font, 4, stateName, TextAlign_Left, XFERUI_STATE_WIDTH, APP_BUTTON_HEIGHT);
+        uiEndRow(ui);
         uiPopId(ui);
     }
 }
@@ -536,6 +567,26 @@ static void xferuiDrawTransfers(TransferUi* transferUi, UiContext* ui)
     uiEndList(ui, list);
     uiEndScroll(ui);
     uiBeginRow(ui);
+    if (transferUi->tab == TransferTab_Pending)
+    {
+        if (uiButton(ui, Str32Lit("Cancel all"), 90.0f))
+        {
+            xferCancelAll(&transferUi->manager, &transferUi->db, transferUi->frame);
+        }
+    }
+    else if (uiButton(ui, Str32Lit("Clear"), 72.0f))
+    {
+        if (transferUi->tab == TransferTab_Done)
+        {
+            tdbClearDone(&transferUi->db);
+        }
+        else
+        {
+            tdbClearFailed(&transferUi->db);
+        }
+        // NOTE: Read again even if the file is back at its old size by the next update.
+        transferUi->finishedTab = TransferTab_Pending;
+    }
     if (uiButton(ui, Str32Lit("Close"), 72.0f))
     {
         transferUi->areTransfersShown = 0;

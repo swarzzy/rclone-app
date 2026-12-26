@@ -13,8 +13,8 @@ MVP: a file browser for encrypted S3 storage. Encryption comes before the folder
 
 1. **Transfers** (PR 122, #129)
    - Done: real upload and download on the new queue; the remote stored in each record; slots freed when transfers finish.
-   - Progress per transfer: bytes, speed, total.
-   - Cancel, error texts, Retry for failed ones. Transfers cut off by closing the app restart from zero.
+   - Done (#132): progress per transfer: bytes, speed, total. Cancel, Cancel all, Clear; canceled transfers are just removed.
+   - Error texts, Retry for failed ones. Transfers cut off by closing the app restart from zero.
 2. **Encryption and remotes**
    - rclone crypt added to `librclone.dll`; listing and transfers go through it.
    - Password in the remote form. Bucket required: at the S3 root, crypt encrypts bucket names too.

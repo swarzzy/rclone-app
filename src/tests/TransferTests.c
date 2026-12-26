@@ -424,6 +424,207 @@ Test(TransferManagerFails)
     testEndTransfers();
 }
 
+Test(TransferManagerProgress)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    Expect(testOpenTransferFiles());
+    g_RcloneStub.copyUnfinishedPollCount = 3;
+    Expect(testAppendNumbered(25));
+    Expect(testAppendNumbered(26));
+    testUpdateTransfers(1.0);
+    ExpectEq(manager->bytesDone, 0);
+    testUpdateTransfers(1.25);
+    ExpectEq(manager->bytesDone, TEST_STUB_COPY_STEP);
+    ExpectEq(manager->bytesPerSecond, 1536);
+    testUpdateTransfers(1.5);
+    // NOTE: rclone says 30 of 25 bytes: as after a retry.
+    testUpdateTransfers(1.75);
+    ExpectEq(manager->bytesDone, 25);
+    // NOTE: The next one starts over.
+    testUpdateTransfers(2.0);
+    ExpectEq(manager->usedSlotCount, 1);
+    Expect(!manager->bytesDone && !manager->bytesPerSecond);
+    testEndTransfers();
+}
+
+// NOTE: Reopens the files as a new run and expects this many transfers left.
+static void testExpectPendingAfterRestart(u32 count)
+{
+    testCloseTransferFiles();
+    Expect(testOpenTransferFiles());
+    for (u32 i = 0; i < count; i += 1)
+    {
+        Expect(testReadNext());
+    }
+    Expect(!testReadNext());
+    Expect(!g_TestTransfers.db.hasReadError && !g_TestTransfers.db.hasWriteError);
+}
+
+static void testExpectFinishedCounts(u32 doneCount, u32 failedCount)
+{
+    ExpectEq(tdbReadLatestDone(&g_TestTransfers.db, &g_TestTransfers.scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), doneCount);
+    ExpectEq(tdbReadLatestFailed(&g_TestTransfers.db, &g_TestTransfers.scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), failedCount);
+}
+
+Test(TransferManagerCancelsRunning)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    Expect(testOpenTransferFiles());
+    g_RcloneStub.copyUnfinishedPollCount = 5;
+    Expect(testAppendNumbered(1));
+    Expect(testAppendNumbered(2));
+    testUpdateTransfers(1.0);
+
+    // NOTE: It keeps its slot until rclone stopped it. Canceling it twice stops it once.
+    xferCancel(manager, db, scratch, 0);
+    ExpectEq(g_RcloneStub.stoppedJobId, g_RcloneStub.copyJobIds[0]);
+    g_RcloneStub.stoppedJobId = 0;
+    xferCancel(manager, db, scratch, 0);
+    ExpectEq(g_RcloneStub.stoppedJobId, 0);
+    testUpdateTransfers(1.25);
+    Expect(manager->isCanceling);
+    ExpectEq(manager->usedSlotCount, 2);
+    testUpdateTransfers(1.5);
+    Expect(!manager->isCanceling);
+    ExpectEq(manager->usedSlotCount, 1);
+    ExpectEq(manager->slots[manager->firstSlot].size, 2);
+    ExpectEq(g_RcloneStub.copyJobCount, 2);
+    ExpectEq(g_RcloneStub.deletedStatsCount, 1);
+    testExpectFinishedCounts(0, 0);
+
+    // NOTE: This one completes before rclone could stop it.
+    g_RcloneStub.isStopTooLate = 1;
+    xferCancel(manager, db, scratch, 0);
+    testUpdateTransfers(1.75);
+    Expect(testUpdateTransfers(2.0).didUploadsFinish);
+    testExpectFinishedCounts(1, 0);
+    testExpectPendingAfterRestart(0);
+    testEndTransfers();
+}
+
+Test(TransferManagerCancelsWaiting)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    Expect(testOpenTransferFiles());
+    // NOTE: The slots are used past the buffer's end, and the last transfer has none yet.
+    manager->firstSlot = XFER_SLOT_COUNT - 2;
+    for (u32 i = 0; i <= XFER_SLOT_COUNT; i += 1)
+    {
+        Expect(testAppendNumbered(i));
+    }
+    g_RcloneStub.copyUnfinishedPollCount = 5;
+    testUpdateTransfers(1.0);
+    xferCancel(manager, &g_TestTransfers.db, &g_TestTransfers.scratch, 1);
+    ExpectEq(manager->usedSlotCount, XFER_SLOT_COUNT - 1);
+    testUpdateTransfers(1.0);
+    ExpectEq(manager->usedSlotCount, XFER_SLOT_COUNT);
+    ExpectEq(xferGetSlot(manager, 0)->size, 0);
+    for (u32 i = 1; i < XFER_SLOT_COUNT; i += 1)
+    {
+        ExpectEq(xferGetSlot(manager, i)->size, i + 1);
+    }
+    ExpectEq(g_RcloneStub.stoppedJobId, 0);
+    testExpectFinishedCounts(0, 0);
+    testExpectPendingAfterRestart(XFER_SLOT_COUNT);
+    testEndTransfers();
+}
+
+Test(TransferManagerCancelsAll)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    Expect(testOpenTransferFiles());
+    // NOTE: Nothing to cancel.
+    xferCancelAll(manager, db, scratch);
+    for (u32 i = 0; i < XFER_SLOT_COUNT + 10; i += 1)
+    {
+        Expect(testAppendNumbered(i));
+    }
+    testUpdateTransfers(1.0);
+    testUpdateTransfers(1.25);
+    ExpectEq(manager->usedSlotCount, XFER_SLOT_COUNT);
+    g_RcloneStub.copyUnfinishedPollCount = 5;
+    xferCancelAll(manager, db, scratch);
+    ExpectEq(manager->usedSlotCount, 1);
+    ExpectEq(db->pending.size, 0);
+
+    // NOTE: One added after it runs once the canceled one stopped.
+    Expect(testAppendNumbered(500));
+    testUpdateTransfers(1.5);
+    ExpectEq(manager->usedSlotCount, 2);
+    testUpdateTransfers(1.75);
+    ExpectEq(manager->usedSlotCount, 1);
+    ExpectEq(manager->slots[manager->firstSlot].size, 500);
+    ExpectEq(g_RcloneStub.copyJobCount, 3);
+    testExpectFinishedCounts(1, 0);
+    testExpectPendingAfterRestart(1);
+    ExpectEq(g_TestTransfers.record.size, 500);
+    testEndTransfers();
+}
+
+Test(TransferManagerCancelAllTooLate)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    Expect(testOpenTransferFiles());
+    g_RcloneStub.copyUnfinishedPollCount = 5;
+    g_RcloneStub.isStopTooLate = 1;
+    Expect(testAppendNumbered(1));
+    testUpdateTransfers(1.0);
+    xferCancelAll(manager, &g_TestTransfers.db, &g_TestTransfers.scratch);
+
+    // NOTE: The new one's line starts where the canceled one's did. That one being done must not mark it finished.
+    Expect(testAppendNumbered(2));
+    testUpdateTransfers(1.25);
+    testUpdateTransfers(1.5);
+    ExpectEq(manager->slots[manager->firstSlot].size, 2);
+    testExpectFinishedCounts(1, 0);
+    testExpectPendingAfterRestart(1);
+    ExpectEq(g_TestTransfers.record.size, 2);
+    testEndTransfers();
+}
+
+Test(TransferDbClear)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    Expect(testOpenTransferFiles());
+    for (u32 i = 0; i < 4; i += 1)
+    {
+        Expect(testAppendNumbered(i));
+        Expect(testReadNext());
+        if (i < 2)
+        {
+            tdbAppendDone(db, scratch, &g_TestTransfers.record);
+        }
+        else
+        {
+            tdbAppendFailed(db, scratch, &g_TestTransfers.record);
+        }
+    }
+    tdbClearDone(db);
+    testExpectFinishedCounts(0, 2);
+    tdbClearFailed(db);
+    testExpectFinishedCounts(0, 0);
+
+    Expect(testAppendNumbered(7));
+    Expect(testReadNext());
+    tdbAppendFailed(db, scratch, &g_TestTransfers.record);
+    testExpectFinishedCounts(0, 1);
+    ExpectEq(g_TestTransfers.latest[0].size, 7);
+    testExpectPendingAfterRestart(0);
+    testExpectFinishedCounts(0, 1);
+    testEndTransfers();
+}
+
 Test(TransferManagerWraps)
 {
     testBeginTransfers();

@@ -73,7 +73,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `App.txt` | `rclone-app.exe` | no remotes: only the remote picker, no file list |
 | `FileList.txt` | `rclone-app.exe` on the fake server (below) | adds its remote; browsing, `..` while loading, sorting, the 10,000 cap, switching remote, a failed listing; ends with no remotes |
 | `Transfers.txt` | `rclone-app.exe` on the fake server | upload with a missing `.dir`, the three tabs, the file downloaded back and compared, quit with 3 of 4 downloads left |
-| `TransfersRestart.txt` | same exe and server, immediately after `Transfers.txt` | the 3 downloads left run, Done is kept, the overwrite prompt (Skip, Overwrite, Cancel all, Apply to remaining), a failed transfer; ends with no remotes |
+| `TransfersRestart.txt` | same exe and server, immediately after `Transfers.txt` | the 3 downloads left run, Done is kept, the overwrite prompt (Skip, Overwrite, Cancel all, Apply to remaining), a failed transfer, Cancel, Cancel all, Clear; ends with no remotes |
 | `TransferErrors.txt` | fresh app and `TransferFixture.txt` server on 8392 | create directories `done-test.jsonl` and `dir-marker` beside the exe first. File and queue errors show together |
 | `RemoteSetup.txt` | `rclone-app.exe` | from an empty remote list: add, edit, select, delete; both INI files via `expect-file`; ends empty |
 | `RemoteKeys.txt` | `rclone-app.exe` | from an empty remote list: saves a remote with keys, encrypted in the file; leaves it for the next launch |
@@ -116,9 +116,10 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - One transfer runs at a time, as an rclone background job (`operations/copyfile`) polled every 0.2 s. A failed one's error goes to the log. After the last waiting upload the open folder is listed again.
 - A transfer keeps its remote's name in a fixed 16-byte field, never its keys: they are looked up when it starts, so the selected remote can change meanwhile. If that remote is gone, the transfer fails.
 - Chosen files are appended to `pending.jsonl` beside the exe through [TransferDb](src/TransferDb.h), one JSON object per line, written and read with `Json.c`. Both paths together must fit 4048 bytes of UTF-8.
-- The [transfer manager](src/TransferManager.h) is a circular buffer of 128 slots. Pending records enter at its end in file order, and the first one runs. Once finished it leaves for `done.jsonl` or `failed.jsonl` and is marked finished in `pending.jsonl`, so a restart continues with the rest. No file shrinks yet. A half-written last line is cut off at startup; a file that isn't ours is left alone and shows an error.
+- The [transfer manager](src/TransferManager.h) is a circular buffer of 128 slots. Pending records enter at its end in file order, and the first one runs. Once finished it leaves for `done.jsonl` or `failed.jsonl` and is marked finished in `pending.jsonl`, so a restart continues with the rest. Finished lines stay in `pending.jsonl`. A half-written last line is cut off at startup; a file that isn't ours is left alone and shows an error.
+- Cancel removes a transfer: it shows in no tab and doesn't come back after a restart. A waiting one leaves its slot at once; the running one keeps it as "canceling" until rclone stopped, and is done if the copy completed first. Cancel all also empties `pending.jsonl`, so those without a slot are gone too.
 - The picks, the overwrite prompt, the bottom bar and the Transfers window live in [TransferUi](src/TransferUi.h), apart from `App.c`.
-- The bottom bar shows how many slots are filled. Transfers... opens the window that lists them in its Pending tab. Done and Failed show the newest 128 transfers of their files, read from the last 256 KB when the tab opens or the file grows.
+- The bottom bar shows how many slots are filled. Transfers... opens the window that lists them in its Pending tab, the running one with its bytes copied and speed. Done and Failed show the newest 128 transfers of their files, read from the last 256 KB when the tab opens or the file changes size. Clear empties the open tab's file.
 - Not yet: folder transfers, drag and drop.
 
 ### Fake S3 server

@@ -1,7 +1,7 @@
 #pragma once
 
 // Three files of JSON lines: pending, done and failed transfers, each in the order they were added. A finished transfer
-// is appended to done or failed, then marked finished in pending. Nothing removes a line yet.
+// is appended to done or failed, then marked finished in pending. A canceled one is only marked.
 //
 //     {"isFinished":0,"direction":"upload","remoteName":"Home","remote":"bucket/a.txt","local":"C:\\a.txt","size":5}
 
@@ -39,7 +39,8 @@ typedef struct TransferDb
     SysFile failed;
     uptr nextReadOffset; // NOTE: The line tdbReadNextPending returns next.
     b32 hasReadError; // NOTE: A line couldn't be read or is malformed.
-    b32 hasWriteError; // NOTE: A finished transfer couldn't be saved. It may run again after a restart.
+    b32 hasWriteError; // NOTE: A finished or canceled transfer couldn't be saved, or a file cleared. It may be back after
+                      // a restart.
 } TransferDb;
 
 // Reading starts at the first line. Cuts off lines an earlier run left half-written. 0 when a file couldn't be opened:
@@ -59,6 +60,13 @@ b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* rec
 // Move a record tdbReadNextPending returned. A failure sets hasWriteError.
 void tdbAppendDone(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
 void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
+// Drop a record tdbReadNextPending returned: it doesn't come back after a restart. A failure sets hasWriteError.
+// tdbAppendDone still takes it, for a copy that completed anyway.
+void tdbCancelPending(TransferDb* db, TransferRecord* record);
+// Empty a file. A failure sets hasWriteError. Records read from pending before must have been canceled.
+void tdbClearPending(TransferDb* db);
+void tdbClearDone(TransferDb* db);
+void tdbClearFailed(TransferDb* db);
 // Fill records with the last transfers of a file, newest first, and return how many: at most maxRecordCount, and only
 // those in the file's last TDB_LATEST_READ_SIZE bytes. Skip malformed lines (hasReadError).
 u32 tdbReadLatestDone(TransferDb* db, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount);
