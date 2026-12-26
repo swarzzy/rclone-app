@@ -16,23 +16,7 @@
 
 #include <windows.h>
 
-// NOTE: The app gets it from Win32Platform.c, which the tests leave out.
-#define STB_SPRINTF_IMPLEMENTATION
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Weverything"
-#else
-#pragma warning(push, 0)
-#endif
-#include <stb/stb_sprintf.h>
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#else
-#pragma warning(pop)
-#endif
-#undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
-
-// NOTE: Copies of the Win32Memory.c page functions, which Memory.c calls; the tests leave that file out.
+// NOTE: Copies of the Win32Platform.c page functions, which Memory.c calls; the tests leave that file out.
 static uptr g_TestFailPageReserveCall;
 static b32 g_TestFailPageCommit;
 static uptr g_TestPageReserveCalls;
@@ -71,6 +55,15 @@ f64 sysGetSeconds(void)
     return g_TestSeconds;
 }
 
+// NOTE: Image.c writes PNGs with it; no test does.
+b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
+{
+    (void)scratch;
+    (void)path;
+    (void)data;
+    return 0;
+}
+
 // Code under test.
 #include "Memory.c"
 #include "Win32File.c"
@@ -93,7 +86,10 @@ f64 sysGetSeconds(void)
 #include "FileIndex.c"
 #include "TransferDb.c"
 #include "TransferManager.c"
+#include "FolderTransfer.c"
+#define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
+#undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
 #include "DebugOverlay.c"
 
 // NOTE: Rclone.c logs its errors.
@@ -191,6 +187,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/RemoteFileSourceTests.c"
 #include "tests/FileIndexTests.c"
 #include "tests/TransferTests.c"
+#include "tests/FolderTransferTests.c"
 
 static const TestCase g_Tests[] =
 {
@@ -275,7 +272,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiAtlasFullOrMissingGivesPlaceholder),
     TestEntry(SdfSquare),
     TestEntry(SdfCircle),
-    TestEntry(SdfBadImage),
+    TestEntry(SdfNotSquare),
     TestEntry(UiHashKnownValues),
     TestEntry(UiIdsDependOnScope),
     TestEntry(UiLayoutColumnAndRow),
@@ -390,6 +387,11 @@ static const TestCase g_Tests[] =
     TestEntry(TransferDbClear),
     TestEntry(TransferManagerWraps),
     TestEntry(TransferManagerRestart),
+    TestEntry(TransferManagerExisting),
+    TestEntry(FolderUpload),
+    TestEntry(FolderDownload),
+    TestEntry(FolderLeavesOutBadNames),
+    TestEntry(FolderQueuesNothing),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

@@ -374,12 +374,10 @@ namespace RcloneApp
             task.Language = Language.C;
             task.OutputType = OutputType.Executable;
             task.ResultName = name;
-            task.ExternalLibs.Add("crypt32.lib");
 
             AddCommonDefines(task, buildMode);
             task.IncludeDirectories.Add("src");
             task.IncludeDirectories.Add("ext");
-
             task.DisabledMsvcWarnings.AddRange(disabledMsvcWarnings);
 
             // NOTE: Unity build: the source includes what it needs.

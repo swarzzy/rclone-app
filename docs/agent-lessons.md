@@ -29,3 +29,4 @@
 - 2026-12-26: #132: Claude put canceled transfers in the Failed tab. The owner wants them just removed. When the user drops something themselves, don't keep a record of it unless asked.
 - 2026-12-26: Cancel all cut `pending.jsonl` at a file offset passed in by the caller. Empty the whole file when nothing in it is needed any more; don't expose offsets.
 - 2026-12-26: The SDF tool plan put SVG rendering and the distance field in one tool, over two PRs. The owner wanted two tools (SVG to PNG, PNG to SDF) in one PR: one tool per conversion, related small parts together.
+- 2026-12-26: PR 137's tools used memory stacks and parts of the platform layer, and moved app code to share it. Memory rules are for the app only: write a dev tool as a small stdlib program with `malloc`.
