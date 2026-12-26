@@ -85,6 +85,7 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
 #include "FileIndex.c"
 #include "TransferDb.c"
 #include "TransferManager.c"
+#include "FolderTransfer.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
 #undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
@@ -184,6 +185,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/RemoteFileSourceTests.c"
 #include "tests/FileIndexTests.c"
 #include "tests/TransferTests.c"
+#include "tests/FolderTransferTests.c"
 
 static const TestCase g_Tests[] =
 {
@@ -380,6 +382,11 @@ static const TestCase g_Tests[] =
     TestEntry(TransferDbClear),
     TestEntry(TransferManagerWraps),
     TestEntry(TransferManagerRestart),
+    TestEntry(TransferManagerExisting),
+    TestEntry(FolderUpload),
+    TestEntry(FolderDownload),
+    TestEntry(FolderLeavesOutBadNames),
+    TestEntry(FolderQueuesNothing),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

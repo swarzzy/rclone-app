@@ -1,0 +1,122 @@
+# Real app on a fresh s3-fake-server over TransferFixture.txt: start s3-fake-server.exe TransferFixture.txt 8093 300 in a
+# copy of the build folder, and delete the folder "folders" beside the app's exe. Downloads a folder, uploads it back
+# elsewhere, then downloads it again over the first copy: Skip keeps a changed file, Overwrite replaces it.
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Name"
+type "Fake"
+click "Remote setup/Endpoint"
+type "http://127.0.0.1:8093"
+click "Remote setup/Bucket"
+type "transfer-bucket"
+click "Remote setup/Save"
+wait tree present
+# A file with known text goes into tree/sub first.
+click tree
+wait sub present
+click sub
+wait b.txt present
+dialog "remotes-test.ini"
+click Upload...
+wait "1 of 128 transfer slots" present
+wait remotes-test.ini present 10
+click ..
+wait empty present
+click ..
+wait drop present
+# Ctrl+click selects a folder. A folder and a bucket root list: only the folder dialog asks.
+click tree ctrl
+wait "1 selected - 3 entries" present
+dialog "folders"
+click Download...
+wait "Reading folder/Cancel" present
+wait "Reading folder/Cancel" absent
+wait "3 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 15
+expect "Couldn't queue every file." absent
+expect-file folders/tree/sub/remotes-test.ini "[Fake]\nendpoint=http://127.0.0.1:8093\nregion=\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
+# Back up under drop: every folder gets its .dir, drop too, so the empty one arrives.
+click drop
+wait old.txt present
+dialog "folders/tree"
+click "Upload folder..."
+wait "Reading folder/Cancel" present
+wait "7 of 128 transfer slots" present
+wait tree present 15
+click tree
+wait empty present
+expect "3 entries" present
+click empty
+wait "0 entries" present
+click ..
+wait sub present
+click sub
+wait remotes-test.ini present
+expect "2 entries" present
+# Change the file in S3: the local copy differs now.
+click ..
+wait empty present
+click ..
+wait old.txt present
+click ..
+wait batch present
+click "Edit remote"
+wait "Remote setup/Region" present
+click "Remote setup/Region"
+type "moon"
+click "Remote setup/Save"
+# The old list still shows until the remote is listed again.
+wait Loading... present
+wait tree present
+click tree
+wait sub present
+click sub
+wait b.txt present
+dialog "remotes-test.ini"
+click Upload...
+wait "File exists/Overwrite" present
+click "File exists/Overwrite"
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+click ..
+wait empty present
+click ..
+wait drop present
+# Skip and Overwrite.
+click tree ctrl
+wait "1 selected - 3 entries" present
+dialog "folders"
+click Download...
+wait "Folder exists/Skip" present
+click "Folder exists/Skip"
+wait "3 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 15
+expect-file folders/tree/sub/remotes-test.ini "[Fake]\nendpoint=http://127.0.0.1:8093\nregion=\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
+dialog "folders"
+click Download...
+wait "Folder exists/Overwrite" present
+click "Folder exists/Overwrite"
+wait "3 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 15
+expect-file folders/tree/sub/remotes-test.ini "[Fake]\nendpoint=http://127.0.0.1:8093\nregion=moon\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
+# Cancel while it is read queues nothing, and a missing folder shows rclone's error.
+dialog "folders"
+click Download...
+wait "Folder exists/Skip" present
+click "Folder exists/Skip"
+wait "Reading folder/Cancel" present
+click "Reading folder/Cancel"
+wait "Reading folder/Cancel" absent
+frames 60
+expect "0 of 128 transfer slots" present
+click drop
+wait old.txt present
+dialog "folders/missing"
+click "Upload folder..."
+wait "Couldn't read missing: error in ListJSON: directory not found" present
+expect "0 of 128 transfer slots" present
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "No remotes" present
+expect-file remotes-test.ini ""

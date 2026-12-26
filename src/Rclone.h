@@ -65,6 +65,10 @@ typedef struct RcloneListJob
 // Lists one level of s3 at remote, "bucket/path" (empty lists the buckets). A failed start finishes the job with an
 // error on stack. The reply goes on scratch, which is rewound.
 void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);
+// Lists everything below s3 "bucket/path", or below the local folder at localPath, an absolute path: all levels, with no
+// modified times. The files' paths start with remote, or with the local folder's name.
+void rcListRemoteTreeStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);
+void rcListLocalTreeStart(MemoryStack* scratch, MemoryStack* stack, Str32 localPath, RcloneListJob* job);
 // Asks rclone how the job is doing, while !job->finished. Once it finished, its files or error are pushed on stack.
 // rclone forgets a finished job after a minute, so poll more often than that.
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job);
@@ -79,11 +83,26 @@ typedef struct RcloneCopyJob
     uptr bytesPerSecond; // NOTE: rclone's average, updated once a second.
 } RcloneCopyJob;
 
-// Copies one file from s3 "bucket/path" to localPath, an absolute path, replacing a file there; rclone makes missing
-// folders. A failed start finishes the job with an error on stack. The reply goes on scratch, which is rewound.
-void rcDownloadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remotePath, Str32 localPath, RcloneCopyJob* job);
-// The other way: localPath to s3 "bucket/path", replacing an object there.
-void rcUploadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 localPath, Str32 remotePath, RcloneCopyJob* job);
+// What a copy does when its target exists already.
+typedef enum RcloneExisting
+{
+    RcloneExisting_Overwrite,
+    RcloneExisting_Skip, // NOTE: Keeps it and succeeds.
+    RcloneExisting_Fail, // NOTE: Only when it differs.
+    RcloneExisting_Count
+} RcloneExisting;
+
+// Copies one file from s3 "bucket/path" to localPath, an absolute path; rclone makes missing folders, and writes
+// characters Windows doesn't allow in names as similar ones. A failed start finishes the job with an error on
+// stack. The reply goes on scratch, which is rewound.
+void rcDownloadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remotePath, Str32 localPath,
+    RcloneExisting existing, RcloneCopyJob* job);
+// The other way: localPath to s3 "bucket/path".
+void rcUploadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 localPath, Str32 remotePath,
+    RcloneExisting existing, RcloneCopyJob* job);
+// Makes the folder path, "a/b", below the local folder root, and every missing one above it. Logs why and returns 0 when
+// it can't. scratch is rewound.
+b32 rcMakeLocalFolder(MemoryStack* scratch, Str32 root, Str32 path);
 // Asks rclone how the job is doing, while !job->finished; an error goes on stack. Poll more often than once a minute.
 void rcCopyPoll(MemoryStack* scratch, MemoryStack* stack, RcloneCopyJob* job);
 // Asks a running job to stop and returns at once. A copy then finishes with an error, or without one if it was done

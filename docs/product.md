@@ -28,7 +28,7 @@ MVP: a file browser for encrypted S3 storage. Encryption comes before the folder
    - Rename files and folders. S3 has no rename: server-side copy plus delete, for every file in a renamed folder.
    - List basics: multi-select, sorting by name, size and date, refresh, keyboard shortcuts.
 4. **Folders**
-   - Upload and download a folder with its subfolders; uploads put a `.dir` in each.
+   - Done (#133): upload and download a folder with its subfolders, one transfer per file; uploads put a `.dir` in each.
    - Drop files and folders from Explorer to upload.
 5. **Versioning**
    - List a file's versions; restore one by copying it over the current one, so nothing is lost.

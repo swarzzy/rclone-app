@@ -212,9 +212,9 @@ static void appDrawColumnHeader(UiContext* ui)
     }
 }
 
-// NOTE: Explorer-style: a click selects the file alone, Ctrl+click adds or removes it, Shift+click selects the files
-// from the last clicked one.
-static void appSelectFile(const SysInput* input, u32 clickedIndex)
+// NOTE: Explorer-style: a click selects the file alone, Ctrl+click adds or removes a file or folder, Shift+click selects
+// everything from the last clicked one.
+static void appSelectEntry(const SysInput* input, u32 clickedIndex)
 {
     FileIndex* index = &g_App.fileIndex;
     FileIndexEntry* clicked = &index->entries[clickedIndex];
@@ -239,7 +239,7 @@ static void appSelectFile(const SysInput* input, u32 clickedIndex)
     for (u32 i = 0; i < index->entryCount; i += 1)
     {
         FileIndexEntry* entry = &index->entries[i];
-        entry->isSelected = !entry->isDir && i >= rangeFirst && i <= rangeLast;
+        entry->isSelected = i >= rangeFirst && i <= rangeLast;
     }
 }
 
@@ -264,14 +264,14 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
                 *targetDirPath = str32GetParentPath(index->dirPath);
                 *shouldNavigate = 1;
             }
-            else if (entry->isDir)
+            else if (entry->isDir && !sysGetKeyDown(input, Key_Ctrl) && !sysGetKeyDown(input, Key_Shift))
             {
                 *targetDirPath = entryPath;
                 *shouldNavigate = 1;
             }
             else
             {
-                appSelectFile(input, i - parentRowCount);
+                appSelectEntry(input, i - parentRowCount);
             }
         }
         b32 isFile = entry && !entry->isDir;
@@ -300,15 +300,17 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
 // NOTE: Explorer-style: the path, column headers, the rows, and a status line at the bottom. A failed listing shows
 // its error in place of the rows; ".." still works, as it does while a listing loads.
 static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetDirPath, b32* shouldNavigate, b32* shouldEditRemote,
-    b32* shouldUpload, b32* shouldDownload)
+    b32* shouldUpload, b32* shouldUploadFolder, b32* shouldDownload)
 {
     FileIndex* index = &g_App.fileIndex;
     u32 selectedCount = 0;
     uptr selectedSize = 0;
+    b32 isFolderSelected = 0;
     for (u32 i = 0; i < index->entryCount; i += 1)
     {
         selectedCount += index->entries[i].isSelected;
         selectedSize += index->entries[i].isSelected ? index->entries[i].size : 0;
+        isFolderSelected |= index->entries[i].isSelected && index->entries[i].isDir;
     }
     uiBeginRow(ui);
     if (uiButton(ui, Str32Lit("Refresh"), APP_BUTTON_WIDTH))
@@ -321,10 +323,12 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
     if (index->dirPath.size && !index->isLoading && !index->error.size && index->entryCount == index->dirEntryCount)
     {
         *shouldUpload = uiButton(ui, Str32Lit("Upload..."), 90.0f);
+        *shouldUploadFolder = uiButton(ui, Str32Lit("Upload folder..."), 130.0f);
     }
     else
     {
         uiDisabledButton(ui, Str32Lit("Upload..."), 90.0f);
+        uiDisabledButton(ui, Str32Lit("Upload folder..."), 130.0f);
     }
     if (selectedCount)
     {
@@ -384,7 +388,13 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
         i32 length = stbsp_snprintf(text, sizeof(text), index->entryCount == 1 ? "%u entry" : "%u entries", index->entryCount);
         status = appConvertAsciiToStr32(&g_App.frame, text, length);
     }
-    if (selectedCount)
+    // NOTE: A folder's size isn't known.
+    if (selectedCount && isFolderSelected)
+    {
+        i32 length = stbsp_snprintf(text, sizeof(text), "%u selected - ", selectedCount);
+        status = appJoinText(&g_App.frame, appConvertAsciiToStr32(&g_App.frame, text, length), status);
+    }
+    else if (selectedCount)
     {
         i32 length = stbsp_snprintf(text, sizeof(text), "%u selected (", selectedCount);
         Str32 selected = appJoinText(&g_App.frame, appConvertAsciiToStr32(&g_App.frame, text, length), appFormatSize(&g_App.frame, selectedSize));
@@ -1038,10 +1048,11 @@ b32 appUpdate(SysInput* input, f32 dt)
     b32 shouldNavigate = 0;
     b32 shouldEditRemote = 0;
     b32 shouldUpload = 0;
+    b32 shouldUploadFolder = 0;
     b32 shouldDownload = 0;
     if (g_App.remoteCount)
     {
-        appDrawFileList(g_App.ui, &frameInput, &targetDirPath, &shouldNavigate, &shouldEditRemote, &shouldUpload, &shouldDownload);
+        appDrawFileList(g_App.ui, &frameInput, &targetDirPath, &shouldNavigate, &shouldEditRemote, &shouldUpload, &shouldUploadFolder, &shouldDownload);
     }
     xferuiDrawBar(g_App.transferUi, g_App.ui);
     if (wasRemoteSetupShown)
@@ -1072,6 +1083,10 @@ b32 appUpdate(SysInput* input, f32 dt)
     {
         xferuiStartUploads(g_App.transferUi, &g_App.fileIndex, selectedRemoteName);
     }
+    if (shouldUploadFolder)
+    {
+        xferuiStartFolderUpload(g_App.transferUi, &g_App.fileIndex, selectedRemoteName);
+    }
     if (shouldDownload)
     {
         xferuiStartDownloads(g_App.transferUi, &g_App.fileIndex, selectedRemoteName);
@@ -1085,7 +1100,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
     mmStackRewind(&g_App.secondFrame, secondFrameStart);
     mmStackRewind(&g_App.frame, frameStart);
-    return uiChanged || scriptRunning || shouldNavigate || shouldEditRemote || isLoading || shouldUpload || shouldDownload ||
+    return uiChanged || scriptRunning || shouldNavigate || shouldEditRemote || isLoading || shouldUpload || shouldUploadFolder || shouldDownload ||
         transferResult.isActive;
 }
 
