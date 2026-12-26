@@ -11,10 +11,10 @@ Long-term vision, not a plan: build step by step; decide details when a step nee
 
 MVP: a file browser for encrypted S3 storage. Encryption comes before the folder work, so everything after it is built and checked on encrypted remotes. Steps, in order:
 
-1. **Transfers** (PR 122)
-   - Real upload and download on the new queue; the remote stored in each record; slots freed when transfers finish.
-   - Progress per transfer: bytes, speed, total.
-   - Cancel, error texts, Retry for failed ones. Transfers cut off by closing the app restart from zero.
+1. **Transfers** (PR 122, #129)
+   - Done: real upload and download on the new queue; the remote stored in each record; slots freed when transfers finish.
+   - Done (#132): progress per transfer: bytes, speed, total. Cancel, Cancel all, Clear; canceled transfers are just removed.
+   - Error texts, Retry for failed ones. Transfers cut off by closing the app restart from zero.
 2. **Encryption and remotes**
    - rclone crypt added to `librclone.dll`; listing and transfers go through it.
    - Password in the remote form. Bucket required: at the S3 root, crypt encrypts bucket names too.
@@ -53,7 +53,7 @@ Active ones not visible in the code, README or STYLE.md. Date, decision.
 - 2026-12-10: one program, no core/app DLL split; the app calls the platform layer directly.
 - 2026-12-12: rclone bisync rejected for the sync model. Instead our own per-file base state (remote size and LastModified, local size and mtime). Explored in the dismissed spec PR 41 (branch kept): deletes, accepted commit race, secrets in Credential Manager. Revisit when a step needs it.
 - 2026-12-12: first remote listing is plain S3, no crypt yet.
-- 2026-12-15 (#78): remotes live in our own INI (`remotes.ini`, `app.ini`; README, Remotes), not rclone.conf; plain-text secrets at first, DPAPI since 2026-12-26. The S3 form has no provider (always Other); Name is a free label. rclone is reached through connection strings built from our INI.
+- 2026-12-15 (#78): remotes live in our own INI (`remotes.ini`, `app.ini`; README, Remotes), not rclone.conf; plain-text secrets at first, DPAPI since 2026-12-26. The S3 form has no provider (always Other); Name is a free label (up to 16 ASCII characters since 2026-12-26, transfers store it). rclone is reached through connection strings built from our INI.
 - 2026-12-18 (#81, not built yet): download through a Save dialog, upload through an Open dialog; existing target: ask. Transfers window, up to 4 at a time.
 - 2026-12-19 (#81): the "connection string" is an rc fs JSON object (`{"type": "s3", ...}`): no quoting, no config file entry. Dates are S3 LastModified (`UseServerModTime`), free with the listing.
 - 2026-12-26: S3 keys in `remotes.ini` encrypted with DPAPI (current user), with an app ID generated from a seed as `pOptionalEntropy`. The ID only deters casual reading: the repo is public. The crypt password will use the same.

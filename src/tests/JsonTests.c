@@ -166,6 +166,27 @@ Test(JsonInteger)
     Expect(!json.failed && json.at == json.end);
 }
 
+Test(JsonNumber)
+{
+    JsonReader json = testJson(" 0, -2.5, 1048576.25, 1.5e3");
+    Expect(jsonNumber(&json) == 0.0);
+    jsonExpect(&json, ',');
+    Expect(jsonNumber(&json) == -2.5);
+    jsonExpect(&json, ',');
+    Expect(jsonNumber(&json) == 1048576.25);
+    jsonExpect(&json, ',');
+    Expect(jsonNumber(&json) == 1500.0);
+    Expect(!json.failed && json.at == json.end);
+
+    static const char* const bad[] = {"", "x", "1.", "null", "1111111111111111111111111111111111111111111111111111111111111111"};
+    for (u32 i = 0; i < ArrayCount(bad); i += 1)
+    {
+        json = testJson(bad[i]);
+        jsonNumber(&json);
+        Expect(json.failed);
+    }
+}
+
 Test(JsonBadInteger)
 {
     const char* bad[] =

@@ -30,6 +30,8 @@ void jsonSkipValue(JsonReader* json);
 // Read the flags and signed counts in replies.
 b32 jsonBool(JsonReader* json);
 i64 jsonInteger(JsonReader* json);
+// Any number, a fraction or exponent included.
+f64 jsonNumber(JsonReader* json);
 // Decode text into the caller's stack so it can outlive the reply bytes.
 Str32 jsonString(MemoryStack* stack, JsonReader* json);
 

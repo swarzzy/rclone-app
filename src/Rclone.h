@@ -75,7 +75,8 @@ typedef struct RcloneCopyJob
     i64 id;
     b32 finished;
     Str32 error; // NOTE: When it failed: rclone's error text.
-    uptr bytesDone; // NOTE: Bytes copied so far, while it runs.
+    uptr bytesDone; // NOTE: Copied so far, while it runs. A retry inside rclone counts its bytes again.
+    uptr bytesPerSecond; // NOTE: rclone's average, updated once a second.
 } RcloneCopyJob;
 
 // Copies one file from s3 "bucket/path" to localPath, an absolute path, replacing a file there; rclone makes missing
@@ -85,5 +86,6 @@ void rcDownloadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Rem
 void rcUploadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 localPath, Str32 remotePath, RcloneCopyJob* job);
 // Asks rclone how the job is doing, while !job->finished; an error goes on stack. Poll more often than once a minute.
 void rcCopyPoll(MemoryStack* scratch, MemoryStack* stack, RcloneCopyJob* job);
-// Stops a running job. rclone drops its result.
+// Asks a running job to stop and returns at once. A copy then finishes with an error, or without one if it was done
+// already: keep polling it.
 void rcJobStop(MemoryStack* scratch, i64 jobId);

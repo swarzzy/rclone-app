@@ -17,11 +17,13 @@ dialog "remotes-test.ini"
 click Upload...
 wait "1 of 128 transfer slots" present
 expect "Couldn't queue the folder's .dir. Couldn't open the transfer files." present
-wait "Couldn't queue the folder's .dir. Couldn't save every finished transfer." present 5
+wait "Couldn't queue the folder's .dir. Couldn't update the transfer files." present 5
 expect "0 of 128 transfer slots" present
+# The upload lists its folder again.
+wait old.txt present
 click old.txt
-wait "1 selected (5 B) - 1 entry" present
+wait "1 selected (5 B) - 2 entries" present
 dialog "downloads"
 click Download...
 wait "1 of 128 transfer slots" present
-expect "Couldn't save every finished transfer." present
+expect "Couldn't update the transfer files." present
