@@ -5,7 +5,19 @@ Long-term vision, not a plan: build step by step; decide details when a step nee
 - Git-like for binary files, file level only. Panels: Remote (browse S3) and Working tree (one local folder).
 - Pull only the files needed; the rest stays remote. No mounting. Commit selected or all (upload); manual Fetch, then pull remote changes.
 - Conflict: warn and confirm, then overwrite and keep the other copy as `.conflict`.
-- End-to-end encryption (contents and names, no chunking) via rclone crypt: required, but not in the first steps.
+- End-to-end encryption (contents and names, no chunking) via rclone crypt: required, comes in stage 1.
+
+## Stage 1 (current)
+
+MVP: a file browser for encrypted S3 storage. No sync. Steps, in order:
+
+1. **Transfers** (PR 122): real copies, remote in each record, Cancel, error texts, progress, Retry, restart handling.
+2. **Encryption and remotes:** rclone crypt, password in the remote form, wrong-password check, protected secrets, Test connection.
+3. **File operations** (#86): create folder, delete, rename, multi-select, sorting, refresh, shortcuts.
+4. **Folders:** upload, download, drop from Explorer.
+5. **Versioning:** list a file's versions, restore one by copying it over the current one. Needs versioning turned on for the bucket.
+6. **Final UI:** mockup agreed early, built here.
+7. **Release:** real test pass, icon, version number, error log.
 
 ## Decisions
 
