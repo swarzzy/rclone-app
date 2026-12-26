@@ -63,7 +63,7 @@ float4 psDistanceField(VsOut input) : SV_Target
     // NOTE: We blend sRGB values, which leaves the half-covered pixels of light shapes too dark and of dark ones too heavy, so
     // correct the coverage by the color's brightness. DirectWrite's gamma 1.8 correction, as in Windows Terminal's
     // DWrite_ApplyAlphaCorrection.
-    float brightness = dot(input.color.rgb, float3(0.299, 0.587, 0.114));
+    float brightness = dot(input.color.rgb, float3(0.25, 0.5, 0.25));
     float2 correction = float2(0.148054421, 1.47590804) * brightness + float2(-0.894594550, -0.324668258);
     coverage += coverage * (1.0 - coverage) * (correction.x * coverage + correction.y);
     return float4(input.color.rgb, input.color.a * coverage);
