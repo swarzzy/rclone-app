@@ -35,3 +35,4 @@
 - 2026-12-26: PR 136 wrote a small fixed test fixture line by line from Build.cs. Commit fixed test data as a file and copy it in the build.
 - 2026-12-26: PR 137 added a disabled-warnings list to the build program for one warning in nanosvg.h. Silence a vendored header's warning in the pragma block around its include.
 - 2026-12-26: PR 137 used a linear-time distance transform for 64x64 fields. Try the plain nested-loop search first; keep a clever algorithm only when the plain one is measured too slow.
+- 2026-12-26: The #140 plan added a separate draw call for nine-slice sprites next to `rListPushSprite`. When a call for the thing exists, add a parameter to its struct instead of a second call.
