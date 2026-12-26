@@ -121,8 +121,9 @@ namespace RcloneApp
                 }
                 else if (icons)
                 {
-                    await BuildToolAsync(compiler, buildMode, SvgToPngName, "src/SvgToPng.c", CancellationToken.None);
-                    await BuildToolAsync(compiler, buildMode, PngToSdfName, "src/PngToSdf.c", CancellationToken.None);
+                    // NOTE: 4702, unreachable code: nanosvg.h has some, and the pragma around it doesn't silence code generation warnings.
+                    await BuildToolAsync(compiler, buildMode, SvgToPngName, "src/SvgToPng.c", new[] { "4702" }, CancellationToken.None);
+                    await BuildToolAsync(compiler, buildMode, PngToSdfName, "src/PngToSdf.c", Array.Empty<string>(), CancellationToken.None);
                     await MakeIconsAsync(CancellationToken.None);
                 }
                 else
@@ -366,7 +367,7 @@ namespace RcloneApp
             await compiler.CompileAsync(task, token).Unwrap();
         }
 
-        private static async Task BuildToolAsync(Compiler compiler, BuildMode buildMode, string name, string source, CancellationToken token)
+        private static async Task BuildToolAsync(Compiler compiler, BuildMode buildMode, string name, string source, string[] disabledMsvcWarnings, CancellationToken token)
         {
             var task = new BuildTask();
             task.TaskName = $"{name} Executable";
@@ -379,6 +380,8 @@ namespace RcloneApp
             task.IncludeDirectories.Add("src");
             task.IncludeDirectories.Add("ext");
 
+            task.DisabledMsvcWarnings.AddRange(disabledMsvcWarnings);
+
             // NOTE: Unity build: the source includes what it needs.
             task.Sources.Add(source);
 
@@ -388,14 +391,17 @@ namespace RcloneApp
         private static async Task MakeIconsAsync(CancellationToken token)
         {
             Directory.CreateDirectory(IconImagesDirectory);
+            // NOTE: Full paths: Windows doesn't start a program from a relative path with forward slashes.
+            var svgToPng = Path.GetFullPath($"{TempBuildDirectory}/{SvgToPngName}.exe");
+            var pngToSdf = Path.GetFullPath($"{TempBuildDirectory}/{PngToSdfName}.exe");
             foreach (var svg in Directory.GetFiles(IconSourcesDirectory, "*.svg"))
             {
                 var name = Path.GetFileNameWithoutExtension(svg);
                 var isDebugIcon = Array.Exists(DebugIcons, debugIcon => debugIcon.Icon == name);
                 var image = $"{IconImagesDirectory}/{name}.png";
                 var field = isDebugIcon ? $"{IconImagesDirectory}/{name}-sdf.png" : $"{IconsDirectory}/{name}.png";
-                await Utils.ExecuteCommandAsync($"Render {name}", $"{TempBuildDirectory}/{SvgToPngName}.exe", $"{svg} {image} {IconImageHeight}", token).Unwrap();
-                await Utils.ExecuteCommandAsync($"Distance field {name}", $"{TempBuildDirectory}/{PngToSdfName}.exe", $"{image} {field}", token).Unwrap();
+                await Utils.ExecuteCommandAsync($"Render {name}", svgToPng, $"{svg} {image} {IconImageHeight}", token).Unwrap();
+                await Utils.ExecuteCommandAsync($"Distance field {name}", pngToSdf, $"{image} {field}", token).Unwrap();
             }
             WriteDebugIconsHeader();
         }
