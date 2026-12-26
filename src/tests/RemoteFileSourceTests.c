@@ -5,6 +5,7 @@
 // rclone stub (#57): an RcloneLibrary whose RcloneRPC answers the rc calls the app makes, in rclone's reply shapes,
 // from a list of objects. Each test calls testUseRcloneStub, which resets it and makes it rclone for the process.
 // Listings run as jobs: job/status says "not finished" unfinishedPollCount times, then gives the listing, or error.
+// A recursive one gives the test's own items (tree).
 // operations/copyfile jobs (transfers) say "not finished" copyUnfinishedPollCount times, with TEST_STUB_COPY_STEP more
 // bytes in core/stats each time, then succeed, or fail with
 // copyError. A stopped one says it once more, then fails.
@@ -41,6 +42,10 @@ static struct
     i64 lastJobId;
     i64 runningJobId;
     u32 pollsLeft;
+    const char* tree; // NOTE: The items a recursive listing gives, as rclone writes them.
+    b32 isTreeListing;
+    const char* mkdirError;
+    char mkdirInputs[1024]; // NOTE: Every operations/mkdir input, one per line.
     i64 stoppedJobId;
     char remote[256]; // NOTE: The running listing's path, UTF-8.
     char lastListInput[1024];
@@ -212,10 +217,18 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
                 jsonSkipValue(&json);
             }
         }
+        g_RcloneStub.isTreeListing = strstr(input, "\"recurse\": true") != 0;
         g_RcloneStub.lastJobId += 1;
         g_RcloneStub.runningJobId = g_RcloneStub.lastJobId;
         g_RcloneStub.pollsLeft = g_RcloneStub.unfinishedPollCount;
         result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
+    }
+    else if (!strcmp(method, "operations/mkdir"))
+    {
+        uptr usedSize = strlen(g_RcloneStub.mkdirInputs);
+        stbsp_snprintf(g_RcloneStub.mkdirInputs + usedSize, (int)(sizeof(g_RcloneStub.mkdirInputs) - usedSize), "%s\n", input);
+        result.status = g_RcloneStub.mkdirError ? 500 : 200;
+        result.output = testStubPrintf("{\"error\": \"%s\"}", g_RcloneStub.mkdirError ? g_RcloneStub.mkdirError : "");
     }
     else if (!strcmp(method, "operations/copyfile"))
     {
@@ -325,6 +338,10 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         {
             result.output = testStubPrintf("{\"finished\": true, \"success\": false, \"error\": \"%s\", \"output\": {}}",
                 g_RcloneStub.error);
+        }
+        else if (g_RcloneStub.isTreeListing)
+        {
+            result.output = testStubPrintf("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"list\": [%s]}}", g_RcloneStub.tree);
         }
         else
         {
