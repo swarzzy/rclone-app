@@ -29,3 +29,4 @@
 - 2026-12-26: #132: Claude put canceled transfers in the Failed tab. The owner wants them just removed. When the user drops something themselves, don't keep a record of it unless asked.
 - 2026-12-26: Cancel all cut `pending.jsonl` at a file offset passed in by the caller. Empty the whole file when nothing in it is needed any more; don't expose offsets.
 - 2026-12-26: #133 nested calls in arguments (`folderCountQueued(result, tdbAppendPending(...))`) and in `if`/`while` conditions. Put each call's result in a named local first (STYLE.md, Formatting).
+- 2026-12-26: the no-nested-calls rule was applied to small utility functions too. `str32Equals` and the like may stay in arguments and conditions (STYLE.md, Formatting).
