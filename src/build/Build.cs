@@ -284,6 +284,8 @@ namespace RcloneApp
             task.Sources.Add("src/FileIndex.c");
             task.Sources.Add("src/TransferDb.c");
             task.Sources.Add("src/Transfer.c");
+            task.Sources.Add("src/TransferUi.c");
+            task.Sources.Add("src/AppUi.c");
             task.Sources.Add("src/D3D11Renderer.c");
             task.Sources.Add("src/TextureStore.c");
 

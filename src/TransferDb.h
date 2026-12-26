@@ -1,36 +1,60 @@
 #pragma once
 
-// One JSONL file of finished transfers. The failed file also stores cancellations and partial progress.
+// Three files of JSON lines: pending, done and failed transfers, each in the order they were added. A finished transfer
+// is appended to done or failed, then marked finished in pending. Nothing removes a line yet.
+//
+//     {"isFinished":0,"direction":"upload","remote":"bucket/a.txt","local":"C:\\a.txt","size":5}
+
 #include "Platform.h"
 
-#define TDB_MAX_LINE_SIZE Kilobytes(256) // NOTE: Includes the newline.
-#define TDB_MAX_WINDOW_SIZE Megabytes(256)
+#define TDB_LATEST_READ_SIZE Kilobytes(256)
+#define TDB_RECORD_TEXT_SIZE 4064 // NOTE: Fills a TransferRecord up to 4 KB.
 
-typedef struct TransferRow TransferRow;
+typedef enum TransferDirection
+{
+    TransferDirection_Download,
+    TransferDirection_Upload,
+    TransferDirection_Count
+} TransferDirection;
+
+// A transfer in memory: the transfer manager's slots hold these.
+typedef struct TransferRecord
+{
+    uptr size;
+    uptr pendingOffset; // NOTE: Its line in the pending file. Set when read.
+    b32 isFinished; // NOTE: Moved to done or failed: reading pending skips it.
+    TransferDirection direction;
+    u32 remotePathSize;
+    u32 localPathSize;
+    u8 text[TDB_RECORD_TEXT_SIZE]; // NOTE: UTF-8: the remote path, then the local path.
+} TransferRecord;
+_Static_assert(sizeof(TransferRecord) == Kilobytes(4), "TDB_RECORD_TEXT_SIZE must fill the record");
 
 typedef struct TransferDb
 {
-    SysFile file;
-    b32 isFailedHistory;
+    SysFile pending;
+    SysFile done;
+    SysFile failed;
+    uptr nextReadOffset; // NOTE: The line tdbReadNextPending returns next.
+    b32 hasReadError; // NOTE: A line couldn't be read or is malformed.
+    b32 hasWriteError; // NOTE: A finished transfer couldn't be saved. It may run again after a restart.
 } TransferDb;
 
-typedef struct TransferDbWindow
-{
-    Str8 remaining;
-    uptr offset; // NOTE: File offset of the next line.
-    uptr completeSize; // NOTE: File size through the last newline.
-    b32 exceedsLimit;
-    b32 hasTornLine;
-    b32 hasAllocationError;
-    b32 isFailedHistory;
-} TransferDbWindow;
-
-TransferDb tdbOpen(MemoryStack* scratch, Str8 path, b32 isFailedHistory);
-b32 tdbAppend(TransferDb* db, MemoryStack* scratch, const TransferRow* row, uptr* offset);
-b32 tdbClear(TransferDb* db);
-
-// Reads the last lineCount complete lines onto stack without changing the file.
-b32 tdbGetWindow(TransferDb* db, MemoryStack* stack, u32 lineCount, uptr chunkSize, TransferDbWindow* window);
-b32 tdbTrimTornLine(TransferDb* db, uptr completeSize);
-// Consumes one line. Skip malformed lines, stop on hasAllocationError. Row text lives on stack.
-b32 tdbReadRow(TransferDbWindow* window, MemoryStack* stack, TransferRow* row);
+// Reading starts at the first line. Cuts off lines an earlier run left half-written. 0 when a file couldn't be opened:
+// the others still work, and saving to that one fails.
+b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 pendingPath, Str8 donePath, Str8 failedPath);
+// 0 when a path is empty or both take more than TDB_RECORD_TEXT_SIZE.
+b32 tdbSetRecordPaths(TransferRecord* record, MemoryStack* scratch, Str32 remotePath, Str32 localPath);
+Str8 tdbGetRemotePath(const TransferRecord* record);
+Str8 tdbGetLocalPath(const TransferRecord* record);
+// 0 when tdbSetRecordPaths fails or the write failed.
+b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size);
+// 0 when every line was read, or on a file error (hasReadError). Skips finished and malformed lines.
+b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
+// Move a record tdbReadNextPending returned. A failure sets hasWriteError.
+void tdbAppendDone(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
+void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
+// Fill records with the last transfers of a file, newest first, and return how many: at most maxRecordCount, and only
+// those in the file's last TDB_LATEST_READ_SIZE bytes. Skip malformed lines (hasReadError).
+u32 tdbReadLatestDone(TransferDb* db, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount);
+u32 tdbReadLatestFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount);

@@ -1,7 +1,7 @@
 # Real app on the delayed s3-fake-server over TransferFixture.txt, which the build writes beside the exe: start
-# s3-fake-server.exe TransferFixture.txt 8092 300 in a copy of the build folder with no downloads folder. Uploads a file
-# (and the missing ".dir"), downloads it back, answers the overwrite prompt both ways, downloads 12 files, cancels one
-# then skips existing files. The remote can't change while transfers run. Continue with TransfersRestart.txt.
+# s3-fake-server.exe TransferFixture.txt 8092 300 in a copy of the build folder. Transfers are fake: 2 seconds each, and
+# every fourth of a launch fails. Uploads a file with the missing ".dir", then queues 4 downloads and quits after the
+# first one. Continue with TransfersRestart.txt.
 click "Add remote"
 wait "Remote setup/Endpoint" present
 click "Remote setup/Name"
@@ -12,21 +12,37 @@ click "Remote setup/Bucket"
 type "transfer-bucket"
 click "Remote setup/Save"
 wait drop present
-expect-file remotes-test.ini "[Fake]\nendpoint=http://127.0.0.1:8092\nregion=\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
-expect "0 running, 0 queued" present
-expect Remote present
+expect "0 of 128 transfer slots" present
 click drop
 wait old.txt present
 dialog "remotes-test.ini"
 click Upload...
-wait remotes-test.ini present 10
-expect "0 running, 0 queued" present
+wait "2 of 128 transfer slots" present
 click Transfers...
-wait "Transfers/Done" present
-click "Transfers/Done"
-wait "Transfer list/.dir" present
-expect "Transfer list/remotes-test.ini" present
+wait "Transfer list/remotes-test.ini" present
 expect "Transfer list/Up[1]" present
+expect "Transfer list/running" present
+expect "Transfer list/queued" present
+# Done reads its file again as each transfer finishes.
+click "Transfers/Done"
+wait "Transfer list/remotes-test.ini" present 5
+wait "Transfer list/.dir" present 5
 expect "Transfer list/done[1]" present
+click "Transfers/Failed"
+wait "Transfers/No transfers." present
+click "Transfers/Pending"
+wait "Transfers/No transfers." present
 click "Transfers/Close"
 wait "Transfers/Close" absent
+expect "0 of 128 transfer slots" present
+click ..
+wait batch present
+click batch
+wait file1.txt present
+click file1.txt
+click file12.txt shift
+wait "4 selected (12 B) - 12 entries" present
+dialog "downloads"
+click Download...
+wait "4 of 128 transfer slots" present
+wait "3 of 128 transfer slots" present 5

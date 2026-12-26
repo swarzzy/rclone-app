@@ -479,3 +479,57 @@ Str8 jsonWriteObjectLine(MemoryStack* stack, const JsonField* fields, uptr count
     line.size = (uptr)(at - (char*)line.data);
     return line;
 }
+
+static JsonField* jsonFindField(JsonField* fields, uptr count, Str8 key)
+{
+    for (uptr i = 0; i < count; i += 1)
+    {
+        if (jsonKeyIs(key, fields[i].name))
+        {
+            return &fields[i];
+        }
+    }
+    return 0;
+}
+
+b32 jsonReadObjectLine(MemoryStack* stack, Str8 line, JsonField* fields, uptr count)
+{
+    Assert(count <= 64); // NOTE: One bit each in foundFields.
+    JsonReader json =
+    {
+        .at = line.data,
+        .end = line.data + line.size,
+    };
+    u64 foundFields = 0;
+    uptr foundCount = 0;
+    Str8 key;
+    while (jsonNextMember(&json, &key))
+    {
+        JsonField* field = jsonFindField(fields, count, key);
+        if (!field)
+        {
+            jsonSkipValue(&json);
+            continue;
+        }
+
+        if (field->isNumber)
+        {
+            i64 number = jsonInteger(&json);
+            if (number < 0)
+            {
+                jsonFail(&json);
+            }
+            field->number = (u64)number;
+        }
+        else
+        {
+            field->text = jsonString(stack, &json);
+        }
+
+        u64 fieldBit = 1ull << (field - fields);
+        foundCount += !(foundFields & fieldBit);
+        foundFields |= fieldBit;
+    }
+    jsonPeek(&json);
+    return !json.failed && json.at == json.end && foundCount == count;
+}
