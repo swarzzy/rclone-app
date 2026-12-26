@@ -68,3 +68,13 @@ float4 psDistanceField(VsOut input) : SV_Target
     coverage += coverage * (1.0 - coverage) * (correction.x * coverage + correction.y);
     return float4(input.color.rgb, input.color.a * coverage);
 }
+
+// NOTE: psDistanceField as it was before, for comparison (rSetImprovedDistanceFields): one sample, the edge's width from the
+// distance's derivatives, no gamma correction.
+float4 psDistanceFieldOld(VsOut input) : SV_Target
+{
+    float distance = tex.Sample(texSampler, input.uv).r - 128.0 / 255.0;
+    float width = max(length(float2(ddx(distance), ddy(distance))), 1e-5);
+    float coverage = saturate(distance / width + 0.5);
+    return float4(input.color.rgb, input.color.a * coverage);
+}

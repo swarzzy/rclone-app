@@ -127,6 +127,7 @@ typedef struct OverlayState
     b32 isTextureSelected;
     UiScroll textureListScroll;
     f32 textureSplitFraction;
+    b32 useImprovedDistanceFields; // NOTE: The renderer's switch, kept in step with it.
     b32 mouseCaptured;
     b32 appMouseCaptured;
     b32 isUiScriptRunning;
@@ -249,6 +250,7 @@ b32 ovlInit(void)
     g_Overlay.window.height = OVL_WINDOW_HEIGHT;
     g_Overlay.splitFraction = OVL_HIERARCHY_FRACTION;
     g_Overlay.textureSplitFraction = OVL_TEXTURE_LIST_FRACTION;
+    g_Overlay.useImprovedDistanceFields = 1;
     g_Overlay.permanent = mmStackReserve(Megabytes(32));
     g_Overlay.frame = mmStackReserve(Megabytes(1));
     mmStackGetMarkNamed(&g_Overlay.permanent, "draw list");
@@ -421,6 +423,10 @@ static void ovlDrawStats(UiContext* ui, OvlAppStats stats, f64 fps)
     uiLabelValue(ui, Str32Lit("Draw calls"), ovlFormat("%u", stats.list->commandCount));
     uiLabelValue(ui, Str32Lit("Vertices"), ovlFormat("%u", stats.list->vertexCount));
     uiLabelValue(ui, Str32Lit("Triangles"), ovlFormat("%u", stats.list->indexCount / 3));
+    if (uiCheckbox(ui, Str32Lit("Improved SDF edges"), &g_Overlay.useImprovedDistanceFields, 0.0f))
+    {
+        rSetImprovedDistanceFields(g_Overlay.useImprovedDistanceFields);
+    }
     uiReserveLayoutRect(ui, 0.0f, OVL_SECTION_GAP);
     ovlLabel(ui, Str32Lit("UI"), 0.0f);
     uiLabelValue(ui, Str32Lit("Widgets"), ovlFormat("%u", widgets));

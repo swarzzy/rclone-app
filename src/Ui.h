@@ -61,7 +61,8 @@
 //   up with buttons and text of that height in a row. Dump values: 0/1 and the fraction.
 // - uiBeginScroll takes explicit padding in 96-DPI units; 0 for content flush with the view.
 // - The debug overlay organizes its views with tabs and a top/bottom splitter. Its Textures tab lists every live
-//   texture (uiBeginList of tree rows) and draws the selected one over a checkerboard.
+//   texture (uiBeginList of tree rows) and draws the selected one over a checkerboard. Its Stats tab has a checkbox that
+//   switches between the improved and the old distance field shader at once, for the app and the overlay.
 //
 // INTERACTION
 // "Hot": the widget under the mouse that can take a click. "Active": the one being held. A press on a hot widget makes

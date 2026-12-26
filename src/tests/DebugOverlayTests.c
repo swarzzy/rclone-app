@@ -290,7 +290,8 @@ Test(OverlayWindowScript)
     ovlRecordAppStats(&permanent, &frame, app, &g_TestDrawList);
     UiContext* overlay = ovlOpenForUiScript();
     UiScript* script = testScriptCreate(
-        "expect Stats value 1\nclick Maximize\nwait \"Debug overlay\" value 1\n"
+        "expect Stats value 1\nexpect \"Improved SDF edges\" value 1\nclick \"Improved SDF edges\"\n"
+        "wait \"Improved SDF edges\" value 0\nclick Maximize\nwait \"Debug overlay\" value 1\n"
         "click Maximize\nwait \"Debug overlay\" value 0\n"
         "drag Resize -48 -42\ndrag \"Title bar\" 90 0\n"
         "click Memory\nwait Memory value 1\n"
@@ -322,6 +323,8 @@ Test(OverlayWindowScript)
         Str8 dump = uiScriptTakeDump(script);
         printf("%.*s", (i32)dump.size, (const char*)dump.data);
     }
+    ExpectEq(g_TestImprovedDistanceFields, 0);
+    g_TestImprovedDistanceFields = 1;
     ExpectEq(g_Overlay.window.x, 90);
     ExpectEq(g_Overlay.window.width, 472);
     ExpectEq(g_Overlay.window.height, 678);
