@@ -1,6 +1,6 @@
 #pragma once
 
-// Folder transfer: reads a whole folder with rclone. A download queues one transfer per file in TransferDb and makes every
+// Folder transfer: reads a whole folder through RemoteFileSource.h. A download queues one transfer per file in TransferDb and makes every
 // folder, so empty ones arrive too. An upload queues nothing: it gives the files S3 doesn't have as they are, so the user
 // can be asked about the changed ones first. A failed or canceled read gives and queues nothing.
 //
@@ -15,22 +15,21 @@
 typedef struct FolderTransfer
 {
     TransferDirection direction;
-    RcloneExisting existing; // NOTE: Downloads: for each file.
+    RemoteExisting existing; // NOTE: Downloads: for each file.
     Str32 remoteName;
     Str32 remotePath; // NOTE: Both folders themselves, "bucket/photos" and "C:\\photos", with no separator at the end.
     Str32 localPath;
-    i64 jobId; // NOTE: The running comparison or listing. 0 before it starts.
-    i64 comparisonId; // NOTE: Uploads: the finished comparison, while the local folder is listed.
+    RemoteTreeJob job; // NOTE: Uploads compare the two folders, downloads list the remote one.
     f64 lastPollTime; // NOTE: Seconds.
 } FolderTransfer;
 
 typedef struct FolderTransferResult
 {
     b32 isFinished; // NOTE: Once.
-    Str32 error; // NOTE: When reading it failed: rclone's error, on scratch.second.
+    Str32 error; // NOTE: When reading it failed: the backend's error, on scratch.second.
     // NOTE: Uploads, on scratch.second. path is from the folder. match is LocalOnly or Differs. A folder is there when S3
     // has no ".dir" for it.
-    RcloneFile* files;
+    RemoteTreeFile* files;
     u32 fileCount;
     b32 isDirMarkerMissing; // NOTE: Uploads: S3 has no ".dir" for the folder itself.
     u32 queuedCount; // NOTE: Downloads.

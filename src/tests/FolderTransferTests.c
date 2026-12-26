@@ -30,7 +30,7 @@ static FolderTransfer testMakeFolder(TransferDirection direction)
     FolderTransfer folder =
     {
         .direction = direction,
-        .existing = RcloneExisting_Fail,
+        .existing = RemoteExisting_Fail,
         .remoteName = Str32Lit("Home"),
         .remotePath = Str32Lit("bucket/up/photos"),
         .localPath = Str32Lit("C:\\my\\photos"),
@@ -38,13 +38,13 @@ static FolderTransfer testMakeFolder(TransferDirection direction)
     return folder;
 }
 
-static b32 testNextQueuedIs(TransferDirection direction, RcloneExisting existing, Str8 remotePath, Str8 localPath, uptr size)
+static b32 testNextQueuedIs(TransferDirection direction, RemoteExisting existing, Str8 remotePath, Str8 localPath, uptr size)
 {
     return testReadNext() && g_TestTransfers.record.existing == existing &&
         testRecordIs(&g_TestTransfers.record, direction, remotePath, localPath, size);
 }
 
-static const RcloneFile* testFindFolderFile(const FolderTransferResult* result, Str32 path)
+static const RemoteTreeFile* testFindFolderFile(const FolderTransferResult* result, Str32 path)
 {
     for (u32 i = 0; i < result->fileCount; i += 1)
     {
@@ -95,13 +95,13 @@ Test(FolderUpload)
     Expect(!result.error.size && !result.badNameCount && !result.failedCount);
     Expect(result.isDirMarkerMissing);
     ExpectEq(result.fileCount, 4);
-    const RcloneFile* added = testFindFolderFile(&result, Str32Lit("a.txt"));
-    const RcloneFile* changed = testFindFolderFile(&result, Str32Lit("sub/changed.txt"));
-    const RcloneFile* unreadable = testFindFolderFile(&result, Str32Lit("locked.txt"));
-    const RcloneFile* empty = testFindFolderFile(&result, Str32Lit("empty"));
-    Expect(added && added->match == RcloneMatch_LocalOnly && added->size == 3);
-    Expect(changed && changed->match == RcloneMatch_Differs && changed->size == 5000000000);
-    Expect(unreadable && unreadable->match == RcloneMatch_Differs);
+    const RemoteTreeFile* added = testFindFolderFile(&result, Str32Lit("a.txt"));
+    const RemoteTreeFile* changed = testFindFolderFile(&result, Str32Lit("sub/changed.txt"));
+    const RemoteTreeFile* unreadable = testFindFolderFile(&result, Str32Lit("locked.txt"));
+    const RemoteTreeFile* empty = testFindFolderFile(&result, Str32Lit("empty"));
+    Expect(added && added->match == RemoteMatch_LocalOnly && added->size == 3);
+    Expect(changed && changed->match == RemoteMatch_Differs && changed->size == 5000000000);
+    Expect(unreadable && unreadable->match == RemoteMatch_Differs);
     Expect(empty && empty->isDir);
     ExpectEq(g_TestTransfers.db.pending.size, 0);
     ExpectEq(g_RcloneStub.mkdirInputs[0], 0);
@@ -121,7 +121,7 @@ Test(FolderDownload)
     testBeginTransfers();
     Expect(testOpenTransferFiles());
     FolderTransfer folder = testMakeFolder(TransferDirection_Download);
-    folder.existing = RcloneExisting_Skip;
+    folder.existing = RemoteExisting_Skip;
     g_RcloneStub.tree = TEST_TREE_DIR("bucket/up/photos/empty", "empty") ", " TEST_TREE_DIR("bucket/up/photos/d:r", "d:r") ", "
         TEST_TREE_FILE("bucket/up/photos/.dir", ".dir", 0) ", " TEST_TREE_FILE("bucket/up/photos/empty/.dir", ".dir", 0) ", "
         TEST_TREE_FILE("bucket/up/photos/d:r/a?.txt", "a?.txt", 3);
@@ -133,7 +133,7 @@ Test(FolderDownload)
     ExpectEq(result.queuedCount, 1);
 
     // NOTE: Names keep the characters Windows doesn't allow: rclone replaces them.
-    Expect(testNextQueuedIs(TransferDirection_Download, RcloneExisting_Skip, Str8Lit("bucket/up/photos/d:r/a?.txt"), Str8Lit("C:\\my\\photos\\d:r\\a?.txt"), 3));
+    Expect(testNextQueuedIs(TransferDirection_Download, RemoteExisting_Skip, Str8Lit("bucket/up/photos/d:r/a?.txt"), Str8Lit("C:\\my\\photos\\d:r\\a?.txt"), 3));
     Expect(!testReadNext());
     Expect(!strcmp(g_RcloneStub.mkdirInputs,
         "{\"fs\": \"C:\\\\my\\\\photos\", \"remote\": \"\"}\n"
@@ -188,7 +188,7 @@ Test(FolderQueuesNothing)
     // NOTE: A canceled one.
     g_RcloneStub.error = 0;
     testUpdateFolder(&folder, 2.0);
-    i64 jobId = folder.jobId;
+    i64 jobId = folder.job.id;
     Expect(jobId != 0);
     folderCancel(&folder, &g_TestTransfers.scratch);
     ExpectEq(g_RcloneStub.stoppedJobId, jobId);

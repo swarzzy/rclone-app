@@ -1,7 +1,10 @@
 #pragma once
 
-// Remote file source: lists an S3 remote. Start a listing and poll it every update on the main thread. One listing runs
-// at a time.
+// Remote file source: everything the app does with S3. This is its only view of the backend, and nothing here is about
+// rclone: another backend, such as the bare S3 API, replaces RemoteFileSource.c and no other app code changes. Every
+// slow call is started, then polled on the main thread.
+//
+// Browsing, on a RemoteFileSource. One listing runs at a time:
 //
 //     remoteCreate(&remote, listingStack, &frameStack);
 //     remoteSetConnection(&remote, &connection);           // copied; stops a running listing
@@ -11,7 +14,20 @@
 //
 // A path starts with the bucket; the empty path lists the buckets. Listings hide ".dir", the zero-byte object every
 // folder holds so it stays when empty. A new start or a cancel stops the running listing, and its result never comes.
-// This is the app's only view of the backend: rclone lives in RemoteFileSource.c and Rclone.c.
+//
+// Transfers, on any connection. A job is a plain struct of the caller's, polled until it finished, at least every 30
+// seconds:
+//
+//     RemoteCopyJob job = {0};
+//     remoteStartUpload(scratch, &connection, localPath, remotePath, RemoteExisting_Fail, &job);
+//     remotePollCopy(scratch, &job);                        // every update, while !job.isFinished
+//
+//     RemoteTreeJob job = {0};
+//     remoteStartCompareTree(scratch, &connection, localPath, remotePath, &job);
+//     remotePollTree(scratch, &job);                        // every update, while !job.isFinished; then use job.files
+//
+// Local paths are absolute. A name in S3 can have characters the local file system doesn't allow: a download and
+// remoteMakeLocalFolder write similar ones instead, and an upload or comparison turns them back.
 
 #include "Base.h"
 #include "Memory.h"
@@ -67,3 +83,75 @@ void remoteSetConnection(RemoteFileSource* remote, const RemoteConnection* conne
 void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath);
 void remoteCancelListDir(RemoteFileSource* remote);
 RemoteListDirResult remotePollListDir(RemoteFileSource* remote);
+
+// What a copy does when its target exists already.
+typedef enum RemoteExisting
+{
+    RemoteExisting_Overwrite,
+    RemoteExisting_Skip, // NOTE: Keeps it and succeeds.
+    RemoteExisting_Fail, // NOTE: Only when it differs.
+    RemoteExisting_Count
+} RemoteExisting;
+
+// One file on its way. Zeroed is not started.
+typedef struct RemoteCopyJob
+{
+    i64 id; // NOTE: The backend's. 0 when the start failed.
+    b32 isFinished;
+    Str32 error; // NOTE: When it failed: the backend's error text, on scratch.second.
+    uptr bytesDone; // NOTE: So far, while it runs. Can pass the file's size when the backend tried again.
+    uptr bytesPerSecond;
+} RemoteCopyJob;
+
+// Copy "bucket/path" to localPath, making missing folders, or localPath to "bucket/path". A start that fails finishes the
+// job. scratch.first is rewound.
+void remoteStartDownload(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, Str32 localPath, RemoteExisting existing, RemoteCopyJob* job);
+void remoteStartUpload(Scratch scratch, const RemoteConnection* connection, Str32 localPath, Str32 remotePath, RemoteExisting existing, RemoteCopyJob* job);
+void remotePollCopy(Scratch scratch, RemoteCopyJob* job);
+// Asks a running copy to stop and returns at once. It then finishes with an error, or without one if it was done already:
+// keep polling it.
+void remoteStopCopy(MemoryStack* scratch, i64 jobId);
+
+typedef enum RemoteMatch
+{
+    RemoteMatch_Unknown, // NOTE: Not compared.
+    RemoteMatch_Same,
+    RemoteMatch_Differs, // NOTE: Or one of the two couldn't be read.
+    RemoteMatch_LocalOnly
+} RemoteMatch;
+
+// A file or folder at any depth below the one that was read.
+typedef struct RemoteTreeFile
+{
+    Str32 path; // NOTE: From that folder: "a/b.txt".
+    b32 isDir;
+    uptr size; // NOTE: Bytes; 0 for a folder.
+    RemoteMatch match; // NOTE: Comparisons. A folder is Same when S3 has its ".dir", else LocalOnly.
+} RemoteTreeFile;
+
+// A whole folder being read. Zeroed is not started. Keep it unchanged between polls.
+typedef struct RemoteTreeJob
+{
+    i64 id; // NOTE: The backend's. 0 when nothing runs.
+    b32 isFinished;
+    Str32 error; // NOTE: When it failed: the backend's error text, on scratch.second. There are no files then.
+    RemoteTreeFile* files; // NOTE: Once finished, on scratch.second: folders first. ".dir" is hidden.
+    u32 fileCount;
+    b32 hasDirMarker; // NOTE: Comparisons: S3 has a ".dir" for the folder itself.
+    Str32 localPath; // NOTE: Comparisons. The caller's text, like remotePath: valid until the job finished.
+    Str32 remotePath;
+    i64 comparisonId; // NOTE: The backend's.
+} RemoteTreeJob;
+
+// Reads everything below "bucket/path".
+void remoteStartListTree(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteTreeJob* job);
+// Reads everything below the local folder and compares it with "bucket/path", by content. An object S3 has no MD5 of (some
+// that other programs uploaded in parts) counts as the same when its size is.
+void remoteStartCompareTree(Scratch scratch, const RemoteConnection* connection, Str32 localPath, Str32 remotePath, RemoteTreeJob* job);
+void remotePollTree(Scratch scratch, RemoteTreeJob* job);
+// No result comes after it.
+void remoteCancelTree(MemoryStack* scratch, RemoteTreeJob* job);
+
+// Makes the folder path, "a/b", below the local folder root, and every missing one above it, named as a download names
+// them. Logs why and returns 0 when it can't.
+b32 remoteMakeLocalFolder(MemoryStack* scratch, Str32 root, Str32 path);

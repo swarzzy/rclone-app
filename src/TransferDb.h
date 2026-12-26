@@ -8,7 +8,7 @@
 //      "local":"C:\\a.txt","size":5,"error":""}
 
 #include "Platform.h"
-#include "Rclone.h"
+#include "RemoteFileSource.h"
 
 #define TDB_LATEST_READ_SIZE Kilobytes(256)
 #define TDB_REMOTE_NAME_SIZE 16
@@ -28,7 +28,7 @@ typedef struct TransferRecord
     uptr lineOffset; // NOTE: Its line in the file it was read from.
     b32 isFinished; // NOTE: In pending: moved to done or failed, or canceled. In failed: 0 once it was retried.
     TransferDirection direction;
-    RcloneExisting existing;
+    RemoteExisting existing;
     u8 remoteName[TDB_REMOTE_NAME_SIZE]; // NOTE: Its name in remotes.ini. ASCII, zeroes after its end.
     u32 remotePathSize;
     u32 localPathSize;
@@ -60,7 +60,7 @@ Str8 tdbGetLocalPath(const TransferRecord* record);
 // Why it failed, cut to the space the paths leave. Empty when it didn't.
 Str8 tdbGetError(const TransferRecord* record);
 // 0 when tdbSetRecordTexts fails or the write failed.
-b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, RcloneExisting existing,
+b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, RemoteExisting existing,
     Str32 remoteName, Str32 remotePath, Str32 localPath, uptr size);
 // 0 when every line was read, or on a file error (hasReadError). Skips finished and malformed lines.
 b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* record);

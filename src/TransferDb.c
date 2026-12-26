@@ -25,14 +25,14 @@ typedef enum TransferField
     TransferField_Count
 } TransferField;
 
-// NOTE: What the files call each RcloneExisting.
-static Str32 tdbGetExistingName(RcloneExisting existing)
+// NOTE: What the files call each RemoteExisting.
+static Str32 tdbGetExistingName(RemoteExisting existing)
 {
-    const Str32 names[RcloneExisting_Count] =
+    const Str32 names[RemoteExisting_Count] =
     {
-        [RcloneExisting_Overwrite] = Str32Lit("overwrite"),
-        [RcloneExisting_Skip] = Str32Lit("skip"),
-        [RcloneExisting_Fail] = Str32Lit("fail"),
+        [RemoteExisting_Overwrite] = Str32Lit("overwrite"),
+        [RemoteExisting_Skip] = Str32Lit("skip"),
+        [RemoteExisting_Fail] = Str32Lit("fail"),
     };
     return names[existing];
 }
@@ -207,14 +207,14 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
     {
         return 0;
     }
-    u32 existing = RcloneExisting_Count;
-    for (u32 i = 0; i < RcloneExisting_Count; i += 1)
+    u32 existing = RemoteExisting_Count;
+    for (u32 i = 0; i < RemoteExisting_Count; i += 1)
     {
         Str32 name = tdbGetExistingName(i);
         b32 isSameName = str32Equals(fields[TransferField_Existing].text, name);
         existing = isSameName ? i : existing;
     }
-    if (existing == RcloneExisting_Count)
+    if (existing == RemoteExisting_Count)
     {
         return 0;
     }
@@ -257,7 +257,7 @@ static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferReco
     return ok;
 }
 
-b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, RcloneExisting existing,
+b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, RemoteExisting existing,
     Str32 remoteName, Str32 remotePath, Str32 localPath, uptr size)
 {
     TransferRecord record =

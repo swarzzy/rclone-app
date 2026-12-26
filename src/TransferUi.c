@@ -29,7 +29,7 @@ typedef struct PendingTransfer
     Str32 localPath;
     uptr size;
     b32 isFolder;
-    RcloneExisting existing;
+    RemoteExisting existing;
     b32 doesTargetExist; // NOTE: Cleared once the prompt answers for it.
     b32 isSkipped; // NOTE: Never a folder: skipping one skips only the files that exist in it.
     uptr lineOffset; // NOTE: In the pending file, of an upload an earlier run left waiting.
@@ -206,7 +206,7 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
 }
 
 // NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending.
-static void xferuiAddPending(TransferUi* transferUi, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size, b32 isFolder, RcloneExisting existing, b32 doesTargetExist)
+static void xferuiAddPending(TransferUi* transferUi, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size, b32 isFolder, RemoteExisting existing, b32 doesTargetExist)
 {
     PendingTransfer pending =
     {
@@ -284,7 +284,7 @@ static void xferuiQueuePending(TransferUi* transferUi)
         b32 isQueued = xferuiWriteDirMarker(transferUi);
         if (isQueued)
         {
-            isQueued = tdbAppendPending(&transferUi->db, frame, TransferDirection_Upload, RcloneExisting_Skip, transferUi->pendingRemoteName,
+            isQueued = tdbAppendPending(&transferUi->db, frame, TransferDirection_Upload, RemoteExisting_Skip, transferUi->pendingRemoteName,
                 transferUi->pendingDirMarkerPath, localPath, 0);
         }
         if (!isQueued)
@@ -389,26 +389,25 @@ static void xferuiAddFolderFiles(TransferUi* transferUi, const FolderTransferRes
     if (result->isDirMarkerMissing)
     {
         Str32 remotePath = folderJoinPath(frame, folder->remotePath, '/', noPath, Str32Lit(".dir"));
-        xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, dirMarkerPath, 0, 0, RcloneExisting_Skip, 0);
+        xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, dirMarkerPath, 0, 0, RemoteExisting_Skip, 0);
     }
     for (u32 i = 0; i < result->fileCount; i += 1)
     {
-        const RcloneFile* file = &result->files[i];
+        const RemoteTreeFile* file = &result->files[i];
         MemoryStackMark mark = mmStackGetMark(frame);
         if (file->isDir)
         {
             Str32 remotePath = folderJoinPath(frame, folder->remotePath, '/', file->path, Str32Lit("/.dir"));
-            xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, dirMarkerPath, 0, 0, RcloneExisting_Skip, 0);
+            xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, dirMarkerPath, 0, 0, RemoteExisting_Skip, 0);
         }
         else
         {
             Str32 remotePath = folderJoinPath(frame, folder->remotePath, '/', file->path, noPath);
             Str32 localPath = folderJoinPath(frame, folder->localPath, '\\', file->path, noPath);
-            uptr size = file->size > 0 ? (uptr)file->size : 0;
-            b32 isChanged = file->match == RcloneMatch_Differs;
+            b32 isChanged = file->match == RemoteMatch_Differs;
             // NOTE: Nobody is asked about a new file: one that turns up in S3 meanwhile isn't replaced.
-            RcloneExisting existing = isChanged ? RcloneExisting_Overwrite : RcloneExisting_Fail;
-            xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, size, 0, existing, isChanged);
+            RemoteExisting existing = isChanged ? RemoteExisting_Overwrite : RemoteExisting_Fail;
+            xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, file->size, 0, existing, isChanged);
         }
         mmStackRewind(frame, mark);
     }
@@ -446,7 +445,7 @@ static void xferuiAskAboutWaiting(TransferUi* transferUi)
     b32 isFound = tdbReadNextPending(db, frame, &record);
     while (isFound)
     {
-        count += record.direction == TransferDirection_Upload && record.existing == RcloneExisting_Overwrite;
+        count += record.direction == TransferDirection_Upload && record.existing == RemoteExisting_Overwrite;
         isFound = tdbReadNextPending(db, frame, &record);
     }
     db->nextReadOffset = firstOffset;
@@ -465,7 +464,7 @@ static void xferuiAskAboutWaiting(TransferUi* transferUi)
     isFound = tdbReadNextPending(db, frame, &record);
     while (isFound && transferUi->pendingTransferCount < count)
     {
-        if (record.direction == TransferDirection_Upload && record.existing == RcloneExisting_Overwrite)
+        if (record.direction == TransferDirection_Upload && record.existing == RemoteExisting_Overwrite)
         {
             MemoryStackMark mark = mmStackGetMark(frame);
             Str8 remotePathUtf8 = tdbGetRemotePath(&record);
@@ -577,7 +576,7 @@ void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str32 remote
         SysFileInfo local = sysGetFileInfo(frame, localPathUtf8);
         b32 doesTargetExist = entry->isDir ? local.isFolder : local.doesExist;
         // NOTE: Nobody is asked about a folder that isn't there: a file that turns up in it anyway isn't replaced.
-        RcloneExisting existing = entry->isDir && !doesTargetExist ? RcloneExisting_Fail : RcloneExisting_Overwrite;
+        RemoteExisting existing = entry->isDir && !doesTargetExist ? RemoteExisting_Fail : RemoteExisting_Overwrite;
         xferuiAddPending(transferUi, TransferDirection_Download, remotePath, localPath, entry->size, entry->isDir, existing, doesTargetExist);
         mmStackRewind(frame, mark);
     }
@@ -628,7 +627,7 @@ void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteNa
         SysFileInfo localFile = sysGetFileInfo(frame, paths[i]);
         Str32 remotePath = appJoinText(frame, dirPrefix, name);
         b32 doesTargetExist = xferuiHasFileNamed(index, name);
-        xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, localFile.size, 0, RcloneExisting_Overwrite, doesTargetExist);
+        xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, localFile.size, 0, RemoteExisting_Overwrite, doesTargetExist);
         mmStackRewind(frame, mark);
     }
     xferuiContinuePending(transferUi);
@@ -671,7 +670,7 @@ void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str32 rem
         transferUi->pendingDirMarkerPath = appJoinText(transferUi->permanent, dirPrefix, Str32Lit(".dir"));
     }
     Str32 remotePath = appJoinText(frame, dirPrefix, name);
-    xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, 0, 1, RcloneExisting_Fail, 0);
+    xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, 0, 1, RemoteExisting_Fail, 0);
     if (!transferUi->pendingTransferCount)
     {
         xferuiEndPending(transferUi);
@@ -726,7 +725,7 @@ static void xferuiDrawOverwritePrompt(TransferUi* transferUi, UiContext* ui)
             PendingTransfer* answered = &transferUi->pendingTransfers[i];
             b32 isSkipped = answered->doesTargetExist && shouldSkip;
             answered->isSkipped = isSkipped && !answered->isFolder;
-            answered->existing = isSkipped ? RcloneExisting_Skip : answered->existing;
+            answered->existing = isSkipped ? RemoteExisting_Skip : answered->existing;
             answered->doesTargetExist = 0;
         }
         xferuiContinuePending(transferUi);

@@ -1,7 +1,6 @@
 #define MM_SCOPE_NAME "TransferManager"
 
 #include "TransferManager.h"
-#include "Rclone.h"
 #include "Strings.h"
 #include "Utf8.h"
 
@@ -12,18 +11,13 @@ static TransferRecord* xferGetSlot(TransferManager* manager, u32 index)
     return &manager->slots[(manager->firstSlot + index) % XFER_SLOT_COUNT];
 }
 
-b32 xferFindS3Remote(const TransferRemote* remotes, u32 remoteCount, Str32 name, RcloneS3Remote* s3)
+const RemoteConnection* xferFindConnection(const TransferRemote* remotes, u32 remoteCount, Str32 name)
 {
     for (u32 i = 0; i < remoteCount; i += 1)
     {
         if (str32Equals(remotes[i].name, name))
         {
-            const RemoteConnection* connection = &remotes[i].connection;
-            s3->endpoint = connection->endpoint;
-            s3->region = connection->region;
-            s3->accessKeyId = connection->accessKeyId;
-            s3->secretAccessKey = connection->secret;
-            return 1;
+            return &remotes[i].connection;
         }
     }
     return 0;
@@ -31,10 +25,10 @@ b32 xferFindS3Remote(const TransferRemote* remotes, u32 remoteCount, Str32 name,
 
 // NOTE: Keeps a running job's id and progress. A finished one retires the first slot to done, or to failed with its
 // error logged. One that was canceled and stopped just leaves.
-static void xferTakeJobReply(TransferManager* manager, TransferDb* db, MemoryStack* scratch, const RcloneCopyJob* job)
+static void xferTakeJobReply(TransferManager* manager, TransferDb* db, MemoryStack* scratch, const RemoteCopyJob* job)
 {
     TransferRecord* record = xferGetSlot(manager, 0);
-    if (!job->finished)
+    if (!job->isFinished)
     {
         manager->jobId = job->id;
         manager->bytesDone = job->bytesDone < record->size ? job->bytesDone : record->size;
@@ -73,23 +67,22 @@ static void xferStartFirst(TransferManager* manager, TransferDb* db, Scratch scr
     Str32 remotePath = utf8ToStr32(scratch.first, remotePathUtf8);
     Str32 localPath = utf8ToStr32(scratch.first, localPathUtf8);
     Str32 remoteName = utf8ToStr32(scratch.first, remoteNameUtf8);
-    RcloneS3Remote s3 = {0};
-    RcloneCopyJob job = {0};
-    b32 isRemoteFound = xferFindS3Remote(remotes, remoteCount, remoteName, &s3);
-    if (isRemoteFound)
+    RemoteCopyJob job = {0};
+    const RemoteConnection* connection = xferFindConnection(remotes, remoteCount, remoteName);
+    if (connection)
     {
         if (record->direction == TransferDirection_Upload)
         {
-            rcUploadStart(scratch.first, scratch.second, &s3, localPath, remotePath, record->existing, &job);
+            remoteStartUpload(scratch, connection, localPath, remotePath, record->existing, &job);
         }
         else
         {
-            rcDownloadStart(scratch.first, scratch.second, &s3, remotePath, localPath, record->existing, &job);
+            remoteStartDownload(scratch, connection, remotePath, localPath, record->existing, &job);
         }
     }
     else
     {
-        job.finished = 1;
+        job.isFinished = 1;
         job.error = Str32Lit("its remote was removed or renamed");
     }
     xferTakeJobReply(manager, db, scratch.first, &job);
@@ -100,11 +93,11 @@ static void xferStartFirst(TransferManager* manager, TransferDb* db, Scratch scr
 static void xferPollFirst(TransferManager* manager, TransferDb* db, Scratch scratch)
 {
     MemoryStackMark errorMark = mmStackGetMarkNamed(scratch.second, "transfer error");
-    RcloneCopyJob job =
+    RemoteCopyJob job =
     {
         .id = manager->jobId,
     };
-    rcCopyPoll(scratch.first, scratch.second, &job);
+    remotePollCopy(scratch, &job);
     xferTakeJobReply(manager, db, scratch.first, &job);
     mmStackRewind(scratch.second, errorMark);
 }
@@ -149,14 +142,14 @@ TransferUpdateResult xferUpdate(TransferManager* manager, TransferDb* db, Scratc
     return result;
 }
 
-// NOTE: Marked in the file first: a crash before rclone stopped doesn't bring it back.
+// NOTE: Marked in the file first: a crash before the copy stopped doesn't bring it back.
 static void xferCancelRunning(TransferManager* manager, TransferDb* db, MemoryStack* scratch)
 {
     if (!manager->isCanceling)
     {
         manager->isCanceling = 1;
         tdbCancelPending(db, xferGetSlot(manager, 0));
-        rcJobStop(scratch, manager->jobId);
+        remoteStopCopy(scratch, manager->jobId);
     }
 }
 

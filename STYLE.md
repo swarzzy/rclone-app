@@ -122,6 +122,7 @@ Layers talk through a few plain functions and structs.
 - **Renderer** sees only a draw list: vertices, indices, commands with a clip rect and texture id (`Renderer.h`). A backend is a file picked at build time; no vtables.
 - **D3D11 backend** (`D3D11Renderer.c`) is C with `COBJMACROS`, its own translation unit. Shaders are precompiled (`fxc /Fh`) into byte arrays in the exe.
 - **UI**: see the comment at the top of `Ui.h`.
+- **Remote** (`RemoteFileSource.h`) is the app's only way to S3: listing, copying, comparing. Only `RemoteFileSource.c` includes `Rclone.h` (exceptions: the platform layer, which loads the DLL, and tests and test tools), and nothing of rclone shows in the header: no types, job rules or option names. Another backend is another `.c` file; no vtables.
 
 ## Compiler warnings
 
