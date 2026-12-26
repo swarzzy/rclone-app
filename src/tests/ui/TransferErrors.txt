@@ -1,5 +1,5 @@
-# Use a fresh TransferFixture server on 8392. Beside the exe, create directories named
-# done-test.jsonl and dir-marker to force independent history and .dir failures.
+# Use a fresh TransferFixture server on 8392. Beside the exe, create directories named done-test.jsonl and dir-marker:
+# finished transfers and the .dir can't be saved. Both errors show, and the next pick clears only its own.
 click "Add remote"
 wait "Remote setup/Endpoint" present
 click "Remote setup/Name"
@@ -10,14 +10,18 @@ click "Remote setup/Bucket"
 type "transfer-bucket"
 click "Remote setup/Save"
 wait drop present
-expect-file remotes-test.ini "[Fake]\nendpoint=http://127.0.0.1:8392\nregion=\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
-expect "0 running, 0 queued" present
-expect Remote present
+expect "Couldn't open the transfer files." present
 click drop
 wait old.txt present
 dialog "remotes-test.ini"
 click Upload...
-wait remotes-test.ini present 10
-expect "0 running, 0 queued" present
-expect "Couldn't queue the folder's .dir." present
-expect "Couldn't read or save transfer history." present
+wait "1 of 128 transfer slots" present
+expect "Couldn't queue the folder's .dir. Couldn't open the transfer files." present
+wait "Couldn't queue the folder's .dir. Couldn't save every finished transfer." present 5
+expect "0 of 128 transfer slots" present
+click old.txt
+wait "1 selected (5 B) - 1 entry" present
+dialog "downloads"
+click Download...
+wait "1 of 128 transfer slots" present
+expect "Couldn't save every finished transfer." present

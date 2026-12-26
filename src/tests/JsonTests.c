@@ -547,3 +547,48 @@ Test(JsonWriteObjectLine)
     line = jsonWriteObjectLine(&full, fields, ArrayCount(fields));
     Expect(!line.data && !line.size);
 }
+
+static b32 testReadObjectLine(MemoryStack* stack, Str8 line, JsonField* fields)
+{
+    Str32 noText = {0};
+    fields[0] = jsonMakeTextField("name", noText);
+    fields[1] = jsonMakeNumberField("size", 0);
+    MemoryStackMark empty = {0};
+    mmStackRewind(stack, empty);
+    return jsonReadObjectLine(stack, line, fields, 2);
+}
+
+Test(JsonReadObjectLine)
+{
+    u8 memory[256];
+    MemoryStack stack = mmStackCreate(memory, sizeof(memory));
+    JsonField fields[2];
+    // NOTE: Any order, other members skipped, the last of a repeated member counts.
+    Expect(testReadObjectLine(&stack, Str8Lit("{\"other\":[{\"size\":1}],\"size\":7,\"name\":\"a\\n\\u0444\",\"size\":8}"), fields));
+    Expect(str32Equals(fields[0].text, Str32Lit("a\n\u0444")));
+    ExpectEq(fields[1].number, 8);
+    Expect(testReadObjectLine(&stack, Str8Lit(" { \"name\" : \"\" , \"size\" : 0 } "), fields));
+    ExpectEq(fields[0].text.size, 0);
+
+    const Str8 invalidLines[] =
+    {
+        Str8Lit(""),
+        Str8Lit("{}"),
+        Str8Lit("[]"),
+        Str8Lit("{\"name\":\"a\"}"),
+        Str8Lit("{\"name\":\"a\",\"name\":\"b\"}"),
+        Str8Lit("{\"name\":\"a\",\"size\":\"1\"}"),
+        Str8Lit("{\"name\":1,\"size\":1}"),
+        Str8Lit("{\"name\":\"a\",\"size\":-1}"),
+        Str8Lit("{\"name\":\"a\",\"size\":1.5}"),
+        Str8Lit("{\"name\":\"a\",\"size\":1"),
+        Str8Lit("{\"name\":\"a\",\"size\":1} x"),
+    };
+    for (u32 i = 0; i < ArrayCount(invalidLines); i += 1)
+    {
+        Expect(!testReadObjectLine(&stack, invalidLines[i], fields));
+    }
+
+    MemoryStack full = {0};
+    Expect(!testReadObjectLine(&full, Str8Lit("{\"name\":\"a\",\"size\":1}"), fields));
+}
