@@ -65,37 +65,46 @@ static void* imgRealloc(void* old, uptr oldSize, uptr newSize)
 #pragma warning(pop)
 #endif
 
+b32 imgDecodePng(MemoryStack* stack, MemoryStack* scratch, Str8 file, Image* image)
+{
+    Assert(stack != scratch);
+    if (file.size > 0x7FFFFFFF)
+    {
+        return 0;
+    }
+
+    MemoryStackMark scratchMark = mmStackGetMarkNamed(scratch, "PNG decoding");
+    b32 ok = 0;
+    g_ImageScratch = scratch;
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    u8* decoded = stbi_load_from_memory(file.data, (int)file.size, &width, &height, &channels, 4);
+    g_ImageScratch = 0;
+    if (decoded)
+    {
+        uptr size = (uptr)width * (uptr)height * sizeof(u32);
+        mmStackGetMarkNamed(stack, "image pixels");
+        u32* pixels = mmStackPushAligned(stack, size, _Alignof(u32));
+        if (pixels)
+        {
+            memcpy(pixels, decoded, size);
+            image->pixels = pixels;
+            image->width = (u32)width;
+            image->height = (u32)height;
+            ok = 1;
+        }
+    }
+    mmStackRewind(scratch, scratchMark);
+    return ok;
+}
+
 b32 imgLoadPng(MemoryStack* stack, MemoryStack* scratch, Str8 path, Image* image)
 {
     Assert(stack != scratch);
     MemoryStackMark scratchMark = mmStackGetMark(scratch);
-    b32 ok = 0;
     SysReadFileResult read = sysReadFile(scratch, path);
-    Str8 file = read.data;
-    if (read.wasRead && file.size <= 0x7FFFFFFF)
-    {
-        mmStackGetMarkNamed(scratch, "PNG decoding");
-        g_ImageScratch = scratch;
-        int width = 0;
-        int height = 0;
-        int channels = 0;
-        u8* decoded = stbi_load_from_memory(file.data, (int)file.size, &width, &height, &channels, 4);
-        g_ImageScratch = 0;
-        if (decoded)
-        {
-            uptr size = (uptr)width * (uptr)height * sizeof(u32);
-            mmStackGetMarkNamed(stack, "image pixels");
-            u32* pixels = mmStackPushAligned(stack, size, _Alignof(u32));
-            if (pixels)
-            {
-                memcpy(pixels, decoded, size);
-                image->pixels = pixels;
-                image->width = (u32)width;
-                image->height = (u32)height;
-                ok = 1;
-            }
-        }
-    }
+    b32 ok = read.wasRead && imgDecodePng(stack, scratch, read.data, image);
     mmStackRewind(scratch, scratchMark);
     return ok;
 }

@@ -2,6 +2,7 @@
 
 #include "UiAtlas.h"
 #include "Atlas.h"
+#include "DebugIcons.h"
 #include "Image.h"
 #include "Platform.h"
 #include "Strings.h"
@@ -22,13 +23,9 @@ typedef struct UiAtlas
 
 static UiAtlas g_UiAtlas;
 
-static b32 uiLoadSprite(MemoryStack* stack, MemoryStack* scratch, Str8 path, Sprite* sprite)
+// NOTE: Overwrites the image's pixels.
+static b32 uiAddSprite(Image image, Sprite* sprite)
 {
-    Image image = {0};
-    if (!path.data || !imgLoadPng(stack, scratch, path, &image))
-    {
-        return 0;
-    }
     if (image.width != UI_SPRITE_IMAGE_SIZE || image.height != UI_SPRITE_IMAGE_SIZE)
     {
         return 0;
@@ -75,21 +72,44 @@ static void uiLoadSprites(MemoryStack* stack, MemoryStack* scratch, Str8 exeDire
         [UiSprite_File] = "file.png",
         [UiSprite_Cloud] = "cloud.png",
         [UiSprite_Arrows] = "arrows.png",
-        [UiSprite_Maximize] = "maximize.png",
-        [UiSprite_Close] = "close.png",
+    };
+    // NOTE: The debug overlay's icons are compiled in. Str8's data pointer is mutable; the decoder only reads.
+    const Str8 embeddedPngs[UiSprite_Count] =
+    {
+        [UiSprite_Maximize] =
+        {
+            .data = (u8*)g_DebugWindowMaximizePng,
+            .size = sizeof(g_DebugWindowMaximizePng),
+        },
+        [UiSprite_Close] =
+        {
+            .data = (u8*)g_DebugWindowClosePng,
+            .size = sizeof(g_DebugWindowClosePng),
+        },
     };
     for (u32 i = UiSprite_None + 1; i < UiSprite_Count; i += 1)
     {
         MemoryStackMark mark = mmStackGetMarkNamed(stack, "UI sprite");
-        Str8 name =
+        Image image = {0};
+        b32 isDecoded = 0;
+        if (embeddedPngs[i].data)
         {
-            .data = (u8*)names[i],
-            .size = strlen(names[i]),
-        };
-        Str8 path = str8Concat(stack, str8Concat(stack, exeDirectory, Str8Lit("assets/icons/")), name);
-        if (!uiLoadSprite(stack, scratch, path, &g_UiAtlas.sprites[i]))
+            isDecoded = imgDecodePng(stack, scratch, embeddedPngs[i], &image);
+        }
+        else
         {
-            LogError("can't load the icon %s", names[i]);
+            Str8 name =
+            {
+                .data = (u8*)names[i],
+                .size = strlen(names[i]),
+            };
+            Str8 path = str8Concat(stack, str8Concat(stack, exeDirectory, Str8Lit("assets/icons/")), name);
+            isDecoded = path.data && imgLoadPng(stack, scratch, path, &image);
+        }
+
+        if (!isDecoded || !uiAddSprite(image, &g_UiAtlas.sprites[i]))
+        {
+            LogError("can't load the icon %s", names[i] ? names[i] : "compiled into the exe");
         }
         mmStackRewind(stack, mark);
     }

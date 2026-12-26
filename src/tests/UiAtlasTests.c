@@ -1,4 +1,4 @@
-// Sprites and the UI atlas (Renderer.h, Atlas.c, UiAtlas.c). The icons come from assets/icons, so the tests must run from
+// Sprites and the UI atlas (Renderer.h, Atlas.c, UiAtlas.c). Most icons come from assets/icons, so the tests must run from
 // the repo root.
 
 #define TEST_SPRITE_IMAGE_BYTE_COUNT (UI_SPRITE_IMAGE_SIZE * UI_SPRITE_IMAGE_SIZE)
@@ -18,8 +18,8 @@ static void testLoadSprites(i32 atlasHeight, i32 maxAtlasHeight, Str8 exeDirecto
     ExpectEq(scratch.used, 0);
 }
 
-// NOTE: The sprite's texels, padding included, are its file's R channel, and no other sprite has them.
-static void testExpectSpriteInAtlas(UiSprite id, const char* path, u8* isTaken)
+// NOTE: The sprite's texels, padding included, are its PNG's R channel, and no other sprite has them.
+static void testExpectSpriteInAtlas(UiSprite id, Image image, u8* isTaken)
 {
     const Sprite* sprite = uiGetSprite(id);
     const Atlas* atlas = &g_UiAtlas.atlas;
@@ -33,15 +33,6 @@ static void testExpectSpriteInAtlas(UiSprite id, const char* path, u8* isTaken)
     Require(sprite->rect.y1 + sprite->padding == top + UI_SPRITE_IMAGE_SIZE);
     Require(left + UI_SPRITE_IMAGE_SIZE <= atlas->width && top + UI_SPRITE_IMAGE_SIZE <= atlas->height);
 
-    MemoryStack stack = mmStackCreate(g_TestSpriteMemory, sizeof(g_TestSpriteMemory));
-    MemoryStack scratch = mmStackCreate(g_TestSpriteScratchMemory, sizeof(g_TestSpriteScratchMemory));
-    Str8 pathString =
-    {
-        .data = (u8*)path,
-        .size = strlen(path),
-    };
-    Image image = {0};
-    Require(imgLoadPng(&stack, &scratch, pathString, &image));
     const u8* atlasPixels = g_TestTextureStore.slots[atlas->texture].atlasPixels;
     b32 hasInside = 0;
     for (i32 i = 0; i < TEST_SPRITE_IMAGE_BYTE_COUNT; i += 1)
@@ -61,17 +52,40 @@ static void testExpectSpriteInAtlas(UiSprite id, const char* path, u8* isTaken)
     Expect(hasInside);
 }
 
+static void testExpectFileSpriteInAtlas(UiSprite id, Str8 path, u8* isTaken)
+{
+    MemoryStack stack = mmStackCreate(g_TestSpriteMemory, sizeof(g_TestSpriteMemory));
+    MemoryStack scratch = mmStackCreate(g_TestSpriteScratchMemory, sizeof(g_TestSpriteScratchMemory));
+    Image image = {0};
+    Require(imgLoadPng(&stack, &scratch, path, &image));
+    testExpectSpriteInAtlas(id, image, isTaken);
+}
+
+static void testExpectEmbeddedSpriteInAtlas(UiSprite id, const u8* png, uptr pngSize, u8* isTaken)
+{
+    MemoryStack stack = mmStackCreate(g_TestSpriteMemory, sizeof(g_TestSpriteMemory));
+    MemoryStack scratch = mmStackCreate(g_TestSpriteScratchMemory, sizeof(g_TestSpriteScratchMemory));
+    Str8 file =
+    {
+        .data = (u8*)png,
+        .size = pngSize,
+    };
+    Image image = {0};
+    Require(imgDecodePng(&stack, &scratch, file, &image));
+    testExpectSpriteInAtlas(id, image, isTaken);
+}
+
 static void testExpectSpritesInAtlas(void)
 {
     static u8 isTaken[200 * 1024];
     memset(isTaken, 0, sizeof(isTaken));
     Require(g_UiAtlas.atlas.height <= 1024);
-    testExpectSpriteInAtlas(UiSprite_Folder, "assets/icons/folder.png", isTaken);
-    testExpectSpriteInAtlas(UiSprite_File, "assets/icons/file.png", isTaken);
-    testExpectSpriteInAtlas(UiSprite_Cloud, "assets/icons/cloud.png", isTaken);
-    testExpectSpriteInAtlas(UiSprite_Arrows, "assets/icons/arrows.png", isTaken);
-    testExpectSpriteInAtlas(UiSprite_Maximize, "assets/icons/maximize.png", isTaken);
-    testExpectSpriteInAtlas(UiSprite_Close, "assets/icons/close.png", isTaken);
+    testExpectFileSpriteInAtlas(UiSprite_Folder, Str8Lit("assets/icons/folder.png"), isTaken);
+    testExpectFileSpriteInAtlas(UiSprite_File, Str8Lit("assets/icons/file.png"), isTaken);
+    testExpectFileSpriteInAtlas(UiSprite_Cloud, Str8Lit("assets/icons/cloud.png"), isTaken);
+    testExpectFileSpriteInAtlas(UiSprite_Arrows, Str8Lit("assets/icons/arrows.png"), isTaken);
+    testExpectEmbeddedSpriteInAtlas(UiSprite_Maximize, g_DebugWindowMaximizePng, sizeof(g_DebugWindowMaximizePng), isTaken);
+    testExpectEmbeddedSpriteInAtlas(UiSprite_Close, g_DebugWindowClosePng, sizeof(g_DebugWindowClosePng), isTaken);
 }
 
 Test(SpritePush)
@@ -150,6 +164,9 @@ Test(UiAtlasFullOrMissingGivesPlaceholder)
     ExpectEq(uiGetSprite(UiSprite_Arrows)->texture, RENDER_WHITE_TEXTURE);
 
     testLoadSprites(512, 512, Str8Lit("no-such-folder/"));
+    // NOTE: The debug overlay's icons need no files.
+    Expect(uiGetSprite(UiSprite_Maximize)->texture != RENDER_WHITE_TEXTURE);
+    Expect(uiGetSprite(UiSprite_Close)->texture != RENDER_WHITE_TEXTURE);
     UiContext* ui = testUiReset();
     SysInput input = testUiInput(1.0f);
     UiIcon icon =

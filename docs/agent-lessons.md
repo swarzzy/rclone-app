@@ -24,3 +24,4 @@
 - 2026-12-25: PR 122: asked for JSON files, Claude wrote a separate transfer JSON module. Extend the existing `Json.c`; don't add a second JSON file.
 - 2026-12-26: The stage 1 plan in docs/product.md kept only a summary and lost details agreed in chat. When writing down a discussion, go through every message and keep each agreed point.
 - 2026-12-26: The #126 plan gave the UI atlas a fixed size and its own packing next to the growable font atlas. Before planning a new system, look for an existing one that does the job and reuse it, moving it out of its module if needed.
+- 2026-12-26: PR 128 moved the debug overlay's Maximize and Close icons from the exe to PNG files. The overlay must not depend on files beside the exe: compile its resources in, as its font is.

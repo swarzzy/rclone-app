@@ -4,7 +4,8 @@
 #include "Memory.h"
 #include "Renderer.h"
 
-// The UI's sprites: distance fields loaded once from assets/icons/*.png into one atlas, shared by every UiContext.
+// The UI's sprites: distance fields loaded once into one atlas, shared by every UiContext. They come from
+// assets/icons/*.png, but the debug overlay's (Maximize, Close) are compiled into the exe (DebugIcons.h).
 
 typedef enum UiSprite
 {
