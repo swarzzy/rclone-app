@@ -72,9 +72,9 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | --- | --- | --- |
 | `App.txt` | `rclone-app.exe` | no remotes: only the remote picker, no file list |
 | `FileList.txt` | `rclone-app.exe` on the fake server (below) | adds its remote; browsing, `..` while loading, sorting, the 10,000 cap, switching remote, a failed listing; ends with no remotes |
-| `Transfers.txt` | `rclone-app.exe` on the fake server | upload with a missing `.dir`, check Done, leave the remote for the next launch |
-| `TransfersRestart.txt` | same exe and server, immediately after `Transfers.txt` | persisted upload, download and overwrite prompts, cancel one of 12, remote lock, Failed and Clear. Ends empty |
-| `TransferErrors.txt` | fresh app and `TransferFixture.txt` server on 8392 | create directories `done-test.jsonl` and `dir-marker` beside the exe first. Both history and queue errors stay visible |
+| `Transfers.txt` | `rclone-app.exe` on the fake server | upload with a missing `.dir`, the three tabs, quit with 3 of 4 downloads left |
+| `TransfersRestart.txt` | same exe and server, immediately after `Transfers.txt` | the 3 downloads left run, Done is kept, the overwrite prompt (Skip, Overwrite, Cancel all, Apply to remaining), a failed transfer; ends with no remotes |
+| `TransferErrors.txt` | fresh app and `TransferFixture.txt` server on 8392 | create directories `done-test.jsonl` and `dir-marker` beside the exe first. File and queue errors show together |
 | `RemoteSetup.txt` | `rclone-app.exe` | from an empty remote list: add, edit, select, delete; both INI files via `expect-file`; ends empty |
 | `Playground.txt` | `playground.exe` | every playground widget |
 | `Text.txt` | `playground.exe` | text alignment, line height, letter spacing, box width, markup |
@@ -83,7 +83,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `DeviceLoss.txt` | `playground.exe` | GPU drop rebuilds the device; then `cmp build/device-before.png build/device-after.png` must succeed |
 | `GlyphAtlas.txt` | `playground.exe`, `--ui-timeout 600` | **slow** (2 to 6 minutes): run it only when a change touches the glyph cache or atlas (`Text.c`) or texture creation and upload (`TextureStore.c`, `D3D11Renderer.c`). Fills the glyph atlas to 8192x8192, then drops the GPU; then `cmp build/glyph-atlas-full.png build/glyph-atlas-rebuilt.png` must succeed |
 
-`FileList.txt` needs the delayed [fake S3 server](#fake-s3-server) over `UiFixture.txt`, which the build writes beside the exe (`fake-bucket/` with `sub/`, `many` (300 files), `huge` (10,050)): copy the build folder, run `s3-fake-server.exe UiFixture.txt 8091 300` in the copy and wait for its "Serving" line (seeding 10,359 objects takes about a minute). `Transfers.txt` needs `s3-fake-server.exe TransferFixture.txt 8092 300` in another fresh copy, with no `downloads` folder. Use a clean app folder too. Run `TransfersRestart.txt` in a second launch against the same server.
+`FileList.txt` needs the delayed [fake S3 server](#fake-s3-server) over `UiFixture.txt`, which the build writes beside the exe (`fake-bucket/` with `sub/`, `many` (300 files), `huge` (10,050)): copy the build folder, run `s3-fake-server.exe UiFixture.txt 8091 300` in the copy and wait for its "Serving" line (seeding 10,359 objects takes about a minute). `Transfers.txt` needs `s3-fake-server.exe TransferFixture.txt 8092 300` in another fresh copy. Run `TransfersRestart.txt` in a second launch against the same server.
 
 ## App
 
@@ -110,7 +110,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - An existing target (a local file, or a name in the open folder's listing) asks Overwrite / Skip / Cancel all first, with "Apply to remaining" when more exist; nothing is written until every one is answered.
 - Nothing is copied yet: a transfer "runs" for 2 seconds, and every fourth one fails.
 - Chosen files are appended to `pending.jsonl` beside the exe through [TransferDb](src/TransferDb.h), one JSON object per line, written and read with `Json.c`. Both paths together must fit 4064 bytes of UTF-8.
-- The [transfer manager](src/Transfer.h) is a circular buffer of 128 slots. Pending records enter at its end in file order, and the first one runs. Once finished it leaves for `done.jsonl` or `failed.jsonl` and is marked finished in `pending.jsonl`, so a restart continues with the rest. No file shrinks yet.
+- The [transfer manager](src/Transfer.h) is a circular buffer of 128 slots. Pending records enter at its end in file order, and the first one runs. Once finished it leaves for `done.jsonl` or `failed.jsonl` and is marked finished in `pending.jsonl`, so a restart continues with the rest. No file shrinks yet. A half-written last line is cut off at startup; a file that isn't ours is left alone and shows an error.
 - The picks, the overwrite prompt, the bottom bar and the Transfers window live in [TransferUi](src/TransferUi.h), apart from `App.c`.
 - The bottom bar shows how many slots are filled. Transfers... opens the window that lists them in its Pending tab. Done and Failed show the newest 128 transfers of their files, read from the last 256 KB when the tab opens or the file grows.
 - Not yet: folder transfers, drag and drop.

@@ -377,5 +377,7 @@ Test(TransferManagerRestart)
     Expect(testUpdateTransfers(0.0));
     ExpectEq(g_TestTransfers.manager.usedSlotCount, 2);
     ExpectEq(g_TestTransfers.manager.slots[0].size, 1);
+    // NOTE: Marking a line finished keeps it valid.
+    Expect(!g_TestTransfers.db.hasReadError);
     testEndTransfers();
 }
