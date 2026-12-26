@@ -1,7 +1,7 @@
 # Real app on the delayed s3-fake-server over TransferFixture.txt, which the build writes beside the exe: start
-# s3-fake-server.exe TransferFixture.txt 8092 300 in a copy of the build folder. Transfers are fake: 2 seconds each, and
-# every fourth of a launch fails. Uploads a file with the missing ".dir", then queues 4 downloads and quits after the
-# first one. Continue with TransfersRestart.txt.
+# s3-fake-server.exe TransferFixture.txt 8092 300 in a copy of the build folder. Uploads a file with the missing ".dir",
+# downloads it back and compares it, then queues 4 downloads and quits after the first one. Continue with
+# TransfersRestart.txt.
 click "Add remote"
 wait "Remote setup/Endpoint" present
 click "Remote setup/Name"
@@ -35,6 +35,15 @@ wait "Transfers/No transfers." present
 click "Transfers/Close"
 wait "Transfers/Close" absent
 expect "0 of 128 transfer slots" present
+# The folder was listed again: it shows the upload, which comes back unchanged.
+wait remotes-test.ini present
+click remotes-test.ini
+wait "1 selected (92 B) - 2 entries" present
+dialog "downloaded-test.ini"
+click Download...
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+expect-file downloaded-test.ini "[Fake]\nendpoint=http://127.0.0.1:8092\nregion=\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
 click ..
 wait batch present
 click batch

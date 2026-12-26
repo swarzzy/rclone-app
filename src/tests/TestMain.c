@@ -84,7 +84,7 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
 #include "RemoteFileSource.c"
 #include "FileIndex.c"
 #include "TransferDb.c"
-#include "Transfer.c"
+#include "TransferManager.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
 #undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
@@ -357,11 +357,13 @@ static const TestCase g_Tests[] =
     TestEntry(FileIndexKeepsPathsThatFit),
     TestEntry(TransferDbPending),
     TestEntry(TransferDbPathLimit),
+    TestEntry(TransferDbRemoteName),
     TestEntry(TransferDbDamagedLines),
     TestEntry(TransferDbForeignFile),
     TestEntry(TransferDbLatest),
     TestEntry(TransferDbLatestSkipsMalformed),
-    TestEntry(TransferManagerRuns),
+    TestEntry(TransferManagerCopies),
+    TestEntry(TransferManagerFails),
     TestEntry(TransferManagerWraps),
     TestEntry(TransferManagerRestart),
 };

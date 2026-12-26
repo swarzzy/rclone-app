@@ -36,7 +36,15 @@ expect-file app-test.ini "[app]\nselected=Primary\n"
 click "Add remote"
 wait "Remote setup/Name" present
 click "Remote setup/Name"
-type "Scratch"
+type "Дом"
+click "Remote setup/Endpoint"
+type "scratch.example"
+click "Remote setup/Save"
+expect "Remote setup/Use a name of up to 16 ASCII characters, without brackets." present
+click "Remote setup/Name"
+key ctrl+a
+type "0123456789abcdefg"
+expect "Remote setup/Name" text "0123456789abcdef"
 click "Remote setup/Cancel"
 wait "Remote setup/Name" absent
 click "Add remote"
