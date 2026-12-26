@@ -33,6 +33,16 @@ typedef struct PendingTransfer
     b32 isSkipped;
 } PendingTransfer;
 
+typedef enum TransferTab
+{
+    TransferTab_Pending,
+    TransferTab_Done,
+    TransferTab_Failed,
+    TransferTab_Count
+} TransferTab;
+
+#define XFERUI_MAX_FINISHED_COUNT 128
+
 struct TransferUi
 {
     MemoryStack* permanent; // NOTE: Holds the picked files from pendingStart on, while there are any.
@@ -46,7 +56,13 @@ struct TransferUi
     Str8 dirMarkerPath; // NOTE: A zero-byte file beside the exe, uploaded as a folder's ".dir".
     Str32 error;
     b32 areTransfersShown;
-    UiScroll transferListScroll;
+    u32 tab; // NOTE: A TransferTab.
+    UiScroll transferListScroll[TransferTab_Count];
+    // NOTE: The Done or Failed tab's rows, newest first, as read from its file when it had finishedFileSize bytes.
+    TransferRecord finishedRecords[XFERUI_MAX_FINISHED_COUNT];
+    u32 finishedCount;
+    u32 finishedTab; // NOTE: A TransferTab, TransferTab_Pending before the first read.
+    uptr finishedFileSize;
     UiScroll transfersBodyScroll; // NOTE: Only pads the Transfers window; it never scrolls.
     UiScroll promptScroll; // NOTE: Only pads the overwrite prompt.
     MemoryStackMark pendingStart;
@@ -91,7 +107,7 @@ b32 xferuiUpdate(TransferUi* transferUi, f64 now)
     b32 isTransferRunning = xferUpdate(&transferUi->manager, &transferUi->db, transferUi->frame, now);
     if (transferUi->db.hasReadError)
     {
-        transferUi->error = Str32Lit("Couldn't read every pending transfer.");
+        transferUi->error = Str32Lit("Couldn't read every transfer.");
     }
     if (transferUi->db.hasWriteError)
     {
@@ -402,41 +418,101 @@ void xferuiDrawBar(TransferUi* transferUi, UiContext* ui)
     uiEndRow(ui);
 }
 
-static void xferuiDrawRow(TransferUi* transferUi, UiContext* ui, TransferRecord* slot, Str32 stateName)
+static void xferuiDrawRow(TransferUi* transferUi, UiContext* ui, TransferRecord* record, Str32 stateName)
 {
-    Str32 remotePath = utf8ToStr32(transferUi->frame, xferGetRemotePath(slot));
-    Str32 localPath = utf8ToStr32(transferUi->frame, xferGetLocalPath(slot));
-    b32 isDownload = slot->direction == TransferDirection_Download;
+    Str32 remotePath = utf8ToStr32(transferUi->frame, xferGetRemotePath(record));
+    Str32 localPath = utf8ToStr32(transferUi->frame, xferGetLocalPath(record));
+    b32 isDownload = record->direction == TransferDirection_Download;
     uiBeginRow(ui);
     appDrawCell(ui, transferUi->font, 0, isDownload ? Str32Lit("Down") : Str32Lit("Up"), TextAlign_Left, 40.0f, APP_BUTTON_HEIGHT);
     appDrawCell(ui, transferUi->font, 1, appGetLastPathPart(remotePath), TextAlign_Left, 150.0f, APP_BUTTON_HEIGHT);
     f32 targetWidth = fMax(uiGetRemainingLayoutWidth(ui) - APP_SIZE_WIDTH - 70.0f - 2.0f * UI_SPACING, 1.0f);
-    appDrawCell(ui, transferUi->font, 2, xferuiGetTarget(transferUi, slot->direction, remotePath, localPath), TextAlign_Left, targetWidth, APP_BUTTON_HEIGHT);
-    appDrawCell(ui, transferUi->font, 3, appFormatSize(transferUi->frame, slot->size), TextAlign_Right, APP_SIZE_WIDTH, APP_BUTTON_HEIGHT);
+    appDrawCell(ui, transferUi->font, 2, xferuiGetTarget(transferUi, record->direction, remotePath, localPath), TextAlign_Left, targetWidth, APP_BUTTON_HEIGHT);
+    appDrawCell(ui, transferUi->font, 3, appFormatSize(transferUi->frame, record->size), TextAlign_Right, APP_SIZE_WIDTH, APP_BUTTON_HEIGHT);
     appDrawCell(ui, transferUi->font, 4, stateName, TextAlign_Left, 70.0f, APP_BUTTON_HEIGHT);
     uiEndRow(ui);
 }
 
-static void xferuiDrawTransfers(TransferUi* transferUi, UiContext* ui)
+// NOTE: Reads the open tab's file again only when the tab changed or the file grew.
+static void xferuiLoadFinished(TransferUi* transferUi)
+{
+    TransferDb* db = &transferUi->db;
+    b32 isDone = transferUi->tab == TransferTab_Done;
+    uptr fileSize = isDone ? db->done.size : db->failed.size;
+    if (transferUi->finishedTab == transferUi->tab && transferUi->finishedFileSize == fileSize)
+    {
+        return;
+    }
+
+    transferUi->finishedTab = transferUi->tab;
+    transferUi->finishedFileSize = fileSize;
+    if (isDone)
+    {
+        transferUi->finishedCount = tdbReadLatestDone(db, transferUi->frame, transferUi->finishedRecords, XFERUI_MAX_FINISHED_COUNT);
+    }
+    else
+    {
+        transferUi->finishedCount = tdbReadLatestFailed(db, transferUi->frame, transferUi->finishedRecords, XFERUI_MAX_FINISHED_COUNT);
+    }
+}
+
+static void xferuiDrawPendingRows(TransferUi* transferUi, UiContext* ui, UiList list)
 {
     TransferManager* manager = &transferUi->manager;
-    uiBeginModal(ui, Str32Lit("Transfers"), 860.0f, 480.0f);
-    // NOTE: Inside the padding the body scroll has no height limit to measure: take the panel's.
-    f32 footerHeight = APP_BUTTON_HEIGHT + UI_SPACING;
-    f32 listHeight = fMax(uiGetRemainingLayoutHeight(ui) - 2.0f * 12.0f - footerHeight, APP_BUTTON_HEIGHT);
-    uiBeginScroll(ui, Str32Lit("Transfers body"), &transferUi->transfersBodyScroll, 0, 0, 12.0f);
-    uiBeginScroll(ui, Str32Lit("Transfer list"), &transferUi->transferListScroll, 0, listHeight, 0.0f);
-    if (!manager->usedSlotCount)
-    {
-        appDrawMessage(ui, transferUi->font, Str32Lit("No transfers."), APP_TEXT_COLOR);
-    }
-    UiList list = uiBeginList(ui, manager->usedSlotCount, APP_BUTTON_HEIGHT);
     for (u32 i = list.first; i < list.end; i += 1)
     {
         TransferRecord* slot = &manager->slots[(manager->firstSlot + i) % XFER_SLOT_COUNT];
         uiPushIndex(ui, i);
         xferuiDrawRow(transferUi, ui, slot, i == 0 ? Str32Lit("running") : Str32Lit("queued"));
         uiPopId(ui);
+    }
+}
+
+static void xferuiDrawFinishedRows(TransferUi* transferUi, UiContext* ui, UiList list)
+{
+    Str32 stateName = transferUi->tab == TransferTab_Done ? Str32Lit("done") : Str32Lit("failed");
+    for (u32 i = list.first; i < list.end; i += 1)
+    {
+        uiPushIndex(ui, i);
+        xferuiDrawRow(transferUi, ui, &transferUi->finishedRecords[i], stateName);
+        uiPopId(ui);
+    }
+}
+
+static void xferuiDrawTransfers(TransferUi* transferUi, UiContext* ui)
+{
+    uiBeginModal(ui, Str32Lit("Transfers"), 860.0f, 480.0f);
+    const Str32 tabNames[TransferTab_Count] =
+    {
+        [TransferTab_Pending] = Str32Lit("Pending"),
+        [TransferTab_Done] = Str32Lit("Done"),
+        [TransferTab_Failed] = Str32Lit("Failed"),
+    };
+    uiTabs(ui, tabNames, ArrayCount(tabNames), &transferUi->tab);
+    u32 rowCount = transferUi->manager.usedSlotCount;
+    if (transferUi->tab != TransferTab_Pending)
+    {
+        xferuiLoadFinished(transferUi);
+        rowCount = transferUi->finishedCount;
+    }
+
+    // NOTE: Inside the padding the body scroll has no height limit to measure: take the panel's.
+    f32 footerHeight = APP_BUTTON_HEIGHT + UI_SPACING;
+    f32 listHeight = fMax(uiGetRemainingLayoutHeight(ui) - 2.0f * 12.0f - footerHeight, APP_BUTTON_HEIGHT);
+    uiBeginScroll(ui, Str32Lit("Transfers body"), &transferUi->transfersBodyScroll, 0, 0, 12.0f);
+    uiBeginScroll(ui, Str32Lit("Transfer list"), &transferUi->transferListScroll[transferUi->tab], 0, listHeight, 0.0f);
+    if (!rowCount)
+    {
+        appDrawMessage(ui, transferUi->font, Str32Lit("No transfers."), APP_TEXT_COLOR);
+    }
+    UiList list = uiBeginList(ui, rowCount, APP_BUTTON_HEIGHT);
+    if (transferUi->tab == TransferTab_Pending)
+    {
+        xferuiDrawPendingRows(transferUi, ui, list);
+    }
+    else
+    {
+        xferuiDrawFinishedRows(transferUi, ui, list);
     }
     uiEndList(ui, list);
     uiEndScroll(ui);

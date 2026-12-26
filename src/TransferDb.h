@@ -7,6 +7,7 @@
 
 #include "Platform.h"
 
+#define TDB_LATEST_READ_SIZE Kilobytes(256)
 #define XFER_RECORD_TEXT_SIZE 4064 // NOTE: Fills a TransferRecord up to 4 KB.
 
 typedef enum TransferDirection
@@ -50,3 +51,7 @@ b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* rec
 // Move a record tdbReadNextPending returned. A failure sets hasWriteError.
 void tdbAppendDone(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
 void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
+// Fill records with the last transfers of a file, newest first, and return how many: at most maxRecordCount, and only
+// those in the file's last TDB_LATEST_READ_SIZE bytes. Skip malformed lines (hasReadError).
+u32 tdbReadLatestDone(TransferDb* db, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount);
+u32 tdbReadLatestFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount);

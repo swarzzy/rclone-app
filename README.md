@@ -112,7 +112,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - Chosen files are appended to `pending.jsonl` beside the exe through [TransferDb](src/TransferDb.h), one JSON object per line, written and read with `Json.c`. Both paths together must fit 4064 bytes of UTF-8.
 - The [transfer manager](src/Transfer.h) is a circular buffer of 128 slots. Pending records enter at its end in file order, and the first one runs. Once finished it leaves for `done.jsonl` or `failed.jsonl` and is marked finished in `pending.jsonl`, so a restart continues with the rest. No file shrinks yet.
 - The picks, the overwrite prompt, the bottom bar and the Transfers window live in [TransferUi](src/TransferUi.h), apart from `App.c`.
-- The bottom bar shows how many slots are filled. Transfers... opens the window that lists them.
+- The bottom bar shows how many slots are filled. Transfers... opens the window that lists them in its Pending tab. Done and Failed show the newest 128 transfers of their files, read from the last 256 KB when the tab opens or the file grows.
 - Not yet: folder transfers, drag and drop.
 
 ### Fake S3 server

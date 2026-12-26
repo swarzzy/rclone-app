@@ -202,4 +202,65 @@ void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* recor
     tdbFinishPending(db, &db->failed, scratch, record);
 }
 
+static u32 tdbReadLatest(TransferDb* db, SysFile file, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount)
+{
+    if (!file.size)
+    {
+        return 0;
+    }
+
+    uptr tailSize = file.size < TDB_LATEST_READ_SIZE ? file.size : TDB_LATEST_READ_SIZE;
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer file tail");
+    u8* tail = mmStackPush(scratch, tailSize);
+    if (!tail || !sysReadAt(file, file.size - tailSize, tail, tailSize))
+    {
+        db->hasReadError = 1;
+        mmStackRewind(scratch, mark);
+        return 0;
+    }
+
+    u32 recordCount = 0;
+    uptr lineEnd = tailSize; // NOTE: Past the line's newline. Every line in the file has one.
+    while (lineEnd && recordCount < maxRecordCount)
+    {
+        uptr lineStart = lineEnd - 1;
+        while (lineStart && tail[lineStart - 1] != '\n')
+        {
+            lineStart -= 1;
+        }
+        // NOTE: The tail may start in the middle of its first line.
+        if (!lineStart && tailSize < file.size)
+        {
+            break;
+        }
+
+        Str8 line =
+        {
+            .data = tail + lineStart,
+            .size = lineEnd - 1 - lineStart,
+        };
+        if (tdbParseLine(scratch, line, &records[recordCount]))
+        {
+            recordCount += 1;
+        }
+        else
+        {
+            db->hasReadError = 1;
+        }
+        lineEnd = lineStart;
+    }
+    mmStackRewind(scratch, mark);
+    return recordCount;
+}
+
+u32 tdbReadLatestDone(TransferDb* db, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount)
+{
+    return tdbReadLatest(db, db->done, scratch, records, maxRecordCount);
+}
+
+u32 tdbReadLatestFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount)
+{
+    return tdbReadLatest(db, db->failed, scratch, records, maxRecordCount);
+}
+
 #undef MM_SCOPE_NAME
