@@ -37,3 +37,4 @@
 - 2026-12-26: PR 137 used a linear-time distance transform for 64x64 fields. Try the plain nested-loop search first; keep a clever algorithm only when the plain one is measured too slow.
 - 2026-12-26: The #140 plan added a separate draw call for nine-slice sprites next to `rListPushSprite`. When a call for the thing exists, add a parameter to its struct instead of a second call.
 - 2026-12-26: `TransferManager` and `FolderTransfer` called `Rclone.h` directly. Only `RemoteFileSource.c` may: add what the app needs to `RemoteFileSource.h`, in words any S3 backend could implement (STYLE.md, Layers).
+- 2026-12-26: After a restart PR 139 asked about uploads by their stored `overwrite` flag, without looking at S3. Check the file in S3 right before asking about it or replacing it.
