@@ -1,0 +1,2 @@
+300000000 transfer-bucket/big/big.bin
+0 transfer-bucket/big/.dir

@@ -2,16 +2,17 @@
 
 // Three files of JSON lines: pending, done and failed transfers, each in the order they were added. A finished transfer
 // is appended to done or failed, then marked finished in pending. A canceled one is only marked.
+// Retrying a failed one appends it to pending again and sets its isFinished in failed to 0.
 //
 //     {"isFinished":0,"direction":"upload","existing":"overwrite","remoteName":"Home","remote":"bucket/a.txt",
-//      "local":"C:\\a.txt","size":5}
+//      "local":"C:\\a.txt","size":5,"error":""}
 
 #include "Platform.h"
 #include "Rclone.h"
 
 #define TDB_LATEST_READ_SIZE Kilobytes(256)
 #define TDB_REMOTE_NAME_SIZE 16
-#define TDB_RECORD_TEXT_SIZE 4044 // NOTE: Fills a TransferRecord up to 4 KB.
+#define TDB_RECORD_TEXT_SIZE 4040 // NOTE: Fills a TransferRecord up to 4 KB.
 
 typedef enum TransferDirection
 {
@@ -24,14 +25,15 @@ typedef enum TransferDirection
 typedef struct TransferRecord
 {
     uptr size;
-    uptr pendingOffset; // NOTE: Its line in the pending file. Set when read.
-    b32 isFinished; // NOTE: Moved to done or failed: reading pending skips it.
+    uptr lineOffset; // NOTE: Its line in the file it was read from.
+    b32 isFinished; // NOTE: In pending: moved to done or failed, or canceled. In failed: 0 once it was retried.
     TransferDirection direction;
     RcloneExisting existing;
     u8 remoteName[TDB_REMOTE_NAME_SIZE]; // NOTE: Its name in remotes.ini. ASCII, zeroes after its end.
     u32 remotePathSize;
     u32 localPathSize;
-    u8 text[TDB_RECORD_TEXT_SIZE]; // NOTE: UTF-8: the remote path, then the local path.
+    u32 errorSize;
+    u8 text[TDB_RECORD_TEXT_SIZE]; // NOTE: UTF-8: the remote path, the local path, then the error.
 } TransferRecord;
 _Static_assert(sizeof(TransferRecord) == Kilobytes(4), "TDB_RECORD_TEXT_SIZE must fill the record");
 
@@ -55,6 +57,8 @@ b32 tdbSetRecordTexts(TransferRecord* record, MemoryStack* scratch, Str32 remote
 Str8 tdbGetRemoteName(const TransferRecord* record);
 Str8 tdbGetRemotePath(const TransferRecord* record);
 Str8 tdbGetLocalPath(const TransferRecord* record);
+// Why it failed, cut to the space the paths leave. Empty when it didn't.
+Str8 tdbGetError(const TransferRecord* record);
 // 0 when tdbSetRecordTexts fails or the write failed.
 b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, RcloneExisting existing,
     Str32 remoteName, Str32 remotePath, Str32 localPath, uptr size);
@@ -62,7 +66,7 @@ b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection dir
 b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
 // Move a record tdbReadNextPending returned. A failure sets hasWriteError.
 void tdbAppendDone(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
-void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
+void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record, Str32 error);
 // Drop a record tdbReadNextPending returned: it doesn't come back after a restart. A failure sets hasWriteError.
 // tdbAppendDone still takes it, for a copy that completed anyway.
 void tdbCancelPending(TransferDb* db, TransferRecord* record);
@@ -70,7 +74,12 @@ void tdbCancelPending(TransferDb* db, TransferRecord* record);
 void tdbClearPending(TransferDb* db);
 void tdbClearDone(TransferDb* db);
 void tdbClearFailed(TransferDb* db);
-// Fill records with the last transfers of a file, newest first, and return how many: at most maxRecordCount, and only
+// Appends a record tdbReadLatestFailed returned to pending again and takes it out of failed. 0 and hasWriteError when that
+// failed: it is still in failed, and if only taking it out failed, in pending too.
+b32 tdbRetryFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
+// Every one in the file, oldest first. Empties failed. Stops at the first failure and leaves the rest.
+void tdbRetryAllFailed(TransferDb* db, MemoryStack* scratch);
+// Fill records with the last transfers of a file but the retried ones, newest first, and return how many: at most maxRecordCount, and only
 // those in the file's last TDB_LATEST_READ_SIZE bytes. Skip malformed lines (hasReadError).
 u32 tdbReadLatestDone(TransferDb* db, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount);
 u32 tdbReadLatestFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount);

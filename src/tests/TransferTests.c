@@ -194,11 +194,11 @@ Test(TransferDbDamagedLines)
     // NOTE: Skipped lines: not JSON, a missing field, an unknown direction or existing, an empty line. The last line is half-written.
     Str8 content = Str8Lit("garbage\n"
                            "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\"}\n"
-                           "{\"isFinished\":0,\"direction\":\"sideways\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1}\n"
-                           "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"ask\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1}\n"
+                           "{\"isFinished\":0,\"direction\":\"sideways\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"error\":\"\"}\n"
+                           "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"ask\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"error\":\"\"}\n"
                            "\n"
-                           "{\"isFinished\":1,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2}\n"
-                           "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":3}\n");
+                           "{\"isFinished\":1,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2,\"error\":\"\"}\n"
+                           "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":3,\"error\":\"\"}\n");
     Str8 torn = Str8Lit("{\"isFinished\":0,\"dir");
     Expect(testWriteTransferFile(TestTransferFile_Pending, str8Concat(&g_TestTransfers.scratch, content, torn)));
     MemoryStackMark empty = {0};
@@ -238,7 +238,7 @@ Test(TransferDbForeignFile)
     Expect(db->hasWriteError);
     Expect(testReadNext());
     db->hasWriteError = 0;
-    tdbAppendFailed(db, scratch, &g_TestTransfers.record);
+    tdbAppendFailed(db, scratch, &g_TestTransfers.record, Str32Lit("denied"));
     Expect(!db->hasWriteError);
     ExpectEq(tdbReadLatestDone(db, scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 0);
     ExpectEq(tdbReadLatestFailed(db, scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 1);
@@ -269,7 +269,7 @@ Test(TransferDbLatest)
         Expect(testReadNext());
         if (i == 1)
         {
-            tdbAppendFailed(db, scratch, &g_TestTransfers.record);
+            tdbAppendFailed(db, scratch, &g_TestTransfers.record, Str32Lit("denied"));
         }
         else
         {
@@ -317,9 +317,9 @@ Test(TransferDbLatestSkipsMalformed)
 {
     testBeginTransfers();
     Expect(testWriteTransferFile(TestTransferFile_Failed,
-        Str8Lit("{\"isFinished\":1,\"direction\":\"download\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1}\n"
+        Str8Lit("{\"isFinished\":1,\"direction\":\"download\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"error\":\"\"}\n"
                 "garbage\n"
-                "{\"isFinished\":1,\"direction\":\"download\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2}\n")));
+                "{\"isFinished\":1,\"direction\":\"download\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2,\"error\":\"\"}\n")));
     Expect(testOpenTransferFiles());
     ExpectEq(tdbReadLatestFailed(&g_TestTransfers.db, &g_TestTransfers.scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 2);
     ExpectEq(g_TestTransfers.latest[0].size, 2);
@@ -592,6 +592,160 @@ Test(TransferManagerCancelAllTooLate)
     testEndTransfers();
 }
 
+static b32 testFailNumbered(u32 number)
+{
+    b32 ok = testAppendNumbered(number);
+    if (ok)
+    {
+        ok = testReadNext();
+        tdbAppendFailed(&g_TestTransfers.db, &g_TestTransfers.scratch, &g_TestTransfers.record, Str32Lit("denied"));
+    }
+    return ok;
+}
+
+Test(TransferDbErrorText)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    TransferRecord* latest = g_TestTransfers.latest;
+    Expect(testOpenTransferFiles());
+    Expect(testAppendNumbered(1));
+    Expect(testReadNext());
+    tdbAppendFailed(db, scratch, &g_TestTransfers.record, Str32Lit("can't read \"\u0444\""));
+    ExpectEq(tdbReadLatestFailed(db, scratch, latest, XFER_SLOT_COUNT), 1);
+    Expect(testStr8Is(tdbGetError(&latest[0]), Str8Lit("can't read \"\u0444\"")));
+
+    // NOTE: The paths leave 3 bytes: the second 2-byte character doesn't fit.
+    static u32 characters[TDB_RECORD_TEXT_SIZE];
+    for (u32 i = 0; i < ArrayCount(characters); i += 1)
+    {
+        characters[i] = 'a';
+    }
+    Str32 longPath =
+    {
+        .data = characters,
+        .size = TDB_RECORD_TEXT_SIZE - 4,
+    };
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("Home"), longPath, Str32Lit("b"), 2));
+    Expect(testReadNext());
+    ExpectEq(g_TestTransfers.record.errorSize, 0);
+    tdbAppendFailed(db, scratch, &g_TestTransfers.record, Str32Lit("\u0444\u0444"));
+    ExpectEq(tdbReadLatestFailed(db, scratch, latest, XFER_SLOT_COUNT), 2);
+    Expect(testStr8Is(tdbGetError(&latest[0]), Str8Lit("\u0444")));
+    Expect(testStr8Is(tdbGetLocalPath(&latest[0]), Str8Lit("b")));
+    Expect(!db->hasReadError && !db->hasWriteError);
+    testEndTransfers();
+}
+
+Test(TransferDbRetry)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    TransferRecord* latest = g_TestTransfers.latest;
+    Expect(testOpenTransferFiles());
+    for (u32 i = 1; i <= 3; i += 1)
+    {
+        Expect(testFailNumbered(i));
+    }
+
+    ExpectEq(tdbReadLatestFailed(db, scratch, latest, XFER_SLOT_COUNT), 3);
+    ExpectEq(latest[1].size, 2);
+    Expect(tdbRetryFailed(db, scratch, &latest[1]));
+    ExpectEq(tdbReadLatestFailed(db, scratch, latest, XFER_SLOT_COUNT), 2);
+    ExpectEq(latest[0].size, 3);
+    ExpectEq(latest[1].size, 1);
+    testExpectPendingAfterRestart(1);
+    ExpectEq(g_TestTransfers.record.size, 2);
+    ExpectEq(g_TestTransfers.record.errorSize, 0);
+    testExpectFinishedCounts(0, 2);
+
+    // NOTE: The retried one doesn't run a second time.
+    tdbRetryAllFailed(db, scratch);
+    ExpectEq(db->failed.size, 0);
+    Expect(testReadNext());
+    ExpectEq(g_TestTransfers.record.size, 1);
+    Expect(testReadNext());
+    ExpectEq(g_TestTransfers.record.size, 3);
+    Expect(!testReadNext());
+    testEndTransfers();
+}
+
+Test(TransferDbRetryAllBeyondShown)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    Expect(testOpenTransferFiles());
+    for (u32 i = 0; i < 300; i += 1)
+    {
+        Expect(testFailNumbered(i));
+    }
+    tdbRetryAllFailed(db, &g_TestTransfers.scratch);
+    ExpectEq(db->failed.size, 0);
+    for (u32 i = 0; i < 300; i += 1)
+    {
+        Expect(testReadNext());
+        ExpectEq(g_TestTransfers.record.size, i);
+    }
+    Expect(!testReadNext());
+    Expect(!db->hasReadError && !db->hasWriteError);
+    testEndTransfers();
+}
+
+Test(TransferDbRetryKeepsUnsaved)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    Expect(testOpenTransferFiles());
+    Expect(testFailNumbered(1));
+    Expect(testFailNumbered(2));
+    ExpectEq(tdbReadLatestFailed(db, scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 2);
+
+    // NOTE: Nothing can be appended to a closed file.
+    sysCloseFile(&db->pending);
+    Expect(!tdbRetryFailed(db, scratch, &g_TestTransfers.latest[0]));
+    Expect(db->hasWriteError);
+    db->hasWriteError = 0;
+    tdbRetryAllFailed(db, scratch);
+    Expect(db->hasWriteError);
+    testExpectFinishedCounts(0, 2);
+    testEndTransfers();
+}
+
+Test(TransferManagerRetry)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    TransferRecord* latest = g_TestTransfers.latest;
+    Expect(testOpenTransferFiles());
+    g_RcloneStub.copyError = "AccessDenied: Access Denied";
+    Expect(testAppendNumbered(1));
+    testUpdateTransfers(1.0);
+    testUpdateTransfers(1.25);
+    ExpectEq(tdbReadLatestFailed(db, scratch, latest, XFER_SLOT_COUNT), 1);
+    Expect(testStr8Is(tdbGetError(&latest[0]), Str8Lit("AccessDenied: Access Denied")));
+
+    // NOTE: Without its remote it fails again, with the new error.
+    Expect(tdbRetryFailed(db, scratch, &latest[0]));
+    testExpectFinishedCounts(0, 0);
+    Scratch both = {&g_TestTransfers.scratch, &g_TestTransfers.secondScratch};
+    xferUpdate(manager, db, both, 0, 0, 1.5);
+    ExpectEq(tdbReadLatestFailed(db, scratch, latest, XFER_SLOT_COUNT), 1);
+    Expect(testStr8Is(tdbGetError(&latest[0]), Str8Lit("its remote was removed or renamed")));
+
+    g_RcloneStub.copyError = 0;
+    Expect(tdbRetryFailed(db, scratch, &latest[0]));
+    testUpdateTransfers(1.75);
+    testUpdateTransfers(2.0);
+    testExpectFinishedCounts(1, 0);
+    testExpectPendingAfterRestart(0);
+    testEndTransfers();
+}
+
 Test(TransferDbClear)
 {
     testBeginTransfers();
@@ -608,7 +762,7 @@ Test(TransferDbClear)
         }
         else
         {
-            tdbAppendFailed(db, scratch, &g_TestTransfers.record);
+            tdbAppendFailed(db, scratch, &g_TestTransfers.record, Str32Lit("denied"));
         }
     }
     tdbClearDone(db);
@@ -618,7 +772,7 @@ Test(TransferDbClear)
 
     Expect(testAppendNumbered(7));
     Expect(testReadNext());
-    tdbAppendFailed(db, scratch, &g_TestTransfers.record);
+    tdbAppendFailed(db, scratch, &g_TestTransfers.record, Str32Lit("denied"));
     testExpectFinishedCounts(0, 1);
     ExpectEq(g_TestTransfers.latest[0].size, 7);
     testExpectPendingAfterRestart(0);
