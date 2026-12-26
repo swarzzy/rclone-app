@@ -55,7 +55,7 @@ typedef struct UiWidget
     Str32 label; // NOTE: Points into the frame's string buffer, so it outlives the caller's string.
     UiRect rect;
     UiRect visible; // NOTE: rect cut by the clip rects around it.
-    f32 value; // NOTE: Slider value, scroll offset in pixels, selected dropdown index, icon texture, text width, 1 for a
+    f32 value; // NOTE: Slider value, scroll offset in pixels, selected dropdown index, an icon's UiSprite, text width, 1 for a
     // checked checkbox or selected item, or a progress bar's fraction.
     Str32 text; // NOTE: A field's text or a label/value row's value, copied into the frame.
 } UiWidget;

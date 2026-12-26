@@ -272,7 +272,9 @@ namespace RcloneApp
             task.Sources.Add("src/Strings.c");
             task.Sources.Add(screenSource);
             task.Sources.Add("src/Image.c");
+            task.Sources.Add("src/Atlas.c");
             task.Sources.Add("src/Text.c");
+            task.Sources.Add("src/UiAtlas.c");
             task.Sources.Add("src/Ui.c");
             task.Sources.Add("src/UiDebug.c");
             task.Sources.Add("src/UiScript.c");

@@ -214,8 +214,9 @@ Test(OverlayTreeRowFits)
     uiEnd(ui);
 }
 
-Test(OverlayWindowButtonBitmaps)
+Test(OverlayWindowButtonIcons)
 {
+    testLoadSprites(512, 512, Str8Lit(""));
     UiContext* ui = testUiReset();
     SysInput input = testUiInput(1.0f);
     UiWindow window =
@@ -226,17 +227,17 @@ Test(OverlayWindowButtonBitmaps)
     b32 shown = 1;
     uiBegin(ui, &input, &g_TestDrawList);
     uiBeginWindow(ui, Str32Lit("Overlay"), &window, &shown);
-    u32 bitmapCommands = 0;
+    u32 iconCommands = 0;
     for (u32 index = 0; index < g_TestDrawList.commandCount; index += 1)
     {
         const DrawCommand* command = &g_TestDrawList.commands[index];
-        if (command->texture != RENDER_WHITE_TEXTURE && command->shader == DrawShader_Textured)
+        if (command->texture == g_UiAtlas.atlas.texture && command->shader == DrawShader_DistanceField)
         {
             ExpectEq(command->indexCount, 6);
-            bitmapCommands += 1;
+            iconCommands += 1;
         }
     }
-    ExpectEq(bitmapCommands, 2);
+    ExpectEq(iconCommands, 2);
     uiEndWindow(ui);
     uiEnd(ui);
 }

@@ -55,6 +55,15 @@ f64 sysGetSeconds(void)
     return g_TestSeconds;
 }
 
+// NOTE: Image.c writes PNGs with it; no test does.
+b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
+{
+    (void)scratch;
+    (void)path;
+    (void)data;
+    return 0;
+}
+
 // Code under test.
 #include "Memory.c"
 #include "Win32File.c"
@@ -63,7 +72,10 @@ f64 sysGetSeconds(void)
 #include "Input.c"
 #include "Utf8.c"
 #include "Strings.c"
+#include "Image.c"
+#include "Atlas.c"
 #include "Text.c"
+#include "UiAtlas.c"
 #include "Ui.c"
 #include "UiDebug.c"
 #include "Json.c"
@@ -156,6 +168,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/StringsTests.c"
 #include "tests/TextTests.c"
 #include "tests/UiTests.c"
+#include "tests/UiAtlasTests.c"
 #include "tests/JsonTests.c"
 #include "tests/IniTests.c"
 #include "tests/Win32FileTests.c"
@@ -242,6 +255,10 @@ static const TestCase g_Tests[] =
     TestEntry(TextAlign),
     TestEntry(TextClip),
     TestEntry(TextWidth),
+    TestEntry(SpritePush),
+    TestEntry(UiAtlasLoadsIcons),
+    TestEntry(UiAtlasGrows),
+    TestEntry(UiAtlasFullOrMissingGivesPlaceholder),
     TestEntry(UiHashKnownValues),
     TestEntry(UiIdsDependOnScope),
     TestEntry(UiLayoutColumnAndRow),
@@ -322,7 +339,7 @@ static const TestCase g_Tests[] =
     TestEntry(OverlayTreemap),
     TestEntry(OverlayTileLabelsFit),
     TestEntry(OverlayTreeRowFits),
-    TestEntry(OverlayWindowButtonBitmaps),
+    TestEntry(OverlayWindowButtonIcons),
     TestEntry(OverlayStackSlotFreed),
     TestEntry(OverlayWindowScript),
     TestEntry(OverlayTextures),
@@ -407,6 +424,7 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    UiAtlas emptyUiAtlas = {0};
     const char* filter = argc > 1 ? argv[1] : "";
     i32 passed = 0;
     i32 failed = 0;
@@ -422,6 +440,7 @@ int main(int argc, char** argv)
         g_Run.testName = test->name;
         g_Run.failedChecks = 0;
         testDestroyTextures();
+        g_UiAtlas = emptyUiAtlas;
         test->proc();
 
         if (g_Run.failedChecks)
