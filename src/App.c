@@ -70,6 +70,9 @@ static const char* const g_RemoteKeys[AppRemoteField_Count] =
     [AppRemoteField_Bucket] = "bucket",
 };
 
+// NOTE: Bytes. Room for what DPAPI adds to a value; a value that still doesn't fit fails the save.
+#define APP_PROTECTION_OVERHEAD 512
+
 typedef struct AppState
 {
     // NOTE: permanent lives as long as the app. frame is rewound after every update.
@@ -462,6 +465,11 @@ static b32 appReadRemoteField(MemoryStack* scratch, Str8 bytes, uptr capacity, S
     return 1;
 }
 
+static b32 appIsProtectedField(u32 field)
+{
+    return field == AppRemoteField_AccessKeyId || field == AppRemoteField_Secret;
+}
+
 static void appLoadRemoteSettings(void)
 {
     MemoryStack* scratch = &g_App.frame;
@@ -473,6 +481,7 @@ static void appLoadRemoteSettings(void)
         g_App.canWriteRemotes = 1;
         AppRemote* remote = 0;
         u32 fieldsSeen = 0;
+        b32 hasLostKey = 0;
         IniEntry entry = {0};
         while (iniReadNext(&reader, &entry))
         {
@@ -503,10 +512,18 @@ static void appLoadRemoteSettings(void)
                 {
                     field += 1;
                 }
+                Str8 value = entry.value;
+                if (appIsProtectedField(field) && value.size)
+                {
+                    Str8 noText = {0};
+                    value = noText;
+                    hasLostKey |= !sysUnprotectText(scratch, entry.value, &value);
+                }
+
                 Str32 text = {0};
                 u32 fieldBit = 1u << field;
                 if (remote && field < AppRemoteField_Count && !(fieldsSeen & fieldBit) &&
-                    appReadRemoteField(scratch, entry.value, APP_REMOTE_FIELD_CAPACITY, &text))
+                    appReadRemoteField(scratch, value, APP_REMOTE_FIELD_CAPACITY, &text))
                 {
                     if (text.size)
                     {
@@ -523,6 +540,11 @@ static void appLoadRemoteSettings(void)
             mmStackRewind(scratch, entryMark);
         }
         g_App.canWriteRemotes &= !reader.hasInvalidLine;
+
+        if (hasLostKey)
+        {
+            g_App.remoteError = Str32Lit("Couldn't decrypt some saved keys. Edit the remote and enter them again.");
+        }
     }
     else
     {
@@ -582,7 +604,8 @@ static b32 appWriteRemotes(u32 editedIndex, AppRemote* replacement)
     }
     MemoryStack* scratch = &g_App.frame;
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "remote settings output");
-    uptr fieldSize = APP_REMOTE_FIELD_CAPACITY * UTF8_MAX_BYTES + 32;
+    // NOTE: Base64 takes 4 bytes for every 3. The 32 are for the key name.
+    uptr fieldSize = (APP_REMOTE_FIELD_CAPACITY * UTF8_MAX_BYTES + APP_PROTECTION_OVERHEAD) * 4 / 3 + 32;
     IniWriter writer = {.capacity = APP_MAX_REMOTES * AppRemoteField_Count * fieldSize};
     writer.buffer = mmStackPush(scratch, writer.capacity);
     b32 ok = writer.buffer != 0;
@@ -602,7 +625,14 @@ static b32 appWriteRemotes(u32 editedIndex, AppRemote* replacement)
             Str8 keyText = {.data = (u8*)key, .size = strlen(key)};
             Str32 text = appGetRemoteField(remote, field);
             Str8 value = utf8FromStr32(scratch, text);
-            ok = (!text.size || value.data) && iniWriteValue(&writer, keyText, value);
+            ok = !text.size || value.data;
+            if (ok && appIsProtectedField(field) && value.size)
+            {
+                Str8 protectedText = {0};
+                ok = sysProtectText(scratch, value, &protectedText);
+                value = protectedText;
+            }
+            ok = ok && iniWriteValue(&writer, keyText, value);
         }
     }
     Str8 bytes = {.data = writer.buffer, .size = writer.size};

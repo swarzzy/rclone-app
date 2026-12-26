@@ -1229,6 +1229,20 @@ Test(UiTextFieldScrollsToCaret)
     Expect(ui->field.scroll.x == 0.0f);
 }
 
+Test(UiScriptFileWithout)
+{
+    static UiScript script;
+    u32 errorLine = 0;
+    Require(uiScriptParse(&script, Str32Lit("expect-file-without a.ini \"a=\\nb\"\n"), &errorLine));
+    ExpectEq(script.commands[0].type, UiCommandType_ExpectFileWithout);
+    Str32 raw = script.commands[0].expected;
+    Expect(uiScriptIsTextIn(raw, Str32Lit("a=\nb")));
+    Expect(uiScriptIsTextIn(raw, Str32Lit("aa=\nbc")));
+    Expect(!uiScriptIsTextIn(raw, Str32Lit("a=b")));
+    Expect(!uiScriptIsTextIn(raw, Str32Lit("a=\n")));
+    Expect(!uiScriptIsTextIn(raw, Str32Lit("")));
+}
+
 Test(UiScriptTextCommands)
 {
     static UiScript script;

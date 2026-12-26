@@ -76,6 +76,9 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `TransfersRestart.txt` | same exe and server, immediately after `Transfers.txt` | the 3 downloads left run, Done is kept, the overwrite prompt (Skip, Overwrite, Cancel all, Apply to remaining), a failed transfer; ends with no remotes |
 | `TransferErrors.txt` | fresh app and `TransferFixture.txt` server on 8392 | create directories `done-test.jsonl` and `dir-marker` beside the exe first. File and queue errors show together |
 | `RemoteSetup.txt` | `rclone-app.exe` | from an empty remote list: add, edit, select, delete; both INI files via `expect-file`; ends empty |
+| `RemoteKeys.txt` | `rclone-app.exe` | from an empty remote list: saves a remote with keys, encrypted in the file; leaves it for the next launch |
+| `RemoteKeysRestart.txt` | same exe, immediately after `RemoteKeys.txt` | reads the keys back; ends empty |
+| `RemoteKeysLost.txt` | `rclone-app.exe` | copy `src/tests/ui/RemoteKeysLost.ini` beside the exe as `remotes-test.ini` first. Keys that don't decrypt load empty with a message; the file changes only on save; ends empty |
 | `Playground.txt` | `playground.exe` | every playground widget |
 | `Icons.txt` | `playground.exe` | a shot of every icon at 10 to 80 px, to look at |
 | `Text.txt` | `playground.exe` | text alignment, line height, letter spacing, box width, markup |
@@ -92,7 +95,8 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 
 - The Remote dropdown selects a saved remote. Add remote and Edit remote open a centered modal panel that dims the app and blocks background input; the debug overlay is suspended meanwhile. Delete remote is inside Edit remote.
 - Endpoint is required. A blank Name becomes e.g. Remote 1. Secret starts masked; Show reveals it. Test connection is disabled.
-- Two UTF-8 INI files beside the exe. `remotes.ini`: a section per remote, named after it: `endpoint`, `region`, `access_key_id`, `secret` (plain text), `bucket`. `app.ini`: `[app]` `selected` = the selected name; missing at startup, the first remote is selected. Up to 16 remotes.
+- Two UTF-8 INI files beside the exe. `remotes.ini`: a section per remote, named after it: `endpoint`, `region`, `access_key_id`, `secret`, `bucket`. `app.ini`: `[app]` `selected` = the selected name; missing at startup, the first remote is selected. Up to 16 remotes.
+- `access_key_id` and `secret` are saved as base64, encrypted with Windows DPAPI for the current user on this PC. Keys that don't decrypt (another user or PC, plain text) load empty with a message; the next save drops them from the file.
 
 ### Browsing
 

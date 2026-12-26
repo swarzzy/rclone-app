@@ -198,3 +198,9 @@ b32 sysReadAt(SysFile file, uptr offset, void* data, uptr size);
 b32 sysWriteAt(SysFile file, uptr offset, Str8 data);
 b32 sysAppendFile(SysFile* file, Str8 data);
 b32 sysTruncateFile(SysFile* file, uptr size);
+
+// Encrypts text for the current Windows user on this PC (DPAPI) into one line of base64; the same text gives a different
+// result each time. Return 0 on empty text, and unprotect also when the text is damaged or another user or PC made it.
+// The result and some scratch space go on stack.
+b32 sysProtectText(MemoryStack* stack, Str8 text, Str8* protectedText);
+b32 sysUnprotectText(MemoryStack* stack, Str8 protectedText, Str8* text);
