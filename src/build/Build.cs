@@ -143,6 +143,8 @@ namespace RcloneApp
 
             // NOTE: src/tests/ui/Transfers.txt and Folders.txt copy to and from this one; drop/ has no ".dir".
             File.Copy("src/tests/TransferFixture.txt", Path.Combine(outputBuildDirectory, "TransferFixture.txt"), true);
+            // NOTE: For TransferCutOff.txt: big enough to quit while it is copied.
+            File.Copy("src/tests/CutOffFixture.txt", Path.Combine(outputBuildDirectory, "CutOffFixture.txt"), true);
 
             if (!tests)
             {
