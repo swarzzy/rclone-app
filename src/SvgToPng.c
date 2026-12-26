@@ -48,8 +48,10 @@ int main(int argCount, char** args)
     f32 scale = (f32)height / svg->height;
     int width = (int)(svg->width * scale + 0.5f);
     u8* rgba = malloc((uptr)width * height * 4);
-    nsvgRasterize(nsvgCreateRasterizer(), svg, 0.0f, 0.0f, scale, rgba, width, height, width * 4);
-    if (!stbi_write_png(args[2], width, height, 4, rgba, width * 4))
+    NSVGrasterizer* rasterizer = nsvgCreateRasterizer();
+    nsvgRasterize(rasterizer, svg, 0.0f, 0.0f, scale, rgba, width, height, width * 4);
+    int wasWritten = stbi_write_png(args[2], width, height, 4, rgba, width * 4);
+    if (!wasWritten)
     {
         printf("Can't write %s\n", args[2]);
         return 1;

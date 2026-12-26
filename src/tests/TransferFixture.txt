@@ -1,0 +1,8 @@
+3 count=12 transfer-bucket/batch/file{n}.txt
+0 transfer-bucket/batch/.dir
+5 transfer-bucket/drop/old.txt
+4 transfer-bucket/tree/a.txt
+0 transfer-bucket/tree/.dir
+6 transfer-bucket/tree/sub/b.txt
+0 transfer-bucket/tree/sub/.dir
+0 transfer-bucket/tree/empty/.dir

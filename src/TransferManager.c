@@ -12,13 +12,18 @@ static TransferRecord* xferGetSlot(TransferManager* manager, u32 index)
     return &manager->slots[(manager->firstSlot + index) % XFER_SLOT_COUNT];
 }
 
-static const TransferRemote* xferFindRemote(const TransferRemote* remotes, u32 remoteCount, Str32 name)
+b32 xferFindS3Remote(const TransferRemote* remotes, u32 remoteCount, Str32 name, RcloneS3Remote* s3)
 {
     for (u32 i = 0; i < remoteCount; i += 1)
     {
         if (str32Equals(remotes[i].name, name))
         {
-            return &remotes[i];
+            const RemoteConnection* connection = &remotes[i].connection;
+            s3->endpoint = connection->endpoint;
+            s3->region = connection->region;
+            s3->accessKeyId = connection->accessKeyId;
+            s3->secretAccessKey = connection->secret;
+            return 1;
         }
     }
     return 0;
@@ -62,26 +67,24 @@ static void xferStartFirst(TransferManager* manager, TransferDb* db, Scratch scr
     MemoryStackMark mark = mmStackGetMarkNamed(scratch.first, "transfer start");
     MemoryStackMark errorMark = mmStackGetMarkNamed(scratch.second, "transfer error");
     const TransferRecord* record = xferGetSlot(manager, 0);
-    Str32 remotePath = utf8ToStr32(scratch.first, tdbGetRemotePath(record));
-    Str32 localPath = utf8ToStr32(scratch.first, tdbGetLocalPath(record));
-    const TransferRemote* remote = xferFindRemote(remotes, remoteCount, utf8ToStr32(scratch.first, tdbGetRemoteName(record)));
+    Str8 remotePathUtf8 = tdbGetRemotePath(record);
+    Str8 localPathUtf8 = tdbGetLocalPath(record);
+    Str8 remoteNameUtf8 = tdbGetRemoteName(record);
+    Str32 remotePath = utf8ToStr32(scratch.first, remotePathUtf8);
+    Str32 localPath = utf8ToStr32(scratch.first, localPathUtf8);
+    Str32 remoteName = utf8ToStr32(scratch.first, remoteNameUtf8);
+    RcloneS3Remote s3 = {0};
     RcloneCopyJob job = {0};
-    if (remote)
+    b32 isRemoteFound = xferFindS3Remote(remotes, remoteCount, remoteName, &s3);
+    if (isRemoteFound)
     {
-        RcloneS3Remote s3 =
-        {
-            .endpoint = remote->connection.endpoint,
-            .region = remote->connection.region,
-            .accessKeyId = remote->connection.accessKeyId,
-            .secretAccessKey = remote->connection.secret,
-        };
         if (record->direction == TransferDirection_Upload)
         {
-            rcUploadStart(scratch.first, scratch.second, &s3, localPath, remotePath, &job);
+            rcUploadStart(scratch.first, scratch.second, &s3, localPath, remotePath, record->existing, &job);
         }
         else
         {
-            rcDownloadStart(scratch.first, scratch.second, &s3, remotePath, localPath, &job);
+            rcDownloadStart(scratch.first, scratch.second, &s3, remotePath, localPath, record->existing, &job);
         }
     }
     else

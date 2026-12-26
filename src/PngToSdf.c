@@ -50,7 +50,8 @@ int main(int argCount, char** args)
     i32 fieldWidth = 0;
     i32 fieldHeight = 0;
     u8* field = sdfCreateField(rgba, width, height, &fieldWidth, &fieldHeight);
-    if (!stbi_write_png(args[2], fieldWidth, fieldHeight, 1, field, fieldWidth))
+    int wasWritten = stbi_write_png(args[2], fieldWidth, fieldHeight, 1, field, fieldWidth);
+    if (!wasWritten)
     {
         printf("Can't write %s\n", args[2]);
         return 1;

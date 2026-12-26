@@ -90,7 +90,7 @@ static b32 testAppendNumbered(u32 number)
         .data = path,
         .size = ArrayCount(path),
     };
-    return tdbAppendPending(&g_TestTransfers.db, &g_TestTransfers.scratch, TransferDirection_Upload, Str32Lit("Home"), remotePath, Str32Lit("C:\\f"), number);
+    return tdbAppendPending(&g_TestTransfers.db, &g_TestTransfers.scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("Home"), remotePath, Str32Lit("C:\\f"), number);
 }
 
 static b32 testStr8Is(Str8 value, Str8 expected)
@@ -113,8 +113,8 @@ Test(TransferDbPending)
     Expect(testOpenTransferFiles());
     Expect(!testReadNext());
 
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Home"), Str32Lit("bucket/a \"1\".txt"), Str32Lit("C:\\a.txt"), 5));
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Download, Str32Lit("Home"), Str32Lit("bucket/\u0444\U0001f600"), Str32Lit("D:\\\u0444"), 5000000000));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("Home"), Str32Lit("bucket/a \"1\".txt"), Str32Lit("C:\\a.txt"), 5));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Download, RcloneExisting_Overwrite, Str32Lit("Home"), Str32Lit("bucket/\u0444\U0001f600"), Str32Lit("D:\\\u0444"), 5000000000));
     Expect(testReadNext());
     Expect(testRecordIs(&g_TestTransfers.record, TransferDirection_Upload, Str8Lit("bucket/a \"1\".txt"), Str8Lit("C:\\a.txt"), 5));
     Expect(testReadNext());
@@ -151,17 +151,17 @@ Test(TransferDbPathLimit)
         .data = characters,
         .size = TDB_RECORD_TEXT_SIZE - 1,
     };
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Home"), longPath, Str32Lit("a"), UINT32_MAX));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("Home"), longPath, Str32Lit("a"), UINT32_MAX));
     Expect(testReadNext());
     ExpectEq(g_TestTransfers.record.remotePathSize, TDB_RECORD_TEXT_SIZE - 1);
     ExpectEq(g_TestTransfers.record.text[TDB_RECORD_TEXT_SIZE - 1], 'a');
 
     uptr size = db->pending.size;
     longPath.size += 1;
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Home"), longPath, Str32Lit("a"), 0));
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Home"), Str32Lit(""), Str32Lit("a"), 0));
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Home"), Str32Lit("a"), Str32Lit(""), 0));
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit(""), Str32Lit("a"), Str32Lit("a"), 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("Home"), longPath, Str32Lit("a"), 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("Home"), Str32Lit(""), Str32Lit("a"), 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("Home"), Str32Lit("a"), Str32Lit(""), 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit(""), Str32Lit("a"), Str32Lit("a"), 0));
     ExpectEq(db->pending.size, size);
     testEndTransfers();
 }
@@ -173,10 +173,10 @@ Test(TransferDbRemoteName)
     MemoryStack* scratch = &g_TestTransfers.scratch;
     Expect(testOpenTransferFiles());
     Str32 path = Str32Lit("a");
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("0123456789abcdef"), path, path, 0));
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Home 1"), path, path, 0));
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("0123456789abcdefg"), path, path, 0));
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("D\u043eм"), path, path, 0));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("0123456789abcdef"), path, path, 0));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("Home 1"), path, path, 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("0123456789abcdefg"), path, path, 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("D\u043eм"), path, path, 0));
 
     // NOTE: The second one is shorter: nothing of the first one's name is left.
     Expect(testReadNext());
@@ -191,13 +191,14 @@ Test(TransferDbDamagedLines)
 {
     testBeginTransfers();
     TransferDb* db = &g_TestTransfers.db;
-    // NOTE: Skipped lines: not JSON, a missing field, an unknown direction, an empty line. The last line is half-written.
+    // NOTE: Skipped lines: not JSON, a missing field, an unknown direction or existing, an empty line. The last line is half-written.
     Str8 content = Str8Lit("garbage\n"
-                           "{\"isFinished\":0,\"direction\":\"upload\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\"}\n"
-                           "{\"isFinished\":0,\"direction\":\"sideways\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1}\n"
+                           "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\"}\n"
+                           "{\"isFinished\":0,\"direction\":\"sideways\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1}\n"
+                           "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"ask\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1}\n"
                            "\n"
-                           "{\"isFinished\":1,\"direction\":\"upload\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2}\n"
-                           "{\"isFinished\":0,\"direction\":\"upload\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":3}\n");
+                           "{\"isFinished\":1,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2}\n"
+                           "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":3}\n");
     Str8 torn = Str8Lit("{\"isFinished\":0,\"dir");
     Expect(testWriteTransferFile(TestTransferFile_Pending, str8Concat(&g_TestTransfers.scratch, content, torn)));
     MemoryStackMark empty = {0};
@@ -298,7 +299,7 @@ Test(TransferDbLatest)
     uptr lineSize = 0;
     for (u32 i = 0; i < 100; i += 1)
     {
-        Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Home"), longPath, Str32Lit("a"), 100 + i));
+        Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("Home"), longPath, Str32Lit("a"), 100 + i));
         Expect(testReadNext());
         uptr sizeBefore = db->done.size;
         tdbAppendDone(db, scratch, &g_TestTransfers.record);
@@ -316,9 +317,9 @@ Test(TransferDbLatestSkipsMalformed)
 {
     testBeginTransfers();
     Expect(testWriteTransferFile(TestTransferFile_Failed,
-        Str8Lit("{\"isFinished\":1,\"direction\":\"download\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1}\n"
+        Str8Lit("{\"isFinished\":1,\"direction\":\"download\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1}\n"
                 "garbage\n"
-                "{\"isFinished\":1,\"direction\":\"download\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2}\n")));
+                "{\"isFinished\":1,\"direction\":\"download\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2}\n")));
     Expect(testOpenTransferFiles());
     ExpectEq(tdbReadLatestFailed(&g_TestTransfers.db, &g_TestTransfers.scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 2);
     ExpectEq(g_TestTransfers.latest[0].size, 2);
@@ -354,7 +355,7 @@ static TransferUpdateResult testUpdateTransfers(f64 now)
     return xferUpdate(&g_TestTransfers.manager, &g_TestTransfers.db, scratch, remotes, ArrayCount(remotes), now);
 }
 
-// NOTE: Times are quarters of a second: exact in f64 and longer than XFER_POLL_INTERVAL.
+// NOTE: Times are fractions of a power of two: exact in f64. Quarters of a second are longer than XFER_POLL_INTERVAL.
 Test(TransferManagerCopies)
 {
     testBeginTransfers();
@@ -365,8 +366,8 @@ Test(TransferManagerCopies)
     Expect(!testUpdateTransfers(1.0).isActive);
 
     g_RcloneStub.copyUnfinishedPollCount = 1;
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Home"), Str32Lit("bucket/sub/up.txt"), Str32Lit("C:\\src\\up.txt"), 1));
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Download, Str32Lit("Home"), Str32Lit("bucket/a.txt"), Str32Lit("C:\\dl\\b.txt"), 2));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("Home"), Str32Lit("bucket/sub/up.txt"), Str32Lit("C:\\src\\up.txt"), 1));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Download, RcloneExisting_Overwrite, Str32Lit("Home"), Str32Lit("bucket/a.txt"), Str32Lit("C:\\dl\\b.txt"), 2));
     Expect(testUpdateTransfers(2.0).isActive);
     ExpectEq(manager->usedSlotCount, 2);
     ExpectEq(g_RcloneStub.copyJobCount, 1);
@@ -376,7 +377,7 @@ Test(TransferManagerCopies)
     Expect(strstr(g_RcloneStub.lastCopyInput, "home-id") && strstr(g_RcloneStub.lastCopyInput, "home-key"));
 
     // NOTE: No poll before XFER_POLL_INTERVAL passed.
-    testUpdateTransfers(2.125);
+    testUpdateTransfers(2.03125);
     ExpectEq(g_RcloneStub.copyPollsLeft[0], 1);
     Expect(!testUpdateTransfers(2.25).didUploadsFinish);
     ExpectEq(manager->usedSlotCount, 2);
@@ -411,7 +412,7 @@ Test(TransferManagerFails)
 
     // NOTE: A remote that is gone fails before rclone is asked, and the next transfer runs.
     g_RcloneStub.copyError = 0;
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("Gone"), Str32Lit("b/f"), Str32Lit("C:\\f"), 2));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Overwrite, Str32Lit("Gone"), Str32Lit("b/f"), Str32Lit("C:\\f"), 2));
     Expect(testAppendNumbered(3));
     Expect(testUpdateTransfers(2.0).isActive);
     ExpectEq(g_RcloneStub.copyJobCount, 1);
@@ -677,5 +678,35 @@ Test(TransferManagerRestart)
     ExpectEq(g_TestTransfers.manager.slots[0].size, 1);
     // NOTE: Marking a line finished keeps it valid.
     Expect(!g_TestTransfers.db.hasReadError);
+    testEndTransfers();
+}
+
+Test(TransferManagerExisting)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    Expect(testOpenTransferFiles());
+    static const char* const EXPECTED_ENDS[RcloneExisting_Count] =
+    {
+        [RcloneExisting_Overwrite] = "\"ConnectTimeout\": \"10s\"}}",
+        [RcloneExisting_Skip] = "\"ConnectTimeout\": \"10s\", \"IgnoreExisting\": true}}",
+        [RcloneExisting_Fail] = "\"ConnectTimeout\": \"10s\", \"Immutable\": true}}",
+    };
+    for (u32 i = 0; i < 2 * RcloneExisting_Count; i += 1)
+    {
+        TransferDirection direction = i < RcloneExisting_Count ? TransferDirection_Upload : TransferDirection_Download;
+        Expect(tdbAppendPending(db, scratch, direction, i % RcloneExisting_Count, Str32Lit("Home"), Str32Lit("b/f"), Str32Lit("C:\\f"), i));
+    }
+
+    // NOTE: The answers are in the file: a new run still has them.
+    testCloseTransferFiles();
+    Expect(testOpenTransferFiles());
+    for (u32 i = 0; i < 2 * RcloneExisting_Count; i += 1)
+    {
+        testUpdateTransfers(0.25 * i);
+        ExpectEq(g_RcloneStub.copyJobCount, i + 1);
+        Expect(strstr(g_RcloneStub.lastCopyInput, EXPECTED_ENDS[i % RcloneExisting_Count]));
+    }
     testEndTransfers();
 }

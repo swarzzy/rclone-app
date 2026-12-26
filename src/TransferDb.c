@@ -16,12 +16,25 @@ typedef enum TransferField
 {
     TransferField_IsFinished,
     TransferField_Direction,
+    TransferField_Existing,
     TransferField_RemoteName,
     TransferField_Remote,
     TransferField_Local,
     TransferField_Size,
     TransferField_Count
 } TransferField;
+
+// NOTE: What the files call each RcloneExisting.
+static Str32 tdbGetExistingName(RcloneExisting existing)
+{
+    const Str32 names[RcloneExisting_Count] =
+    {
+        [RcloneExisting_Overwrite] = Str32Lit("overwrite"),
+        [RcloneExisting_Skip] = Str32Lit("skip"),
+        [RcloneExisting_Fail] = Str32Lit("fail"),
+    };
+    return names[existing];
+}
 
 // NOTE: Cuts off a last line with no newline.
 static b32 tdbTrimTornLine(SysFile* file, MemoryStack* scratch, Str8 path)
@@ -142,6 +155,7 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
     {
         [TransferField_IsFinished] = jsonMakeNumberField("isFinished", 0),
         [TransferField_Direction] = jsonMakeTextField("direction", noText),
+        [TransferField_Existing] = jsonMakeTextField("existing", noText),
         [TransferField_RemoteName] = jsonMakeTextField("remoteName", noText),
         [TransferField_Remote] = jsonMakeTextField("remote", noText),
         [TransferField_Local] = jsonMakeTextField("local", noText),
@@ -157,7 +171,19 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
     {
         return 0;
     }
+    u32 existing = RcloneExisting_Count;
+    for (u32 i = 0; i < RcloneExisting_Count; i += 1)
+    {
+        Str32 name = tdbGetExistingName(i);
+        b32 isSameName = str32Equals(fields[TransferField_Existing].text, name);
+        existing = isSameName ? i : existing;
+    }
+    if (existing == RcloneExisting_Count)
+    {
+        return 0;
+    }
     record->isFinished = fields[TransferField_IsFinished].number != 0;
+    record->existing = existing;
     record->direction = isUpload ? TransferDirection_Upload : TransferDirection_Download;
     record->size = fields[TransferField_Size].number;
     return tdbSetRecordTexts(record, scratch, fields[TransferField_RemoteName].text, fields[TransferField_Remote].text,
@@ -170,11 +196,13 @@ static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferReco
     Str32 remoteName = utf8ToStr32(scratch, tdbGetRemoteName(record));
     Str32 remotePath = utf8ToStr32(scratch, tdbGetRemotePath(record));
     Str32 localPath = utf8ToStr32(scratch, tdbGetLocalPath(record));
+    Str32 existingName = tdbGetExistingName(record->existing);
     b32 isUpload = record->direction == TransferDirection_Upload;
     JsonField fields[TransferField_Count] =
     {
         [TransferField_IsFinished] = jsonMakeNumberField("isFinished", record->isFinished != 0),
         [TransferField_Direction] = jsonMakeTextField("direction", isUpload ? Str32Lit("upload") : Str32Lit("download")),
+        [TransferField_Existing] = jsonMakeTextField("existing", existingName),
         [TransferField_RemoteName] = jsonMakeTextField("remoteName", remoteName),
         [TransferField_Remote] = jsonMakeTextField("remote", remotePath),
         [TransferField_Local] = jsonMakeTextField("local", localPath),
@@ -186,13 +214,14 @@ static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferReco
     return ok;
 }
 
-b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, Str32 remoteName, Str32 remotePath,
-    Str32 localPath, uptr size)
+b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, RcloneExisting existing,
+    Str32 remoteName, Str32 remotePath, Str32 localPath, uptr size)
 {
     TransferRecord record =
     {
         .size = size,
         .direction = direction,
+        .existing = existing,
     };
     return tdbSetRecordTexts(&record, scratch, remoteName, remotePath, localPath) && tdbAppendLine(&db->pending, scratch, &record);
 }

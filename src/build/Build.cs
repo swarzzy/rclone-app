@@ -184,13 +184,8 @@ namespace RcloneApp
                 fixture.WriteLine("9 other-bucket/other.txt");
             }
 
-            // NOTE: src/tests/ui/Transfers.txt copies files to and from this one; drop/ has no ".dir".
-            using (var fixture = File.CreateText(Path.Combine(outputBuildDirectory, "TransferFixture.txt")))
-            {
-                fixture.WriteLine("3 count=12 transfer-bucket/batch/file{n}.txt");
-                fixture.WriteLine("0 transfer-bucket/batch/.dir");
-                fixture.WriteLine("5 transfer-bucket/drop/old.txt");
-            }
+            // NOTE: src/tests/ui/Transfers.txt and Folders.txt copy to and from this one; drop/ has no ".dir".
+            File.Copy("src/tests/TransferFixture.txt", Path.Combine(outputBuildDirectory, "TransferFixture.txt"), true);
 
             if (!tests)
             {
@@ -330,6 +325,7 @@ namespace RcloneApp
             task.Sources.Add("src/FileIndex.c");
             task.Sources.Add("src/TransferDb.c");
             task.Sources.Add("src/TransferManager.c");
+            task.Sources.Add("src/FolderTransfer.c");
             task.Sources.Add("src/TransferUi.c");
             task.Sources.Add("src/AppUi.c");
             task.Sources.Add("src/D3D11Renderer.c");

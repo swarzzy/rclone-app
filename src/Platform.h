@@ -84,6 +84,7 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data);
 typedef struct SysFileInfo
 {
     b32 doesExist; // NOTE: A file is there; a folder isn't one.
+    b32 isFolder; // NOTE: A folder is there.
     uptr size; // NOTE: Bytes.
 } SysFileInfo;
 
