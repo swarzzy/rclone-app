@@ -158,6 +158,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/UiTests.c"
 #include "tests/JsonTests.c"
 #include "tests/IniTests.c"
+#include "tests/Win32FileTests.c"
 #include "tests/RcloneTests.c"
 #include "tests/DebugOverlayTests.c"
 #include "tests/RemoteFileSourceTests.c"
@@ -277,8 +278,12 @@ static const TestCase g_Tests[] =
     TestEntry(UiTextFieldHitTest),
     TestEntry(UiTextFieldScrollsToCaret),
     TestEntry(UiScriptTextCommands),
+    TestEntry(UiScriptFileWithout),
     TestEntry(IniRoundTrip),
     TestEntry(IniReadAndRejectInvalidWrites),
+    TestEntry(ProtectTextAppIdNeverChanges),
+    TestEntry(ProtectTextRoundTrip),
+    TestEntry(ProtectTextRejectsBadInput),
     TestEntry(JsonPeekAcceptExpect),
     TestEntry(JsonFailureStopsIteration),
     TestEntry(JsonEmptyContainers),

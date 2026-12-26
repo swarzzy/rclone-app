@@ -256,6 +256,7 @@ namespace RcloneApp
 
             task.ExternalLibs.Add("user32.lib");
             task.ExternalLibs.Add("shell32.lib");
+            task.ExternalLibs.Add("crypt32.lib");
             task.ExternalLibs.Add("d3d11.lib");
             task.ExternalLibs.Add("dxgi.lib");
             task.ExternalLibs.Add("dxguid.lib");
@@ -326,6 +327,7 @@ namespace RcloneApp
             task.OutputType = OutputType.Executable;
             task.ResultName = TestsName;
             task.ExternalLibs.Add("winhttp.lib");
+            task.ExternalLibs.Add("crypt32.lib");
 
             AddCommonDefines(task, buildMode);
             task.IncludeDirectories.Add("src");

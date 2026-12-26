@@ -1,0 +1,14 @@
+# Real app, started twice on RemoteKeys.ini copied beside the exe as remotes-test.ini. The first launch reads the plain
+# keys and encrypts them in the file; the second reads them back.
+wait "Edit remote" present
+expect-file-without remotes-test.ini "sample-id"
+expect-file-without remotes-test.ini "sample=ключ"
+click "Edit remote"
+wait "Remote setup/Name" text "Plain"
+expect "Remote setup/Endpoint" text "http://127.0.0.1:1"
+expect "Remote setup/Access key ID" text "sample-id"
+expect "Remote setup/Bucket" text "sample-bucket"
+click "Remote setup/Show"
+wait "Remote setup/Secret" text "sample=ключ"
+click "Remote setup/Cancel"
+wait "Remote setup/Name" absent
