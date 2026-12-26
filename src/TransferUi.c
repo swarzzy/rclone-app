@@ -627,7 +627,9 @@ void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteNa
         SysFileInfo localFile = sysGetFileInfo(frame, paths[i]);
         Str32 remotePath = appJoinText(frame, dirPrefix, name);
         b32 doesTargetExist = xferuiHasFileNamed(index, name);
-        xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, localFile.size, 0, RemoteExisting_Overwrite, doesTargetExist);
+        // NOTE: As in xferuiAddFolderFiles. Overwrite also means that a restart asks again.
+        RemoteExisting existing = doesTargetExist ? RemoteExisting_Overwrite : RemoteExisting_Fail;
+        xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, localFile.size, 0, existing, doesTargetExist);
         mmStackRewind(frame, mark);
     }
     xferuiContinuePending(transferUi);
