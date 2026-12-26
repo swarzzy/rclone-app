@@ -1,0 +1,10 @@
+# Second launch, same exe as RemoteKeys.txt: the keys are read back from the file.
+click "Edit remote"
+wait "Remote setup/Name" text "Keys"
+expect "Remote setup/Endpoint" text "http://127.0.0.1:1"
+expect "Remote setup/Access key ID" text "sample-id"
+click "Remote setup/Show"
+wait "Remote setup/Secret" text "sample=ключ"
+click "Remote setup/Delete remote"
+wait "Remote setup/Endpoint" absent
+expect-file remotes-test.ini ""

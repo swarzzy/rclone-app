@@ -1,0 +1,20 @@
+# Real app on RemoteKeysLost.ini copied beside the exe as remotes-test.ini: keys that don't decrypt load empty, and the
+# file stays as it was until a save.
+wait "Couldn't decrypt some saved keys. Edit the remote and enter them again." present
+expect-file remotes-test.ini "[Lost]\nendpoint=http://127.0.0.1:1\nregion=\naccess_key_id=AAAA\nsecret=plain-key\nbucket=sample-bucket\n"
+click "Edit remote"
+wait "Remote setup/Name" text "Lost"
+expect "Remote setup/Access key ID" text ""
+expect "Remote setup/Secret" text ""
+click "Remote setup/Secret"
+type "new-key"
+click "Remote setup/Save"
+wait "Remote setup/Endpoint" absent
+expect "Couldn't decrypt some saved keys. Edit the remote and enter them again." absent
+expect-file-without remotes-test.ini "plain-key"
+expect-file-without remotes-test.ini "new-key"
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "Remote setup/Endpoint" absent
+expect-file remotes-test.ini ""
