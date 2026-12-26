@@ -34,6 +34,16 @@ b32 rcInit(MemoryStack* scratch, const RcloneLibrary* library, Str8 exeDirectory
 // with no terminator (empty when the stack is full). When rclone didn't start: status 0 and an rc-style error reply.
 i32 rcCall(MemoryStack* stack, const char* method, const char* input, Str8* output);
 
+// What rcCompareStart found out about a file.
+typedef enum RcloneMatch
+{
+    RcloneMatch_Unknown, // NOTE: Not compared.
+    RcloneMatch_Same,
+    RcloneMatch_Differs, // NOTE: Or one of them couldn't be read.
+    RcloneMatch_LocalOnly,
+    RcloneMatch_RemoteOnly
+} RcloneMatch;
+
 typedef struct RcloneFile
 {
     Str32 path; // NOTE: From the fs root, as rclone reports it.
@@ -41,6 +51,7 @@ typedef struct RcloneFile
     b32 isDir;
     i64 size; // NOTE: Bytes, as rclone reports them.
     i64 modifiedTime; // NOTE: Unix time, seconds; for S3, the object's LastModified.
+    RcloneMatch match;
 } RcloneFile;
 
 // NOTE: An S3 remote's settings. Empty keys list anonymously.
@@ -52,7 +63,7 @@ typedef struct RcloneS3Remote
     Str32 secretAccessKey;
 } RcloneS3Remote;
 
-// NOTE: An operations/list run as an rclone background job (rc "_async"), polled with job/status. Zeroed is not started.
+// NOTE: An operations/list or operations/check run as an rclone background job (rc "_async"), polled with job/status. Zeroed is not started.
 typedef struct RcloneListJob
 {
     i64 id;
@@ -69,6 +80,10 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote*
 // modified times. The files' paths start with remote, or with the local folder's name.
 void rcListRemoteTreeStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);
 void rcListLocalTreeStart(MemoryStack* scratch, MemoryStack* stack, Str32 localPath, RcloneListJob* job);
+// Compares the files below the local folder at localPath with those below s3 "bucket/path", by size and MD5. job's files
+// then have only a path, from the two folders, and a match, in no order. An object without an MD5 (uploaded in parts by
+// another program) counts as the same when its size is.
+void rcCompareStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 localPath, Str32 remote, RcloneListJob* job);
 // Asks rclone how the job is doing, while !job->finished. Once it finished, its files or error are pushed on stack.
 // rclone forgets a finished job after a minute, so poll more often than that.
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job);

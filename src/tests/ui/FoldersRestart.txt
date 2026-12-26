@@ -1,0 +1,31 @@
+# Second launch, same exe and server as Folders.txt, right after it. It asks again about the 2 uploads left waiting, and none
+# runs before the answers. Skip drops the first, a.txt; Overwrite uploads the second.
+wait "File exists/1 more exist" present
+frames 60
+expect "0 of 128 transfer slots" present
+click "File exists/Skip"
+wait "File exists/1 more exist" absent
+click "File exists/Overwrite"
+wait "File exists/Overwrite" absent
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+wait drop present
+click drop
+wait tree present
+click tree
+wait a.txt present
+click a.txt
+wait "1 selected (4 B) - 3 entries" present
+click sub
+wait remotes-test.ini present
+click remotes-test.ini
+dialog "folders/check.ini"
+click Download...
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+expect-file folders/check.ini "[Fake]\nendpoint=http://127.0.0.1:8093\nregion=moon\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "No remotes" present
+expect-file remotes-test.ini ""

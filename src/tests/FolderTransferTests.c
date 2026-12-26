@@ -34,7 +34,6 @@ static FolderTransfer testMakeFolder(TransferDirection direction)
         .remoteName = Str32Lit("Home"),
         .remotePath = Str32Lit("bucket/up/photos"),
         .localPath = Str32Lit("C:\\my\\photos"),
-        .dirMarkerPath = Str32Lit("C:\\app\\dir-marker"),
     };
     return folder;
 }
@@ -45,36 +44,74 @@ static b32 testNextQueuedIs(TransferDirection direction, RcloneExisting existing
         testRecordIs(&g_TestTransfers.record, direction, remotePath, localPath, size);
 }
 
+static const RcloneFile* testFindFolderFile(const FolderTransferResult* result, Str32 path)
+{
+    for (u32 i = 0; i < result->fileCount; i += 1)
+    {
+        if (str32Equals(result->files[i].path, path))
+        {
+            return &result->files[i];
+        }
+    }
+    return 0;
+}
+
+static FolderTransferResult testFinishFolder(FolderTransfer* folder)
+{
+    FolderTransferResult result = {0};
+    for (u32 i = 1; i < 20 && !result.isFinished; i += 1)
+    {
+        testRewindFolderResult();
+        result = testUpdateFolder(folder, i);
+    }
+    Expect(result.isFinished);
+    return result;
+}
+
 Test(FolderUpload)
 {
     testBeginTransfers();
     Expect(testOpenTransferFiles());
     FolderTransfer folder = testMakeFolder(TransferDirection_Upload);
     g_RcloneStub.unfinishedPollCount = 1;
+    // NOTE: In no order, as rclone reports them.
+    g_RcloneStub.comparison = "\"= sub/same.txt\", \"* sub/changed.txt\", \"- sub/.dir\", \"+ a.txt\", \"! locked.txt\", \"- only/there.txt\", \"= sub.txt\", \"+ empty/.dir\"";
+    g_RcloneStub.comparisonStatus = "5 differences found";
     g_RcloneStub.tree = TEST_TREE_FILE("photos/a.txt", "a.txt", 3) ", " TEST_TREE_DIR("photos/sub", "sub") ", "
-        TEST_TREE_DIR("photos/empty", "empty") ", " TEST_TREE_FILE("photos/.dir", ".dir", 0) ", "
-        TEST_TREE_FILE("photos/sub/b.txt", "b.txt", 5000000000);
+        TEST_TREE_DIR("photos/empty", "empty") ", " TEST_TREE_FILE("photos/empty/.dir", ".dir", 0) ", "
+        TEST_TREE_FILE("photos/locked.txt", "locked.txt", 4) ", " TEST_TREE_FILE("photos/sub.txt", "sub.txt", 9) ", "
+        TEST_TREE_FILE("photos/sub/same.txt", "same.txt", 1) ", " TEST_TREE_FILE("photos/sub/changed.txt", "changed.txt", 5000000000);
     Expect(!testUpdateFolder(&folder, 1.0).isFinished);
-    Expect(strstr(g_RcloneStub.lastListInput, "{\"fs\": \"C:\\\\my\\\\\", \"remote\": \"photos\", \"opt\": {\"recurse\": true"));
+    Expect(strstr(g_RcloneStub.lastCompareInput, "{\"srcFs\": \"C:\\\\my\\\\photos\", \"dstFs\": {\"type\": \"s3\""));
+    Expect(strstr(g_RcloneStub.lastCompareInput, "home-host"));
+    Expect(strstr(g_RcloneStub.lastCompareInput, "\"_root\": \"bucket/up/photos/\"}, \"combined\": true"));
 
-    // NOTE: No poll before XFER_POLL_INTERVAL passed, and nothing is queued while rclone still lists.
+    // NOTE: No poll before XFER_POLL_INTERVAL passed.
     testUpdateFolder(&folder, 1.03125);
     ExpectEq(g_RcloneStub.pollsLeft, 1);
-    Expect(!testUpdateFolder(&folder, 1.25).isFinished);
-    ExpectEq(g_TestTransfers.db.pending.size, 0);
 
-    FolderTransferResult result = testUpdateFolder(&folder, 1.5);
-    Expect(result.isFinished && !result.error.size);
-    ExpectEq(result.queuedCount, 5);
-    Expect(!result.badNameCount && !result.failedCount);
-    Str8 marker = Str8Lit("C:\\app\\dir-marker");
-    Expect(testNextQueuedIs(TransferDirection_Upload, RcloneExisting_Skip, Str8Lit("bucket/up/photos/.dir"), marker, 0));
-    Expect(testNextQueuedIs(TransferDirection_Upload, RcloneExisting_Skip, Str8Lit("bucket/up/photos/sub/.dir"), marker, 0));
-    Expect(testNextQueuedIs(TransferDirection_Upload, RcloneExisting_Skip, Str8Lit("bucket/up/photos/empty/.dir"), marker, 0));
-    Expect(testNextQueuedIs(TransferDirection_Upload, RcloneExisting_Fail, Str8Lit("bucket/up/photos/a.txt"), Str8Lit("C:\\my\\photos\\a.txt"), 3));
-    Expect(testNextQueuedIs(TransferDirection_Upload, RcloneExisting_Fail, Str8Lit("bucket/up/photos/sub/b.txt"), Str8Lit("C:\\my\\photos\\sub\\b.txt"), 5000000000));
-    Expect(!testReadNext());
+    FolderTransferResult result = testFinishFolder(&folder);
+    Expect(strstr(g_RcloneStub.lastListInput, "{\"fs\": \"C:\\\\my\\\\\", \"remote\": \"photos\", \"opt\": {\"recurse\": true"));
+    Expect(!result.error.size && !result.badNameCount && !result.failedCount);
+    Expect(result.isDirMarkerMissing);
+    ExpectEq(result.fileCount, 4);
+    const RcloneFile* added = testFindFolderFile(&result, Str32Lit("a.txt"));
+    const RcloneFile* changed = testFindFolderFile(&result, Str32Lit("sub/changed.txt"));
+    const RcloneFile* unreadable = testFindFolderFile(&result, Str32Lit("locked.txt"));
+    const RcloneFile* empty = testFindFolderFile(&result, Str32Lit("empty"));
+    Expect(added && added->match == RcloneMatch_LocalOnly && added->size == 3);
+    Expect(changed && changed->match == RcloneMatch_Differs && changed->size == 5000000000);
+    Expect(unreadable && unreadable->match == RcloneMatch_Differs);
+    Expect(empty && empty->isDir);
+    ExpectEq(g_TestTransfers.db.pending.size, 0);
     ExpectEq(g_RcloneStub.mkdirInputs[0], 0);
+
+    // NOTE: Nothing changed: nothing to send, not even a ".dir".
+    g_RcloneStub.comparison = "\"= a.txt\", \"- .dir\"";
+    g_RcloneStub.comparisonStatus = "1 differences found";
+    g_RcloneStub.tree = TEST_TREE_FILE("photos/a.txt", "a.txt", 3);
+    result = testFinishFolder(&folder);
+    Expect(!result.error.size && !result.fileCount && !result.isDirMarkerMissing);
     testRewindFolderResult();
     testEndTransfers();
 }
@@ -132,12 +169,20 @@ Test(FolderQueuesNothing)
     Expect(testOpenTransferFiles());
     g_RcloneStub.tree = TEST_TREE_FILE("photos/a.txt", "a.txt", 3);
 
-    // NOTE: A failed listing, with rclone's error.
+    // NOTE: A comparison that couldn't list a side: rclone reports what it saw, and the job succeeds.
     FolderTransfer folder = testMakeFolder(TransferDirection_Upload);
-    g_RcloneStub.error = "directory not found";
-    testUpdateFolder(&folder, 1.0);
-    FolderTransferResult result = testUpdateFolder(&folder, 1.25);
-    Expect(result.isFinished && str32Equals(result.error, Str32Lit("directory not found")));
+    g_RcloneStub.comparison = "\"+ a.txt\"";
+    g_RcloneStub.comparisonStatus = "directory not found";
+    FolderTransferResult result = testFinishFolder(&folder);
+    Expect(str32Equals(result.error, Str32Lit("directory not found")));
+    ExpectEq(result.fileCount, 0);
+    testRewindFolderResult();
+
+    // NOTE: A failed listing, with rclone's error.
+    FolderTransfer failed = testMakeFolder(TransferDirection_Download);
+    g_RcloneStub.error = "no such bucket";
+    result = testFinishFolder(&failed);
+    Expect(str32Equals(result.error, Str32Lit("no such bucket")));
     testRewindFolderResult();
 
     // NOTE: A canceled one.

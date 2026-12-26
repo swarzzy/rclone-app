@@ -1,6 +1,8 @@
 # Real app on a fresh s3-fake-server over TransferFixture.txt: start s3-fake-server.exe TransferFixture.txt 8093 300 in a
 # copy of the build folder, and delete the folder "folders" beside the app's exe. Downloads a folder, uploads it back
-# elsewhere, then downloads it again over the first copy: Skip keeps a changed file, Overwrite replaces it.
+# elsewhere, then downloads it again over the first copy: Skip keeps a changed file, Overwrite replaces it. Uploads the
+# changed folder again: only the changed files are asked about. Quits with their uploads waiting: continue with
+# FoldersRestart.txt.
 click "Add remote"
 wait "Remote setup/Endpoint" present
 click "Remote setup/Name"
@@ -53,11 +55,25 @@ wait sub present
 click sub
 wait remotes-test.ini present
 expect "2 entries" present
-# Change the file in S3: the local copy differs now.
+# Uploaded again unchanged: nothing is asked and nothing is queued.
 click ..
 wait empty present
 click ..
 wait old.txt present
+dialog "folders/tree"
+click "Upload folder..."
+wait "Reading folder/Cancel" present
+wait "Reading folder/Cancel" absent 5
+expect "File exists/Skip" absent
+expect "0 of 128 transfer slots" present
+click Transfers...
+wait "Transfers/Done" present
+click "Transfers/Done"
+wait "Transfer list/.dir[3]" present
+expect "Transfer list/.dir[4]" absent
+click "Transfers/Close"
+wait "Transfers/Close" absent
+# Change the file in S3: the local copy differs now.
 click ..
 wait batch present
 click "Edit remote"
@@ -113,10 +129,39 @@ click drop
 wait old.txt present
 dialog "folders/missing"
 click "Upload folder..."
-wait "Couldn't read missing: error in ListJSON: directory not found" present
+wait "Couldn't read missing: directory not found" present
 expect "0 of 128 transfer slots" present
-click "Edit remote"
-wait "Remote setup/Delete remote" present
-click "Remote setup/Delete remote"
-wait "No remotes" present
-expect-file remotes-test.ini ""
+# folders/tree/sub/remotes-test.ini differs from its copy in drop since the Overwrite above. Skip keeps the one in S3.
+dialog "folders/tree"
+click "Upload folder..."
+wait "File exists/Skip" present 5
+expect "File exists/Apply to remaining" absent
+click "File exists/Skip"
+wait "File exists/Skip" absent
+expect "0 of 128 transfer slots" present
+# Change a.txt too: put the other file over it.
+click ..
+wait batch present
+click tree
+wait sub present
+click sub
+wait remotes-test.ini present
+click remotes-test.ini
+dialog "folders/tree/a.txt"
+click Download...
+wait "File exists/Overwrite" present
+click "File exists/Overwrite"
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+click ..
+wait empty present
+click ..
+wait drop present
+click drop
+wait old.txt present
+dialog "folders/tree"
+click "Upload folder..."
+wait "File exists/1 more exist" present 5
+click "File exists/Apply to remaining"
+click "File exists/Overwrite"
+wait "2 of 128 transfer slots" present

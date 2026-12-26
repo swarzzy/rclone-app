@@ -29,6 +29,8 @@ MVP: a file browser for encrypted S3 storage. Encryption comes before the folder
    - List basics: multi-select, sorting by name, size and date, refresh, keyboard shortcuts.
 4. **Folders**
    - Done (#133): upload and download a folder with its subfolders, one transfer per file; uploads put a `.dir` in each.
+   - Done: uploading a folder again sends only new and changed files, and asks about the changed ones.
+   - The comparison needs MD5s, which rclone's crypt remotes don't have: encrypted remotes need another way to see changes.
    - Drop files and folders from Explorer to upload.
 5. **Versioning**
    - List a file's versions; restore one by copying it over the current one, so nothing is lost.

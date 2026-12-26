@@ -4,6 +4,8 @@
 #include "Strings.h"
 #include "Utf8.h"
 
+#include <stdlib.h>
+
 // NOTE: The local path of path (from the folder, "a/b") would mean another place: S3 allows any of these.
 static b32 folderIsPathUsable(Str32 path)
 {
@@ -33,8 +35,7 @@ static b32 folderIsPathUsable(Str32 path)
     return 1;
 }
 
-// NOTE: folder, separator, path (its "/" replaced by separator) and suffix, on stack. Size 0 when stack is full.
-static Str32 folderJoinPath(MemoryStack* stack, Str32 folder, u32 separator, Str32 path, Str32 suffix)
+Str32 folderJoinPath(MemoryStack* stack, Str32 folder, u32 separator, Str32 path, Str32 suffix)
 {
     Str32 result = {0};
     uptr length = folder.size + 1 + path.size + suffix.size;
@@ -66,18 +67,6 @@ static void folderCountQueued(FolderTransferResult* result, b32 isQueued)
     result->failedCount += !isQueued;
 }
 
-// NOTE: path is a subfolder's, from the folder, or empty for the folder itself.
-static void folderQueueDirMarker(const FolderTransfer* folder, TransferDb* db, MemoryStack* scratch, Str32 path, FolderTransferResult* result)
-{
-    MemoryStackMark mark = mmStackGetMark(scratch);
-    Str32 suffix = path.size ? Str32Lit("/.dir") : Str32Lit(".dir");
-    Str32 remotePath = folderJoinPath(scratch, folder->remotePath, '/', path, suffix);
-    b32 isQueued = tdbAppendPending(db, scratch, TransferDirection_Upload, RcloneExisting_Skip, folder->remoteName, remotePath,
-        folder->dirMarkerPath, 0);
-    folderCountQueued(result, isQueued);
-    mmStackRewind(scratch, mark);
-}
-
 static void folderQueueFile(const FolderTransfer* folder, TransferDb* db, MemoryStack* scratch, Str32 path, i64 size, FolderTransferResult* result)
 {
     MemoryStackMark mark = mmStackGetMark(scratch);
@@ -89,68 +78,91 @@ static void folderQueueFile(const FolderTransfer* folder, TransferDb* db, Memory
     mmStackRewind(scratch, mark);
 }
 
-// NOTE: The listed paths start with the listed folder's own path, listedPathLength characters, and a "/".
-static void folderQueueListing(const FolderTransfer* folder, TransferDb* db, MemoryStack* scratch, const RcloneListJob* job,
-    uptr listedPathLength, FolderTransferResult* result)
+// NOTE: file's path from the listed folder, whose own path has listedPathLength characters.
+static Str32 folderGetPathInside(const RcloneFile* file, uptr listedPathLength)
 {
-    b32 isUpload = folder->direction == TransferDirection_Upload;
-    if (isUpload)
+    Str32 path = {0};
+    if (file->path.size > listedPathLength)
     {
-        folderQueueDirMarker(folder, db, scratch, Str32Lit(""), result);
+        path.data = file->path.data + listedPathLength + 1;
+        path.size = file->path.size - listedPathLength - 1;
     }
-    else
+    return path;
+}
+
+static void folderLeaveOut(const RcloneFile* file, MemoryStack* scratch, FolderTransferResult* result)
+{
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    Str8 path = utf8FromStr32(scratch, file->path);
+    LogError("left out of the folder transfer: %.*s", (int)path.size, (char*)path.data);
+    mmStackRewind(scratch, mark);
+    result->badNameCount += 1;
+}
+
+static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, MemoryStack* scratch, const RcloneListJob* job, FolderTransferResult* result)
+{
+    b32 isTargetMade = rcMakeLocalFolder(scratch, folder->localPath, Str32Lit(""));
+    if (!isTargetMade)
     {
-        b32 isFolderMade = rcMakeLocalFolder(scratch, folder->localPath, Str32Lit(""));
-        if (!isFolderMade)
-        {
-            result->failedCount += 1;
-            return;
-        }
+        result->failedCount += 1;
+        return;
     }
 
     for (u32 i = 0; i < job->fileCount; i += 1)
     {
         const RcloneFile* file = &job->files[i];
-        Str32 path = {0};
-        if (file->path.size > listedPathLength)
-        {
-            path.data = file->path.data + listedPathLength + 1;
-            path.size = file->path.size - listedPathLength - 1;
-        }
-
+        Str32 path = folderGetPathInside(file, folder->remotePath.size);
         b32 isPathUsable = folderIsPathUsable(path);
-        b32 isDirMarker = str32Equals(file->name, Str32Lit(".dir"));
         if (!isPathUsable)
         {
-            MemoryStackMark mark = mmStackGetMark(scratch);
-            Str8 pathUtf8 = utf8FromStr32(scratch, file->path);
-            LogError("left out of the folder transfer: %.*s", (int)pathUtf8.size, (char*)pathUtf8.data);
-            mmStackRewind(scratch, mark);
-            result->badNameCount += 1;
-        }
-        else if (file->isDir && isUpload)
-        {
-            folderQueueDirMarker(folder, db, scratch, path, result);
+            folderLeaveOut(file, scratch, result);
         }
         else if (file->isDir)
         {
             b32 isFolderMade = rcMakeLocalFolder(scratch, folder->localPath, path);
             result->failedCount += !isFolderMade;
         }
-        else if (!isDirMarker)
+        else if (!str32Equals(file->name, Str32Lit(".dir")))
         {
             folderQueueFile(folder, db, scratch, path, file->size, result);
         }
     }
 }
 
-static uptr folderGetListedPathLength(const FolderTransfer* folder)
+static int folderComparePaths(const void* left, const void* right)
 {
-    if (folder->direction == TransferDirection_Download)
+    Str32 leftPath = ((const RcloneFile*)left)->path;
+    Str32 rightPath = ((const RcloneFile*)right)->path;
+    uptr commonSize = leftPath.size < rightPath.size ? leftPath.size : rightPath.size;
+    for (uptr i = 0; i < commonSize; i += 1)
     {
-        return folder->remotePath.size;
+        if (leftPath.data[i] != rightPath.data[i])
+        {
+            return leftPath.data[i] < rightPath.data[i] ? -1 : 1;
+        }
     }
+    return (leftPath.size > rightPath.size) - (leftPath.size < rightPath.size);
+}
 
+// NOTE: comparison's files are sorted by path. LocalOnly when path isn't in it.
+static RcloneMatch folderFindMatch(const RcloneListJob* comparison, Str32 path)
+{
+    RcloneFile key =
+    {
+        .path = path,
+    };
+    const RcloneFile* found = 0;
+    if (comparison->fileCount)
+    {
+        found = bsearch(&key, comparison->files, comparison->fileCount, sizeof(RcloneFile), folderComparePaths);
+    }
+    return found ? found->match : RcloneMatch_LocalOnly;
+}
+
+// NOTE: Keeps the listed files S3 doesn't have as they are, and the folders with no ".dir" there.
+static void folderKeepUploads(const FolderTransfer* folder, MemoryStack* scratch, RcloneListJob* listing, RcloneListJob* comparison,
+    FolderTransferResult* result)
+{
     // NOTE: A local listing starts with the folder's name.
     uptr nameLength = 0;
     while (nameLength < folder->localPath.size)
@@ -162,7 +174,40 @@ static uptr folderGetListedPathLength(const FolderTransfer* folder)
         }
         nameLength += 1;
     }
-    return nameLength;
+
+    if (comparison->fileCount)
+    {
+        qsort(comparison->files, comparison->fileCount, sizeof(RcloneFile), folderComparePaths);
+    }
+    RcloneMatch ownMarkerMatch = folderFindMatch(comparison, Str32Lit(".dir"));
+    result->isDirMarkerMissing = ownMarkerMatch == RcloneMatch_LocalOnly;
+    result->files = listing->files;
+    for (u32 i = 0; i < listing->fileCount; i += 1)
+    {
+        RcloneFile file = listing->files[i];
+        Str32 path = folderGetPathInside(&file, nameLength);
+        b32 isPathUsable = folderIsPathUsable(path);
+        if (!isPathUsable)
+        {
+            folderLeaveOut(&file, scratch, result);
+            continue;
+        }
+        if (!file.isDir && str32Equals(file.name, Str32Lit(".dir")))
+        {
+            continue;
+        }
+
+        MemoryStackMark mark = mmStackGetMark(scratch);
+        Str32 comparedPath = file.isDir ? folderJoinPath(scratch, path, '/', Str32Lit(".dir"), Str32Lit("")) : path;
+        file.path = path;
+        file.match = folderFindMatch(comparison, comparedPath);
+        mmStackRewind(scratch, mark);
+        if (file.match == RcloneMatch_LocalOnly || (file.match == RcloneMatch_Differs && !file.isDir))
+        {
+            result->files[result->fileCount] = file;
+            result->fileCount += 1;
+        }
+    }
 }
 
 // NOTE: The folder's own name is part of its local path, which the caller built from it.
@@ -178,16 +223,12 @@ static b32 folderIsRemoteNameUsable(Str32 remotePath)
     return folderIsPathUsable(name);
 }
 
-static void folderStartListing(const FolderTransfer* folder, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, RcloneListJob* job)
+// NOTE: Uploads compare first, downloads list.
+static void folderStart(const FolderTransfer* folder, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, RcloneListJob* job)
 {
-    if (folder->direction == TransferDirection_Upload)
-    {
-        rcListLocalTreeStart(scratch.first, scratch.second, folder->localPath, job);
-        return;
-    }
-
     RcloneS3Remote s3 = {0};
-    b32 isNameUsable = folderIsRemoteNameUsable(folder->remotePath);
+    b32 isUpload = folder->direction == TransferDirection_Upload;
+    b32 isNameUsable = isUpload || folderIsRemoteNameUsable(folder->remotePath);
     b32 isRemoteFound = xferFindS3Remote(remotes, remoteCount, folder->remoteName, &s3);
     if (!isNameUsable)
     {
@@ -198,6 +239,10 @@ static void folderStartListing(const FolderTransfer* folder, Scratch scratch, co
     {
         job->finished = 1;
         job->error = Str32Lit("its remote was removed or renamed");
+    }
+    else if (isUpload)
+    {
+        rcCompareStart(scratch.first, scratch.second, &s3, folder->localPath, folder->remotePath, job);
     }
     else
     {
@@ -214,6 +259,7 @@ FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratc
     }
 
     folder->lastPollTime = now;
+    b32 isUpload = folder->direction == TransferDirection_Upload;
     RcloneListJob job = {.id = folder->jobId};
     if (folder->jobId)
     {
@@ -221,7 +267,14 @@ FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratc
     }
     else
     {
-        folderStartListing(folder, scratch, remotes, remoteCount, &job);
+        folderStart(folder, scratch, remotes, remoteCount, &job);
+    }
+    if (isUpload && job.finished && !job.error.size && !folder->comparisonId)
+    {
+        // NOTE: The comparison gives no sizes and no empty folders: list the local folder too. rclone keeps the
+        // finished comparison for a minute, so it is read with the listing.
+        folder->comparisonId = job.id;
+        rcListLocalTreeStart(scratch.first, scratch.second, folder->localPath, &job);
     }
     folder->jobId = job.finished ? 0 : job.id;
     if (!job.finished)
@@ -231,11 +284,21 @@ FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratc
 
     result.isFinished = 1;
     result.error = job.error;
-    if (!job.error.size)
+    if (!job.error.size && isUpload)
     {
-        uptr listedPathLength = folderGetListedPathLength(folder);
-        folderQueueListing(folder, db, scratch.first, &job, listedPathLength, &result);
+        RcloneListJob comparison = {.id = folder->comparisonId};
+        rcListPoll(scratch.first, scratch.second, &comparison);
+        result.error = comparison.error;
+        if (!comparison.error.size)
+        {
+            folderKeepUploads(folder, scratch.first, &job, &comparison, &result);
+        }
     }
+    else if (!job.error.size)
+    {
+        folderQueueDownloads(folder, db, scratch.first, &job, &result);
+    }
+    folder->comparisonId = 0;
     return result;
 }
 

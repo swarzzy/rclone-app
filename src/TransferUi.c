@@ -32,6 +32,7 @@ typedef struct PendingTransfer
     RcloneExisting existing;
     b32 doesTargetExist; // NOTE: Cleared once the prompt answers for it.
     b32 isSkipped; // NOTE: Never a folder: skipping one skips only the files that exist in it.
+    uptr pendingOffset; // NOTE: Of an upload an earlier run left waiting.
 } PendingTransfer;
 
 typedef enum TransferTab
@@ -80,6 +81,8 @@ struct TransferUi
     u32 promptedTransferIndex; // NOTE: The pending transfer the overwrite prompt asks about.
     u32 queuedTransferIndex; // NOTE: The next pending transfer to queue, after the prompt.
     b32 isAnyQueued;
+    b32 wereWaitingChecked; // NOTE: The uploads an earlier run left waiting: once, before any transfer runs.
+    b32 isAskingAboutWaiting; // NOTE: The batch is those uploads. They are queued already.
     b32 isReadingFolder; // NOTE: queuedTransferIndex is a folder, and folder is its transfer.
     FolderTransfer folder;
     UiScroll readingScroll; // NOTE: Only pads the "Reading folder" window.
@@ -173,6 +176,7 @@ static void xferuiEndPending(TransferUi* transferUi)
     transferUi->pendingTransferCount = 0;
     transferUi->isOverwritePromptShown = 0;
     transferUi->isReadingFolder = 0;
+    transferUi->isAskingAboutWaiting = 0;
     mmStackRewind(transferUi->permanent, transferUi->pendingStart);
 }
 
@@ -200,14 +204,13 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
 }
 
 // NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending.
-static void xferuiAddPending(TransferUi* transferUi, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size, b32 isFolder, b32 doesTargetExist)
+static void xferuiAddPending(TransferUi* transferUi, TransferDirection direction, Str32 remotePath, Str32 localPath, uptr size, b32 isFolder, RcloneExisting existing, b32 doesTargetExist)
 {
     PendingTransfer pending =
     {
         .direction = direction,
         .isFolder = isFolder,
-        // NOTE: Nobody is asked about a folder that isn't there: a file that turns up in it anyway isn't replaced.
-        .existing = isFolder && !doesTargetExist ? RcloneExisting_Fail : RcloneExisting_Overwrite,
+        .existing = existing,
         .remotePath = appJoinText(transferUi->permanent, remotePath, Str32Lit("")),
         .localPath = appJoinText(transferUi->permanent, localPath, Str32Lit("")),
         .size = size,
@@ -224,14 +227,28 @@ static void xferuiAddPending(TransferUi* transferUi, TransferDirection direction
     }
 }
 
+static void xferuiReadFolder(TransferUi* transferUi, const PendingTransfer* pending)
+{
+    FolderTransfer folder =
+    {
+        .direction = pending->direction,
+        .existing = pending->existing,
+        .remoteName = transferUi->pendingRemoteName,
+        .remotePath = pending->remotePath,
+        .localPath = pending->localPath,
+    };
+    transferUi->folder = folder;
+    transferUi->isReadingFolder = 1;
+}
+
 static b32 xferuiWriteDirMarker(TransferUi* transferUi)
 {
     Str8 noBytes = {0};
     return sysWriteFile(transferUi->frame, transferUi->dirMarkerPath, noBytes);
 }
 
-// NOTE: Writes the batch to the transfer database, minus the skipped files, up to the next folder: that one has to be
-// read first, and xferuiUpdateFolder continues after it. The open folder's ".dir" goes last, when anything went.
+// NOTE: Writes the batch to the transfer database, minus the skipped files, up to the next folder to download: that one
+// has to be read first, and xferuiUpdateFolder continues after it. The open folder's ".dir" goes last, when anything went.
 static void xferuiQueuePending(TransferUi* transferUi)
 {
     MemoryStack* frame = transferUi->frame;
@@ -240,17 +257,7 @@ static void xferuiQueuePending(TransferUi* transferUi)
         PendingTransfer* pending = &transferUi->pendingTransfers[transferUi->queuedTransferIndex];
         if (pending->isFolder)
         {
-            FolderTransfer folder =
-            {
-                .direction = pending->direction,
-                .existing = pending->existing,
-                .remoteName = transferUi->pendingRemoteName,
-                .remotePath = pending->remotePath,
-                .localPath = pending->localPath,
-                .dirMarkerPath = utf8ToStr32(transferUi->permanent, transferUi->dirMarkerPath),
-            };
-            transferUi->folder = folder;
-            transferUi->isReadingFolder = 1;
+            xferuiReadFolder(transferUi, pending);
             return;
         }
         if (!pending->isSkipped)
@@ -321,19 +328,21 @@ static void xferuiShowFolderResult(TransferUi* transferUi, const FolderTransferR
     }
 }
 
-static void xferuiUpdateFolder(TransferUi* transferUi, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, f64 now)
+// NOTE: Drops the skipped uploads from the pending file. The others run from there.
+static void xferuiFinishWaiting(TransferUi* transferUi)
 {
-    FolderTransferResult result = folderUpdate(&transferUi->folder, &transferUi->db, scratch, remotes, remoteCount, now);
-    if (!result.isFinished)
+    for (u32 i = 0; i < transferUi->pendingTransferCount; i += 1)
     {
-        return;
+        if (transferUi->pendingTransfers[i].isSkipped)
+        {
+            TransferRecord record =
+            {
+                .pendingOffset = transferUi->pendingTransfers[i].pendingOffset,
+            };
+            tdbCancelPending(&transferUi->db, &record);
+        }
     }
-
-    xferuiShowFolderResult(transferUi, &result);
-    transferUi->isAnyQueued |= result.queuedCount != 0;
-    transferUi->isReadingFolder = 0;
-    transferUi->queuedTransferIndex += 1;
-    xferuiQueuePending(transferUi);
+    xferuiEndPending(transferUi);
 }
 
 // NOTE: Shows the overwrite prompt for the next existing target. When none is left, queues the batch.
@@ -349,7 +358,127 @@ static void xferuiContinuePending(TransferUi* transferUi)
         }
         transferUi->promptedTransferIndex += 1;
     }
+    if (transferUi->isAskingAboutWaiting)
+    {
+        xferuiFinishWaiting(transferUi);
+    }
+    else
+    {
+        xferuiQueuePending(transferUi);
+    }
+}
+
+// NOTE: Replaces the batch, the folder, by the files to upload from it.
+static void xferuiAddFolderFiles(TransferUi* transferUi, const FolderTransferResult* result)
+{
+    MemoryStack* frame = transferUi->frame;
+    const FolderTransfer* folder = &transferUi->folder;
+    uptr maxCount = (uptr)result->fileCount + 1;
+    transferUi->pendingTransferCount = 0;
+    transferUi->pendingTransfers = mmStackPushAligned(transferUi->permanent, maxCount * sizeof(PendingTransfer), _Alignof(PendingTransfer));
+    if (!transferUi->pendingTransfers)
+    {
+        transferUi->queueError = Str32Lit("Couldn't queue every file.");
+        return;
+    }
+
+    Str32 noPath = {0};
+    Str32 dirMarkerPath = utf8ToStr32(frame, transferUi->dirMarkerPath);
+    if (result->isDirMarkerMissing)
+    {
+        Str32 remotePath = folderJoinPath(frame, folder->remotePath, '/', noPath, Str32Lit(".dir"));
+        xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, dirMarkerPath, 0, 0, RcloneExisting_Skip, 0);
+    }
+    for (u32 i = 0; i < result->fileCount; i += 1)
+    {
+        const RcloneFile* file = &result->files[i];
+        MemoryStackMark mark = mmStackGetMark(frame);
+        if (file->isDir)
+        {
+            Str32 remotePath = folderJoinPath(frame, folder->remotePath, '/', file->path, Str32Lit("/.dir"));
+            xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, dirMarkerPath, 0, 0, RcloneExisting_Skip, 0);
+        }
+        else
+        {
+            Str32 remotePath = folderJoinPath(frame, folder->remotePath, '/', file->path, noPath);
+            Str32 localPath = folderJoinPath(frame, folder->localPath, '\\', file->path, noPath);
+            uptr size = file->size > 0 ? (uptr)file->size : 0;
+            b32 isChanged = file->match == RcloneMatch_Differs;
+            // NOTE: Nobody is asked about a new file: one that turns up in S3 meanwhile isn't replaced.
+            RcloneExisting existing = isChanged ? RcloneExisting_Overwrite : RcloneExisting_Fail;
+            xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, size, 0, existing, isChanged);
+        }
+        mmStackRewind(frame, mark);
+    }
+}
+
+static void xferuiUpdateFolder(TransferUi* transferUi, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, f64 now)
+{
+    FolderTransferResult result = folderUpdate(&transferUi->folder, &transferUi->db, scratch, remotes, remoteCount, now);
+    if (!result.isFinished)
+    {
+        return;
+    }
+
+    xferuiShowFolderResult(transferUi, &result);
+    transferUi->isReadingFolder = 0;
+    if (transferUi->folder.direction == TransferDirection_Upload)
+    {
+        xferuiAddFolderFiles(transferUi, &result);
+        xferuiContinuePending(transferUi);
+        return;
+    }
+    transferUi->isAnyQueued |= result.queuedCount != 0;
+    transferUi->queuedTransferIndex += 1;
     xferuiQueuePending(transferUi);
+}
+
+// NOTE: An answer to the overwrite prompt holds until the app exits: asks again about the uploads left from the last run.
+static void xferuiAskAboutWaiting(TransferUi* transferUi)
+{
+    TransferDb* db = &transferUi->db;
+    MemoryStack* frame = transferUi->frame;
+    uptr firstOffset = db->nextReadOffset;
+    TransferRecord record;
+    u32 count = 0;
+    b32 isFound = tdbReadNextPending(db, frame, &record);
+    while (isFound)
+    {
+        count += record.direction == TransferDirection_Upload && record.existing == RcloneExisting_Overwrite;
+        isFound = tdbReadNextPending(db, frame, &record);
+    }
+    db->nextReadOffset = firstOffset;
+    if (!count)
+    {
+        return;
+    }
+
+    Str32 noName = {0};
+    b32 isStarted = xferuiBeginPending(transferUi, count, noName);
+    if (!isStarted)
+    {
+        return;
+    }
+    transferUi->isAskingAboutWaiting = 1;
+    isFound = tdbReadNextPending(db, frame, &record);
+    while (isFound && transferUi->pendingTransferCount < count)
+    {
+        if (record.direction == TransferDirection_Upload && record.existing == RcloneExisting_Overwrite)
+        {
+            MemoryStackMark mark = mmStackGetMark(frame);
+            Str8 remotePathUtf8 = tdbGetRemotePath(&record);
+            Str8 localPathUtf8 = tdbGetLocalPath(&record);
+            Str32 remotePath = utf8ToStr32(frame, remotePathUtf8);
+            Str32 localPath = utf8ToStr32(frame, localPathUtf8);
+            PendingTransfer* pending = &transferUi->pendingTransfers[transferUi->pendingTransferCount];
+            xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, record.size, 0, record.existing, 1);
+            pending->pendingOffset = record.pendingOffset;
+            mmStackRewind(frame, mark);
+        }
+        isFound = tdbReadNextPending(db, frame, &record);
+    }
+    db->nextReadOffset = firstOffset;
+    xferuiContinuePending(transferUi);
 }
 
 TransferUpdateResult xferuiUpdate(TransferUi* transferUi, const TransferRemote* remotes, u32 remoteCount, f64 now)
@@ -359,6 +488,16 @@ TransferUpdateResult xferuiUpdate(TransferUi* transferUi, const TransferRemote* 
         .first = transferUi->frame,
         .second = transferUi->secondFrame,
     };
+    if (!transferUi->wereWaitingChecked)
+    {
+        transferUi->wereWaitingChecked = 1;
+        xferuiAskAboutWaiting(transferUi);
+    }
+    if (transferUi->isAskingAboutWaiting)
+    {
+        TransferUpdateResult noResult = {0};
+        return noResult;
+    }
     TransferUpdateResult result = xferUpdate(&transferUi->manager, &transferUi->db, scratch, remotes, remoteCount, now);
     if (transferUi->isReadingFolder)
     {
@@ -435,13 +574,15 @@ void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str32 remote
         Str8 localPathUtf8 = utf8FromStr32(frame, localPath);
         SysFileInfo local = sysGetFileInfo(frame, localPathUtf8);
         b32 doesTargetExist = entry->isDir ? local.isFolder : local.doesExist;
-        xferuiAddPending(transferUi, TransferDirection_Download, remotePath, localPath, entry->size, entry->isDir, doesTargetExist);
+        // NOTE: Nobody is asked about a folder that isn't there: a file that turns up in it anyway isn't replaced.
+        RcloneExisting existing = entry->isDir && !doesTargetExist ? RcloneExisting_Fail : RcloneExisting_Overwrite;
+        xferuiAddPending(transferUi, TransferDirection_Download, remotePath, localPath, entry->size, entry->isDir, existing, doesTargetExist);
         mmStackRewind(frame, mark);
     }
     xferuiContinuePending(transferUi);
 }
 
-static b32 xferuiHasEntryNamed(FileIndex* index, Str32 name, b32 isDir)
+static b32 xferuiHasFileNamed(FileIndex* index, Str32 name)
 {
     for (u32 i = 0; i < index->entryCount; i += 1)
     {
@@ -449,7 +590,7 @@ static b32 xferuiHasEntryNamed(FileIndex* index, Str32 name, b32 isDir)
         Str32 entryPath = fiGetEntryPath(index, entry);
         Str32 entryName = appGetLastPathPart(entryPath);
         b32 isSameName = str32Equals(entryName, name);
-        if (!entry->isDir == !isDir && isSameName)
+        if (!entry->isDir && isSameName)
         {
             return 1;
         }
@@ -484,14 +625,15 @@ void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteNa
         Str32 name = xferuiGetLastLocalPathPart(localPath);
         SysFileInfo localFile = sysGetFileInfo(frame, paths[i]);
         Str32 remotePath = appJoinText(frame, dirPrefix, name);
-        b32 doesTargetExist = xferuiHasEntryNamed(index, name, 0);
-        xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, localFile.size, 0, doesTargetExist);
+        b32 doesTargetExist = xferuiHasFileNamed(index, name);
+        xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, localFile.size, 0, RcloneExisting_Overwrite, doesTargetExist);
         mmStackRewind(frame, mark);
     }
     xferuiContinuePending(transferUi);
 }
 
-// NOTE: The chosen folder goes into the open folder under its own name.
+// NOTE: The chosen folder goes into the open folder under its own name. It is compared first: only new and changed files
+// go, and only the changed ones are asked about.
 void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str32 remoteName)
 {
     MemoryStack* frame = transferUi->frame;
@@ -527,9 +669,13 @@ void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str32 rem
         transferUi->pendingDirMarkerPath = appJoinText(transferUi->permanent, dirPrefix, Str32Lit(".dir"));
     }
     Str32 remotePath = appJoinText(frame, dirPrefix, name);
-    b32 doesTargetExist = xferuiHasEntryNamed(index, name, 1);
-    xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, 0, 1, doesTargetExist);
-    xferuiContinuePending(transferUi);
+    xferuiAddPending(transferUi, TransferDirection_Upload, remotePath, localPath, 0, 1, RcloneExisting_Fail, 0);
+    if (!transferUi->pendingTransferCount)
+    {
+        xferuiEndPending(transferUi);
+        return;
+    }
+    xferuiReadFolder(transferUi, &transferUi->pendingTransfers[0]);
 }
 
 // NOTE: Where the file goes, as the user knows it: the local path, or the remote one.
@@ -582,6 +728,14 @@ static void xferuiDrawOverwritePrompt(TransferUi* transferUi, UiContext* ui)
             answered->doesTargetExist = 0;
         }
         xferuiContinuePending(transferUi);
+    }
+    else if (shouldCancelAll && transferUi->isAskingAboutWaiting)
+    {
+        for (u32 i = 0; i < transferUi->pendingTransferCount; i += 1)
+        {
+            transferUi->pendingTransfers[i].isSkipped = 1;
+        }
+        xferuiFinishWaiting(transferUi);
     }
     else if (shouldCancelAll)
     {
