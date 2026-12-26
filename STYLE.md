@@ -100,6 +100,8 @@ rListReset(&list, clip);
 
 ## Memory and strings
 
+This section is about the app. Development tools (`svg-to-png`, `png-to-sdf`) are simple programs on the C library: `malloc`, `stdio`, none of our stacks or platform layer.
+
 No `malloc` or `free`. Memory is `VirtualAlloc` pages carved by stacks and block allocators (`Memory.h`).
 
 - The main tool is a stack: a bump allocator over reserved pages, committed as it grows, with mark and rewind. One permanent stack, one frame stack rewound every frame, one per rclone job that dies with it. Scratch work is a mark and rewind on the frame stack.
@@ -126,7 +128,7 @@ Layers talk through a few plain functions and structs.
 None. Every target compiles with `/W4 /WX` and links with `/WX` (clang: `-Wall -Wextra -Werror`, `--fatal-warnings`); the C# build program also treats warnings as errors.
 
 - Fix the cause. A warning that is truly noise is disabled in the build program, one at a time (`/wdNNNN`, or a define like `_CRT_SECURE_NO_WARNINGS`).
-- No `#pragma warning(disable)` in our code. Only a vendored header may be wrapped in `#pragma warning(push, 0)` / `pop`.
+- No `#pragma warning(disable)` in our code. Only a vendored header may be wrapped in `#pragma warning(push, 0)` / `pop`, with a `disable` inside for a warning that level 0 leaves on.
 
 ## Dependencies
 

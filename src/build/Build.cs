@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,6 +18,21 @@ namespace RcloneApp
         const string TempBuildDirectory = "build/temp";
         const string ObjectFilesDirectory = "build/temp/obj";
         const string ShadersDirectory = "build/temp/shaders";
+        const string SvgToPngName = "svg-to-png";
+        const string PngToSdfName = "png-to-sdf";
+        const string IconSourcesDirectory = "src/icons";
+        const string IconImagesDirectory = "build/temp/icons";
+        const string IconsDirectory = "assets/icons";
+        const string DebugIconsHeader = "src/DebugIcons.h";
+        // NOTE: 48 distance field texels at png-to-sdf's 16 pixels each; its padding makes them the UI atlas's 64.
+        const int IconImageHeight = 768;
+
+        // NOTE: The debug overlay's icons go into DebugIcons.h instead of assets/icons.
+        static readonly (string Icon, string ArrayName)[] DebugIcons =
+        {
+            ("maximize", "g_DebugWindowMaximizePng"),
+            ("close", "g_DebugWindowClosePng"),
+        };
 
         // NOTE: Shaders are compiled to C byte arrays (fxc /Fh) and linked into the exe; no runtime compiler, no shader files to ship.
         static readonly (string Source, string Entry, string Profile, string Name)[] Shaders =
@@ -26,14 +43,16 @@ namespace RcloneApp
             ("src/shaders/Basic.hlsl", "psDistanceFieldOld", "ps_4_0", "DistanceFieldOldPS"),
         };
 
-        // Usage: build.bat [debug|release] [tests] [msvc|clang]. Debug and msvc by default.
+        // Usage: build.bat [debug|release] [tests|icons] [msvc|clang]. Debug and msvc by default.
         // Builds the app and the playground (the UI framework's test screen) into the same folder.
         // "tests" builds the test runner instead and runs it; the exit code is the runner's.
+        // "icons" builds the icon tools instead and makes assets/icons and DebugIcons.h again from src/icons.
         // "clang" builds with llvm-mingw (x86_64-w64-mingw32-clang must be on PATH); shaders still go through fxc.
         public static async Task<int> Main(string[] args)
         {
             var buildMode = BuildMode.Debug;
             var tests = false;
+            var icons = false;
             var toolchain = Toolchain.Msvc;
             foreach (var arg in args)
             {
@@ -45,6 +64,10 @@ namespace RcloneApp
                 {
                     tests = true;
                 }
+                else if (arg.Equals("icons", StringComparison.OrdinalIgnoreCase))
+                {
+                    icons = true;
+                }
                 else if (arg.Equals("clang", StringComparison.OrdinalIgnoreCase))
                 {
                     toolchain = Toolchain.Clang;
@@ -55,9 +78,14 @@ namespace RcloneApp
                 }
                 else if (!arg.Equals("debug", StringComparison.OrdinalIgnoreCase))
                 {
-                    Console.Error.WriteLine($"Unknown argument \"{arg}\". Usage: build.bat [debug|release] [tests] [msvc|clang]");
+                    Console.Error.WriteLine($"Unknown argument \"{arg}\". Usage: build.bat [debug|release] [tests|icons] [msvc|clang]");
                     return 1;
                 }
+            }
+            if (tests && icons)
+            {
+                Console.Error.WriteLine("Build tests and icons one at a time");
+                return 1;
             }
 
             // NOTE: Clang builds get their own folder, so one toolchain's build never silently replaces the other's.
@@ -74,7 +102,10 @@ namespace RcloneApp
 
             var version = await GetVersion(CancellationToken.None);
 
-            var what = tests ? TestsName : $"{AppName}, {PlaygroundName} and {FakeServerName}";
+            var resultNames = tests ? new[] { TestsName }
+                : icons ? new[] { SvgToPngName, PngToSdfName }
+                : new[] { AppName, PlaygroundName, FakeServerName };
+            var what = string.Join(", ", resultNames);
             Console.WriteLine($"Building {what} ({buildMode}, {toolchain}, Version: {version})");
 
             Directory.CreateDirectory(RootDirectory);
@@ -87,6 +118,12 @@ namespace RcloneApp
                 if (tests)
                 {
                     await BuildTestsAsync(compiler, buildMode, CancellationToken.None);
+                }
+                else if (icons)
+                {
+                    await BuildToolAsync(compiler, buildMode, SvgToPngName, "src/SvgToPng.c", CancellationToken.None);
+                    await BuildToolAsync(compiler, buildMode, PngToSdfName, "src/PngToSdf.c", CancellationToken.None);
+                    await MakeIconsAsync(CancellationToken.None);
                 }
                 else
                 {
@@ -102,7 +139,6 @@ namespace RcloneApp
                 return 1;
             }
 
-            var resultNames = tests ? new[] { TestsName } : new[] { AppName, PlaygroundName, FakeServerName };
             foreach (var resultName in resultNames)
             {
                 CopyResults(outputBuildDirectory, new[]
@@ -110,6 +146,12 @@ namespace RcloneApp
                     $"{resultName}.exe",
                     $"{resultName}.pdb",
                 });
+            }
+
+            if (icons)
+            {
+                timer.Dispose();
+                return 0;
             }
 
             // NOTE: Built by librclone/BuildRclone.cs and committed (Git LFS). The app and the tests load it from next to the exe.
@@ -318,6 +360,63 @@ namespace RcloneApp
             task.Sources.Add("src/S3FakeServer.c");
 
             await compiler.CompileAsync(task, token).Unwrap();
+        }
+
+        private static async Task BuildToolAsync(Compiler compiler, BuildMode buildMode, string name, string source, CancellationToken token)
+        {
+            var task = new BuildTask();
+            task.TaskName = $"{name} Executable";
+            task.Language = Language.C;
+            task.OutputType = OutputType.Executable;
+            task.ResultName = name;
+
+            AddCommonDefines(task, buildMode);
+            task.IncludeDirectories.Add("src");
+            task.IncludeDirectories.Add("ext");
+
+            // NOTE: Unity build: the source includes what it needs.
+            task.Sources.Add(source);
+
+            await compiler.CompileAsync(task, token).Unwrap();
+        }
+
+        private static async Task MakeIconsAsync(CancellationToken token)
+        {
+            Directory.CreateDirectory(IconImagesDirectory);
+            // NOTE: Full paths: Windows doesn't start a program from a relative path with forward slashes.
+            var svgToPng = Path.GetFullPath($"{TempBuildDirectory}/{SvgToPngName}.exe");
+            var pngToSdf = Path.GetFullPath($"{TempBuildDirectory}/{PngToSdfName}.exe");
+            foreach (var svg in Directory.GetFiles(IconSourcesDirectory, "*.svg"))
+            {
+                var name = Path.GetFileNameWithoutExtension(svg);
+                var isDebugIcon = Array.Exists(DebugIcons, debugIcon => debugIcon.Icon == name);
+                var image = $"{IconImagesDirectory}/{name}.png";
+                var field = isDebugIcon ? $"{IconImagesDirectory}/{name}-sdf.png" : $"{IconsDirectory}/{name}.png";
+                await Utils.ExecuteCommandAsync($"Render {name}", svgToPng, $"{svg} {image} {IconImageHeight}", token).Unwrap();
+                await Utils.ExecuteCommandAsync($"Distance field {name}", pngToSdf, $"{image} {field}", token).Unwrap();
+            }
+            WriteDebugIconsHeader();
+        }
+
+        private static void WriteDebugIconsHeader()
+        {
+            const int bytesPerLine = 20;
+            var header = new StringBuilder();
+            header.Append("#pragma once\n\n#include \"Base.h\"\n\n");
+            header.Append("// Written by build.bat icons from src/icons. The debug overlay's window icons, compiled in so the overlay needs no files\n");
+            header.Append("// beside the exe: PNG files like the ones in assets/icons.\n");
+            foreach (var (icon, arrayName) in DebugIcons)
+            {
+                var png = File.ReadAllBytes($"{IconImagesDirectory}/{icon}-sdf.png");
+                header.Append($"\nstatic const u8 {arrayName}[] =\n{{\n");
+                for (int start = 0; start < png.Length; start += bytesPerLine)
+                {
+                    var line = new ArraySegment<byte>(png, start, Math.Min(bytesPerLine, png.Length - start));
+                    header.Append("    " + string.Join(", ", line.Select(value => $"0x{value:x2}")) + ",\n");
+                }
+                header.Append("};\n");
+            }
+            File.WriteAllText(DebugIconsHeader, header.ToString());
         }
 
         private static async Task BuildTestsAsync(Compiler compiler, BuildMode buildMode, CancellationToken token)
