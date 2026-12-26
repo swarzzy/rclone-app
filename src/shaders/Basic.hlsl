@@ -37,7 +37,8 @@ float4 psMain(VsOut input) : SV_Target
 // NOTE: DrawShader_DistanceField, for SDF glyphs and icons: the R channel is 128/255 on the outline and changes by 32/255 per
 // texel (RENDER_DISTANCE_PER_TEXEL). The edge's width comes from the UVs, not from the distance's own derivatives: those are
 // wrong where two edges are closer than a pixel or two (thin stems, corners). Averages 4 samples per pixel in a rotated grid,
-// each with an edge half a pixel wide.
+// each with an edge a quarter of a pixel wide: the samples are that far apart on x and y, so an edge on a pixel's border stays
+// sharp.
 float4 psDistanceField(VsOut input) : SV_Target
 {
     static const float2 offsets[4] =
@@ -52,7 +53,7 @@ float4 psDistanceField(VsOut input) : SV_Target
     float2 textureSize;
     tex.GetDimensions(textureSize.x, textureSize.y);
     float texelsPerPixel = dot((abs(uvPerPixelX) + abs(uvPerPixelY)) * textureSize, 0.5);
-    float width = 0.5 * texelsPerPixel * 32.0 / 255.0;
+    float width = 0.25 * texelsPerPixel * 32.0 / 255.0;
     float coverage = 0.0;
     for (uint i = 0; i < 4; i += 1)
     {
