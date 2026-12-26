@@ -77,7 +77,7 @@ typedef struct AppState
     // NOTE: permanent lives as long as the app. frame and secondFrame are rewound after every update.
     MemoryStack permanent;
     MemoryStack frame;
-    MemoryStack secondFrame; // NOTE: Scratch beside frame, for results left while frame is scratch (Scratch).
+    MemoryStack secondFrame; // NOTE: For results that must outlive a rewind of frame, such as rclone's error text.
     TextContext* text;
     TextFont* font;
     UiContext* ui;
