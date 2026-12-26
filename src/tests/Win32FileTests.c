@@ -1,3 +1,5 @@
+#define MM_SCOPE_NAME "Win32FileTests"
+
 // NOTE: Saved keys decrypt only with this ID. If this fails, undo the change to the generator; never update the bytes.
 Test(ProtectTextAppIdNeverChanges)
 {
@@ -71,3 +73,5 @@ Test(ProtectTextRejectsBadInput)
     Expect(!sysProtectText(&none, Str8Lit("secret"), &result));
     Expect(!sysUnprotectText(&none, protectedText, &result));
 }
+
+#undef MM_SCOPE_NAME

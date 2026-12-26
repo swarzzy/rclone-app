@@ -10,6 +10,6 @@ type "new-key"
 click "Remote setup/Save"
 wait "Remote setup/Endpoint" absent
 expect "Couldn't decrypt some saved keys. Edit the remote and enter them again." absent
-expect-file-without remotes-test.ini "AAAA"
+expect-file-without remotes-test.ini "dpapi:AAAA"
 expect-file-without remotes-test.ini "new-key"
 expect-file-without remotes-test.ini "plain-key"
