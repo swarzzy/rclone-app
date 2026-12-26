@@ -1,90 +1,78 @@
-# Second launch, same exe and server as Transfers.txt.
+# Second launch, same exe and server as Transfers.txt. The 3 downloads it left run first.
 wait drop present
+expect "3 of 128 transfer slots" present
 click Transfers...
-wait "Transfers/Done" present
+wait "Transfer list/file10.txt" present
+expect "Transfer list/file1.txt" absent
+expect "Transfer list/Down[2]" present
 click "Transfers/Done"
-wait "Transfer list/remotes-test.ini" present
-expect "Transfer list/.dir" present
+wait "Transfer list/file1.txt" present
+expect "Transfer list/remotes-test.ini" present
 click "Transfers/Close"
 wait "Transfers/Close" absent
+wait "0 of 128 transfer slots" present 10
+# An existing name asks first. Skip queues nothing. Overwrite queues it and the missing .dir: the fourth one fails.
 click drop
-wait remotes-test.ini present
-# The same name again asks first. Skip queues nothing; the folder has its .dir now.
-dialog "remotes-test.ini"
+wait old.txt present
+dialog "old.txt"
 click Upload...
 wait "File exists/Skip" present
 expect "File exists/Apply to remaining" absent
 click "File exists/Skip"
 wait "File exists/Skip" absent
-expect "0 running, 0 queued" present
-expect "92 B of 92 B" present
-dialog "remotes-test.ini"
+expect "0 of 128 transfer slots" present
+dialog "old.txt"
 click Upload...
 wait "File exists/Overwrite" present
 click "File exists/Overwrite"
-wait "184 B of 184 B" present 10
-wait Loading... absent
-# Download it back and compare the bytes; again, and the local file asks first.
-click remotes-test.ini
-wait "1 selected (92 B) - 2 entries" present
-dialog "downloads\\remotes-copy.ini"
-click Download...
-wait "276 B of 276 B" present 10
-expect-file downloads/remotes-copy.ini "[Fake]\nendpoint=http://127.0.0.1:8092\nregion=\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
-dialog "downloads\\remotes-copy.ini"
-click Download...
-wait "File exists/Overwrite" present
-click "File exists/Overwrite"
-wait "368 B of 368 B" present 10
-expect-file downloads/remotes-copy.ini "[Fake]\nendpoint=http://127.0.0.1:8092\nregion=\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
-# 12 files: 4 run at a time. Cancel a queued one.
+wait "2 of 128 transfer slots" present
+click Transfers...
+wait "Transfers/Failed" present
+click "Transfers/Failed"
+wait "Transfer list/old.txt" present 5
+expect "Transfer list/failed" present
+expect "Transfer list/.dir" absent
+click "Transfers/Close"
+wait "Transfers/Close" absent
+wait "0 of 128 transfer slots" present 5
+# Three existing names: skip them all with one answer, then cancel all, then overwrite one and skip the rest.
 click ..
 wait batch present
 click batch
 wait file1.txt present
-click file1.txt
-click file9.txt shift
-wait "12 selected (36 B) - 12 entries" present
-dialog "downloads\\batch"
-click Download...
-wait "4 running, 8 queued" present
-# While transfers wait or run, the remote can't change: its name shows in a disabled button.
-expect Remote absent
-expect Fake present
-click "Edit remote"
-frames 2
-expect "Remote setup/Name" absent
-click Transfers...
-wait "Transfer list/Cancel[5]" present
-click "Transfer list/Cancel[5]"
-click "Transfers/Failed"
-wait "Transfer list/canceled" present
-wait "0 running, 0 queued" present 20
-expect "Transfer list/failed" absent
-expect "Transfer list/Retry" absent
-click "Transfers/Clear"
-wait "Transfers/No transfers." present
-click "Transfers/Done"
-wait "Transfers/No transfers." present
-expect "0 B of 0 B" present
-click "Transfers/Close"
-wait "Transfers/Close" absent
-# The same 12 again: skip the 11 existing targets. Only the canceled one runs.
-dialog "downloads\\batch"
-click Download...
-wait "File exists/Apply to remaining" present
-expect "File exists/10 more exist" present
+dialog "file1.txt\nfile2.txt\nfile3.txt"
+click Upload...
+wait "File exists/2 more exist" present
 click "File exists/Apply to remaining"
 expect "File exists/Apply to remaining" value 1
 click "File exists/Skip"
 wait "File exists/Skip" absent
-wait "3 B of 3 B" present 10
-expect "0 running, 0 queued" present
-click Transfers...
-wait "Transfers/Clear" present
-click "Transfers/Clear"
-click "Transfers/Close"
-wait "Transfers/Close" absent
+expect "0 of 128 transfer slots" present
+dialog "file1.txt\nfile2.txt\nfile3.txt"
+click Upload...
+wait "File exists/Cancel all" present
+click "File exists/Cancel all"
+wait "File exists/Cancel all" absent
+expect "0 of 128 transfer slots" present
+dialog "file1.txt\nfile2.txt\nfile3.txt"
+click Upload...
+wait "File exists/2 more exist" present
+click "File exists/Overwrite"
+wait "File exists/1 more exist" present
+click "File exists/Apply to remaining"
+click "File exists/Skip"
+wait "File exists/Skip" absent
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+# A download onto a local file asks too.
+click file1.txt
+wait "1 selected (3 B) - 12 entries" present
+dialog "remotes-test.ini"
+click Download...
+wait "File exists/Overwrite" present
+click "File exists/Overwrite"
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
 click "Edit remote"
 wait "Remote setup/Delete remote" present
 click "Remote setup/Delete remote"

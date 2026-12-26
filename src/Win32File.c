@@ -61,6 +61,16 @@ SysFile sysOpenFile(MemoryStack* scratch, Str8 path)
     return result;
 }
 
+void sysCloseFile(SysFile* file)
+{
+    if (file->handle)
+    {
+        CloseHandle(file->handle);
+    }
+    SysFile closed = {0};
+    *file = closed;
+}
+
 static b32 win32Seek(SysFile file, uptr offset)
 {
     LARGE_INTEGER position;

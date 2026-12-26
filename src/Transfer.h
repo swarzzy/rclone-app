@@ -27,5 +27,3 @@ typedef struct TransferManager
 
 // now is from sysGetSeconds. Returns 1 while a transfer runs: keep updating.
 b32 xferUpdate(TransferManager* manager, TransferDb* db, MemoryStack* scratch, f64 now);
-Str8 xferGetRemotePath(const TransferRecord* record);
-Str8 xferGetLocalPath(const TransferRecord* record);

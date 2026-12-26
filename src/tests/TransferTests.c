@@ -1,0 +1,381 @@
+// Transfer file and slot tests (TransferDb.c, Transfer.c), on real files in the working directory.
+
+typedef enum TestTransferFile
+{
+    TestTransferFile_Pending,
+    TestTransferFile_Done,
+    TestTransferFile_Failed,
+    TestTransferFile_Count
+} TestTransferFile;
+
+static const Str8 g_TestTransferPaths[TestTransferFile_Count] =
+{
+    [TestTransferFile_Pending] = {.data = (u8*)"test-pending.jsonl", .size = sizeof("test-pending.jsonl") - 1},
+    [TestTransferFile_Done] = {.data = (u8*)"test-done.jsonl", .size = sizeof("test-done.jsonl") - 1},
+    [TestTransferFile_Failed] = {.data = (u8*)"test-failed.jsonl", .size = sizeof("test-failed.jsonl") - 1},
+};
+
+typedef struct TestTransfers
+{
+    MemoryStack scratch;
+    TransferDb db;
+    TransferManager manager;
+    TransferRecord record;
+    TransferRecord latest[XFER_SLOT_COUNT];
+} TestTransfers;
+
+// NOTE: Big: kept off the C stack.
+static TestTransfers g_TestTransfers;
+
+static b32 testOpenTransferFiles(void)
+{
+    return tdbOpen(&g_TestTransfers.db, &g_TestTransfers.scratch, g_TestTransferPaths[TestTransferFile_Pending],
+        g_TestTransferPaths[TestTransferFile_Done], g_TestTransferPaths[TestTransferFile_Failed]);
+}
+
+static void testCloseTransferFiles(void)
+{
+    sysCloseFile(&g_TestTransfers.db.pending);
+    sysCloseFile(&g_TestTransfers.db.done);
+    sysCloseFile(&g_TestTransfers.db.failed);
+}
+
+static b32 testWriteTransferFile(TestTransferFile file, Str8 content)
+{
+    SysFile handle = sysOpenFile(&g_TestTransfers.scratch, g_TestTransferPaths[file]);
+    b32 ok = sysAppendFile(&handle, content);
+    sysCloseFile(&handle);
+    return ok;
+}
+
+static void testDeleteTransferFiles(void)
+{
+    for (u32 i = 0; i < TestTransferFile_Count; i += 1)
+    {
+        DeleteFileA((char*)g_TestTransferPaths[i].data);
+    }
+}
+
+// NOTE: Starts without files, an empty database and an empty manager. End with testEndTransfers.
+static void testBeginTransfers(void)
+{
+    memset(&g_TestTransfers, 0, sizeof(g_TestTransfers));
+    g_TestTransfers.scratch = mmStackReserve(Megabytes(16));
+    testDeleteTransferFiles();
+}
+
+static void testEndTransfers(void)
+{
+    testCloseTransferFiles();
+    ExpectEq(g_TestTransfers.scratch.used, 0);
+    sysFreePages(g_TestTransfers.scratch.memory);
+    testDeleteTransferFiles();
+}
+
+static b32 testReadNext(void)
+{
+    return tdbReadNextPending(&g_TestTransfers.db, &g_TestTransfers.scratch, &g_TestTransfers.record);
+}
+
+static b32 testAppendNumbered(u32 number)
+{
+    u32 path[] = {'b', '/', 'f', '0' + number / 100, '0' + number / 10 % 10, '0' + number % 10};
+    Str32 remotePath =
+    {
+        .data = path,
+        .size = ArrayCount(path),
+    };
+    return tdbAppendPending(&g_TestTransfers.db, &g_TestTransfers.scratch, TransferDirection_Upload, remotePath, Str32Lit("C:\\f"), number);
+}
+
+static b32 testStr8Is(Str8 value, Str8 expected)
+{
+    return value.size == expected.size && !memcmp(value.data, expected.data, value.size);
+}
+
+static b32 testRecordIs(const TransferRecord* record, TransferDirection direction, Str8 remotePath, Str8 localPath, uptr size)
+{
+    return record->direction == direction && testStr8Is(tdbGetRemotePath(record), remotePath) &&
+        testStr8Is(tdbGetLocalPath(record), localPath) && record->size == size;
+}
+
+Test(TransferDbPending)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    Expect(testOpenTransferFiles());
+    Expect(!testReadNext());
+
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("bucket/a \"1\".txt"), Str32Lit("C:\\a.txt"), 5));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Download, Str32Lit("bucket/\u0444\U0001f600"), Str32Lit("D:\\\u0444"), 5000000000));
+    Expect(testReadNext());
+    Expect(testRecordIs(&g_TestTransfers.record, TransferDirection_Upload, Str8Lit("bucket/a \"1\".txt"), Str8Lit("C:\\a.txt"), 5));
+    Expect(testReadNext());
+    Expect(testRecordIs(&g_TestTransfers.record, TransferDirection_Download, Str8Lit("bucket/\u0444\U0001f600"), Str8Lit("D:\\\u0444"), 5000000000));
+    Expect(!testReadNext());
+
+    // NOTE: Appending continues after everything was read, and a new run starts from the first line again.
+    Expect(testAppendNumbered(7));
+    Expect(testReadNext());
+    ExpectEq(g_TestTransfers.record.size, 7);
+    testCloseTransferFiles();
+    Expect(testOpenTransferFiles());
+    Expect(testReadNext());
+    ExpectEq(g_TestTransfers.record.size, 5);
+    Expect(!db->hasReadError && !db->hasWriteError);
+    testEndTransfers();
+}
+
+Test(TransferDbPathLimit)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    Expect(testOpenTransferFiles());
+
+    // NOTE: Control characters take the most room in JSON: the longest line there is must still read back.
+    static u32 characters[TDB_RECORD_TEXT_SIZE];
+    for (u32 i = 0; i < ArrayCount(characters); i += 1)
+    {
+        characters[i] = 1;
+    }
+    Str32 longPath =
+    {
+        .data = characters,
+        .size = TDB_RECORD_TEXT_SIZE - 1,
+    };
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, longPath, Str32Lit("a"), UINT32_MAX));
+    Expect(testReadNext());
+    ExpectEq(g_TestTransfers.record.remotePathSize, TDB_RECORD_TEXT_SIZE - 1);
+    ExpectEq(g_TestTransfers.record.text[TDB_RECORD_TEXT_SIZE - 1], 'a');
+
+    uptr size = db->pending.size;
+    longPath.size += 1;
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, longPath, Str32Lit("a"), 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit(""), Str32Lit("a"), 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, Str32Lit("a"), Str32Lit(""), 0));
+    ExpectEq(db->pending.size, size);
+    testEndTransfers();
+}
+
+Test(TransferDbDamagedLines)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    // NOTE: Skipped lines: not JSON, a missing field, an unknown direction, an empty line. The last line is half-written.
+    Str8 content = Str8Lit("garbage\n"
+                           "{\"isFinished\":0,\"direction\":\"upload\",\"remote\":\"b/x\",\"local\":\"x\"}\n"
+                           "{\"isFinished\":0,\"direction\":\"sideways\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1}\n"
+                           "\n"
+                           "{\"isFinished\":1,\"direction\":\"upload\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2}\n"
+                           "{\"isFinished\":0,\"direction\":\"upload\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":3}\n");
+    Str8 torn = Str8Lit("{\"isFinished\":0,\"dir");
+    Expect(testWriteTransferFile(TestTransferFile_Pending, str8Concat(&g_TestTransfers.scratch, content, torn)));
+    MemoryStackMark empty = {0};
+    mmStackRewind(&g_TestTransfers.scratch, empty);
+
+    Expect(testOpenTransferFiles());
+    ExpectEq(db->pending.size, content.size);
+    Expect(testAppendNumbered(4));
+    Expect(testReadNext());
+    ExpectEq(g_TestTransfers.record.size, 3);
+    Expect(db->hasReadError);
+    Expect(testReadNext());
+    ExpectEq(g_TestTransfers.record.size, 4);
+    Expect(!testReadNext());
+    testEndTransfers();
+}
+
+Test(TransferDbForeignFile)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    // NOTE: No line is this long, so the file isn't ours: it stays as it is, and the other two still work.
+    static u8 foreign[TDB_MAX_LINE_SIZE + 1];
+    memset(foreign, 'x', sizeof(foreign));
+    Str8 content =
+    {
+        .data = foreign,
+        .size = sizeof(foreign),
+    };
+    Expect(testWriteTransferFile(TestTransferFile_Done, content));
+    Expect(!testOpenTransferFiles());
+    Expect(testAppendNumbered(1));
+    Expect(testAppendNumbered(2));
+    Expect(testReadNext());
+    tdbAppendDone(db, scratch, &g_TestTransfers.record);
+    Expect(db->hasWriteError);
+    Expect(testReadNext());
+    db->hasWriteError = 0;
+    tdbAppendFailed(db, scratch, &g_TestTransfers.record);
+    Expect(!db->hasWriteError);
+    ExpectEq(tdbReadLatestDone(db, scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 0);
+    ExpectEq(tdbReadLatestFailed(db, scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 1);
+
+    // NOTE: The one that couldn't be saved runs again after a restart.
+    testCloseTransferFiles();
+    Expect(!testOpenTransferFiles());
+    Expect(testReadNext());
+    ExpectEq(g_TestTransfers.record.size, 1);
+    Expect(!testReadNext());
+    WIN32_FILE_ATTRIBUTE_DATA attributes;
+    Expect(GetFileAttributesExA((char*)g_TestTransferPaths[TestTransferFile_Done].data, GetFileExInfoStandard, &attributes));
+    ExpectEq(attributes.nFileSizeLow, sizeof(foreign));
+    testEndTransfers();
+}
+
+Test(TransferDbLatest)
+{
+    testBeginTransfers();
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    TransferRecord* latest = g_TestTransfers.latest;
+    Expect(testOpenTransferFiles());
+    ExpectEq(tdbReadLatestDone(db, scratch, latest, XFER_SLOT_COUNT), 0);
+    for (u32 i = 0; i < 5; i += 1)
+    {
+        Expect(testAppendNumbered(i));
+        Expect(testReadNext());
+        if (i == 1)
+        {
+            tdbAppendFailed(db, scratch, &g_TestTransfers.record);
+        }
+        else
+        {
+            tdbAppendDone(db, scratch, &g_TestTransfers.record);
+        }
+    }
+    ExpectEq(tdbReadLatestDone(db, scratch, latest, XFER_SLOT_COUNT), 4);
+    Expect(testRecordIs(&latest[0], TransferDirection_Upload, Str8Lit("b/f004"), Str8Lit("C:\\f"), 4));
+    ExpectEq(latest[3].size, 0);
+    ExpectEq(tdbReadLatestDone(db, scratch, latest, 2), 2);
+    ExpectEq(latest[1].size, 3);
+    ExpectEq(tdbReadLatestFailed(db, scratch, latest, XFER_SLOT_COUNT), 1);
+    ExpectEq(latest[0].size, 1);
+    Expect(!db->hasReadError);
+
+    // NOTE: Long lines: only those entirely in the end of the file count, and a cut first line isn't an error.
+    static u32 characters[4000];
+    for (u32 i = 0; i < ArrayCount(characters); i += 1)
+    {
+        characters[i] = 'x';
+    }
+    Str32 longPath =
+    {
+        .data = characters,
+        .size = ArrayCount(characters),
+    };
+    uptr lineSize = 0;
+    for (u32 i = 0; i < 100; i += 1)
+    {
+        Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, longPath, Str32Lit("a"), 100 + i));
+        Expect(testReadNext());
+        uptr sizeBefore = db->done.size;
+        tdbAppendDone(db, scratch, &g_TestTransfers.record);
+        lineSize = db->done.size - sizeBefore;
+    }
+    u32 count = tdbReadLatestDone(db, scratch, latest, XFER_SLOT_COUNT);
+    ExpectEq(count, TDB_LATEST_READ_SIZE / lineSize);
+    ExpectEq(latest[0].size, 199);
+    ExpectEq(latest[count - 1].size, 200 - count);
+    Expect(!db->hasReadError);
+    testEndTransfers();
+}
+
+Test(TransferDbLatestSkipsMalformed)
+{
+    testBeginTransfers();
+    Expect(testWriteTransferFile(TestTransferFile_Failed,
+        Str8Lit("{\"isFinished\":1,\"direction\":\"download\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1}\n"
+                "garbage\n"
+                "{\"isFinished\":1,\"direction\":\"download\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2}\n")));
+    Expect(testOpenTransferFiles());
+    ExpectEq(tdbReadLatestFailed(&g_TestTransfers.db, &g_TestTransfers.scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 2);
+    ExpectEq(g_TestTransfers.latest[0].size, 2);
+    ExpectEq(g_TestTransfers.latest[1].size, 1);
+    Expect(g_TestTransfers.db.hasReadError);
+    testEndTransfers();
+}
+
+static b32 testUpdateTransfers(f64 now)
+{
+    return xferUpdate(&g_TestTransfers.manager, &g_TestTransfers.db, &g_TestTransfers.scratch, now);
+}
+
+Test(TransferManagerRuns)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    Expect(testOpenTransferFiles());
+    Expect(!testUpdateTransfers(100.0));
+
+    // NOTE: The clock starts when the first transfer enters, not at the first update.
+    Expect(testAppendNumbered(0));
+    Expect(testAppendNumbered(1));
+    Expect(testUpdateTransfers(200.0));
+    ExpectEq(manager->usedSlotCount, 2);
+    Expect(testUpdateTransfers(200.0 + 0.9 * XFER_FAKE_RUN_SECONDS));
+    ExpectEq(manager->usedSlotCount, 2);
+    Expect(testUpdateTransfers(200.0 + XFER_FAKE_RUN_SECONDS));
+    ExpectEq(manager->usedSlotCount, 1);
+    ExpectEq(manager->slots[manager->firstSlot].size, 1);
+    Expect(!testUpdateTransfers(200.0 + 2.0 * XFER_FAKE_RUN_SECONDS));
+    testEndTransfers();
+}
+
+Test(TransferManagerWraps)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    Expect(testOpenTransferFiles());
+    u32 transferCount = XFER_SLOT_COUNT + 10;
+    for (u32 i = 0; i < transferCount; i += 1)
+    {
+        Expect(testAppendNumbered(i));
+    }
+
+    // NOTE: One finishes per update. The buffer stays full while the file has more, and the order holds past its end.
+    f64 now = 0.0;
+    Expect(testUpdateTransfers(now));
+    for (u32 i = 0; i < transferCount; i += 1)
+    {
+        u32 remainingCount = transferCount - i;
+        ExpectEq(manager->usedSlotCount, remainingCount < XFER_SLOT_COUNT ? remainingCount : XFER_SLOT_COUNT);
+        ExpectEq(manager->slots[manager->firstSlot].size, i);
+        ExpectEq(manager->slots[(manager->firstSlot + manager->usedSlotCount - 1) % XFER_SLOT_COUNT].size, i + manager->usedSlotCount - 1);
+        now += XFER_FAKE_RUN_SECONDS;
+        ExpectEq(testUpdateTransfers(now), i + 1 < transferCount);
+    }
+
+    u32 failedCount = tdbReadLatestFailed(db, scratch, g_TestTransfers.latest, XFER_SLOT_COUNT);
+    ExpectEq(failedCount, transferCount / XFER_FAKE_FAILURE_INTERVAL);
+    ExpectEq(g_TestTransfers.latest[failedCount - 1].size, XFER_FAKE_FAILURE_INTERVAL - 1);
+    ExpectEq(tdbReadLatestDone(db, scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), transferCount - failedCount);
+    Expect(!db->hasReadError && !db->hasWriteError);
+    testEndTransfers();
+}
+
+Test(TransferManagerRestart)
+{
+    testBeginTransfers();
+    Expect(testOpenTransferFiles());
+    for (u32 i = 0; i < 3; i += 1)
+    {
+        Expect(testAppendNumbered(i));
+    }
+    testUpdateTransfers(0.0);
+    testUpdateTransfers(XFER_FAKE_RUN_SECONDS);
+
+    // NOTE: A new run: the finished one stays finished, the interrupted one starts over.
+    testCloseTransferFiles();
+    memset(&g_TestTransfers.manager, 0, sizeof(g_TestTransfers.manager));
+    Expect(testOpenTransferFiles());
+    Expect(testUpdateTransfers(0.0));
+    ExpectEq(g_TestTransfers.manager.usedSlotCount, 2);
+    ExpectEq(g_TestTransfers.manager.slots[0].size, 1);
+    testEndTransfers();
+}

@@ -2,7 +2,7 @@
 
 #include "Json.h"
 #include "Strings.h"
-#include "Transfer.h"
+#include "TransferDb.h"
 #include "Utf8.h"
 
 #include <string.h>
@@ -53,15 +53,25 @@ static b32 tdbTrimTornLine(SysFile* file, MemoryStack* scratch, Str8 path)
 static b32 tdbOpenFile(SysFile* file, MemoryStack* scratch, Str8 path)
 {
     *file = sysOpenFile(scratch, path);
-    return file->handle && (!file->size || tdbTrimTornLine(file, scratch, path));
+    if (file->handle && (!file->size || tdbTrimTornLine(file, scratch, path)))
+    {
+        return 1;
+    }
+
+    // NOTE: Closed, so nothing is written to a file that isn't ours.
+    sysCloseFile(file);
+    LogError("couldn't open %.*s", (int)path.size, (char*)path.data);
+    return 0;
 }
 
 b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 pendingPath, Str8 donePath, Str8 failedPath)
 {
     TransferDb empty = {0};
     *db = empty;
-    return tdbOpenFile(&db->pending, scratch, pendingPath) && tdbOpenFile(&db->done, scratch, donePath) &&
-        tdbOpenFile(&db->failed, scratch, failedPath);
+    b32 isPendingOpen = tdbOpenFile(&db->pending, scratch, pendingPath);
+    b32 isDoneOpen = tdbOpenFile(&db->done, scratch, donePath);
+    b32 isFailedOpen = tdbOpenFile(&db->failed, scratch, failedPath);
+    return isPendingOpen && isDoneOpen && isFailedOpen;
 }
 
 b32 tdbSetRecordPaths(TransferRecord* record, MemoryStack* scratch, Str32 remotePath, Str32 localPath)
@@ -69,7 +79,7 @@ b32 tdbSetRecordPaths(TransferRecord* record, MemoryStack* scratch, Str32 remote
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer paths");
     Str8 remote = utf8FromStr32(scratch, remotePath);
     Str8 local = utf8FromStr32(scratch, localPath);
-    b32 doPathsFit = remote.size && local.size && remote.size + local.size <= XFER_RECORD_TEXT_SIZE;
+    b32 doPathsFit = remote.size && local.size && remote.size + local.size <= TDB_RECORD_TEXT_SIZE;
     if (doPathsFit)
     {
         record->remotePathSize = (u32)remote.size;
@@ -79,6 +89,26 @@ b32 tdbSetRecordPaths(TransferRecord* record, MemoryStack* scratch, Str32 remote
     }
     mmStackRewind(scratch, mark);
     return doPathsFit;
+}
+
+Str8 tdbGetRemotePath(const TransferRecord* record)
+{
+    Str8 path =
+    {
+        .data = (u8*)record->text,
+        .size = record->remotePathSize,
+    };
+    return path;
+}
+
+Str8 tdbGetLocalPath(const TransferRecord* record)
+{
+    Str8 path =
+    {
+        .data = (u8*)record->text + record->remotePathSize,
+        .size = record->localPathSize,
+    };
+    return path;
 }
 
 static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
@@ -111,8 +141,8 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
 static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferRecord* record)
 {
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer line");
-    Str32 remotePath = utf8ToStr32(scratch, xferGetRemotePath(record));
-    Str32 localPath = utf8ToStr32(scratch, xferGetLocalPath(record));
+    Str32 remotePath = utf8ToStr32(scratch, tdbGetRemotePath(record));
+    Str32 localPath = utf8ToStr32(scratch, tdbGetLocalPath(record));
     b32 isUpload = record->direction == TransferDirection_Upload;
     JsonField fields[TransferField_Count] =
     {

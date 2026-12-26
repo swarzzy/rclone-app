@@ -162,6 +162,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/DebugOverlayTests.c"
 #include "tests/RemoteFileSourceTests.c"
 #include "tests/FileIndexTests.c"
+#include "tests/TransferTests.c"
 
 static const TestCase g_Tests[] =
 {
@@ -299,6 +300,7 @@ static const TestCase g_Tests[] =
     TestEntry(JsonStringSurrogates),
     TestEntry(JsonEscape),
     TestEntry(JsonWriteObjectLine),
+    TestEntry(JsonReadObjectLine),
     TestEntry(JsonStringStackFull),
     TestEntry(JsonBadEscapes),
     TestEntry(JsonBadContainers),
@@ -331,6 +333,15 @@ static const TestCase g_Tests[] =
     TestEntry(FileIndexSorts),
     TestEntry(FileIndexKeepsWhatFits),
     TestEntry(FileIndexKeepsPathsThatFit),
+    TestEntry(TransferDbPending),
+    TestEntry(TransferDbPathLimit),
+    TestEntry(TransferDbDamagedLines),
+    TestEntry(TransferDbForeignFile),
+    TestEntry(TransferDbLatest),
+    TestEntry(TransferDbLatestSkipsMalformed),
+    TestEntry(TransferManagerRuns),
+    TestEntry(TransferManagerWraps),
+    TestEntry(TransferManagerRestart),
 };
 
 // NOTE: MSVC has no unused-static-function warning in C, so count instead: every Test() bumped __COUNTER__ once.

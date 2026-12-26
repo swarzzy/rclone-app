@@ -41,23 +41,3 @@ b32 xferUpdate(TransferManager* manager, TransferDb* db, MemoryStack* scratch, f
     }
     return manager->usedSlotCount != 0;
 }
-
-Str8 xferGetRemotePath(const TransferRecord* record)
-{
-    Str8 path =
-    {
-        .data = (u8*)record->text,
-        .size = record->remotePathSize,
-    };
-    return path;
-}
-
-Str8 xferGetLocalPath(const TransferRecord* record)
-{
-    Str8 path =
-    {
-        .data = (u8*)record->text + record->remotePathSize,
-        .size = record->localPathSize,
-    };
-    return path;
-}

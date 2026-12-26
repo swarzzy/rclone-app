@@ -191,6 +191,8 @@ typedef struct SysFile
 } SysFile;
 
 SysFile sysOpenFile(MemoryStack* scratch, Str8 path);
+// Zeroes the file. Does nothing for one that isn't open.
+void sysCloseFile(SysFile* file);
 b32 sysReadAt(SysFile file, uptr offset, void* data, uptr size);
 // Overwrites bytes the file already has.
 b32 sysWriteAt(SysFile file, uptr offset, Str8 data);

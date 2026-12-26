@@ -54,7 +54,8 @@ struct TransferUi
     TransferDb db;
     TransferManager manager;
     Str8 dirMarkerPath; // NOTE: A zero-byte file beside the exe, uploaded as a folder's ".dir".
-    Str32 error;
+    Str32 queueError; // NOTE: From the last pick. The next one clears it.
+    Str32 fileError; // NOTE: Stays until the app exits.
     b32 areTransfersShown;
     u32 tab; // NOTE: A TransferTab.
     UiScroll transferListScroll[TransferTab_Count];
@@ -97,7 +98,7 @@ TransferUi* xferuiCreate(MemoryStack* permanent, MemoryStack* frame, ScriptRunne
     transferUi->dirMarkerPath = dirMarkerPath;
     if (!tdbOpen(&transferUi->db, frame, pendingPath, donePath, failedPath))
     {
-        transferUi->error = Str32Lit("Couldn't open the transfer files.");
+        transferUi->fileError = Str32Lit("Couldn't open the transfer files.");
     }
     return transferUi;
 }
@@ -107,11 +108,11 @@ b32 xferuiUpdate(TransferUi* transferUi, f64 now)
     b32 isTransferRunning = xferUpdate(&transferUi->manager, &transferUi->db, transferUi->frame, now);
     if (transferUi->db.hasReadError)
     {
-        transferUi->error = Str32Lit("Couldn't read every transfer.");
+        transferUi->fileError = Str32Lit("Couldn't read every transfer.");
     }
     if (transferUi->db.hasWriteError)
     {
-        transferUi->error = Str32Lit("Couldn't save every finished transfer.");
+        transferUi->fileError = Str32Lit("Couldn't save every finished transfer.");
     }
     return isTransferRunning;
 }
@@ -175,9 +176,14 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count)
     transferUi->shouldApplyToRemaining = 0;
     Str32 noPath = {0};
     transferUi->pendingDirMarkerPath = noPath;
-    transferUi->error = noPath;
+    transferUi->queueError = noPath;
     transferUi->pendingTransfers = mmStackPushAligned(transferUi->permanent, count * sizeof(PendingTransfer), _Alignof(PendingTransfer));
-    return transferUi->pendingTransfers != 0;
+    if (!transferUi->pendingTransfers)
+    {
+        transferUi->queueError = Str32Lit("Couldn't queue every file.");
+        return 0;
+    }
+    return 1;
 }
 
 // NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending.
@@ -198,7 +204,7 @@ static void xferuiAddPending(TransferUi* transferUi, TransferDirection direction
     }
     else
     {
-        transferUi->error = Str32Lit("Couldn't queue every file.");
+        transferUi->queueError = Str32Lit("Couldn't queue every file.");
     }
 }
 
@@ -237,7 +243,7 @@ static void xferuiContinuePending(TransferUi* transferUi)
         }
         else
         {
-            transferUi->error = Str32Lit("Couldn't queue every file.");
+            transferUi->queueError = Str32Lit("Couldn't queue every file.");
         }
     }
     Str8 noBytes = {0};
@@ -247,7 +253,7 @@ static void xferuiContinuePending(TransferUi* transferUi)
             !tdbAppendPending(&transferUi->db, frame, TransferDirection_Upload, transferUi->pendingDirMarkerPath,
                 utf8ToStr32(frame, transferUi->dirMarkerPath), 0))
         {
-            transferUi->error = Str32Lit("Couldn't queue the folder's .dir.");
+            transferUi->queueError = Str32Lit("Couldn't queue the folder's .dir.");
         }
     }
     xferuiEndPending(transferUi);
@@ -411,17 +417,19 @@ void xferuiDrawBar(TransferUi* transferUi, UiContext* ui)
     {
         transferUi->areTransfersShown = 1;
     }
-    if (transferUi->error.size)
+    if (transferUi->queueError.size || transferUi->fileError.size)
     {
-        appDrawRowText(ui, transferUi->font, transferUi->error, TextAlign_Left, 0, APP_BUTTON_HEIGHT, APP_ERROR_COLOR);
+        Str32 separator = transferUi->queueError.size && transferUi->fileError.size ? Str32Lit(" ") : Str32Lit("");
+        Str32 error = appJoinText(transferUi->frame, appJoinText(transferUi->frame, transferUi->queueError, separator), transferUi->fileError);
+        appDrawRowText(ui, transferUi->font, error, TextAlign_Left, 0, APP_BUTTON_HEIGHT, APP_ERROR_COLOR);
     }
     uiEndRow(ui);
 }
 
 static void xferuiDrawRow(TransferUi* transferUi, UiContext* ui, TransferRecord* record, Str32 stateName)
 {
-    Str32 remotePath = utf8ToStr32(transferUi->frame, xferGetRemotePath(record));
-    Str32 localPath = utf8ToStr32(transferUi->frame, xferGetLocalPath(record));
+    Str32 remotePath = utf8ToStr32(transferUi->frame, tdbGetRemotePath(record));
+    Str32 localPath = utf8ToStr32(transferUi->frame, tdbGetLocalPath(record));
     b32 isDownload = record->direction == TransferDirection_Download;
     uiBeginRow(ui);
     appDrawCell(ui, transferUi->font, 0, isDownload ? Str32Lit("Down") : Str32Lit("Up"), TextAlign_Left, 40.0f, APP_BUTTON_HEIGHT);
