@@ -240,21 +240,13 @@ b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* rec
     return isFound;
 }
 
-void tdbCancelPending(TransferDb* db, const TransferRecord* record)
+void tdbCancelPending(TransferDb* db, TransferRecord* record)
 {
+    record->isFinished = 1;
     if (!sysWriteAt(db->pending, record->pendingOffset + TDB_FINISHED_OFFSET, Str8Lit("1")))
     {
         db->hasWriteError = 1;
     }
-}
-
-void tdbCancelPendingFrom(TransferDb* db, uptr offset)
-{
-    if (!sysTruncateFile(&db->pending, offset))
-    {
-        db->hasWriteError = 1;
-    }
-    db->nextReadOffset = db->pending.size;
 }
 
 static void tdbClearFile(TransferDb* db, SysFile* file)
@@ -263,6 +255,13 @@ static void tdbClearFile(TransferDb* db, SysFile* file)
     {
         db->hasWriteError = 1;
     }
+}
+
+void tdbClearPending(TransferDb* db)
+{
+    tdbClearFile(db, &db->pending);
+    // NOTE: 0, or past every line when clearing failed: none of them runs any more.
+    db->nextReadOffset = db->pending.size;
 }
 
 void tdbClearDone(TransferDb* db)
@@ -275,12 +274,17 @@ void tdbClearFailed(TransferDb* db)
     tdbClearFile(db, &db->failed);
 }
 
-// NOTE: Marked last: a crash in between runs the transfer again instead of losing it.
+// NOTE: Marked last: a crash in between runs the transfer again instead of losing it. A canceled one is marked already,
+// and its line may be gone (tdbClearPending).
 static void tdbFinishPending(TransferDb* db, SysFile* finishedFile, MemoryStack* scratch, TransferRecord* record)
 {
+    b32 isMarked = record->isFinished;
     record->isFinished = 1;
-    if (!tdbAppendLine(finishedFile, scratch, record) ||
-        !sysWriteAt(db->pending, record->pendingOffset + TDB_FINISHED_OFFSET, Str8Lit("1")))
+    if (!tdbAppendLine(finishedFile, scratch, record))
+    {
+        db->hasWriteError = 1;
+    }
+    else if (!isMarked && !sysWriteAt(db->pending, record->pendingOffset + TDB_FINISHED_OFFSET, Str8Lit("1")))
     {
         db->hasWriteError = 1;
     }

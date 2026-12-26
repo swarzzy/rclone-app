@@ -182,9 +182,7 @@ void xferCancelAll(TransferManager* manager, TransferDb* db, MemoryStack* scratc
         xferCancelRunning(manager, db, scratch);
         runningCount = 1;
     }
-    // NOTE: Slots hold transfers in file order: everything from the first waiting one's line on is waiting.
-    b32 hasWaitingSlot = manager->usedSlotCount > runningCount;
-    tdbCancelPendingFrom(db, hasWaitingSlot ? xferGetSlot(manager, runningCount)->pendingOffset : db->nextReadOffset);
+    tdbClearPending(db);
     manager->usedSlotCount = runningCount;
 }
 

@@ -1,8 +1,7 @@
 #pragma once
 
 // Three files of JSON lines: pending, done and failed transfers, each in the order they were added. A finished transfer
-// is appended to done or failed, then marked finished in pending. A canceled one is only marked, or cut off with all
-// the lines after it.
+// is appended to done or failed, then marked finished in pending. A canceled one is only marked.
 //
 //     {"isFinished":0,"direction":"upload","remoteName":"Home","remote":"bucket/a.txt","local":"C:\\a.txt","size":5}
 
@@ -62,11 +61,10 @@ b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* rec
 void tdbAppendDone(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
 void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
 // Drop a record tdbReadNextPending returned: it doesn't come back after a restart. A failure sets hasWriteError.
-void tdbCancelPending(TransferDb* db, const TransferRecord* record);
-// Drops every pending transfer from this offset on: a record's pendingOffset, or nextReadOffset. A failure sets
-// hasWriteError; none of them is read in this run either way.
-void tdbCancelPendingFrom(TransferDb* db, uptr offset);
-// Empty a file. A failure sets hasWriteError.
+// tdbAppendDone still takes it, for a copy that completed anyway.
+void tdbCancelPending(TransferDb* db, TransferRecord* record);
+// Empty a file. A failure sets hasWriteError. Records read from pending before must have been canceled.
+void tdbClearPending(TransferDb* db);
 void tdbClearDone(TransferDb* db);
 void tdbClearFailed(TransferDb* db);
 // Fill records with the last transfers of a file, newest first, and return how many: at most maxRecordCount, and only

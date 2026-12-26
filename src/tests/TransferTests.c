@@ -553,6 +553,7 @@ Test(TransferManagerCancelsAll)
     g_RcloneStub.copyUnfinishedPollCount = 5;
     xferCancelAll(manager, db, scratch);
     ExpectEq(manager->usedSlotCount, 1);
+    ExpectEq(db->pending.size, 0);
 
     // NOTE: One added after it runs once the canceled one stopped.
     Expect(testAppendNumbered(500));
@@ -565,6 +566,28 @@ Test(TransferManagerCancelsAll)
     testExpectFinishedCounts(1, 0);
     testExpectPendingAfterRestart(1);
     ExpectEq(g_TestTransfers.record.size, 500);
+    testEndTransfers();
+}
+
+Test(TransferManagerCancelAllTooLate)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    Expect(testOpenTransferFiles());
+    g_RcloneStub.copyUnfinishedPollCount = 5;
+    g_RcloneStub.isStopTooLate = 1;
+    Expect(testAppendNumbered(1));
+    testUpdateTransfers(1.0);
+    xferCancelAll(manager, &g_TestTransfers.db, &g_TestTransfers.scratch);
+
+    // NOTE: The new one's line starts where the canceled one's did. That one being done must not mark it finished.
+    Expect(testAppendNumbered(2));
+    testUpdateTransfers(1.25);
+    testUpdateTransfers(1.5);
+    ExpectEq(manager->slots[manager->firstSlot].size, 2);
+    testExpectFinishedCounts(1, 0);
+    testExpectPendingAfterRestart(1);
+    ExpectEq(g_TestTransfers.record.size, 2);
     testEndTransfers();
 }
 

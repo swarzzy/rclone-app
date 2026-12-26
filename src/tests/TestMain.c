@@ -369,6 +369,7 @@ static const TestCase g_Tests[] =
     TestEntry(TransferManagerCancelsRunning),
     TestEntry(TransferManagerCancelsWaiting),
     TestEntry(TransferManagerCancelsAll),
+    TestEntry(TransferManagerCancelAllTooLate),
     TestEntry(TransferDbClear),
     TestEntry(TransferManagerWraps),
     TestEntry(TransferManagerRestart),
