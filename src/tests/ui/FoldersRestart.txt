@@ -1,5 +1,5 @@
-# Second launch, same exe and server as Folders.txt, right after it. It asks again about the 2 uploads left waiting, and none
-# runs before the answers. Skip drops the first, a.txt; Overwrite uploads the second.
+# Second launch, same exe and server as Folders.txt, right after it. It asks again about the 2 changed files left waiting, not
+# about the new one, and none runs before the answers. Skip drops the first, a.txt; Overwrite uploads the second.
 wait "File exists/1 more exist" present
 frames 60
 expect "0 of 128 transfer slots" present
@@ -7,11 +7,12 @@ click "File exists/Skip"
 wait "File exists/1 more exist" absent
 click "File exists/Overwrite"
 wait "File exists/Overwrite" absent
-wait "1 of 128 transfer slots" present
+wait "2 of 128 transfer slots" present
 wait "0 of 128 transfer slots" present 5
 wait drop present
 click drop
 wait old.txt present
+expect UiFixture.txt present
 click tree
 wait a.txt present
 click a.txt

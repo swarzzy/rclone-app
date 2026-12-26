@@ -165,3 +165,7 @@ wait "File exists/1 more exist" present 5
 click "File exists/Apply to remaining"
 click "File exists/Overwrite"
 wait "2 of 128 transfer slots" present
+# A new file waits behind them: the next launch doesn't ask about it.
+dialog "UiFixture.txt"
+click Upload...
+wait "3 of 128 transfer slots" present
