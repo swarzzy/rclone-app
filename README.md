@@ -17,10 +17,19 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 
 Needs the .NET 10 SDK and Visual Studio 2022 (or Build Tools) with the C++ workload. Outside a developer prompt, `build.bat` finds `cl.exe` through `vswhere`.
 
-`build.bat [debug|release] [tests] [msvc|clang]`, debug and msvc by default. `tests` builds the unit tests and runs them, instead of the app.
+`build.bat [debug|release] [tests|icons] [msvc|clang]`, debug and msvc by default. `tests` builds the unit tests and runs them, `icons` makes [the icons](#icons) again, both instead of the app.
 
 - Output: `build/rclone-app-<mode>/`: `rclone-app.exe` (the app), `playground.exe` (the UI framework's test screen: every widget, no rclone), `s3-fake-server.exe`; with `tests`, `rclone-app-tests.exe`.
 - The build program calls the compiler once per target and always rebuilds everything. A new source file goes into its task in `src/build/Build.cs`.
+
+### Icons
+
+Each icon is an SVG in `src/icons/`. `build.bat icons` turns them into the distance fields the app draws: `assets/icons/*.png`, and `src/DebugIcons.h` for the debug overlay's two. Both are committed, so a normal build doesn't need it. It builds and runs two tools, which also work alone:
+
+- `svg-to-png.exe <in.svg> <out.png> <height>` renders an SVG to a normal PNG with a transparent background ([nanosvg](https://github.com/memononen/nanosvg): no text, masks, clip paths or `<use>`).
+- `png-to-sdf.exe <in.png> <out.png>` makes the distance field of the shape in a PNG's alpha channel; colors don't matter. The sides must be multiples of 16; the output is 16 times smaller plus 8 pixels of padding on each side, so 768x768 gives a 64x64 icon.
+
+In an SVG, let shapes overlap where they join: edges that only touch can leave a gap.
 
 ### Clang (llvm-mingw)
 

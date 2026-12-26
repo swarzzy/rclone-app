@@ -5,7 +5,7 @@
 #include <wincrypt.h>
 #include <dpapi.h>
 
-// Included by Win32Platform.c and the unit tests.
+// Included by Win32Platform.c, the unit tests and the command-line tools, after stb_sprintf.h.
 
 // Pushes a NUL-terminated UTF-16 copy of s with room for extraChars more characters. Returns 0
 // on invalid UTF-8 or when the stack is full.
@@ -82,6 +82,56 @@ SysReadFileResult sysReadFile(MemoryStack* stack, Str8 path)
         mmStackRewind(stack, mark);
     }
     return result;
+}
+
+b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
+{
+    if (data.size > 0xFFFFFFFF)
+    {
+        return 0;
+    }
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    b32 ok = 0;
+    static volatile LONG64 g_TempFileSequence;
+    char suffix[40];
+    i32 suffixSize = stbsp_snprintf(suffix, sizeof(suffix), ".%08x-%016llx.tmp",
+        (u32)GetCurrentProcessId(), (unsigned long long)InterlockedIncrement64(&g_TempFileSequence));
+    wchar_t* widePath = win32ToWide(scratch, path, 0);
+    wchar_t* tempPath = win32ToWide(scratch, path, (u32)suffixSize);
+    if (widePath && tempPath)
+    {
+        wchar_t* wideSuffix = tempPath + lstrlenW(tempPath);
+        for (i32 index = 0; index <= suffixSize; index += 1)
+        {
+            wideSuffix[index] = (wchar_t)suffix[index];
+        }
+        HANDLE file = CreateFileW(tempPath, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            b32 written = 1;
+            if (data.size > 0)
+            {
+                DWORD writtenSize = 0;
+                written = WriteFile(file, data.data, (DWORD)data.size, &writtenSize, NULL) && writtenSize == data.size;
+            }
+            // NOTE: Flush before the rename, or a power cut can leave the new name pointing at empty data.
+            if (written)
+            {
+                written = FlushFileBuffers(file);
+            }
+            CloseHandle(file);
+            if (written)
+            {
+                ok = MoveFileExW(tempPath, widePath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+            }
+            if (!ok)
+            {
+                DeleteFileW(tempPath);
+            }
+        }
+    }
+    mmStackRewind(scratch, mark);
+    return ok;
 }
 
 SysFile sysOpenFile(MemoryStack* scratch, Str8 path)

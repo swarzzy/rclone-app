@@ -73,25 +73,7 @@ static ScriptRunner g_OverlayScript;
 static MemoryStack g_OverlayScriptMemory;
 static UiContext* g_OverlayScriptUi;
 
-void* sysReservePages(uptr size)
-{
-    return VirtualAlloc(0, size, MEM_RESERVE, PAGE_NOACCESS);
-}
-
-b32 sysCommitPages(void* memory, uptr size)
-{
-    return VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
-}
-
-void sysDecommitPages(void* memory, uptr size)
-{
-    VirtualFree(memory, size, MEM_DECOMMIT);
-}
-
-void sysFreePages(void* memory)
-{
-    VirtualFree(memory, 0, MEM_RELEASE);
-}
+#include "Win32Memory.c"
 
 void sysRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, UiContext* ui, const DrawList* list)
 {
@@ -246,56 +228,6 @@ static b32 win32FromWide(MemoryStack* stack, const wchar_t* wide, int count, Str
     }
     *out = result;
     return 1;
-}
-
-b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
-{
-    if (data.size > 0xFFFFFFFF)
-    {
-        return 0;
-    }
-    MemoryStackMark mark = mmStackGetMark(scratch);
-    b32 ok = 0;
-    static volatile LONG64 g_TempFileSequence;
-    char suffix[40];
-    i32 suffixSize = stbsp_snprintf(suffix, sizeof(suffix), ".%08x-%016llx.tmp",
-        (u32)GetCurrentProcessId(), (unsigned long long)InterlockedIncrement64(&g_TempFileSequence));
-    wchar_t* widePath = win32ToWide(scratch, path, 0);
-    wchar_t* tempPath = win32ToWide(scratch, path, (u32)suffixSize);
-    if (widePath && tempPath)
-    {
-        wchar_t* wideSuffix = tempPath + lstrlenW(tempPath);
-        for (i32 index = 0; index <= suffixSize; index += 1)
-        {
-            wideSuffix[index] = (wchar_t)suffix[index];
-        }
-        HANDLE file = CreateFileW(tempPath, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (file != INVALID_HANDLE_VALUE)
-        {
-            b32 written = 1;
-            if (data.size > 0)
-            {
-                DWORD writtenSize = 0;
-                written = WriteFile(file, data.data, (DWORD)data.size, &writtenSize, NULL) && writtenSize == data.size;
-            }
-            // NOTE: Flush before the rename, or a power cut can leave the new name pointing at empty data.
-            if (written)
-            {
-                written = FlushFileBuffers(file);
-            }
-            CloseHandle(file);
-            if (written)
-            {
-                ok = MoveFileExW(tempPath, widePath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-            }
-            if (!ok)
-            {
-                DeleteFileW(tempPath);
-            }
-        }
-    }
-    mmStackRewind(scratch, mark);
-    return ok;
 }
 
 SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path)

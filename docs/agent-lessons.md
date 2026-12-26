@@ -28,3 +28,4 @@
 - 2026-12-26: PR 127 converted old plain-text keys at startup. The app has one user, who can re-enter them: no migration of old files unless the owner asks for it.
 - 2026-12-26: #132: Claude put canceled transfers in the Failed tab. The owner wants them just removed. When the user drops something themselves, don't keep a record of it unless asked.
 - 2026-12-26: Cancel all cut `pending.jsonl` at a file offset passed in by the caller. Empty the whole file when nothing in it is needed any more; don't expose offsets.
+- 2026-12-26: The SDF tool plan put SVG rendering and the distance field in one tool, over two PRs. The owner wanted two tools (SVG to PNG, PNG to SDF) in one PR: one tool per conversion, related small parts together.

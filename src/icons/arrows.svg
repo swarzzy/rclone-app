@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+  <!-- The arcs end inside the arrowheads: edges that only touch leave a gap in the distance field. -->
+  <path fill="none" stroke="#000" stroke-width="2" d="M3.798 7.743A6.6 6.6 0 0 1 15.716 6.7"/>
+  <path d="M13.277 7.706L17.536 4.723L16.6 9.984Z"/>
+  <path fill="none" stroke="#000" stroke-width="2" d="M16.202 12.257A6.6 6.6 0 0 1 4.284 13.3"/>
+  <path d="M6.723 12.294L2.464 15.277L3.4 10.016Z"/>
+</svg>

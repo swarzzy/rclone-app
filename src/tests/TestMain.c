@@ -16,7 +16,23 @@
 
 #include <windows.h>
 
-// NOTE: Copies of the Win32Platform.c page functions, which Memory.c calls; the tests leave that file out.
+// NOTE: The app gets it from Win32Platform.c, which the tests leave out.
+#define STB_SPRINTF_IMPLEMENTATION
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+#else
+#pragma warning(push, 0)
+#endif
+#include <stb/stb_sprintf.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#else
+#pragma warning(pop)
+#endif
+#undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
+
+// NOTE: Copies of the Win32Memory.c page functions, which Memory.c calls; the tests leave that file out.
 static uptr g_TestFailPageReserveCall;
 static b32 g_TestFailPageCommit;
 static uptr g_TestPageReserveCalls;
@@ -55,15 +71,6 @@ f64 sysGetSeconds(void)
     return g_TestSeconds;
 }
 
-// NOTE: Image.c writes PNGs with it; no test does.
-b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
-{
-    (void)scratch;
-    (void)path;
-    (void)data;
-    return 0;
-}
-
 // Code under test.
 #include "Memory.c"
 #include "Win32File.c"
@@ -73,6 +80,7 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
 #include "Utf8.c"
 #include "Strings.c"
 #include "Image.c"
+#include "Sdf.c"
 #include "Atlas.c"
 #include "Text.c"
 #include "UiAtlas.c"
@@ -85,9 +93,7 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
 #include "FileIndex.c"
 #include "TransferDb.c"
 #include "TransferManager.c"
-#define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
-#undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
 #include "DebugOverlay.c"
 
 // NOTE: Rclone.c logs its errors.
@@ -176,6 +182,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/TextTests.c"
 #include "tests/UiTests.c"
 #include "tests/UiAtlasTests.c"
+#include "tests/SdfTests.c"
 #include "tests/JsonTests.c"
 #include "tests/IniTests.c"
 #include "tests/Win32FileTests.c"
@@ -266,6 +273,9 @@ static const TestCase g_Tests[] =
     TestEntry(UiAtlasLoadsIcons),
     TestEntry(UiAtlasGrows),
     TestEntry(UiAtlasFullOrMissingGivesPlaceholder),
+    TestEntry(SdfSquare),
+    TestEntry(SdfCircle),
+    TestEntry(SdfBadImage),
     TestEntry(UiHashKnownValues),
     TestEntry(UiIdsDependOnScope),
     TestEntry(UiLayoutColumnAndRow),
