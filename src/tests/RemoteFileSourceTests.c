@@ -6,7 +6,8 @@
 // from a list of objects. Each test calls testUseRcloneStub, which resets it and makes it rclone for the process.
 // Listings run as jobs: job/status says "not finished" unfinishedPollCount times, then gives the listing, or error.
 // operations/copyfile jobs (transfers) say "not finished" copyUnfinishedPollCount times, with TEST_STUB_COPY_STEP more
-// bytes in core/stats each time, then succeed, or fail with copyError.
+// bytes in core/stats each time, then succeed, or fail with
+// copyError. A stopped one says it once more, then fails.
 
 #define TEST_STUB_MODIFIED_TIME 1765000000 // NOTE: 2025-12-06 05:46:40 UTC.
 #define TEST_STUB_HUGE_COUNT 10050
@@ -47,8 +48,10 @@ static struct
     const char* copyError;
     i64 copyJobIds[TEST_STUB_MAX_COPY_JOBS];
     u32 copyPollsLeft[TEST_STUB_MAX_COPY_JOBS];
+    b32 isCopyStopped[TEST_STUB_MAX_COPY_JOBS];
+    b32 isStopTooLate; // NOTE: Stopped copies complete anyway.
     u32 copyJobCount;
-    u32 runningCopyCount; // NOTE: Started and not yet finished or stopped.
+    u32 runningCopyCount; // NOTE: Started and not yet finished.
     u32 deletedStatsCount;
     char lastCopyInput[2048];
     MemoryStack replyStack;
@@ -253,7 +256,7 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         else
         {
             u32 pollsDone = g_RcloneStub.copyUnfinishedPollCount - g_RcloneStub.copyPollsLeft[copyIndex];
-            result.output = testStubPrintf("{\"bytes\": %u, \"transfers\": 0}", pollsDone * TEST_STUB_COPY_STEP);
+            result.output = testStubPrintf("{\"bytes\": %u, \"speed\": 1536.75, \"transfers\": 0}", pollsDone * TEST_STUB_COPY_STEP);
         }
     }
     else if ((!strcmp(method, "job/status") || !strcmp(method, "job/stop")) && testStubFindCopyJob(testStubReadJobId(input)) < g_RcloneStub.copyJobCount)
@@ -263,8 +266,9 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         if (!strcmp(method, "job/stop"))
         {
             g_RcloneStub.stoppedJobId = jobId;
-            g_RcloneStub.copyJobIds[copyIndex] = -jobId;
-            g_RcloneStub.runningCopyCount -= 1;
+            // NOTE: Like rclone: it answers at once and the job finishes with an error a little later.
+            g_RcloneStub.isCopyStopped[copyIndex] = 1;
+            g_RcloneStub.copyPollsLeft[copyIndex] = 1;
             result.output = testStubPrintf("{}");
         }
         else if (g_RcloneStub.copyPollsLeft[copyIndex])
@@ -280,7 +284,8 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
                 g_RcloneStub.copyPollsLeft[copyIndex] = (u32)-1;
                 g_RcloneStub.runningCopyCount -= 1;
             }
-            const char* error = g_RcloneStub.copyError;
+            b32 didStop = g_RcloneStub.isCopyStopped[copyIndex] && !g_RcloneStub.isStopTooLate;
+            const char* error = didStop ? "context canceled" : g_RcloneStub.copyError;
             result.output = testStubPrintf("{\"finished\": true, \"success\": %s, \"error\": \"%s\", \"output\": {}}",
                 error ? "false" : "true", error ? error : "");
         }

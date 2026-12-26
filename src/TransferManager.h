@@ -9,6 +9,7 @@
 //     {
 //         TransferRecord* slot = &manager.slots[(manager.firstSlot + i) % XFER_SLOT_COUNT];
 //     }
+//     xferCancel(&manager, &db, scratch, index);
 
 #include "RemoteFileSource.h"
 #include "TransferDb.h"
@@ -23,6 +24,9 @@ typedef struct TransferManager
     u32 usedSlotCount;
     i64 jobId; // NOTE: The first slot's rclone job. 0 before it starts.
     f64 lastPollTime; // NOTE: Seconds.
+    uptr bytesDone; // NOTE: Of the running one, at most its size.
+    uptr bytesPerSecond;
+    b32 isCanceling; // NOTE: The running one was told to stop. It keeps its slot until rclone says it finished.
     b32 hasUploadSucceeded; // NOTE: Since the last didUploadsFinish.
 } TransferManager;
 
@@ -41,3 +45,8 @@ typedef struct TransferUpdateResult
 
 // now is from sysGetSeconds. A transfer whose remote isn't in remotes fails.
 TransferUpdateResult xferUpdate(TransferManager* manager, TransferDb* db, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, f64 now);
+// Canceled transfers are removed: they reach neither done nor failed. A running copy that completes before it could stop
+// is done. index counts from the running transfer.
+void xferCancel(TransferManager* manager, TransferDb* db, MemoryStack* scratch, u32 index);
+// Also the pending ones that have no slot yet.
+void xferCancelAll(TransferManager* manager, TransferDb* db, MemoryStack* scratch);

@@ -3,6 +3,7 @@
 #include "Utf8.h"
 
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stb/stb_sprintf.h>
 
@@ -402,6 +403,25 @@ i64 jsonInteger(JsonReader* json)
     }
     jsonEndScalar(json);
     return negative ? result : -result;
+}
+
+f64 jsonNumber(JsonReader* json)
+{
+    jsonPeek(json);
+    const u8* start = json->at;
+    jsonReadNumber(json);
+    // NOTE: strtod needs a terminator. No number in use is near this long.
+    char text[64] = {0};
+    if (!json->failed && (uptr)(json->at - start) >= sizeof(text))
+    {
+        jsonFail(json);
+    }
+    if (json->failed)
+    {
+        return 0.0;
+    }
+    memcpy(text, start, (uptr)(json->at - start));
+    return strtod(text, 0);
 }
 
 JsonField jsonMakeTextField(const char* name, Str32 value)

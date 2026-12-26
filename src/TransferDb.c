@@ -240,6 +240,41 @@ b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* rec
     return isFound;
 }
 
+void tdbCancelPending(TransferDb* db, const TransferRecord* record)
+{
+    if (!sysWriteAt(db->pending, record->pendingOffset + TDB_FINISHED_OFFSET, Str8Lit("1")))
+    {
+        db->hasWriteError = 1;
+    }
+}
+
+void tdbCancelPendingFrom(TransferDb* db, uptr offset)
+{
+    if (!sysTruncateFile(&db->pending, offset))
+    {
+        db->hasWriteError = 1;
+    }
+    db->nextReadOffset = db->pending.size;
+}
+
+static void tdbClearFile(TransferDb* db, SysFile* file)
+{
+    if (!sysTruncateFile(file, 0))
+    {
+        db->hasWriteError = 1;
+    }
+}
+
+void tdbClearDone(TransferDb* db)
+{
+    tdbClearFile(db, &db->done);
+}
+
+void tdbClearFailed(TransferDb* db)
+{
+    tdbClearFile(db, &db->failed);
+}
+
 // NOTE: Marked last: a crash in between runs the transfer again instead of losing it.
 static void tdbFinishPending(TransferDb* db, SysFile* finishedFile, MemoryStack* scratch, TransferRecord* record)
 {

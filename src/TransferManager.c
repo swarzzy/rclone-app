@@ -24,17 +24,25 @@ static const TransferRemote* xferFindRemote(const TransferRemote* remotes, u32 r
     return 0;
 }
 
-// NOTE: Keeps a running job's id. A finished one retires the first slot to done, or to failed with its error logged.
+// NOTE: Keeps a running job's id and progress. A finished one retires the first slot to done, or to failed with its
+// error logged. One that was canceled and stopped just leaves.
 static void xferTakeJobReply(TransferManager* manager, TransferDb* db, MemoryStack* scratch, const RcloneCopyJob* job)
 {
+    TransferRecord* record = xferGetSlot(manager, 0);
     if (!job->finished)
     {
         manager->jobId = job->id;
+        manager->bytesDone = job->bytesDone < record->size ? job->bytesDone : record->size;
+        manager->bytesPerSecond = job->bytesPerSecond;
         return;
     }
 
-    TransferRecord* record = xferGetSlot(manager, 0);
-    if (job->error.size)
+    if (!job->error.size)
+    {
+        tdbAppendDone(db, scratch, record);
+        manager->hasUploadSucceeded |= record->direction == TransferDirection_Upload;
+    }
+    else if (!manager->isCanceling)
     {
         MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer error");
         Str8 remotePath = tdbGetRemotePath(record);
@@ -43,12 +51,8 @@ static void xferTakeJobReply(TransferManager* manager, TransferDb* db, MemorySta
         mmStackRewind(scratch, mark);
         tdbAppendFailed(db, scratch, record);
     }
-    else
-    {
-        tdbAppendDone(db, scratch, record);
-        manager->hasUploadSucceeded |= record->direction == TransferDirection_Upload;
-    }
     manager->jobId = 0;
+    manager->isCanceling = 0;
     manager->firstSlot = (manager->firstSlot + 1) % XFER_SLOT_COUNT;
     manager->usedSlotCount -= 1;
 }
@@ -140,6 +144,48 @@ TransferUpdateResult xferUpdate(TransferManager* manager, TransferDb* db, Scratc
     };
     manager->hasUploadSucceeded &= !result.didUploadsFinish;
     return result;
+}
+
+// NOTE: Marked in the file first: a crash before rclone stopped doesn't bring it back.
+static void xferCancelRunning(TransferManager* manager, TransferDb* db, MemoryStack* scratch)
+{
+    if (!manager->isCanceling)
+    {
+        manager->isCanceling = 1;
+        tdbCancelPending(db, xferGetSlot(manager, 0));
+        rcJobStop(scratch, manager->jobId);
+    }
+}
+
+void xferCancel(TransferManager* manager, TransferDb* db, MemoryStack* scratch, u32 index)
+{
+    Assert(index < manager->usedSlotCount);
+    if (!index && manager->jobId)
+    {
+        xferCancelRunning(manager, db, scratch);
+        return;
+    }
+
+    tdbCancelPending(db, xferGetSlot(manager, index));
+    for (u32 i = index; i + 1 < manager->usedSlotCount; i += 1)
+    {
+        *xferGetSlot(manager, i) = *xferGetSlot(manager, i + 1);
+    }
+    manager->usedSlotCount -= 1;
+}
+
+void xferCancelAll(TransferManager* manager, TransferDb* db, MemoryStack* scratch)
+{
+    u32 runningCount = 0;
+    if (manager->jobId)
+    {
+        xferCancelRunning(manager, db, scratch);
+        runningCount = 1;
+    }
+    // NOTE: Slots hold transfers in file order: everything from the first waiting one's line on is waiting.
+    b32 hasWaitingSlot = manager->usedSlotCount > runningCount;
+    tdbCancelPendingFrom(db, hasWaitingSlot ? xferGetSlot(manager, runningCount)->pendingOffset : db->nextReadOffset);
+    manager->usedSlotCount = runningCount;
 }
 
 #undef MM_SCOPE_NAME

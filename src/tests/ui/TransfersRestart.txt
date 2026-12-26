@@ -73,6 +73,41 @@ wait "File exists/Overwrite" present
 click "File exists/Overwrite"
 wait "1 of 128 transfer slots" present
 wait "0 of 128 transfer slots" present 5
+# Cancel a waiting transfer, the running one, then all: none of them shows in another tab.
+click file2.txt
+click file5.txt shift
+wait "4 selected (12 B) - 12 entries" present
+dialog "downloads"
+click Download...
+wait "4 of 128 transfer slots" present
+click Transfers...
+wait "Transfers/Pending" present
+click "Transfers/Pending"
+wait "Transfer list/0 B of 3 B" present
+click "Transfer list/Cancel[1]"
+wait "Transfer list/file3.txt" absent
+click "Transfer list/Cancel"
+wait "Transfer list/canceling" present
+wait "Transfer list/file2.txt" absent 5
+expect "Transfer list/file4.txt" present
+click "Transfers/Cancel all"
+wait "Transfers/No transfers." present 5
+click "Transfers/Done"
+wait "Transfer list/file1.txt" present
+expect "Transfer list/file2.txt" absent
+expect "Transfer list/file3.txt" absent
+expect "Transfer list/file4.txt" absent
+click "Transfers/Clear"
+wait "Transfers/No transfers." present
+expect-file done-test.jsonl ""
+click "Transfers/Failed"
+wait "Transfer list/old.txt" present
+expect "Transfer list/file2.txt" absent
+click "Transfers/Clear"
+wait "Transfers/No transfers." present
+expect-file failed-test.jsonl ""
+click "Transfers/Close"
+wait "Transfers/Close" absent
 click "Edit remote"
 wait "Remote setup/Delete remote" present
 click "Remote setup/Delete remote"

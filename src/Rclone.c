@@ -550,6 +550,11 @@ void rcCopyPoll(MemoryStack* scratch, MemoryStack* stack, RcloneCopyJob* job)
                 i64 bytes = jsonInteger(&json);
                 job->bytesDone = bytes > 0 ? (uptr)bytes : 0;
             }
+            else if (jsonKeyIs(key, "speed"))
+            {
+                f64 bytesPerSecond = jsonNumber(&json);
+                job->bytesPerSecond = bytesPerSecond > 0.0 ? (uptr)bytesPerSecond : 0;
+            }
             else
             {
                 jsonSkipValue(&json);
