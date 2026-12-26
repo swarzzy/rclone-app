@@ -747,6 +747,38 @@ Test(TextAlign)
     Expect(testNear(testQuad(6)->position.x, leftDd));
 }
 
+Test(TextClip)
+{
+    TextContext* text = testText();
+    Require(text);
+    TextStyle style = testTextStyle();
+    TextBox box = testTextBox(1000.0f, 0.0f);
+    Require(testDraw(text, Str32Lit("aaaaaaaaaa"), &style, box) == 10);
+    DrawVertex third = *testQuad(2);
+    DrawVertex sixth = *testQuad(5);
+
+    // NOTE: Between the second letter's right edge and the seventh's left: the four between are drawn, also where the
+    // clip cuts them. Neighbor quads overlap by their padding.
+    DrawRect clip = testTextClip();
+    clip.x0 = (i32)fCeil(testQuad(1)[1].position.x);
+    clip.x1 = (i32)fFloor(testQuad(6)->position.x);
+    rListReset(&g_TestTextList, testTextClip());
+    Vector2 size = txtDraw(text, &g_TestTextList, clip, Str32Lit("aaaaaaaaaa"), &style, box);
+    ExpectEq(g_TestTextList.vertexCount / 4, 4);
+    Expect(testNear(testQuad(0)->position.x, third.position.x));
+    Expect(testNear(testQuad(3)->position.x, sixth.position.x));
+    Expect(testNear(size.x, testMeasure(text, Str32Lit("aaaaaaaaaa"), &style, 1000.0f).x));
+
+    // NOTE: Three lines, the clip covers only the second.
+    f32 lineHeight = testMeasure(text, Str32Lit("a"), &style, 1000.0f).y;
+    clip = testTextClip();
+    clip.y0 = (i32)(box.y + 1.2f * lineHeight);
+    clip.y1 = (i32)(box.y + 1.8f * lineHeight);
+    rListReset(&g_TestTextList, testTextClip());
+    txtDraw(text, &g_TestTextList, clip, Str32Lit("a\naa\na"), &style, box);
+    ExpectEq(g_TestTextList.vertexCount / 4, 2);
+}
+
 static f32 testWidth(TextContext* text, Str32 string, const TextStyle* style)
 {
     return txtWidth(text, string, style);
