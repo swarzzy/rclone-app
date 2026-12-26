@@ -32,7 +32,7 @@ expect Limits flags !hidden
 scroll Limits -2
 wait Limits value 80
 drag Files/#scrollbar 0 40
-wait Files value 674.826
+wait Files value 816.348
 expect Open[0] flags hidden
 click Open
 

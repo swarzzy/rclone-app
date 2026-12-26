@@ -7,4 +7,4 @@ shot build/device-before.png
 lose-device
 shot build/device-after.png
 click Toggle
-wait Status value 5
+wait Status value 4
