@@ -151,6 +151,8 @@ static void testDestroyTextures(void)
             texDestroy(&g_TestTextureStore, texture);
         }
     }
+    // NOTE: Its sprites point to the atlas texture that is gone now.
+    memset(&g_UiAtlas, 0, sizeof(g_UiAtlas));
 }
 
 // NOTE: DebugOverlay.c submits its list without a renderer in the tests.
@@ -267,6 +269,9 @@ static const TestCase g_Tests[] =
     TestEntry(TextClip),
     TestEntry(TextWidth),
     TestEntry(SpritePush),
+    TestEntry(SpritePushNineSlices),
+    TestEntry(UiBox),
+    TestEntry(UiBoxLimits),
     TestEntry(UiAtlasLoadsIcons),
     TestEntry(UiAtlasGrows),
     TestEntry(UiAtlasFullOrMissingGivesPlaceholder),

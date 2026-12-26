@@ -17,6 +17,7 @@
 #define UI_CHECKBOX_SIZE 16.0f
 #define UI_NO_ICON_SIZE 16.0f // NOTE: The placeholder for an icon without a size.
 #define UI_WINDOW_ICON_SIZE 10.0f
+#define UI_BOX_RADIUS 4.0f
 
 #define UI_COLOR_WIDGET DrawColor(60, 62, 70, 255)
 #define UI_COLOR_HOT DrawColor(78, 82, 94, 255)
@@ -27,9 +28,11 @@
 #define UI_COLOR_HANDLE DrawColor(210, 212, 218, 255)
 #define UI_COLOR_HANDLE_HOT DrawColor(240, 242, 248, 255)
 #define UI_COLOR_TEXT DrawColor(225, 227, 232, 255)
+#define UI_COLOR_BORDER_HOT DrawColor(140, 146, 164, 255)
 #define UI_COLOR_POPUP DrawColor(36, 37, 42, 255)
 #define UI_COLOR_MODAL_BACKDROP DrawColor(0, 0, 0, 160)
 #define UI_COLOR_NO_ICON DrawColor(120, 90, 160, 255)
+#define UI_COLOR_BORDER DrawColor(96, 100, 114, 255)
 #define UI_COLOR_FIELD DrawColor(30, 31, 35, 255)
 #define UI_COLOR_SELECTION DrawColor(48, 90, 160, 255)
 
@@ -279,6 +282,52 @@ static void uiDrawSprite(UiContext* ui, UiSprite sprite, UiRect r, u32 color)
     rListPushSprite(ui->list, uiClip(ui), loadedSprite, r.x, r.y, r.w, r.h, color);
 }
 
+static void uiDrawRoundedRect(UiContext* ui, UiRect r, f32 radius, u32 color)
+{
+    if (r.w <= 0.0f || r.h <= 0.0f)
+    {
+        return;
+    }
+    Sprite circle = *uiGetSprite(UiSprite_Circle);
+    circle.cornerSize = fMin(radius, 0.5f * fMin(r.w, r.h));
+    if (circle.cornerSize <= 0.0f || circle.texture == RENDER_WHITE_TEXTURE)
+    {
+        uiDrawRect(ui, r, color);
+        return;
+    }
+    rListPushSprite(ui->list, uiClip(ui), &circle, r.x, r.y, r.w, r.h, color);
+}
+
+void uiDrawBox(UiContext* ui, UiRect rect, const UiBoxStyle* style)
+{
+    f32 x0 = fFloor(rect.x + 0.5f);
+    f32 y0 = fFloor(rect.y + 0.5f);
+    f32 x1 = fFloor(rect.x + rect.w + 0.5f);
+    f32 y1 = fFloor(rect.y + rect.h + 0.5f);
+    UiRect box = uiMakeRect(x0, y0, x1 - x0, y1 - y0);
+    f32 radius = style->radius * ui->scale;
+    if (style->border)
+    {
+        // NOTE: The fill goes over it, one pixel in. The smaller radius keeps the corners' arcs one pixel apart.
+        uiDrawRoundedRect(ui, box, radius, style->border);
+        box = uiMakeRect(box.x + 1.0f, box.y + 1.0f, box.w - 2.0f, box.h - 2.0f);
+        radius -= 1.0f;
+    }
+    uiDrawRoundedRect(ui, box, radius, style->fill);
+}
+
+// NOTE: A widget's box, with the corners all widgets have. border 0 draws none.
+static void uiDrawWidgetBox(UiContext* ui, UiRect rect, u32 fill, u32 border)
+{
+    UiBoxStyle style =
+    {
+        .fill = fill,
+        .border = border,
+        .radius = UI_BOX_RADIUS,
+    };
+    uiDrawBox(ui, rect, &style);
+}
+
 // NOTE: Draws the icon at its size, centered vertically in r, and returns its width.
 static f32 uiDrawIcon(UiContext* ui, UiIcon icon, f32 x, UiRect r)
 {
@@ -485,17 +534,19 @@ static void uiDrawPopup(UiContext* ui)
     f32 pad = UI_SPACING * ui->scale;
     // NOTE: On top of everything and outside any scrollview's clip.
     ui->clipCount = 1;
-    uiDrawRect(ui, popup->rect, UI_COLOR_POPUP);
+    uiDrawWidgetBox(ui, popup->rect, UI_COLOR_POPUP, UI_COLOR_BORDER);
     for (u32 i = 0; i < popup->itemCount; i += 1)
     {
         UiRect r = uiMakeRect(popup->rect.x, popup->rect.y + (f32)i * itemHeight, popup->rect.w, itemHeight);
+        // NOTE: One pixel in, so the list's border stays visible.
+        UiRect highlight = uiMakeRect(r.x + 1.0f, r.y + 1.0f, r.w - 2.0f, r.h - 2.0f);
         if ((i32)i == popup->hovered)
         {
-            uiDrawRect(ui, r, UI_COLOR_HOT);
+            uiDrawWidgetBox(ui, highlight, UI_COLOR_HOT, 0);
         }
         else if (i == popup->selected)
         {
-            uiDrawRect(ui, r, UI_COLOR_WIDGET);
+            uiDrawWidgetBox(ui, highlight, UI_COLOR_WIDGET, 0);
         }
         f32 x = r.x + pad;
         if (popup->items[i].icon.size > 0.0f)
@@ -568,7 +619,8 @@ static b32 uiButtonWithIcon(UiContext* ui, Str32 label, const UiIcon* icon, f32 
     }
 
     b32 hot = uiIsHot(ui, id, hovered);
-    uiDrawRect(ui, r, isEnabled ? uiWidgetColor(ui, id, hot) : UI_COLOR_TRACK);
+    u32 color = isEnabled ? uiWidgetColor(ui, id, hot) : UI_COLOR_TRACK;
+    uiDrawWidgetBox(ui, r, color, 0);
     f32 pad = UI_SPACING * ui->scale;
     f32 x = r.x + pad;
     if (icon)
@@ -648,9 +700,9 @@ b32 uiSlider(UiContext* ui, Str32 label, f32* value, f32 min, f32 max, f32 width
     {
         handleColor = UI_COLOR_HANDLE_HOT;
     }
-    uiDrawRect(ui, track, UI_COLOR_SLIDER_TRACK);
-    uiDrawRect(ui, fill, UI_COLOR_FILL);
-    uiDrawRect(ui, handle, handleColor);
+    uiDrawWidgetBox(ui, track, UI_COLOR_SLIDER_TRACK, 0);
+    uiDrawWidgetBox(ui, fill, UI_COLOR_FILL, 0);
+    uiDrawWidgetBox(ui, handle, handleColor, 0);
     u32 flags = hot ? UiWidgetFlag_Hot : 0;
     uiAddFrameWidget(ui, id, UiWidgetType_Slider, label, r, flags, *value);
     return changed;
@@ -763,7 +815,7 @@ b32 uiDropdown(UiContext* ui, Str32 label, const UiItem* items, u32 itemCount, u
     {
         color = UI_COLOR_ACTIVE;
     }
-    uiDrawRect(ui, r, color);
+    uiDrawWidgetBox(ui, r, color, UI_COLOR_BORDER);
     f32 pad = UI_SPACING * ui->scale;
     f32 arrow = 8.0f * ui->scale;
     f32 x = r.x + pad;
@@ -894,7 +946,8 @@ void uiBeginScroll(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 
     {
         b32 hot = uiIsHot(ui, barId, barHovered);
         UiRect thumb = uiMakeRect(bar.x, fFloor(thumbY), bar.w, fFloor(thumbH));
-        uiDrawRect(ui, thumb, uiWidgetColor(ui, barId, hot));
+        u32 thumbColor = uiWidgetColor(ui, barId, hot);
+        uiDrawWidgetBox(ui, thumb, thumbColor, 0);
     }
     uiAddFrameWidget(ui, id, UiWidgetType_Scroll, label, r, 0, scroll->offset);
     uiPushRawId(ui, id);
@@ -1345,11 +1398,18 @@ b32 uiCheckbox(UiContext* ui, Str32 label, b32* isChecked, f32 width)
     b32 hot = uiIsHot(ui, id, hovered);
     f32 boxSize = fFloor(UI_CHECKBOX_SIZE * ui->scale);
     UiRect box = uiMakeRect(r.x, fFloor(r.y + (r.h - boxSize) * 0.5f), boxSize, boxSize);
-    uiDrawRect(ui, box, uiWidgetColor(ui, id, hot));
+    u32 boxColor = uiWidgetColor(ui, id, hot);
+    uiDrawWidgetBox(ui, box, boxColor, UI_COLOR_BORDER);
     if (*isChecked)
     {
         f32 inset = fFloor(boxSize * 0.25f);
-        uiDrawRect(ui, uiMakeRect(box.x + inset, box.y + inset, box.w - 2.0f * inset, box.h - 2.0f * inset), UI_COLOR_FILL);
+        UiRect mark = uiMakeRect(box.x + inset, box.y + inset, box.w - 2.0f * inset, box.h - 2.0f * inset);
+        UiBoxStyle markStyle =
+        {
+            .fill = UI_COLOR_FILL,
+            .radius = 0.5f * UI_BOX_RADIUS,
+        };
+        uiDrawBox(ui, mark, &markStyle);
     }
     uiDrawLabel(ui, label, box.x + box.w + UI_SPACING * ui->scale, r.x + r.w, r);
     uiAddFrameWidget(ui, id, UiWidgetType_Checkbox, label, r, hot ? UiWidgetFlag_Hot : 0, *isChecked ? 1.0f : 0.0f);
@@ -1363,8 +1423,12 @@ void uiProgressBar(UiContext* ui, Str32 label, f32 fraction, f32 width)
     fraction = fClamp(0.0f, fraction, 1.0f);
     f32 barHeight = fFloor(UI_PROGRESS_BAR_HEIGHT * ui->scale);
     UiRect bar = uiMakeRect(r.x, r.y + fFloor((r.h - barHeight) * 0.5f), r.w, barHeight);
-    uiDrawRect(ui, bar, UI_COLOR_SLIDER_TRACK);
-    uiDrawRect(ui, uiMakeRect(bar.x, bar.y, fFloor(bar.w * fraction), bar.h), UI_COLOR_FILL);
+    uiDrawWidgetBox(ui, bar, UI_COLOR_SLIDER_TRACK, 0);
+    // NOTE: The whole bar cut at the fraction: a box as narrow as a small fraction would stick out of the rounded end.
+    UiRect done = uiMakeRect(bar.x, bar.y, fFloor(bar.w * fraction), bar.h);
+    uiPushClip(ui, done);
+    uiDrawWidgetBox(ui, bar, UI_COLOR_FILL, 0);
+    uiPopClip(ui);
     uiAddFrameWidget(ui, id, UiWidgetType_ProgressBar, label, r, 0, fraction);
 }
 
@@ -1990,20 +2054,16 @@ b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 w
     }
 
     b32 hot = uiIsHot(ui, id, hovered);
-    u32 frameColor = UI_COLOR_WIDGET;
+    u32 frameColor = UI_COLOR_BORDER;
     if (hot)
     {
-        frameColor = UI_COLOR_HOT;
+        frameColor = UI_COLOR_BORDER_HOT;
     }
     if (focused)
     {
         frameColor = UI_COLOR_ACTIVE;
     }
-    // NOTE: A border one caret wide in the frame colour, the field's background inside it.
-    f32 border = caretW;
-    UiRect inside = uiMakeRect(r.x + border, r.y + border, r.w - 2.0f * border, r.h - 2.0f * border);
-    uiDrawRect(ui, r, frameColor);
-    uiDrawRect(ui, inside, UI_COLOR_FIELD);
+    uiDrawWidgetBox(ui, r, UI_COLOR_FIELD, frameColor);
 
     f32 originX = view.x - scroll.x;
     f32 originY = top - scroll.y;
