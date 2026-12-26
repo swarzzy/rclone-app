@@ -103,7 +103,7 @@ typedef enum RcloneExisting
 {
     RcloneExisting_Overwrite,
     RcloneExisting_Skip, // NOTE: Keeps it and succeeds.
-    RcloneExisting_Fail, // NOTE: Only when it differs.
+    RcloneExisting_Fail, // NOTE: Only when its size or modified time differs.
     RcloneExisting_Count
 } RcloneExisting;
 

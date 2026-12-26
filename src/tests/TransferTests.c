@@ -845,7 +845,7 @@ Test(TransferManagerExisting)
     {
         [RemoteExisting_Overwrite] = "\"ConnectTimeout\": \"10s\"}}",
         [RemoteExisting_Skip] = "\"ConnectTimeout\": \"10s\", \"IgnoreExisting\": true}}",
-        [RemoteExisting_Fail] = "\"ConnectTimeout\": \"10s\", \"Immutable\": true, \"CheckSum\": true}}",
+        [RemoteExisting_Fail] = "\"ConnectTimeout\": \"10s\", \"Immutable\": true}}",
     };
     for (u32 i = 0; i < 2 * RemoteExisting_Count; i += 1)
     {

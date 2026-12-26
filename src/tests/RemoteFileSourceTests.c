@@ -441,7 +441,8 @@ Test(RemoteFileSourceLists)
     remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
     // NOTE: The fs is the connection's settings, JSON-escaped; the path goes as the remote.
     Expect(strstr(g_RcloneStub.lastListInput, "\"endpoint\": \"http://stub.example\", \"region\": \"stub-region\", "
-        "\"access_key_id\": \"stub-key\", \"secret_access_key\": \"stub \\\"secret\\\"\"}"));
+        "\"access_key_id\": \"stub-key\", \"secret_access_key\": \"stub \\\"secret\\\"\", "
+        "\"description\": \"listing\"}"));
     Expect(!strcmp(g_RcloneStub.remote, "fake-bucket"));
     Expect(!remotePollListDir(&remote.source).isFinished);
     Expect(!remotePollListDir(&remote.source).isFinished);

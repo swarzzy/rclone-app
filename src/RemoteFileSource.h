@@ -89,7 +89,7 @@ typedef enum RemoteExisting
 {
     RemoteExisting_Overwrite,
     RemoteExisting_Skip, // NOTE: Keeps it and succeeds.
-    RemoteExisting_Fail, // NOTE: Only when it differs.
+    RemoteExisting_Fail, // NOTE: Only when its size or modified time differs.
     RemoteExisting_Count
 } RemoteExisting;
 

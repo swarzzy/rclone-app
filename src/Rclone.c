@@ -25,14 +25,11 @@ static RcloneLibrary g_Rclone;
 #define RC_TREE_LIST_END "\", \"opt\": {\"recurse\": true, \"noModTime\": true, \"noMimeType\": true}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}"
 #define RC_COPY_END "\", \"_async\": true, \"_config\": {" RC_RETRY_CONFIG
 
-// NOTE: CheckSum: Immutable alone also fails on another modified time. An upload that was done when the app closed runs
-// again, and its object can show S3's LastModified: rclone keeps the remote rcListStart made, with its UseServerModTime.
-// Not with Overwrite: an object without an MD5 and of the same size would stay.
 static const char* const RC_COPY_ENDS[RcloneExisting_Count] =
 {
     [RcloneExisting_Overwrite] = RC_COPY_END "}}",
     [RcloneExisting_Skip] = RC_COPY_END ", \"IgnoreExisting\": true}}",
-    [RcloneExisting_Fail] = RC_COPY_END ", \"Immutable\": true, \"CheckSum\": true}}",
+    [RcloneExisting_Fail] = RC_COPY_END ", \"Immutable\": true}}",
 };
 
 // Returns {"<key>": "<exeDirectory + file>"} as JSON, or 0 when the stack is full.
@@ -487,16 +484,18 @@ static void rcListCallStart(MemoryStack* scratch, MemoryStack* stack, const char
 void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
 {
     // NOTE: The fs is a JSON object of backend options (rclone.org/rc, "Specifying remotes"): no config file and no
-    // connection string quoting. _config holds for this job only. UseServerModTime takes S3's LastModified from the
-    // listing; rclone's own mtime costs a request per object. With rclone's 10 retries and 1 minute connect timeout, a
-    // wrong or unreachable endpoint shows "Loading..." for minutes (220 s for a refused connection); with these, 7 s.
+    // connection string quoting. UseServerModTime takes S3's LastModified from the listing; rclone's own mtime costs a
+    // request per object. rclone keeps each remote with the _config of its first job and finds it by its options: the
+    // description gives listings their own, else downloads would lose the files' modified times. With rclone's 10 retries
+    // and 1 minute connect timeout, a wrong or unreachable endpoint shows "Loading..." for minutes (220 s for a refused
+    // connection); with these, 7 s.
     static const char* const PARTS[] =
     {
         "{\"fs\": " RC_S3_FS_START,
         RC_S3_FS_REGION,
         RC_S3_FS_ACCESS_KEY_ID,
         RC_S3_FS_SECRET_ACCESS_KEY,
-        "\"}, \"remote\": \"",
+        "\", \"description\": \"listing\"}, \"remote\": \"",
         "\", \"opt\": {\"noMimeType\": true}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG ", \"UseServerModTime\": true}}",
     };
     Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
