@@ -91,8 +91,8 @@
 // sprites from the UI atlas (UiAtlas.h), glyphs come from the text atlas).
 // uiDrawBox draws a widget's box from a UiBoxStyle: fill, border, corner radius. Any radius comes from one circle sprite cut
 // into nine slices; without the sprite the corners are square. Text fields, dropdowns, their lists and checkboxes have a
-// border; buttons, sliders, progress bars and scrollbar thumbs are only rounded; list rows, tabs, splitters, windows and
-// modals are square.
+// border; buttons, sliders, progress bars, scrollbar thumbs and a dropdown list's highlight are only rounded; list rows, tabs,
+// splitters, windows and modals are square.
 //
 // TEXT
 // Text.h does fonts, layout and the glyph atlas; the UI passes it the DrawList and the clip. Widgets draw their label
