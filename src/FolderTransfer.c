@@ -153,12 +153,30 @@ static uptr folderGetListedPathLength(const FolderTransfer* folder)
     return nameLength;
 }
 
+// NOTE: The folder's own name is part of its local path, which the caller built from it.
+static b32 folderIsRemoteNameUsable(Str32 remotePath)
+{
+    Str32 parentPath = str32GetParentPath(remotePath);
+    uptr nameStart = parentPath.size ? parentPath.size + 1 : 0;
+    Str32 name =
+    {
+        .data = remotePath.data + nameStart,
+        .size = remotePath.size - nameStart,
+    };
+    return folderIsPathUsable(name);
+}
+
 static void folderStartListing(const FolderTransfer* folder, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, RcloneListJob* job)
 {
     RcloneS3Remote s3 = {0};
     if (folder->direction == TransferDirection_Upload)
     {
         rcListLocalTreeStart(scratch.first, scratch.second, folder->localPath, job);
+    }
+    else if (!folderIsRemoteNameUsable(folder->remotePath))
+    {
+        job->finished = 1;
+        job->error = Str32Lit("its name can't be used on this PC");
     }
     else if (xferFindS3Remote(remotes, remoteCount, folder->remoteName, &s3))
     {

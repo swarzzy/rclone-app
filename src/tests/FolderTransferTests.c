@@ -148,12 +148,16 @@ Test(FolderQueuesNothing)
     folderCancel(&folder, &g_TestTransfers.scratch);
     ExpectEq(g_RcloneStub.stoppedJobId, jobId);
 
-    // NOTE: A remote that is gone, and a target folder that can't be made.
+    // NOTE: A remote that is gone, a folder name that would leave the chosen folder, and a target folder that can't be made.
     FolderTransfer download = testMakeFolder(TransferDirection_Download);
     download.remoteName = Str32Lit("Gone");
     result = testUpdateFolder(&download, 3.0);
     Expect(result.isFinished && result.error.size);
     download.remoteName = Str32Lit("Home");
+    download.remotePath = Str32Lit("bucket/up/..\\..\\photos");
+    result = testUpdateFolder(&download, 3.25);
+    Expect(result.isFinished && result.error.size);
+    download.remotePath = Str32Lit("bucket/up/photos");
     g_RcloneStub.tree = TEST_TREE_FILE("bucket/up/photos/a.txt", "a.txt", 3);
     g_RcloneStub.mkdirError = "a file is there";
     testUpdateFolder(&download, 4.0);

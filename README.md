@@ -45,7 +45,7 @@ FAIL BaseArrayCount C:\code\rclone-app\src\tests/BaseTests.c(6): ArrayCount(a) =
 
 - `rclone-app-tests.exe <filter>` runs the tests whose name contains the filter.
 - One `src/tests/<Module>Tests.c` per tested module. UI logic runs headlessly with renderer and platform stubs; the renderer stub keeps textures in the real texture store, emptied before each test.
-- Remote listing tests run on the rclone stub in `src/tests/RemoteFileSourceTests.c`: an in-process `RcloneRPC` answering `operations/list`, `operations/copyfile`, `core/stats`, `job/status` and `job/stop` in rclone's reply shapes, with error and slow-job injection.
+- Remote listing tests run on the rclone stub in `src/tests/RemoteFileSourceTests.c`: an in-process `RcloneRPC` answering `operations/list`, `operations/mkdir`, `operations/copyfile`, `core/stats`, `job/status` and `job/stop` in rclone's reply shapes, with error and slow-job injection.
 - The librclone test lists an in-process S3 server over loopback, anonymous, with in-memory objects from `src/tests/S3Fixture.txt` ([fixture format](#fixture-format)).
 - Never use a function pointer as a test's identity: the link's `/OPT:REF` folds identical functions to one address.
 
@@ -74,6 +74,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `FileList.txt` | `rclone-app.exe` on the fake server (below) | adds its remote; browsing, `..` while loading, sorting, the 10,000 cap, switching remote, a failed listing; ends with no remotes |
 | `Transfers.txt` | `rclone-app.exe` on the fake server | upload with a missing `.dir`, the three tabs, the file downloaded back and compared, quit with 3 of 4 downloads left |
 | `TransfersRestart.txt` | same exe and server, immediately after `Transfers.txt` | the 3 downloads left run, Done is kept, the overwrite prompt (Skip, Overwrite, Cancel all, Apply to remaining), a failed transfer, Cancel, Cancel all, Clear; ends with no remotes |
+| `Folders.txt` | `rclone-app.exe` on a fresh `TransferFixture.txt` server on 8093, no folder `folders` beside it | a folder downloaded, uploaded elsewhere and downloaded over the first copy (Skip, Overwrite); canceled and failed reads queue nothing; ends with no remotes |
 | `TransferErrors.txt` | fresh app and `TransferFixture.txt` server on 8392 | create directories `done-test.jsonl` and `dir-marker` beside the exe first. File and queue errors show together |
 | `RemoteSetup.txt` | `rclone-app.exe` | from an empty remote list: add, edit, select, delete; both INI files via `expect-file`; ends empty |
 | `RemoteKeys.txt` | `rclone-app.exe` | from an empty remote list: saves a remote with keys, encrypted in the file; leaves it for the next launch |
@@ -102,25 +103,29 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 
 - The file list shows the selected remote, listed through rclone: Name, Date modified, Type, Size; folders first, with folder and file icons.
 - Root: the remote's bucket, or the bucket list when Bucket is empty. Switching, saving or deleting a remote reopens the root.
-- Click a folder to open it; `..` goes up (also while a listing loads). Click a column header to sort by it, again to flip. Refresh lists the open folder again.
+- Click a folder to open it (Ctrl+click and Shift+click select it); `..` goes up (also while a listing loads). Click a column header to sort by it, again to flip. Refresh lists the open folder again.
 - Status line: `Loading...`, `N entries` or `Listing failed`; a failed listing shows rclone's error in the list, with Retry and Edit remote.
 - Dates are S3's LastModified, in UTC. Every folder holds a zero-byte `.dir` object so it stays when empty; listings hide it. The [file index](src/FileIndex.h) keeps up to 10,000 entries.
 - rclone gets the remote's settings as a JSON object in each rc call (provider Other), so it needs no remote in a config file. It still starts with `rclone.conf` next to the exe (never the user's own rclone config) and logs to `rclone.log`.
 
 ### Transfers
 
-- Click selects a file, Ctrl+click adds or removes one, Shift+click selects a range; the status line shows the count and size.
-- Download...: one selected file through the Save dialog, several into the folder the folder dialog picks.
+- Click selects a file, Ctrl+click adds or removes a file or folder, Shift+click selects a range; the status line shows the count, and the size when no folder is selected.
+- Download...: one selected file through the Save dialog, several or a folder into the folder the folder dialog picks.
 - Upload...: the files picked in the Open dialog go into the open folder, plus a `.dir` when the folder has none (from the zero-byte `dir-marker` written beside the exe). Disabled while listing, on a failed listing, at the bucket list and in a listing cut at the 10,000 cap.
 - An existing target (a local file, or a name in the open folder's listing) asks Overwrite / Skip / Cancel all first, with "Apply to remaining" when more exist; nothing is written until every one is answered.
-- One transfer runs at a time, as an rclone background job (`operations/copyfile`) polled every 0.2 s. A failed one's error goes to the log. After the last waiting upload the open folder is listed again.
+- Upload folder...: one folder from the folder dialog goes into the open folder under its own name.
+- A folder is listed whole by rclone (`operations/list` with `recurse`, local or S3) behind a "Reading folder" window with Cancel, then queued as one transfer per file by [FolderTransfer](src/FolderTransfer.h); a failed or canceled listing queues nothing of it. Uploads send a `.dir` to every folder in it; downloads leave `.dir` out and make every folder with `operations/mkdir`, so empty ones arrive both ways.
+- A folder that exists at the target asks once for all its files. Each record keeps the answer: `overwrite`, `skip` (rclone's `IgnoreExisting`; the transfer ends in Done), or `fail` when nobody was asked (`Immutable`: a file already there that differs fails).
+- rclone writes characters Windows doesn't allow in names as similar ones (`a:b` as `a：b`) and turns them back when it uploads the folder. A folder transfer leaves out names with a `\` and path parts `.` and `..`: the bar shows how many, the log which. rclone skips symlinks and junctions.
+- One transfer runs at a time, as an rclone background job (`operations/copyfile`) polled every 0.05 s. A failed one's error goes to the log. After the last waiting upload the open folder is listed again.
 - A transfer keeps its remote's name in a fixed 16-byte field, never its keys: they are looked up when it starts, so the selected remote can change meanwhile. If that remote is gone, the transfer fails.
-- Chosen files are appended to `pending.jsonl` beside the exe through [TransferDb](src/TransferDb.h), one JSON object per line, written and read with `Json.c`. Both paths together must fit 4048 bytes of UTF-8.
+- Chosen files are appended to `pending.jsonl` beside the exe through [TransferDb](src/TransferDb.h), one JSON object per line, written and read with `Json.c`. Both paths together must fit 4044 bytes of UTF-8.
 - The [transfer manager](src/TransferManager.h) is a circular buffer of 128 slots. Pending records enter at its end in file order, and the first one runs. Once finished it leaves for `done.jsonl` or `failed.jsonl` and is marked finished in `pending.jsonl`, so a restart continues with the rest. Finished lines stay in `pending.jsonl`. A half-written last line is cut off at startup; a file that isn't ours is left alone and shows an error.
 - Cancel removes a transfer: it shows in no tab and doesn't come back after a restart. A waiting one leaves its slot at once; the running one keeps it as "canceling" until rclone stopped, and is done if the copy completed first. Cancel all also empties `pending.jsonl`, so those without a slot are gone too.
 - The picks, the overwrite prompt, the bottom bar and the Transfers window live in [TransferUi](src/TransferUi.h), apart from `App.c`.
 - The bottom bar shows how many slots are filled. Transfers... opens the window that lists them in its Pending tab, the running one with its bytes copied and speed. Done and Failed show the newest 128 transfers of their files, read from the last 256 KB when the tab opens or the file changes size. Clear empties the open tab's file.
-- Not yet: folder transfers, drag and drop.
+- Not yet: drag and drop.
 
 ### Fake S3 server
 
