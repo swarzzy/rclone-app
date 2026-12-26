@@ -239,6 +239,7 @@ static const TestCase g_Tests[] =
     TestEntry(TextKerningOutOfMemory),
     TestEntry(TextLines),
     TestEntry(TextAlign),
+    TestEntry(TextClip),
     TestEntry(TextWidth),
     TestEntry(UiHashKnownValues),
     TestEntry(UiIdsDependOnScope),

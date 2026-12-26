@@ -793,7 +793,8 @@ static u32 txtBreakLines(TextContext* text, u32 charCount, const TextStyle* styl
     return lineCount;
 }
 
-static void txtPushGlyph(const TextContext* text, DrawList* list, const TextChar* ch, f32 x, f32 baseline)
+// NOTE: Skips a glyph outside the clip: a long text in a narrow cell would fill the draw list.
+static void txtPushGlyph(const TextContext* text, DrawList* list, DrawRect clip, const TextChar* ch, f32 x, f32 baseline)
 {
     const TextGlyph* glyph = ch->glyph;
     f32 k = ch->size / TEXT_BAKE_SIZE;
@@ -801,6 +802,11 @@ static void txtPushGlyph(const TextContext* text, DrawList* list, const TextChar
     f32 y0 = baseline + (f32)glyph->y0 * k;
     f32 x1 = x0 + (f32)glyph->w * k;
     f32 y1 = y0 + (f32)glyph->h * k;
+    if (x1 <= (f32)clip.x0 || x0 >= (f32)clip.x1 || y1 <= (f32)clip.y0 || y0 >= (f32)clip.y1)
+    {
+        return;
+    }
+
     f32 texelWidth = 1.0f / (f32)text->atlasWidth;
     f32 texelHeight = 1.0f / (f32)text->atlasHeight;
     f32 u0 = (f32)glyph->atlasX * texelWidth;
@@ -878,7 +884,7 @@ static Vector2 txtLayout(TextContext* text, DrawList* list, DrawRect clip, u32 c
             TextChar* ch = &text->chars[j];
             if (ch->glyph->w > 0)
             {
-                txtPushGlyph(text, list, ch, x, baseline);
+                txtPushGlyph(text, list, clip, ch, x, baseline);
             }
             x += ch->advance;
             if (ch->codepoint == ' ')
