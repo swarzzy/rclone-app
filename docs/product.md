@@ -11,8 +11,8 @@ Long-term vision, not a plan: build step by step; decide details when a step nee
 
 MVP: a file browser for encrypted S3 storage. Encryption comes before the folder work, so everything after it is built and checked on encrypted remotes. Steps, in order:
 
-1. **Transfers** (PR 122)
-   - Real upload and download on the new queue; the remote stored in each record; slots freed when transfers finish.
+1. **Transfers** (PR 122, #129)
+   - Done: real upload and download on the new queue; the remote stored in each record; slots freed when transfers finish.
    - Progress per transfer: bytes, speed, total.
    - Cancel, error texts, Retry for failed ones. Transfers cut off by closing the app restart from zero.
 2. **Encryption and remotes**

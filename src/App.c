@@ -71,9 +71,10 @@ static const char* const g_RemoteKeys[AppRemoteField_Count] =
 
 typedef struct AppState
 {
-    // NOTE: permanent lives as long as the app. frame is rewound after every update.
+    // NOTE: permanent lives as long as the app. frame and secondFrame are rewound after every update.
     MemoryStack permanent;
     MemoryStack frame;
+    MemoryStack secondFrame; // NOTE: Scratch beside frame, for results left while frame is scratch (Scratch).
     TextContext* text;
     TextFont* font;
     UiContext* ui;
@@ -631,9 +632,8 @@ static b32 appWriteSelectedRemote(u32 index)
 }
 
 // NOTE: The texts point into the remote.
-static RemoteConnection appGetSelectedConnection(void)
+static RemoteConnection appGetConnection(AppRemote* remote)
 {
-    AppRemote* remote = &g_App.remotes[g_App.selectedRemote];
     RemoteConnection connection =
     {
         .endpoint = appGetRemoteField(remote, AppRemoteField_Endpoint),
@@ -653,7 +653,7 @@ static void appOpenSelectedRemote(void)
         fiClose(&g_App.fileIndex);
         return;
     }
-    RemoteConnection connection = appGetSelectedConnection();
+    RemoteConnection connection = appGetConnection(&g_App.remotes[g_App.selectedRemote]);
     remoteSetConnection(&g_App.remoteFileSource, &connection);
     fiOpenRoot(&g_App.fileIndex, appGetRemoteField(&g_App.remotes[g_App.selectedRemote], AppRemoteField_Bucket));
     UiScroll topScroll = {0};
@@ -884,7 +884,8 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     // NOTE: Address space only; pages are committed as the stacks grow.
     g_App.permanent = mmStackReserve(Gigabytes(1));
     g_App.frame = mmStackReserve(Gigabytes(1));
-    if (!g_App.permanent.memory || !g_App.frame.memory)
+    g_App.secondFrame = mmStackReserve(Gigabytes(1));
+    if (!g_App.permanent.memory || !g_App.frame.memory || !g_App.secondFrame.memory)
     {
         return 0;
     }
@@ -937,7 +938,12 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     appLoadRemoteSettings();
     g_App.folderIcon = appLoadIcon(exeDirectory, Str8Lit("folder.png"));
     g_App.fileIcon = appLoadIcon(exeDirectory, Str8Lit("file.png"));
-    g_App.transferUi = xferuiCreate(&g_App.permanent, &g_App.frame, &g_App.runner, g_App.isScript, g_App.font, exeDirectory);
+    Scratch scratch =
+    {
+        .first = &g_App.frame,
+        .second = &g_App.secondFrame,
+    };
+    g_App.transferUi = xferuiCreate(&g_App.permanent, scratch, &g_App.runner, g_App.isScript, g_App.font, exeDirectory);
     if (!g_App.transferUi)
     {
         return 0;
@@ -953,6 +959,21 @@ b32 appIsModalOpen(void)
     return g_App.isRemoteSetupShown || xferuiIsWindowOpen(g_App.transferUi);
 }
 
+static TransferUpdateResult appUpdateTransfers(void)
+{
+    TransferRemote remotes[APP_MAX_REMOTES];
+    for (u32 i = 0; i < g_App.remoteCount; i += 1)
+    {
+        TransferRemote remote =
+        {
+            .name = appGetRemoteField(&g_App.remotes[i], AppRemoteField_Name),
+            .connection = appGetConnection(&g_App.remotes[i]),
+        };
+        remotes[i] = remote;
+    }
+    return xferuiUpdate(g_App.transferUi, remotes, g_App.remoteCount, sysGetSeconds());
+}
+
 b32 appUpdate(SysInput* input, f32 dt)
 {
     (void)dt;
@@ -963,7 +984,15 @@ b32 appUpdate(SysInput* input, f32 dt)
     b32 isLoading = fiUpdate(&g_App.fileIndex);
 
     MemoryStackMark frameStart = mmStackGetMarkNamed(&g_App.frame, "file list");
-    b32 isTransferRunning = xferuiUpdate(g_App.transferUi, sysGetSeconds());
+    MemoryStackMark secondFrameStart = mmStackGetMarkNamed(&g_App.secondFrame, "update");
+    TransferUpdateResult transferResult = appUpdateTransfers();
+    // NOTE: So the folder the uploads went into shows them.
+    if (transferResult.didUploadsFinish && g_App.fileIndex.dirPath.size && !isLoading)
+    {
+        fiOpenDir(&g_App.fileIndex, g_App.fileIndex.dirPath);
+        g_App.selectionAnchor = APP_NO_SELECTION_ANCHOR;
+        isLoading = 1;
+    }
     if (!g_App.isScript && uiWantsPaste(g_App.ui, &frameInput))
     {
         Str8 clipboard = {0};
@@ -1020,13 +1049,14 @@ b32 appUpdate(SysInput* input, f32 dt)
         g_App.fileListScroll = topScroll;
     }
     // NOTE: After uiEnd: a native dialog blocks this update until it closes.
+    Str32 selectedRemoteName = appGetRemoteField(&g_App.remotes[g_App.selectedRemote], AppRemoteField_Name);
     if (shouldUpload)
     {
-        xferuiStartUploads(g_App.transferUi, &g_App.fileIndex);
+        xferuiStartUploads(g_App.transferUi, &g_App.fileIndex, selectedRemoteName);
     }
     if (shouldDownload)
     {
-        xferuiStartDownloads(g_App.transferUi, &g_App.fileIndex);
+        xferuiStartDownloads(g_App.transferUi, &g_App.fileIndex, selectedRemoteName);
     }
     if (shouldEditRemote)
     {
@@ -1035,9 +1065,10 @@ b32 appUpdate(SysInput* input, f32 dt)
 
     srunEndUpdate(&g_App.runner, &g_App.frame);
     sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
+    mmStackRewind(&g_App.secondFrame, secondFrameStart);
     mmStackRewind(&g_App.frame, frameStart);
     return uiChanged || scriptRunning || shouldNavigate || shouldEditRemote || isLoading || shouldUpload || shouldDownload ||
-        isTransferRunning;
+        transferResult.isActive;
 }
 
 void appRender(void)

@@ -11,7 +11,7 @@ expect "Transfer list/remotes-test.ini" present
 click "Transfers/Close"
 wait "Transfers/Close" absent
 wait "0 of 128 transfer slots" present 10
-# An existing name asks first. Skip queues nothing. Overwrite queues it and the missing .dir: the fourth one fails.
+# An existing name asks first. Skip queues nothing. Overwrite queues it: it fails, there is no local old.txt.
 click drop
 wait old.txt present
 dialog "old.txt"
@@ -25,7 +25,7 @@ dialog "old.txt"
 click Upload...
 wait "File exists/Overwrite" present
 click "File exists/Overwrite"
-wait "2 of 128 transfer slots" present
+wait "1 of 128 transfer slots" present
 click Transfers...
 wait "Transfers/Failed" present
 click "Transfers/Failed"

@@ -339,7 +339,8 @@ static const TestCase g_Tests[] =
     TestEntry(TransferDbForeignFile),
     TestEntry(TransferDbLatest),
     TestEntry(TransferDbLatestSkipsMalformed),
-    TestEntry(TransferManagerRuns),
+    TestEntry(TransferManagerCopies),
+    TestEntry(TransferManagerFails),
     TestEntry(TransferManagerWraps),
     TestEntry(TransferManagerRestart),
 };
