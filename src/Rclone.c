@@ -25,11 +25,14 @@ static RcloneLibrary g_Rclone;
 #define RC_TREE_LIST_END "\", \"opt\": {\"recurse\": true, \"noModTime\": true, \"noMimeType\": true}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}"
 #define RC_COPY_END "\", \"_async\": true, \"_config\": {" RC_RETRY_CONFIG
 
+// NOTE: CheckSum: Immutable alone also fails on another modified time. An upload that was done when the app closed runs
+// again, and its object can show S3's LastModified: rclone keeps the remote rcListStart made, with its UseServerModTime.
+// Not with Overwrite: an object without an MD5 and of the same size would stay.
 static const char* const RC_COPY_ENDS[RcloneExisting_Count] =
 {
     [RcloneExisting_Overwrite] = RC_COPY_END "}}",
     [RcloneExisting_Skip] = RC_COPY_END ", \"IgnoreExisting\": true}}",
-    [RcloneExisting_Fail] = RC_COPY_END ", \"Immutable\": true}}",
+    [RcloneExisting_Fail] = RC_COPY_END ", \"Immutable\": true, \"CheckSum\": true}}",
 };
 
 // Returns {"<key>": "<exeDirectory + file>"} as JSON, or 0 when the stack is full.
