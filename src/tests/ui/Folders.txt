@@ -65,6 +65,8 @@ wait "Remote setup/Region" present
 click "Remote setup/Region"
 type "moon"
 click "Remote setup/Save"
+# The old list still shows until the remote is listed again.
+wait Loading... present
 wait tree present
 click tree
 wait sub present
