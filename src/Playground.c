@@ -1,7 +1,6 @@
 #define MM_SCOPE_NAME "App"
 
 #include "App.h"
-#include "Image.h"
 #include "Ui.h"
 #include "ScriptRunner.h"
 #include "Strings.h"
@@ -24,14 +23,7 @@
 #pragma warning(pop)
 #endif
 
-typedef enum AppIcon
-{
-    AppIcon_Folder,
-    AppIcon_File,
-    AppIcon_Cloud,
-    AppIcon_Arrows,
-    AppIcon_Count
-} AppIcon;
+#define APP_ICON_SIZE 20.0f
 
 typedef enum AppFont
 {
@@ -70,7 +62,6 @@ typedef struct AppState
     TextFont* fonts[AppFont_Count];
     UiContext* ui;
     DrawList list;
-    UiIcon icons[AppIcon_Count];
 
     ScriptRunner runner;
 
@@ -103,38 +94,6 @@ typedef struct AppState
 } AppState;
 
 static AppState g_App;
-
-static void appLoadIcons(Str8 exeDirectory)
-{
-    static const char* names[AppIcon_Count] = {"folder.png", "file.png", "cloud.png", "arrows.png"};
-    for (u32 i = 0; i < AppIcon_Count; i += 1)
-    {
-        MemoryStackMark mark = mmStackGetMark(&g_App.frame);
-        Str8 name =
-        {
-            .data = (u8*)names[i],
-            .size = strlen(names[i]),
-        };
-        Str8 path = str8Concat(&g_App.frame, str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/icons/")), name);
-        Image image = {0};
-        // NOTE: A missing or broken icon keeps texture 0 with a size, and the UI draws a placeholder square for it.
-        UiIcon icon =
-        {
-            .width = 16,
-            .height = 16,
-        };
-        // NOTE: The renderer copies the pixels, so they go on the frame stack and the rewind below frees them. The decoding
-        // scratch rewinds itself, so the permanent stack can lend it.
-        if (path.data && imgLoadPng(&g_App.frame, &g_App.permanent, path, &image))
-        {
-            icon.texture = rCreateTexture(names[i], image.pixels, image.width, image.height, RenderFormat_Rgba8);
-            icon.width = image.width;
-            icon.height = image.height;
-        }
-        g_App.icons[i] = icon;
-        mmStackRewind(&g_App.frame, mark);
-    }
-}
 
 // NOTE: Fonts ship in assets/fonts next to the exe. A missing one stays 0, and text in it isn't drawn.
 static void appLoadFonts(Str8 exeDirectory)
@@ -227,7 +186,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     {
         return 0;
     }
-    appLoadIcons(exeDirectory);
+    uiLoadAtlas(&g_App.frame, &g_App.permanent, exeDirectory);
     srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, exeDirectory, args, argCount);
     g_App.slider = 50.0f;
     g_App.textSize = 15.0f;
@@ -497,22 +456,61 @@ static void appAtlasFill(UiContext* ui)
     }
 }
 
+static UiIcon appMakeIcon(UiSprite sprite, f32 size)
+{
+    static const u32 colors[UiSprite_Count] =
+    {
+        [UiSprite_Folder] = DrawColor(240, 195, 80, 255),
+        [UiSprite_File] = DrawColor(225, 228, 235, 255),
+        [UiSprite_Cloud] = DrawColor(110, 170, 240, 255),
+        [UiSprite_Arrows] = DrawColor(90, 200, 120, 255),
+        [UiSprite_Maximize] = DrawColor(225, 227, 232, 255),
+        [UiSprite_Close] = DrawColor(225, 227, 232, 255),
+    };
+    UiIcon icon =
+    {
+        .sprite = sprite,
+        .size = size,
+        .color = colors[sprite],
+    };
+    return icon;
+}
+
+// NOTE: Every sprite at the sizes that DPI scales and larger icons give, to look at its edges: scripts run at scale 1.
+static void appIconSizes(UiContext* ui)
+{
+    static const f32 sizes[] = {10.0f, 20.0f, 30.0f, 40.0f, 80.0f};
+    for (u32 i = 0; i < ArrayCount(sizes); i += 1)
+    {
+        uiPushIndex(ui, i);
+        uiBeginRow(ui);
+        for (u32 sprite = UiSprite_None + 1; sprite < UiSprite_Count; sprite += 1)
+        {
+            uiPushIndex(ui, sprite);
+            uiIcon(ui, Str32Lit("Sized icon"), appMakeIcon((UiSprite)sprite, sizes[i]));
+            uiPopId(ui);
+        }
+        uiEndRow(ui);
+        uiPopId(ui);
+    }
+}
+
 // NOTE: The playground screen uses every widget, so it doubles as the target for UI test scripts.
 static void appPlayground(UiContext* ui)
 {
     uiBeginRow(ui);
-    if (uiIconButton(ui, Str32Lit("Toggle"), g_App.icons[AppIcon_Arrows], 120))
+    if (uiIconButton(ui, Str32Lit("Toggle"), appMakeIcon(UiSprite_Arrows, APP_ICON_SIZE), 120))
     {
         g_App.toggled = !g_App.toggled;
     }
-    uiIconButton(ui, Str32Lit("Add folder"), g_App.icons[AppIcon_Folder], 160);
-    uiIconButton(ui, Str32Lit("Options"), g_App.icons[AppIcon_Cloud], 140);
+    uiIconButton(ui, Str32Lit("Add folder"), appMakeIcon(UiSprite_Folder, APP_ICON_SIZE), 160);
+    uiIconButton(ui, Str32Lit("Options"), appMakeIcon(UiSprite_Cloud, APP_ICON_SIZE), 140);
     if (uiButton(ui, Str32Lit("Reset"), 100))
     {
         g_App.slider = 50.0f;
         g_App.choice = 0;
     }
-    uiIcon(ui, Str32Lit("Status"), g_App.icons[g_App.toggled ? AppIcon_Arrows : AppIcon_File]);
+    uiIcon(ui, Str32Lit("Status"), appMakeIcon(g_App.toggled ? UiSprite_Arrows : UiSprite_File, APP_ICON_SIZE));
     if (g_App.atlasFillState != AtlasFillState_NotStarted)
     {
         uiDisabledButton(ui, Str32Lit("Fill atlas"), 120);
@@ -530,10 +528,10 @@ static void appPlayground(UiContext* ui)
 
     UiItem choices[] =
     {
-        {Str32Lit("Local disk"), g_App.icons[AppIcon_Folder]},
-        {Str32Lit("Cloud"), g_App.icons[AppIcon_Cloud]},
-        {Str32Lit("Backup archive"), g_App.icons[AppIcon_File]},
-        {Str32Lit("Missing icon"), {.width = 16, .height = 16}},
+        {Str32Lit("Local disk"), appMakeIcon(UiSprite_Folder, APP_ICON_SIZE)},
+        {Str32Lit("Cloud"), appMakeIcon(UiSprite_Cloud, APP_ICON_SIZE)},
+        {Str32Lit("Backup archive"), appMakeIcon(UiSprite_File, APP_ICON_SIZE)},
+        {Str32Lit("Missing icon"), {.size = 16.0f}},
     };
     uiBeginRow(ui);
     uiDropdown(ui, Str32Lit("Choice"), choices, ArrayCount(choices), &g_App.choice, 220);
@@ -560,7 +558,7 @@ static void appPlayground(UiContext* ui)
     {
         uiPushIndex(ui, i);
         uiBeginRow(ui);
-        uiIcon(ui, Str32Lit("Kind"), g_App.icons[i % 3 == 0 ? AppIcon_Folder : AppIcon_File]);
+        uiIcon(ui, Str32Lit("Kind"), appMakeIcon(i % 3 == 0 ? UiSprite_Folder : UiSprite_File, APP_ICON_SIZE));
         uiButton(ui, Str32Lit("Open"), 0);
         uiEndRow(ui);
         uiPopId(ui);
@@ -578,6 +576,7 @@ static void appPlayground(UiContext* ui)
             uiEndScroll(ui);
         }
     }
+    appIconSizes(ui);
     uiEndScroll(ui);
 }
 

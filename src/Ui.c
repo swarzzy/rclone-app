@@ -1,7 +1,6 @@
 #define MM_SCOPE_NAME "UI"
 
 #include "UiInternal.h"
-#include "DebugIcons.h"
 
 #include <string.h>
 
@@ -16,6 +15,8 @@
 #define UI_WHEEL_STEP 40.0f
 #define UI_FONT_SIZE 14.0f
 #define UI_CHECKBOX_SIZE 16.0f
+#define UI_NO_ICON_SIZE 16.0f // NOTE: The placeholder for an icon without a size.
+#define UI_WINDOW_ICON_SIZE 10.0f
 
 #define UI_COLOR_WIDGET DrawColor(60, 62, 70, 255)
 #define UI_COLOR_HOT DrawColor(78, 82, 94, 255)
@@ -252,9 +253,9 @@ static UiWidget* uiAddFrameWidget(UiContext* ui, u32 id, UiWidgetType type, Str3
 
 // Drawing. Everything goes through these, so the clip and texture state is set in one place.
 
-static void uiDrawQuad(UiContext* ui, UiRect r, u32 texture, u32 color)
+static void uiDrawRect(UiContext* ui, UiRect r, u32 color)
 {
-    rListSetState(ui->list, uiClip(ui), texture, DrawShader_Textured);
+    rListSetState(ui->list, uiClip(ui), RENDER_WHITE_TEXTURE, DrawShader_Textured);
     DrawVertex vertices[4] =
     {
         {.position = MakeVector2(r.x, r.y), .uv = MakeVector2(0.0f, 0.0f), .color = color},
@@ -266,32 +267,25 @@ static void uiDrawQuad(UiContext* ui, UiRect r, u32 texture, u32 color)
     rListPush(ui->list, vertices, 4, indices, 6);
 }
 
-static void uiDrawRect(UiContext* ui, UiRect r, u32 color)
+// NOTE: A sprite that isn't loaded gets a placeholder square.
+static void uiDrawSprite(UiContext* ui, UiSprite sprite, UiRect r, u32 color)
 {
-    uiDrawQuad(ui, r, RENDER_WHITE_TEXTURE, color);
+    const Sprite* loadedSprite = uiGetSprite(sprite);
+    if (loadedSprite->texture == RENDER_WHITE_TEXTURE)
+    {
+        uiDrawRect(ui, r, UI_COLOR_NO_ICON);
+        return;
+    }
+    rListPushSprite(ui->list, uiClip(ui), loadedSprite, r.x, r.y, r.w, r.h, color);
 }
 
-// NOTE: Draws the icon at its size, centered vertically in r, and returns its width. A missing icon gets a placeholder square.
+// NOTE: Draws the icon at its size, centered vertically in r, and returns its width.
 static f32 uiDrawIcon(UiContext* ui, UiIcon icon, f32 x, UiRect r)
 {
-    f32 w = (f32)icon.width * ui->scale;
-    f32 h = (f32)icon.height * ui->scale;
-    if (icon.width == 0 || icon.height == 0)
-    {
-        w = 16.0f * ui->scale;
-        h = w;
-    }
-    f32 y = fFloor(r.y + (r.h - h) * 0.5f);
-    UiRect iconRect = uiMakeRect(fFloor(x), y, w, h);
-    if (icon.width == 0 || icon.texture == RENDER_WHITE_TEXTURE)
-    {
-        uiDrawRect(ui, iconRect, UI_COLOR_NO_ICON);
-    }
-    else
-    {
-        uiDrawQuad(ui, iconRect, icon.texture, DrawColor(255, 255, 255, 255));
-    }
-    return w;
+    f32 size = (icon.size > 0.0f ? icon.size : UI_NO_ICON_SIZE) * ui->scale;
+    f32 y = fFloor(r.y + (r.h - size) * 0.5f);
+    uiDrawSprite(ui, icon.sprite, uiMakeRect(fFloor(x), y, size, size), icon.color);
+    return size;
 }
 
 static TextBox uiTextBox(UiRect r)
@@ -504,7 +498,7 @@ static void uiDrawPopup(UiContext* ui)
             uiDrawRect(ui, r, UI_COLOR_WIDGET);
         }
         f32 x = r.x + pad;
-        if (popup->items[i].icon.width > 0)
+        if (popup->items[i].icon.size > 0.0f)
         {
             x += uiDrawIcon(ui, popup->items[i].icon, x, r) + pad;
         }
@@ -605,18 +599,11 @@ b32 uiIconButton(UiContext* ui, Str32 label, UiIcon icon, f32 width)
 void uiIcon(UiContext* ui, Str32 label, UiIcon icon)
 {
     u32 id = uiMakeId(ui, label);
-    // NOTE: A missing icon takes the 16x16 placeholder's space.
-    u32 iconW = 16;
-    u32 iconH = 16;
-    if (icon.width > 0 && icon.height > 0)
-    {
-        iconW = icon.width;
-        iconH = icon.height;
-    }
-    UiRect r = uiLayoutNext(ui, (f32)iconW * ui->scale, (f32)iconH * ui->scale);
+    f32 size = (icon.size > 0.0f ? icon.size : UI_NO_ICON_SIZE) * ui->scale;
+    UiRect r = uiLayoutNext(ui, size, size);
     uiDrawIcon(ui, icon, r.x, r);
     u32 flags = uiHovered(ui, id, r) ? UiWidgetFlag_Hot : 0;
-    uiAddFrameWidget(ui, id, UiWidgetType_Icon, label, r, flags, (f32)icon.texture);
+    uiAddFrameWidget(ui, id, UiWidgetType_Icon, label, r, flags, (f32)icon.sprite);
 }
 
 b32 uiSlider(UiContext* ui, Str32 label, f32* value, f32 min, f32 max, f32 width)
@@ -782,7 +769,7 @@ b32 uiDropdown(UiContext* ui, Str32 label, const UiItem* items, u32 itemCount, u
     f32 x = r.x + pad;
     if (*selected < itemCount)
     {
-        if (items[*selected].icon.width > 0)
+        if (items[*selected].icon.size > 0.0f)
         {
             x += uiDrawIcon(ui, items[*selected].icon, x, r) + pad;
         }
@@ -1127,7 +1114,7 @@ static UiRect uiWindowRect(UiContext* ui, const UiWindow* window)
     return uiMakeRect(x, y, panelWidth, panelHeight);
 }
 
-static b32 uiDrawWindowButton(UiContext* ui, Str32 label, UiRect rect, u32* texture, const char* textureName, const u32* bitmap)
+static b32 uiDrawWindowButton(UiContext* ui, Str32 label, UiRect rect, UiSprite sprite)
 {
     u32 id = uiMakeId(ui, label);
     b32 hovered = uiHovered(ui, id, rect);
@@ -1135,19 +1122,12 @@ static b32 uiDrawWindowButton(UiContext* ui, Str32 label, UiRect rect, u32* text
     b32 hot = uiIsHot(ui, id, hovered);
     uiDrawRect(ui, rect, uiWidgetColor(ui, id, hot));
 
-    // NOTE: Only windows need these textures. Keep their slots for subsequent frames and device recovery.
-    if (*texture == RENDER_WHITE_TEXTURE)
-    {
-        *texture = rCreateTexture(textureName, bitmap, DEBUG_WINDOW_ICON_SIZE, DEBUG_WINDOW_ICON_SIZE, RenderFormat_Rgba8);
-    }
-
-    f32 iconSize = fFloor(fMin(DEBUG_WINDOW_ICON_SIZE * ui->scale, fMin(rect.w, rect.h)));
-    if (*texture != RENDER_WHITE_TEXTURE && iconSize >= 2.0f)
+    f32 iconSize = fFloor(fMin(UI_WINDOW_ICON_SIZE * ui->scale, fMin(rect.w, rect.h)));
+    if (iconSize >= 2.0f)
     {
         f32 iconX = fFloor(rect.x + (rect.w - iconSize) * 0.5f);
         f32 iconY = fFloor(rect.y + (rect.h - iconSize) * 0.5f);
-        UiRect iconRect = uiMakeRect(iconX, iconY, iconSize, iconSize);
-        uiDrawQuad(ui, iconRect, *texture, UI_COLOR_TEXT);
+        uiDrawSprite(ui, sprite, uiMakeRect(iconX, iconY, iconSize, iconSize), UI_COLOR_TEXT);
     }
 
     uiAddFrameWidget(ui, id, UiWidgetType_Button, label, rect, hot ? UiWidgetFlag_Hot : 0, 0.0f);
@@ -1217,15 +1197,13 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
     UiRect maximizeButtonRect = uiMakeRect(controls, buttonY, buttonSize, buttonHeight);
     UiRect closeButtonRect = uiMakeRect(controls + buttonSize, buttonY, buttonSize, buttonHeight);
 
-    static u32 maximizeIconTexture;
-    static u32 closeIconTexture;
     b32 wasMaximized = window->maximized;
-    if (uiDrawWindowButton(ui, Str32Lit("Maximize"), maximizeButtonRect, &maximizeIconTexture, "window maximize", g_DebugWindowMaximizeBitmap))
+    if (uiDrawWindowButton(ui, Str32Lit("Maximize"), maximizeButtonRect, UiSprite_Maximize))
     {
         window->maximized = !window->maximized;
     }
 
-    if (uiDrawWindowButton(ui, Str32Lit("Close"), closeButtonRect, &closeIconTexture, "window close", g_DebugWindowCloseBitmap))
+    if (uiDrawWindowButton(ui, Str32Lit("Close"), closeButtonRect, UiSprite_Close))
     {
         *shown = 0;
     }

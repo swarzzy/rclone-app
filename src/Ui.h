@@ -86,8 +86,8 @@
 // outside any clip. While open it takes every click: a pick selects, a click outside closes it.
 //
 // DRAWING
-// Widgets push quads into the caller's DrawList with a clip rect and a texture (slot 0 is plain white, icons come from
-// rCreateTexture, glyphs from the text atlas).
+// Widgets push quads into the caller's DrawList with a clip rect and a texture (slot 0 is plain white, icons are
+// sprites from the UI atlas (UiAtlas.h), glyphs come from the text atlas).
 //
 // TEXT
 // Text.h does fonts, layout and the glyph atlas; the UI passes it the DrawList and the clip. Widgets draw their label
@@ -121,18 +121,19 @@
 #include "Platform.h"
 #include "Renderer.h"
 #include "Text.h"
+#include "UiAtlas.h"
 
 #define UI_SPACING 6.0f // NOTE: 96-DPI units between widgets in a row or column.
 
-// NOTE: A texture from rCreateTexture and its size in pixels at 96 DPI. A zeroed icon is "no icon".
+// NOTE: A zeroed icon is "no icon".
 typedef struct UiIcon
 {
-    u32 texture;
-    u32 width;
-    u32 height;
+    UiSprite sprite;
+    f32 size; // NOTE: 96-DPI units, both sides.
+    u32 color; // NOTE: DrawColor.
 } UiIcon;
 
-// NOTE: A zeroed icon draws none; an icon with a size but texture 0 (failed to load) draws the placeholder square.
+// NOTE: A zeroed icon draws none; an icon with a size but no loaded sprite draws the placeholder square.
 typedef struct UiItem
 {
     Str32 label;

@@ -292,11 +292,9 @@ static TextContext* testTextWithSmallAtlas(void)
     {
         return 0;
     }
-    rDestroyTexture(text->texture);
-    text->texture = rCreateGrowableAtlas("font atlas", TEST_ATLAS_WIDTH, TEST_ATLAS_HEIGHT, TEST_MAX_ATLAS_HEIGHT);
-    text->atlasWidth = TEST_ATLAS_WIDTH;
-    text->atlasHeight = TEST_ATLAS_HEIGHT;
-    return text;
+    rDestroyTexture(text->atlas.texture);
+    b32 isCreated = atlCreate(&text->atlas, "font atlas", TEST_ATLAS_WIDTH, TEST_ATLAS_HEIGHT, TEST_MAX_ATLAS_HEIGHT);
+    return isCreated ? text : 0;
 }
 
 // NOTE: Bakes Roboto's glyphs from firstCodepoint on until one doesn't fit, and returns that one's codepoint.
@@ -329,7 +327,7 @@ static void testExpectGlyphsInAtlas(TextContext* text)
     static u8 isTaken[TEST_MAX_ATLAS_HEIGHT][TEST_ATLAS_WIDTH];
     memset(isTaken, 0, sizeof(isTaken));
     f32 distanceScale = (f32)TEXT_SDF_ON_EDGE / (f32)TEXT_SDF_PADDING;
-    const u8* atlasPixels = g_TestTextureStore.slots[text->texture].atlasPixels;
+    const u8* atlasPixels = g_TestTextureStore.slots[text->atlas.texture].atlasPixels;
     u32 glyphCount = 0;
     for (u32 slot = 0; slot < TEXT_CACHE_SIZE; slot += 1)
     {
@@ -347,10 +345,10 @@ static void testExpectGlyphsInAtlas(TextContext* text)
         ExpectEq(glyph->w, w);
         ExpectEq(glyph->h, h);
         // NOTE: One pixel more than the glyph: the gap is its own too.
-        Require(glyph->atlasX + w < text->atlasWidth && glyph->atlasY + h < text->atlasHeight);
+        Require(glyph->atlasX + w < text->atlas.width && glyph->atlasY + h < text->atlas.height);
         for (i32 y = 0; sdf && y <= h; y += 1)
         {
-            const u8* row = atlasPixels + (glyph->atlasY + y) * text->atlasWidth + glyph->atlasX;
+            const u8* row = atlasPixels + (glyph->atlasY + y) * text->atlas.width + glyph->atlasX;
             for (i32 x = 0; x <= w; x += 1)
             {
                 b32 isGap = x == w || y == h;
@@ -382,11 +380,11 @@ Test(TextAtlasGrows)
         txtBeginFrame(text);
         codepoint = testFillAtlas(text, codepoint);
         // NOTE: Not mid-frame: quads already drawn hold UVs for the old size.
-        u32 texture = text->texture;
-        i32 oldHeight = text->atlasHeight;
+        u32 texture = text->atlas.texture;
+        i32 oldHeight = text->atlas.height;
         u32 oldCount = text->cacheCount;
         ExpectEq(txtEndFrame(text), 1);
-        ExpectEq(text->atlasHeight, oldHeight);
+        ExpectEq(text->atlas.height, oldHeight);
 
         txtBeginFrame(text);
         TextCacheInfo info = txtGetCacheInfo(text);
@@ -394,7 +392,7 @@ Test(TextAtlasGrows)
         ExpectEq(info.atlasHeight, heights[i]);
         ExpectEq(info.glyphCount, oldCount);
         Expect(!info.isClosed);
-        ExpectEq(text->texture, texture);
+        ExpectEq(text->atlas.texture, texture);
         ExpectEq(rGetTexture(texture)->height, heights[i]);
 
         // NOTE: The glyph from before the step keeps its entry; its UVs use the new size.
@@ -431,7 +429,7 @@ static void testExpectClosedCache(TextContext* text, Str32 newGlyph)
     TextBox box = testTextBox(1000.0f, 100.0f);
     Expect(txtGetCacheInfo(text).isClosed);
     u32 glyphCount = text->cacheCount;
-    u32 texture = text->texture;
+    u32 texture = text->atlas.texture;
     MemoryScopeHooks oldHooks = g_MemoryScopeHooks;
     g_MemoryScopeHooks.onMark = testCountBakes;
     g_TestBakeCount = 0;
@@ -445,7 +443,7 @@ static void testExpectClosedCache(TextContext* text, Str32 newGlyph)
     g_MemoryScopeHooks = oldHooks;
     ExpectEq(g_TestBakeCount, 0);
     ExpectEq(text->cacheCount, glyphCount);
-    ExpectEq(text->texture, texture);
+    ExpectEq(text->atlas.texture, texture);
 }
 
 Test(TextFullAtlasClosesCache)
@@ -453,7 +451,7 @@ Test(TextFullAtlasClosesCache)
     TextContext* text = testTextWithSmallAtlas();
     Require(text);
     u32 skipped = testFillLargestAtlas(text);
-    ExpectEq(text->atlasHeight, TEST_MAX_ATLAS_HEIGHT);
+    ExpectEq(text->atlas.height, TEST_MAX_ATLAS_HEIGHT);
     Str32 newGlyph =
     {
         .data = &skipped,
@@ -472,7 +470,7 @@ Test(TextFullTableClosesCache)
     txtBeginFrame(text);
     Expect(!txtGetGlyph(text, g_TestRoboto, 'd'));
     ExpectEq(txtEndFrame(text), 0);
-    ExpectEq(text->atlasHeight, TEXT_ATLAS_HEIGHT);
+    ExpectEq(text->atlas.height, TEXT_ATLAS_HEIGHT);
     testExpectClosedCache(text, Str32Lit("d"));
 }
 
@@ -493,7 +491,7 @@ Test(TextFailedGrowthClosesCache)
     txtBeginFrame(text);
     g_TestFailPageCommit = 0;
     ExpectEq(txtEndFrame(text), 0);
-    ExpectEq(text->atlasHeight, TEST_ATLAS_HEIGHT);
+    ExpectEq(text->atlas.height, TEST_ATLAS_HEIGHT);
     testExpectClosedCache(text, newGlyph);
 }
 

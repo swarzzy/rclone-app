@@ -2,7 +2,6 @@
 
 #include "App.h"
 #include "FileIndex.h"
-#include "Image.h"
 #include "Ini.h"
 #include "Platform.h"
 #include "Ui.h"
@@ -32,6 +31,8 @@
 
 #define APP_ROW_HEIGHT 20.0f
 #define APP_ICON_SIZE 20.0f
+#define APP_FOLDER_COLOR DrawColor(240, 195, 80, 255)
+#define APP_FILE_COLOR DrawColor(225, 228, 235, 255)
 #define APP_MODIFIED_WIDTH 150.0f
 #define APP_TYPE_WIDTH 120.0f
 #define APP_SIZE_WIDTH 90.0f
@@ -117,8 +118,6 @@ typedef struct AppState
     RemoteFileSource remoteFileSource;
     FileIndex fileIndex;
     UiScroll fileListScroll;
-    UiIcon folderIcon;
-    UiIcon fileIcon;
     u32 selectionAnchor; // NOTE: The entry Shift+click selects from, or APP_NO_SELECTION_ANCHOR.
 
     TransferQueue transferQueue;
@@ -432,7 +431,13 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
             }
         }
         b32 isFile = entry && !entry->isDir;
-        uiIcon(ui, Str32Lit("Icon"), isFile ? g_App.fileIcon : g_App.folderIcon);
+        UiIcon icon =
+        {
+            .sprite = isFile ? UiSprite_File : UiSprite_Folder,
+            .size = APP_ICON_SIZE,
+            .color = isFile ? APP_FILE_COLOR : APP_FOLDER_COLOR,
+        };
+        uiIcon(ui, Str32Lit("Icon"), icon);
         appDrawCell(ui, 0, name, TextAlign_Left, fMax(appGetNameWidth(ui), 1.0f), APP_ROW_HEIGHT);
         appDrawCell(ui, 1, isFile ? appFormatModifiedTime(entry->modifiedTime) : Str32Lit(""), TextAlign_Left, APP_MODIFIED_WIDTH, APP_ROW_HEIGHT);
         Str32 type = Str32Lit("");
@@ -1481,28 +1486,6 @@ static void appDrawRemotePicker(UiContext* ui)
     }
 }
 
-// NOTE: A missing or broken icon keeps texture 0 with a size, and the UI draws a placeholder square for it.
-// name is a string literal (Str8Lit): the texture keeps it as its debug name.
-static UiIcon appLoadIcon(Str8 exeDirectory, Str8 name)
-{
-    UiIcon icon =
-    {
-        .width = (u32)APP_ICON_SIZE,
-        .height = (u32)APP_ICON_SIZE,
-    };
-    MemoryStackMark mark = mmStackGetMark(&g_App.frame);
-    Str8 path = str8Concat(&g_App.frame, str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/icons/")), name);
-    Image image = {0};
-    if (path.data && imgLoadPng(&g_App.permanent, &g_App.frame, path, &image))
-    {
-        icon.texture = rCreateTexture((const char*)name.data, image.pixels, image.width, image.height, RenderFormat_Rgba8);
-        icon.width = image.width;
-        icon.height = image.height;
-    }
-    mmStackRewind(&g_App.frame, mark);
-    return icon;
-}
-
 b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount, b32 isOverlayScript)
 {
     // NOTE: Address space only; pages are committed as the stacks grow and blocks are allocated.
@@ -1561,8 +1544,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         return 0;
     }
     appLoadRemoteSettings();
-    g_App.folderIcon = appLoadIcon(exeDirectory, Str8Lit("folder.png"));
-    g_App.fileIcon = appLoadIcon(exeDirectory, Str8Lit("file.png"));
+    uiLoadAtlas(&g_App.frame, &g_App.permanent, exeDirectory);
     g_App.pendingStack = mmStackReserve(Megabytes(64));
     g_App.dirMarkerPath = str8Concat(&g_App.permanent, exeDirectory, Str8Lit("dir-marker"));
     if (!g_App.pendingStack.memory || !g_App.dirMarkerPath.data)

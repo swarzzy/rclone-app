@@ -1,0 +1,7 @@
+# Every UI icon at 10, 20, 30, 40 and 80 px, at the end of the playground's list. Look at the shot. From the repo root:
+#   playground.exe --ui-script src/tests/ui/Icons.txt --ui-dump build/ui-dump.txt
+scroll Files -100
+wait "Sized icon[29]" flags !hidden
+expect "Sized icon" value 1
+expect "Sized icon[29]" value 6
+shot build/ui-icons.png

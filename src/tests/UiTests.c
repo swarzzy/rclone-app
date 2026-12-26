@@ -853,7 +853,7 @@ Test(UiTextAndLabels)
     {
         DrawCommand* command = &g_TestDrawList.commands[i];
         b32 inButton = command->clip.y0 >= (i32)button.y && command->clip.y1 <= (i32)(button.y + button.h);
-        if (command->texture == text->texture && command->indexCount > 0 && inButton)
+        if (command->texture == text->atlas.texture && command->indexCount > 0 && inButton)
         {
             labelCommands += 1;
             Expect(command->clip.x1 <= (i32)(button.x + button.w));
