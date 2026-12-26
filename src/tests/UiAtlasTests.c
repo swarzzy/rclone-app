@@ -35,6 +35,7 @@ static void testExpectSpriteInAtlas(UiSprite id, Image image, u8* isTaken)
 
     const u8* atlasPixels = g_TestTextureStore.slots[atlas->texture].atlasPixels;
     b32 hasInside = 0;
+    i32 steepest = 0;
     for (i32 i = 0; i < TEST_SPRITE_IMAGE_BYTE_COUNT; i += 1)
     {
         i32 x = i % UI_SPRITE_IMAGE_SIZE;
@@ -48,8 +49,15 @@ static void testExpectSpriteInAtlas(UiSprite id, Image image, u8* isTaken)
         i32 last = UI_SPRITE_IMAGE_SIZE - 1;
         b32 isBorder = x == 0 || y == 0 || x == last || y == last;
         Require(!isBorder || atlasPixels[atlasIndex] < 32);
+        if (x > 0)
+        {
+            i32 step = atlasPixels[atlasIndex] - atlasPixels[atlasIndex - 1];
+            steepest = step > steepest ? step : steepest;
+        }
     }
     Expect(hasInside);
+    // NOTE: The shader relies on the slope. Averaging and rounding in the PNGs put the steepest step a little off.
+    Expect(steepest >= RENDER_DISTANCE_PER_TEXEL - 3 && steepest <= RENDER_DISTANCE_PER_TEXEL + 3);
 }
 
 static void testExpectFileSpriteInAtlas(UiSprite id, Str8 path, u8* isTaken)

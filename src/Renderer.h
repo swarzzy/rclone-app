@@ -58,12 +58,14 @@ typedef struct RenderTextureInfo
     uptr allocatedSize; // NOTE: Bytes the texture's blocks take, unused space and links included, or an atlas's pixels.
 } RenderTextureInfo;
 
+#define RENDER_DISTANCE_PER_TEXEL 32 // NOTE: In every distance field; psDistanceField has the same number.
+
 // NOTE: The pixel shader a command draws with.
 typedef enum DrawShader
 {
     DrawShader_Textured, // NOTE: Texture times vertex color.
-    // NOTE: A distance field in the texture's R channel, 128 on the outline and more inside: the shape is filled with
-    // the vertex color and its edge antialiased at any scale.
+    // NOTE: A distance field in the texture's R channel, 128 on the outline and more inside, changing by
+    // RENDER_DISTANCE_PER_TEXEL: the shape is filled with the vertex color and its edge antialiased at any scale.
     DrawShader_DistanceField,
     DrawShader_Count
 } DrawShader;

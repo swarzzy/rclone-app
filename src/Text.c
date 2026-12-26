@@ -17,7 +17,7 @@
 #define TEXT_MAX_LINES 1024
 #define TEXT_MAX_TAG_DEPTH 16
 #define TEXT_MAX_KERN_GLYPHS 4096 // NOTE: Glyphs in a font with kerning: its temporary grid takes 32 MB.
-#define TEXT_SDF_PADDING 4 // NOTE: Pixels of distance field around each glyph, at TEXT_BAKE_SIZE.
+#define TEXT_SDF_PADDING 4 // NOTE: Pixels of distance field around each glyph, at TEXT_BAKE_SIZE: the distance reaches 0 there.
 #define TEXT_SDF_ON_EDGE 128 // NOTE: The SDF value at the outline; the shader expects 128 / 255.
 #define TEXT_SCRATCH_SIZE Megabytes(1) // NOTE: stb_truetype's allocations while baking one glyph.
 #define TEXT_MIN_TAG_SIZE 1
@@ -463,7 +463,7 @@ static b32 txtBakeGlyph(TextContext* text, TextFont* font, u32 codepoint, TextGl
     int h = 0;
     int x0 = 0;
     int y0 = 0;
-    f32 distanceScale = (f32)TEXT_SDF_ON_EDGE / (f32)TEXT_SDF_PADDING;
+    f32 distanceScale = (f32)RENDER_DISTANCE_PER_TEXEL;
     u8* sdf = stbtt_GetGlyphSDF(&font->info, font->bakeScale, index, TEXT_SDF_PADDING, TEXT_SDF_ON_EDGE, distanceScale,
                                 &w, &h, &x0, &y0);
     b32 fits = 1;
