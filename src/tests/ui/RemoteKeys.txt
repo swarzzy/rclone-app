@@ -1,14 +1,15 @@
-# Real app, started twice on RemoteKeys.ini copied beside the exe as remotes-test.ini. The first launch reads the plain
-# keys and encrypts them in the file; the second reads them back.
-wait "Edit remote" present
+# Real app, from an empty remote list: saves a remote with keys and leaves it for RemoteKeysRestart.txt.
+click "Add remote"
+wait "Remote setup/Name" present
+click "Remote setup/Name"
+type "Keys"
+click "Remote setup/Endpoint"
+type "http://127.0.0.1:1"
+click "Remote setup/Access key ID"
+type "sample-id"
+click "Remote setup/Secret"
+type "sample=ключ"
+click "Remote setup/Save"
+wait "Remote setup/Endpoint" absent
 expect-file-without remotes-test.ini "sample-id"
 expect-file-without remotes-test.ini "sample=ключ"
-click "Edit remote"
-wait "Remote setup/Name" text "Plain"
-expect "Remote setup/Endpoint" text "http://127.0.0.1:1"
-expect "Remote setup/Access key ID" text "sample-id"
-expect "Remote setup/Bucket" text "sample-bucket"
-click "Remote setup/Show"
-wait "Remote setup/Secret" text "sample=ключ"
-click "Remote setup/Cancel"
-wait "Remote setup/Name" absent
