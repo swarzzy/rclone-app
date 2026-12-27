@@ -51,6 +51,8 @@ Owner says `/wrong` or rejects your approach, or you are repeating a failed one:
 
 Owner says `/dialectic`, or asks to stress test a claim or argue both sides: follow [.claude/skills/dialectic/SKILL.md](.claude/skills/dialectic/SKILL.md). Its two subagents only gather evidence.
 
+Owner says `/rules-review`, or asks to check a PR against our rules: follow [.claude/skills/rules-review/SKILL.md](.claude/skills/rules-review/SKILL.md).
+
 ## 4. When the owner says you got something wrong
 
 Any correction counts: in chat, a PR review comment, or a changed decision.
