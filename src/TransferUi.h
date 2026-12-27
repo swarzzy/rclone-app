@@ -36,3 +36,5 @@ void xferuiDrawWindow(TransferUi* transferUi, UiContext* ui);
 void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str32 remoteName);
 void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteName);
 void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str32 remoteName);
+// The same without a dialog, for files and folders in any mix.
+void xferuiStartDroppedUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteName, const Str8* paths, u32 pathCount);

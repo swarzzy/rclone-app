@@ -62,6 +62,8 @@ typedef struct Win32State
     HANDLE logFile; // NOTE: 0 when the exe's folder isn't writable.
     f64 secondsPerTick;
     f64 startSeconds;
+    b32 isDropAllowed;
+    HDROP drop; // NOTE: The last drop, until the app takes it.
     u16 highSurrogate; // NOTE: First half of a UTF-16 pair from WM_CHAR, waiting for the second.
 } Win32State;
 
@@ -389,6 +391,47 @@ b32 sysShowFolderDialog(MemoryStack* stack, Str8* path)
         IShellItem_Release(item);
     }
     IFileOpenDialog_Release(dialog);
+    return ok;
+}
+
+void sysSetDropAllowed(b32 isAllowed)
+{
+    if (g_Win32.isDropAllowed != isAllowed)
+    {
+        g_Win32.isDropAllowed = isAllowed;
+        DragAcceptFiles(g_Win32.window, isAllowed);
+    }
+}
+
+b32 sysTakeDroppedPaths(MemoryStack* stack, Str8** paths, u32* pathCount)
+{
+    HDROP drop = g_Win32.drop;
+    if (!drop)
+    {
+        return 0;
+    }
+
+    g_Win32.drop = 0;
+    u32 count = DragQueryFileW(drop, UINT_MAX, NULL, 0);
+    *paths = mmStackPushAligned(stack, count * sizeof(Str8), _Alignof(Str8));
+    b32 ok = count && *paths;
+    for (u32 i = 0; ok && i < count; i += 1)
+    {
+        UINT length = DragQueryFileW(drop, i, NULL, 0);
+        wchar_t* widePath = mmStackPushAligned(stack, ((uptr)length + 1) * sizeof(wchar_t), _Alignof(wchar_t));
+        ok = widePath != 0;
+        if (ok)
+        {
+            DragQueryFileW(drop, i, widePath, length + 1);
+            ok = win32FromWide(stack, widePath, (int)length, &(*paths)[i]);
+        }
+    }
+    DragFinish(drop);
+    if (!ok)
+    {
+        LogError("Couldn't read the %u dropped paths", count);
+    }
+    *pathCount = ok ? count : 0;
     return ok;
 }
 
@@ -805,6 +848,16 @@ static LRESULT CALLBACK win32WindowProc(HWND window, UINT message, WPARAM wParam
                 }
                 g_Win32.dirty = 1;
             }
+            return 0;
+        }
+        case WM_DROPFILES:
+        {
+            if (g_Win32.drop)
+            {
+                DragFinish(g_Win32.drop);
+            }
+            g_Win32.drop = (HDROP)wParam;
+            g_Win32.dirty = 1;
             return 0;
         }
         case WM_MOUSEWHEEL:
