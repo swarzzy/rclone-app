@@ -54,7 +54,7 @@ click ..
 wait sub present
 click sub
 wait remotes-test.ini present
-expect "1 entries" present
+expect "1 entry" present
 # Uploaded again unchanged: nothing is asked and nothing is queued.
 click ..
 wait empty present
