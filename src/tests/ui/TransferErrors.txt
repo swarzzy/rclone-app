@@ -1,5 +1,5 @@
 # Use a fresh TransferFixture server on 8392. Beside the exe, create directories named done-test.jsonl and dir-marker:
-# finished transfers and the .dir can't be saved. Both errors show, and the next pick clears only its own.
+# finished transfers and the .dir can't be saved. Also a file epoch.txt, dated with touch -d '1970-01-01 00:00:00.5 UTC'. Both errors show, and the next pick clears only its own.
 click "Add remote"
 wait "Remote setup/Endpoint" present
 click "Remote setup/Name"
@@ -27,3 +27,19 @@ dialog "downloads"
 click Download...
 wait "1 of 128 transfer slots" present
 expect "Couldn't update the transfer files." present
+wait "0 of 128 transfer slots" present 5
+# The fake server gives an object its file's date as the upload time. 1970 counts as none, so looking epoch.txt up fails:
+# nothing of that pick is queued.
+dialog "epoch.txt"
+click Upload...
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+wait epoch.txt present 5
+dialog "missing.txt\nepoch.txt"
+click Upload...
+wait "Couldn't check epoch.txt: S3 doesn't say when the file was uploaded Couldn't update the transfer files." present 5
+expect "Checking files/Cancel" absent
+expect "File exists/Skip" absent
+expect "0 of 128 transfer slots" present
+frames 60
+expect "0 of 128 transfer slots" present

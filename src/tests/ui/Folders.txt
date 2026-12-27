@@ -17,7 +17,7 @@ wait tree present
 click tree
 wait sub present
 click sub
-wait b.txt present
+wait b:c.txt present
 dialog "remotes-test.ini"
 click Upload...
 wait "1 of 128 transfer slots" present
@@ -55,7 +55,8 @@ wait sub present
 click sub
 wait remotes-test.ini present
 expect "2 entries" present
-# Uploaded again unchanged: nothing is asked and nothing is queued.
+# Uploaded again unchanged: nothing is asked and nothing is queued. Also for b:c.txt, whose local name has another
+# character for the ":", which Windows doesn't allow.
 click ..
 wait empty present
 click ..
@@ -74,7 +75,7 @@ wait "Transfer list/.dir[3]" present
 expect "Transfer list/.dir[4]" absent
 click "Transfers/Close"
 wait "Transfers/Close" absent
-# Onto the folder it came from: a.txt and b.txt there have no modified time (another program uploaded them), so both ask.
+# Onto the folder it came from: a.txt and b:c.txt there have no modified time (another program uploaded them), so both ask.
 click ..
 wait batch present
 dialog "folders/tree"
@@ -96,7 +97,7 @@ wait tree present
 click tree
 wait sub present
 click sub
-wait b.txt present
+wait b:c.txt present
 dialog "remotes-test.ini"
 click Upload...
 wait "File exists/Overwrite" present

@@ -1,0 +1,14 @@
+# Beside the exe, copy TransferRetryUnsaved.jsonl as failed-test.jsonl and create a directory named pending-test.jsonl: a
+# retry can't be saved. It stays in Failed, and the error shows.
+click Transfers...
+wait "Transfers/Failed" present
+click "Transfers/Failed"
+wait "Transfer list/a.txt" present
+expect "Couldn't queue every file." absent
+click "Transfer list/Retry"
+wait "Couldn't queue every file. Couldn't open the transfer files." present
+expect "Transfer list/a.txt" present
+click "Transfers/Retry all"
+frames 5
+expect "Transfer list/a.txt" present
+expect "0 of 128 transfer slots" present

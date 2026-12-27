@@ -3,6 +3,6 @@
 5 transfer-bucket/drop/old.txt
 4 transfer-bucket/tree/a.txt
 0 transfer-bucket/tree/.dir
-6 transfer-bucket/tree/sub/b.txt
+6 transfer-bucket/tree/sub/b:c.txt
 0 transfer-bucket/tree/sub/.dir
 0 transfer-bucket/tree/empty/.dir

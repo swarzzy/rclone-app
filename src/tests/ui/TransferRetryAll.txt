@@ -1,0 +1,47 @@
+# Needs a fresh app and a UiFixture server on 8091, no folder "retry" beside the exe. 300 downloads lose their remote, so
+# more fail than the 128 rows that Failed shows. Retry all queues them all.
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Name"
+type "Fake"
+click "Remote setup/Endpoint"
+type "http://127.0.0.1:8091"
+click "Remote setup/Bucket"
+type "fake-bucket"
+click "Remote setup/Save"
+wait many present
+click many ctrl
+dialog "retry"
+click Download...
+wait "128 of 128 transfer slots" present 10
+click "Edit remote"
+wait "Remote setup/Name" present
+click "Remote setup/Name"
+key ctrl+a
+type "Gone"
+click "Remote setup/Save"
+wait "0 of 128 transfer slots" present 30
+click "Edit remote"
+wait "Remote setup/Name" present
+click "Remote setup/Name"
+key ctrl+a
+type "Fake"
+click "Remote setup/Save"
+wait many present
+click Transfers...
+wait "Transfers/Failed" present
+click "Transfers/Failed"
+wait "Transfers/Retry all" present
+click "Transfers/Retry all"
+wait "128 of 128 transfer slots" present 5
+wait "Transfers/No transfers." present
+expect-file failed-test.jsonl ""
+click "Transfers/Pending"
+click "Transfers/Cancel all"
+wait "0 of 128 transfer slots" present 5
+click "Transfers/Close"
+wait "Transfers/Close" absent
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "No remotes" present
