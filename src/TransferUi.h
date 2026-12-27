@@ -1,7 +1,8 @@
 #pragma once
 
 // Everything the app does with transfers: queues the files and folders the user picks, runs the transfer manager, and
-// draws the bottom bar, the Transfers window, the overwrite prompt and the window shown while a folder is read.
+// draws the bottom bar, the Transfers window, the overwrite prompt and the "Reading folder" and "Checking
+// files" windows.
 //
 //     TransferUi* transferUi = xferuiCreate(...);                    // once
 //     TransferUpdateResult result = xferuiUpdate(...);     // every update, before the UI

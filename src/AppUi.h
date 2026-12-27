@@ -21,6 +21,5 @@ void appDrawCell(UiContext* ui, TextFont* font, u32 column, Str32 text, TextAlig
 Str32 appConvertAsciiToStr32(MemoryStack* stack, const char* text, i32 length);
 // Binary units, as Windows Explorer shows them: 1 KB is 1024 bytes.
 Str32 appFormatSize(MemoryStack* stack, uptr size);
-Str32 appJoinText(MemoryStack* stack, Str32 first, Str32 last);
 // The last part of a path, pointing into it: "b" of "a/b".
 Str32 appGetLastPathPart(Str32 path);

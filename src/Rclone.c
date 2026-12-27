@@ -190,6 +190,8 @@ static i64 rcParseTime(Str32 text)
 static i64 rcParseExactTime(Str32 text)
 {
     static const i64 TICKS_PER_SECOND = 10000000;
+    static const i64 TICKS_PER_MINUTE = 600000000;
+    static const i64 MINUTES_PER_HOUR = 60;
     uptr at = sizeof("0000-00-00T00:00:00") - 1;
     if (text.size < at)
     {
@@ -209,9 +211,11 @@ static i64 rcParseExactTime(Str32 text)
     }
     if (text.size - at == sizeof("+00:00") - 1)
     {
-        const u32* offset = text.data + at;
-        i64 minutes = ((i64)offset[1] - '0') * 600 + ((i64)offset[2] - '0') * 60 + ((i64)offset[4] - '0') * 10 + ((i64)offset[5] - '0');
-        ticks += (offset[0] == '-' ? minutes : -minutes) * 60 * TICKS_PER_SECOND;
+        const u32* timeZoneText = text.data + at;
+        i64 hours = ((i64)timeZoneText[1] - '0') * 10 + ((i64)timeZoneText[2] - '0');
+        i64 minutes = ((i64)timeZoneText[4] - '0') * 10 + ((i64)timeZoneText[5] - '0');
+        i64 minutesFromUtc = hours * MINUTES_PER_HOUR + minutes;
+        ticks += (timeZoneText[0] == '-' ? minutesFromUtc : -minutesFromUtc) * TICKS_PER_MINUTE;
     }
     return ticks;
 }

@@ -46,7 +46,6 @@ typedef struct JsonField
     Str32 text;
     u64 number;
     b32 isNumber;
-    b32 isOptional; // NOTE: Reading keeps its value when the object has no such member.
 } JsonField;
 
 JsonField jsonMakeTextField(const char* name, Str32 value);

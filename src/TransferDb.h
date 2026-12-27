@@ -8,9 +8,8 @@
 //      "local":"C:\\a.txt","size":5,"s3Size":4,"s3UploadTime":1765000000,
 //      "localModifiedTime":17650000001234567,"error":""}
 //
-// s3Size and s3UploadTime are the version an upload may replace. Lines of older builds have neither: no file.
-// size and localModifiedTime are the local file an upload may send. Without the time (older builds, a file that was missing) it
-// isn't checked.
+// s3Size and s3UploadTime are the version an upload may replace, 0 for no file. size and localModifiedTime are the local
+// file an upload may send; localModifiedTime is 0 when it was missing, and then it isn't checked.
 
 #include "Platform.h"
 #include "RemoteFileSource.h"

@@ -15,6 +15,16 @@ Test(Str32Compare)
     ExpectEq(str32HexDigit(0x0661), -1); // NOTE: Arabic-Indic one is not a hex digit.
 }
 
+Test(Str32Concatenate)
+{
+    u32 buffer[4];
+    MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
+    Str32 text = str32Concat(&stack, Str32Lit("a\u0444"), Str32Lit("b"));
+    Expect(str32Equals(text, Str32Lit("a\u0444b")));
+    ExpectEq(str32Concat(&stack, Str32Lit(""), Str32Lit("")).size, 0);
+    ExpectEq(str32Concat(&stack, Str32Lit("a"), Str32Lit("b")).size, 0); // NOTE: The stack is full.
+}
+
 Test(Str32ParentPath)
 {
     Expect(str32Equals(str32GetParentPath(Str32Lit("a/b/c")), Str32Lit("a/b")));

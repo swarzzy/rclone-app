@@ -196,11 +196,11 @@ Test(TransferDbDamagedLines)
     // NOTE: Skipped lines: not JSON, a missing field, an unknown direction or existing, an empty line. The last line is half-written.
     Str8 content = Str8Lit("garbage\n"
                            "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\"}\n"
-                           "{\"isFinished\":0,\"direction\":\"sideways\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"error\":\"\"}\n"
-                           "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"ask\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"error\":\"\"}\n"
+                           "{\"isFinished\":0,\"direction\":\"sideways\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"s3Size\":0,\"s3UploadTime\":0,\"localModifiedTime\":0,\"error\":\"\"}\n"
+                           "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"ask\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"s3Size\":0,\"s3UploadTime\":0,\"localModifiedTime\":0,\"error\":\"\"}\n"
                            "\n"
-                           "{\"isFinished\":1,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2,\"error\":\"\"}\n"
-                           "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":3,\"error\":\"\"}\n");
+                           "{\"isFinished\":1,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2,\"s3Size\":0,\"s3UploadTime\":0,\"localModifiedTime\":0,\"error\":\"\"}\n"
+                           "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":3,\"s3Size\":0,\"s3UploadTime\":0,\"localModifiedTime\":0,\"error\":\"\"}\n");
     Str8 torn = Str8Lit("{\"isFinished\":0,\"dir");
     Expect(testWriteTransferFile(TestTransferFile_Pending, str8Concat(&g_TestTransfers.scratch, content, torn)));
     MemoryStackMark empty = {0};
@@ -319,9 +319,9 @@ Test(TransferDbLatestSkipsMalformed)
 {
     testBeginTransfers();
     Expect(testWriteTransferFile(TestTransferFile_Failed,
-        Str8Lit("{\"isFinished\":1,\"direction\":\"download\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"error\":\"\"}\n"
+        Str8Lit("{\"isFinished\":1,\"direction\":\"download\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"s3Size\":0,\"s3UploadTime\":0,\"localModifiedTime\":0,\"error\":\"\"}\n"
                 "garbage\n"
-                "{\"isFinished\":1,\"direction\":\"download\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2,\"error\":\"\"}\n")));
+                "{\"isFinished\":1,\"direction\":\"download\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":2,\"s3Size\":0,\"s3UploadTime\":0,\"localModifiedTime\":0,\"error\":\"\"}\n")));
     Expect(testOpenTransferFiles());
     ExpectEq(tdbReadLatestFailed(&g_TestTransfers.db, &g_TestTransfers.scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 2);
     ExpectEq(g_TestTransfers.latest[0].size, 2);
@@ -991,33 +991,5 @@ Test(TransferManagerCancelsCheck)
     Expect(!testUpdateTransfers(1.25).isActive);
     ExpectEq(g_RcloneStub.copyJobCount, 0);
     testExpectFinishedCounts(0, 0);
-    testEndTransfers();
-}
-
-// NOTE: Lines of older builds don't say what S3 had: nothing is replaced. Nor when the local file was modified: not checked.
-Test(TransferManagerOldLines)
-{
-    testBeginTransfers();
-    Expect(testWriteTransferFile(TestTransferFile_Pending,
-        Str8Lit("{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"error\":\"\"}\n"
-                "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"fail\",\"remoteName\":\"Home\",\"remote\":\"b/y\",\"local\":\"y\",\"size\":1,\"error\":\"\"}\n")));
-    g_RcloneStub.statItem = TEST_STAT_OLD;
-    Expect(testOpenTransferFiles());
-    for (u32 i = 0; i < 4; i += 1)
-    {
-        testUpdateTransfers(0.25 * i);
-    }
-    ExpectEq(g_RcloneStub.copyJobCount, 0);
-    testExpectFinishedCounts(0, 2);
-    Expect(!g_TestTransfers.db.hasReadError);
-    testEndTransfers();
-
-    testBeginTransfers();
-    Expect(testWriteTransferFile(TestTransferFile_Pending,
-        Str8Lit("{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"error\":\"\"}\n")));
-    Expect(testOpenTransferFiles());
-    testUpdateTransfers(1.0);
-    testUpdateTransfers(1.25);
-    ExpectEq(g_RcloneStub.copyJobCount, 1);
     testEndTransfers();
 }

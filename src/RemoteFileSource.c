@@ -276,8 +276,8 @@ static int remoteComparePaths(const void* left, const void* right)
 {
     Str32 leftPath = ((const RcloneFile*)left)->path;
     Str32 rightPath = ((const RcloneFile*)right)->path;
-    uptr commonSize = leftPath.size < rightPath.size ? leftPath.size : rightPath.size;
-    for (uptr i = 0; i < commonSize; i += 1)
+    uptr commonLength = leftPath.size < rightPath.size ? leftPath.size : rightPath.size;
+    for (uptr i = 0; i < commonLength; i += 1)
     {
         if (leftPath.data[i] != rightPath.data[i])
         {
@@ -323,17 +323,7 @@ static b32 remoteIsInS3(const RcloneListJob* remoteFiles, Str32 path)
 static b32 remoteIsDirMarkerInS3(MemoryStack* scratch, const RcloneListJob* remoteFiles, Str32 path)
 {
     MemoryStackMark mark = mmStackGetMark(scratch);
-    Str32 end = Str32Lit("/.dir");
-    Str32 markerPath =
-    {
-        .data = mmStackPushAligned(scratch, (path.size + end.size) * sizeof(u32), _Alignof(u32)),
-    };
-    if (markerPath.data)
-    {
-        memcpy(markerPath.data, path.data, path.size * sizeof(u32));
-        memcpy(markerPath.data + path.size, end.data, end.size * sizeof(u32));
-        markerPath.size = path.size + end.size;
-    }
+    Str32 markerPath = str32Concat(scratch, path, Str32Lit("/.dir"));
     b32 isInS3 = remoteIsInS3(remoteFiles, markerPath);
     mmStackRewind(scratch, mark);
     return isInS3;

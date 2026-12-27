@@ -203,9 +203,6 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
         [TransferField_LocalModifiedTime] = jsonMakeNumberField("localModifiedTime", 0),
         [TransferField_Error] = jsonMakeTextField("error", noText),
     };
-    fields[TransferField_S3Size].isOptional = 1;
-    fields[TransferField_S3UploadTime].isOptional = 1;
-    fields[TransferField_LocalModifiedTime].isOptional = 1;
     if (!jsonReadObjectLine(scratch, line, fields, ArrayCount(fields)))
     {
         return 0;

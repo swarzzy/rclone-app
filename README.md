@@ -54,7 +54,7 @@ FAIL BaseArrayCount C:\code\rclone-app\src\tests/BaseTests.c(6): ArrayCount(a) =
 
 - `rclone-app-tests.exe <filter>` runs the tests whose name contains the filter.
 - One `src/tests/<Module>Tests.c` per tested module. UI logic runs headlessly with renderer and platform stubs; the renderer stub keeps textures in the real texture store, emptied before each test.
-- Remote listing tests run on the rclone stub in `src/tests/RemoteFileSourceTests.c`: an in-process `RcloneRPC` answering `operations/list`, `operations/mkdir`, `operations/copyfile`, `core/stats`, `job/status` and `job/stop` in rclone's reply shapes, with error and slow-job injection.
+- Remote listing tests run on the rclone stub in `src/tests/RemoteFileSourceTests.c`: an in-process `RcloneRPC` answering `operations/list`, `operations/stat`, `operations/mkdir`, `operations/copyfile`, `core/stats`, `job/status` and `job/stop` in rclone's reply shapes, with error and slow-job injection.
 - The librclone test lists an in-process S3 server over loopback, anonymous, with in-memory objects from `src/tests/S3Fixture.txt` ([fixture format](#fixture-format)).
 - Never use a function pointer as a test's identity: the link's `/OPT:REF` folds identical functions to one address.
 
