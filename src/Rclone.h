@@ -55,7 +55,7 @@ typedef struct RcloneS3Remote
     Str32 secretAccessKey;
 } RcloneS3Remote;
 
-// NOTE: An operations/list, operations/stat or operations/check run as an rclone background job (rc "_async"), polled with job/status. Zeroed is not started.
+// NOTE: An operations/list or operations/stat run as an rclone background job (rc "_async"), polled with job/status. Zeroed is not started.
 typedef struct RcloneListJob
 {
     i64 id;
