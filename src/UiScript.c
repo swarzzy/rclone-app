@@ -44,6 +44,7 @@ typedef enum UiCommandType
     UiCommandType_ExpectFileWithout,
     UiCommandType_LoseDevice,
     UiCommandType_Dialog,
+    UiCommandType_Drop,
     UiCommandType_Count
 } UiCommandType;
 
@@ -98,6 +99,8 @@ struct UiScript
     b32 loseDevice; // NOTE: Set by lose-device until the caller takes it; the command waits until then.
     b32 hasDialogAnswer; // NOTE: Set by dialog until the caller takes dialogAnswer.
     Str32 dialogAnswer; // NOTE: As written in the script, escapes not undone.
+    b32 hasDrop; // NOTE: Set by drop until the caller takes droppedPaths.
+    Str32 droppedPaths; // NOTE: As written in the script, escapes not undone.
     b32 dumpChanged; // NOTE: Set by every print, cleared by uiScriptTakeDump.
     u8 dump[UI_SCRIPT_DUMP_BYTES];
     uptr dumpSize;
@@ -568,6 +571,7 @@ static b32 uiScriptParseLine(Str32 line, UiCommand* command)
         {.name = "shot", .type = UiCommandType_Shot, .minArgs = 1, .maxArgs = 1},
         {.name = "lose-device", .type = UiCommandType_LoseDevice, .minArgs = 0, .maxArgs = 0},
         {.name = "dialog", .type = UiCommandType_Dialog, .minArgs = 1, .maxArgs = 1},
+        {.name = "drop", .type = UiCommandType_Drop, .minArgs = 1, .maxArgs = 1},
     };
     for (u32 i = 0; i < ArrayCount(commands); i += 1)
     {
@@ -631,6 +635,7 @@ static b32 uiScriptParseLine(Str32 line, UiCommand* command)
             }
             case UiCommandType_Shot:
             case UiCommandType_Dialog:
+            case UiCommandType_Drop:
             {
                 command->target = args[0];
                 return 1;
@@ -1153,6 +1158,13 @@ static UiStepResult uiScriptRun(UiScript* script, UiContext* ui, UiCommand* comm
             script->hasDialogAnswer = 1;
             return UiStepResult_Instant;
         }
+        case UiCommandType_Drop:
+        {
+            // NOTE: Done, not Instant: the caller takes it in this update, before the next command.
+            script->droppedPaths = command->target;
+            script->hasDrop = 1;
+            return UiStepResult_Done;
+        }
         case UiCommandType_LoseDevice:
         {
             // NOTE: Several updates can run before a frame is drawn, so wait until the caller has drawn one and lost the
@@ -1312,6 +1324,24 @@ void uiScriptFileChecked(UiScript* script, b32 wasRead, Str32 contents)
     }
 }
 
+// NOTE: The whole quoted string raw, unescaped, on stack.
+static b32 uiScriptUnescapeAll(MemoryStack* stack, Str32 raw, Str32* text)
+{
+    Str32 empty = {0};
+    *text = empty;
+    text->data = mmStackPushAligned(stack, raw.size * sizeof(u32), _Alignof(u32));
+    if (raw.size && !text->data)
+    {
+        return 0;
+    }
+    while (raw.size)
+    {
+        text->data[text->size] = uiScriptUnescape(&raw);
+        text->size += 1;
+    }
+    return 1;
+}
+
 b32 uiScriptTakeDialogAnswer(UiScript* script, MemoryStack* stack, Str32* answer)
 {
     if (!script->hasDialogAnswer)
@@ -1319,20 +1349,17 @@ b32 uiScriptTakeDialogAnswer(UiScript* script, MemoryStack* stack, Str32* answer
         return 0;
     }
     script->hasDialogAnswer = 0;
-    Str32 raw = script->dialogAnswer;
-    Str32 empty = {0};
-    *answer = empty;
-    answer->data = mmStackPushAligned(stack, raw.size * sizeof(u32), _Alignof(u32));
-    if (raw.size && !answer->data)
+    return uiScriptUnescapeAll(stack, script->dialogAnswer, answer);
+}
+
+b32 uiScriptTakeDrop(UiScript* script, MemoryStack* stack, Str32* paths)
+{
+    if (!script->hasDrop)
     {
         return 0;
     }
-    while (raw.size)
-    {
-        answer->data[answer->size] = uiScriptUnescape(&raw);
-        answer->size += 1;
-    }
-    return 1;
+    script->hasDrop = 0;
+    return uiScriptUnescapeAll(stack, script->droppedPaths, paths);
 }
 
 b32 uiScriptTakeDeviceLoss(UiScript* script)

@@ -1,0 +1,87 @@
+# Files and folders dropped on the window. Real app on a fresh s3-fake-server: start s3-fake-server.exe TransferFixture.txt
+# 8396 300 in a copy of the build folder, and delete the folder "dropped" beside the app's exe.
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Name"
+type "Fake"
+click "Remote setup/Endpoint"
+type "http://127.0.0.1:8396"
+click "Remote setup/Bucket"
+type "transfer-bucket"
+click "Remote setup/Save"
+wait tree present
+# Something to drop: batch has 12 files, tree has a.txt and the folders sub and empty (b:c.txt can't be downloaded).
+click batch ctrl
+click tree ctrl
+wait "2 selected - 3 entries" present
+dialog "dropped"
+click Download...
+wait "14 of 128 transfer slots" present 5
+wait "0 of 128 transfer slots" present 30
+click drop
+wait old.txt present
+# One file. The folder gets its .dir with it.
+drop "dropped/tree/a.txt"
+wait "2 of 128 transfer slots" present 5
+wait a.txt present 10
+expect "2 entries" present
+# One folder.
+drop "dropped/tree"
+wait "Reading folder/Cancel" present
+wait "4 of 128 transfer slots" present 5
+wait tree present 10
+click tree
+wait empty present
+expect "3 entries" present
+click empty
+wait "0 entries" present
+# A file and two folders at once.
+drop "dropped/batch\ndropped/tree/a.txt\ndropped/tree"
+wait "18 of 128 transfer slots" present 5
+wait "0 of 128 transfer slots" present 30
+wait "3 entries" present 5
+expect a.txt present
+click batch
+wait "12 entries" present
+click ..
+wait tree present
+click tree
+wait "3 entries" present
+click ..
+wait batch present
+# Again: only the file dropped by itself is asked about, the folders' files are the same.
+drop "dropped/batch\ndropped/tree/a.txt\ndropped/tree"
+wait "File exists/Skip" present 5
+expect "File exists/Apply to remaining" absent
+click "File exists/Skip"
+wait "File exists/Skip" absent
+expect "0 of 128 transfer slots" present
+# Cancel while the folders are read queues nothing, the file neither.
+drop "dropped/batch/file1.txt\ndropped/batch\ndropped/tree"
+wait "Reading folder/Cancel" present
+click "Reading folder/Cancel"
+wait "Reading folder/Cancel" absent
+frames 60
+expect "0 of 128 transfer slots" present
+# A drop with a modal open or while the folder is loading does nothing, also later.
+click "Edit remote"
+wait "Remote setup/Cancel" present
+drop "dropped/batch/file1.txt"
+frames 5
+click "Remote setup/Cancel"
+wait "Remote setup/Cancel" absent
+frames 60
+expect "Checking files/Cancel" absent
+expect "0 of 128 transfer slots" present
+click Refresh
+wait Loading... present
+drop "dropped/batch/file1.txt"
+wait "3 entries" present
+frames 60
+expect "Checking files/Cancel" absent
+expect "0 of 128 transfer slots" present
+expect file1.txt absent
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "No remotes" present
