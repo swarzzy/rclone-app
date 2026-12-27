@@ -22,9 +22,9 @@
 //     remoteStartUpload(scratch, &connection, localPath, remotePath, RemoteExisting_Fail, &job);
 //     remotePollCopy(scratch, &job);                        // every update, while !job.isFinished
 //
-//     RemoteStatJob job = {0};
-//     remoteStartStat(scratch, &connection, remotePath, &job);
-//     remotePollStat(scratch, &job);                        // every update, while !job.isFinished; then use job.version
+//     RemoteFileLookupJob job = {0};
+//     remoteStartFileLookup(scratch, &connection, remotePath, &job);
+//     remotePollFileLookup(scratch, &job);                  // every update, while !job.isFinished; then use job.version
 //
 //     RemoteTreeJob job = {0};
 //     remoteStartCompareTree(scratch, &connection, localPath, remotePath, &job);
@@ -112,7 +112,7 @@ typedef struct RemoteCopyJob
 void remoteStartDownload(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, Str32 localPath, RemoteExisting existing, RemoteCopyJob* job);
 void remoteStartUpload(Scratch scratch, const RemoteConnection* connection, Str32 localPath, Str32 remotePath, RemoteExisting existing, RemoteCopyJob* job);
 void remotePollCopy(Scratch scratch, RemoteCopyJob* job);
-// Asks a running copy or stat to stop and returns at once. It then finishes with an error, or without one if it was done
+// Asks a running copy or file lookup to stop and returns at once. It then finishes with an error, or without one if it was done
 // already: keep polling a copy.
 void remoteStopJob(MemoryStack* scratch, i64 jobId);
 
@@ -124,7 +124,7 @@ typedef struct RemoteVersion
 } RemoteVersion;
 
 // One file being looked up. Zeroed is not started.
-typedef struct RemoteStatJob
+typedef struct RemoteFileLookupJob
 {
     i64 id; // NOTE: The backend's. 0 when the start failed.
     b32 isFinished;
@@ -132,11 +132,11 @@ typedef struct RemoteStatJob
     RemoteVersion version;
     i64 modifiedTime; // NOTE: Unix time in 100 ns, of the local file it was uploaded from. 0 when S3 doesn't have it: another
                       // program uploaded the file.
-} RemoteStatJob;
+} RemoteFileLookupJob;
 
 // Looks up the file at "bucket/path". scratch.first is rewound.
-void remoteStartStat(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteStatJob* job);
-void remotePollStat(Scratch scratch, RemoteStatJob* job);
+void remoteStartFileLookup(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteFileLookupJob* job);
+void remotePollFileLookup(Scratch scratch, RemoteFileLookupJob* job);
 
 // A file or folder at any depth below the one that was read.
 typedef struct RemoteTreeFile
@@ -164,8 +164,8 @@ typedef struct RemoteTreeJob
 
 // Reads everything below "bucket/path".
 void remoteStartListTree(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteTreeJob* job);
-// Reads everything below the local folder, and which of it "bucket/path" has: by name only. remoteStartStat tells about the
-// version there.
+// Reads everything below the local folder, and which of it "bucket/path" has: by name only.
+// remoteStartFileLookup tells about the version there.
 void remoteStartCompareTree(Scratch scratch, const RemoteConnection* connection, Str32 localPath, Str32 remotePath, RemoteTreeJob* job);
 void remotePollTree(Scratch scratch, RemoteTreeJob* job);
 // No result comes after it.

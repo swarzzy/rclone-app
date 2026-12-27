@@ -221,7 +221,7 @@ void remoteStopJob(MemoryStack* scratch, i64 jobId)
     rcJobStop(scratch, jobId);
 }
 
-static void remoteTakeStatReply(const RcloneListJob* rcloneJob, RemoteStatJob* job)
+static void remoteTakeFileLookupReply(const RcloneListJob* rcloneJob, RemoteFileLookupJob* job)
 {
     job->id = rcloneJob->id;
     job->isFinished = rcloneJob->finished;
@@ -242,21 +242,21 @@ static void remoteTakeStatReply(const RcloneListJob* rcloneJob, RemoteStatJob* j
     }
 }
 
-void remoteStartStat(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteStatJob* job)
+void remoteStartFileLookup(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteFileLookupJob* job)
 {
-    RemoteStatJob none = {0};
+    RemoteFileLookupJob none = {0};
     *job = none;
     RcloneS3Remote s3 = remoteGetRcloneRemote(connection);
     RcloneListJob rcloneJob = {0};
     rcStatStart(scratch.first, scratch.second, &s3, remotePath, &rcloneJob);
-    remoteTakeStatReply(&rcloneJob, job);
+    remoteTakeFileLookupReply(&rcloneJob, job);
 }
 
-void remotePollStat(Scratch scratch, RemoteStatJob* job)
+void remotePollFileLookup(Scratch scratch, RemoteFileLookupJob* job)
 {
     RcloneListJob rcloneJob = {.id = job->id};
     rcListPoll(scratch.first, scratch.second, &rcloneJob);
-    remoteTakeStatReply(&rcloneJob, job);
+    remoteTakeFileLookupReply(&rcloneJob, job);
 }
 
 static int remoteComparePaths(const void* left, const void* right)
@@ -320,6 +320,10 @@ static b32 remoteIsDirMarkerInS3(MemoryStack* scratch, const RcloneListJob* remo
 // listing alone.
 static void remoteBuildTree(Scratch scratch, const RcloneListJob* listing, const RcloneListJob* remoteFiles, uptr rootLength, RemoteTreeJob* job)
 {
+    if (listing->fileCount * sizeof(RemoteTreeFile) > Kilobytes(1))
+    {
+        mmStackGetMarkNamed(scratch.second, "folder files");
+    }
     job->files = mmStackPushAligned(scratch.second, listing->fileCount * sizeof(RemoteTreeFile), _Alignof(RemoteTreeFile));
     if (listing->fileCount && !job->files)
     {

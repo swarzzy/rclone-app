@@ -91,7 +91,7 @@ struct TransferUi
     b32 isAnyQueued;
     b32 isRetrying; // NOTE: The batch comes from the failed file.
     b32 isChecking; // NOTE: The targets of the batch are being looked up, up to nextCheckedIndex.
-    RemoteStatJob checks[XFERUI_MAX_CHECK_COUNT];
+    RemoteFileLookupJob checks[XFERUI_MAX_CHECK_COUNT];
     u32 checkedIndexes[XFERUI_MAX_CHECK_COUNT]; // NOTE: The pending transfer of each running check.
     u32 nextCheckedIndex;
     f64 lastCheckTime; // NOTE: Seconds.
@@ -394,12 +394,12 @@ static void xferuiStopChecks(TransferUi* transferUi)
     xferuiEndPending(transferUi);
 }
 
-static void xferuiStartCheck(Scratch scratch, const TransferRemote* remotes, u32 remoteCount, const PendingTransfer* pending, RemoteStatJob* job)
+static void xferuiStartCheck(Scratch scratch, const TransferRemote* remotes, u32 remoteCount, const PendingTransfer* pending, RemoteFileLookupJob* job)
 {
     const RemoteConnection* connection = xferFindConnection(remotes, remoteCount, pending->remoteName);
     if (connection)
     {
-        remoteStartStat(scratch, connection, pending->remotePath, job);
+        remoteStartFileLookup(scratch, connection, pending->remotePath, job);
     }
     else
     {
@@ -412,7 +412,7 @@ static void xferuiStartCheck(Scratch scratch, const TransferRemote* remotes, u32
 // on; else the batch ends, nothing of it is queued, and this returns 0.
 static b32 xferuiTakeCheck(TransferUi* transferUi, u32 checkIndex)
 {
-    RemoteStatJob* job = &transferUi->checks[checkIndex];
+    RemoteFileLookupJob* job = &transferUi->checks[checkIndex];
     if (!job->isFinished)
     {
         return 1;
@@ -426,7 +426,7 @@ static b32 xferuiTakeCheck(TransferUi* transferUi, u32 checkIndex)
         text = str32Concat(transferUi->frame, text, Str32Lit(": "));
         text = str32Concat(transferUi->frame, text, job->error);
         xferuiSetQueueError(transferUi, text);
-        RemoteStatJob notStarted = {0};
+        RemoteFileLookupJob notStarted = {0};
         *job = notStarted;
         pending->isSkipped = 1;
         if (!transferUi->isRetrying)
@@ -443,10 +443,10 @@ static b32 xferuiTakeCheck(TransferUi* transferUi, u32 checkIndex)
         .size = pending->size,
         .modifiedTime = pending->localModifiedTime,
     };
-    pending->isSkipped = pending->isFromFolder && xferIsLocalFile(local, job);
+    pending->isSkipped = pending->isFromFolder && xferIsLocalFileSameAsRemote(local, job);
     pending->doesTargetExist = job->version.uploadTime != 0 && !pending->isSkipped;
     pending->replacedVersion = job->version;
-    RemoteStatJob notStarted = {0};
+    RemoteFileLookupJob notStarted = {0};
     *job = notStarted;
     return 1;
 }
@@ -462,10 +462,10 @@ static void xferuiUpdateChecks(TransferUi* transferUi, Scratch scratch, const Tr
     b32 isAnyRunning = 0;
     for (u32 i = 0; i < XFERUI_MAX_CHECK_COUNT; i += 1)
     {
-        RemoteStatJob* job = &transferUi->checks[i];
+        RemoteFileLookupJob* job = &transferUi->checks[i];
         if (job->id)
         {
-            remotePollStat(scratch, job);
+            remotePollFileLookup(scratch, job);
         }
         b32 isTaken = xferuiTakeCheck(transferUi, i);
         if (!isTaken)

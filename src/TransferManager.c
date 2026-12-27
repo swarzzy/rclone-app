@@ -116,9 +116,10 @@ static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scra
 }
 
 // NOTE: The file in S3 is the local one: an upload that was done just as the app closed, for one.
-b32 xferIsLocalFile(SysFileInfo local, const RemoteStatJob* job)
+b32 xferIsLocalFileSameAsRemote(SysFileInfo localFile, const RemoteFileLookupJob* remoteLookup)
 {
-    return local.doesExist && job->modifiedTime && job->modifiedTime == local.modifiedTime && job->version.size == local.size;
+    return localFile.doesExist && remoteLookup->modifiedTime && remoteLookup->modifiedTime == localFile.modifiedTime &&
+        remoteLookup->version.size == localFile.size;
 }
 
 // NOTE: Not the file the user chose, or gone.
@@ -127,7 +128,7 @@ static b32 xferWasLocalFileChanged(SysFileInfo local, const TransferRecord* reco
     return record->localModifiedTime && (!local.doesExist || local.modifiedTime != record->localModifiedTime || local.size != record->size);
 }
 
-static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch scratch, const RemoteConnection* connection, const RemoteStatJob* job)
+static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch scratch, const RemoteConnection* connection, const RemoteFileLookupJob* job)
 {
     if (!job->isFinished)
     {
@@ -143,7 +144,7 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     SysFileInfo local = sysGetFileInfo(scratch.first, localPath);
     b32 isUnchanged = job->version.uploadTime == replaced.uploadTime && job->version.size == replaced.size;
     b32 wasLocalFileChanged = xferWasLocalFileChanged(local, record);
-    b32 isLocalFile = xferIsLocalFile(local, job);
+    b32 isSameFile = xferIsLocalFileSameAsRemote(local, job);
     Str32 noError = {0};
     if (manager->isCanceling)
     {
@@ -161,7 +162,7 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     {
         xferStartCopy(manager, db, scratch, connection);
     }
-    else if (isLocalFile)
+    else if (isSameFile)
     {
         xferRetireFirst(manager, db, scratch.first, noError);
     }
@@ -199,19 +200,19 @@ static void xferUpdateFirst(TransferManager* manager, TransferDb* db, Scratch sc
     }
     else if (needsCheck)
     {
-        RemoteStatJob job =
+        RemoteFileLookupJob job =
         {
             .id = manager->jobId,
         };
         if (job.id)
         {
-            remotePollStat(scratch, &job);
+            remotePollFileLookup(scratch, &job);
         }
         else
         {
             manager->bytesDone = 0;
             manager->bytesPerSecond = 0;
-            remoteStartStat(scratch, connection, remotePath, &job);
+            remoteStartFileLookup(scratch, connection, remotePath, &job);
         }
         xferTakeCheckReply(manager, db, scratch, connection, &job);
     }
