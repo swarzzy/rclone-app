@@ -112,6 +112,8 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     RemoteVersion replaced = record->replacedVersion;
     Str8 localPath = tdbGetLocalPath(record);
     b32 isUnchanged = job->version.uploadTime == replaced.uploadTime && job->version.size == replaced.size;
+    b32 wasLocalFileChanged = xferWasLocalFileChanged(scratch.first, record);
+    b32 isLocalFile = xferIsLocalFile(scratch.first, localPath, job);
     Str32 noError = {0};
     if (manager->isCanceling)
     {
@@ -121,7 +123,7 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     {
         xferRetireFirst(manager, db, scratch.first, job->error);
     }
-    else if (xferWasLocalFileChanged(scratch.first, record))
+    else if (wasLocalFileChanged)
     {
         xferRetireFirst(manager, db, scratch.first, Str32Lit("The local file was changed"));
     }
@@ -129,7 +131,7 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     {
         xferStartCopy(manager, db, scratch, connection);
     }
-    else if (xferIsLocalFile(scratch.first, localPath, job))
+    else if (isLocalFile)
     {
         xferRetireFirst(manager, db, scratch.first, noError);
     }
