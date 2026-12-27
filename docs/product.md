@@ -30,7 +30,7 @@ MVP: a file browser for encrypted S3 storage. Encryption comes before the folder
 4. **Folders**
    - Done (#133): upload and download a folder with its subfolders, one transfer per file; uploads put a `.dir` in each.
    - Done: uploading a folder again sends only new and changed files, and asks about the changed ones.
-   - The comparison needs MD5s, which rclone's crypt remotes don't have: encrypted remotes need another way to see changes.
+   - Changed files are found by size and modified time. That should work on rclone's crypt remotes too (from its source, not tested).
    - Drop files and folders from Explorer to upload.
 5. **Versioning**
    - List a file's versions; restore one by copying it over the current one, so nothing is lost.
@@ -59,4 +59,4 @@ Active ones not visible in the code, README or STYLE.md. Date, decision.
 - 2026-12-18 (#81, not built yet): download through a Save dialog, upload through an Open dialog; existing target: ask. Transfers window, up to 4 at a time.
 - 2026-12-19 (#81): the "connection string" is an rc fs JSON object (`{"type": "s3", ...}`): no quoting, no config file entry. Dates are S3 LastModified (`UseServerModTime`), free with the listing.
 - 2026-12-26: S3 keys in `remotes.ini` encrypted with DPAPI (current user), with an app ID generated from a seed as `pOptionalEntropy`. The ID only deters casual reading: the repo is public. The crypt password will use the same.
-- 2026-12-26: an upload checks S3 when the file is chosen and again right before it starts, by size and time, never by hash: crypt remotes have none. "Changed in S3" is another size or LastModified, "the same file" is the same size and stored modified time. A change during the upload is accepted. Programs that put the modified time back (VeraCrypt) make a changed file look the same.
+- 2026-12-26, for folders 2026-12-27: an upload checks S3 when the file is chosen and again right before it starts, by size and time, never by hash: crypt remotes make that hard (S3 has the MD5 of the encrypted bytes only). "Changed in S3" is another size or LastModified, "the same file" is the same size and stored modified time. A change during the upload is accepted. Programs that put the modified time back (VeraCrypt) make a changed file look the same: a folder upload leaves it out, uploading it as a single file sends it.

@@ -127,7 +127,7 @@ static void folderKeepUploads(const FolderTransfer* folder, MemoryStack* scratch
         {
             folderLeaveOut(file.path, scratch, result);
         }
-        else if (file.match != RemoteMatch_Same)
+        else if (!file.isDir || !file.isInS3)
         {
             result->files[result->fileCount] = file;
             result->fileCount += 1;

@@ -344,75 +344,8 @@ static void rcParseStatItem(MemoryStack* stack, JsonReader* json, RcloneListJob*
     job->fileCount = 1;
 }
 
-// NOTE: operations/check's report: "= a/b.txt", with one of the marks below.
-static void rcParseCompareList(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
-{
-    JsonReader counter = *json;
-    u32 count = 0;
-    b32 hasLine = jsonNextItem(&counter);
-    while (hasLine)
-    {
-        jsonSkipValue(&counter);
-        count += 1;
-        hasLine = jsonNextItem(&counter);
-    }
-    job->files = mmStackPushAligned(stack, count * sizeof(RcloneFile), _Alignof(RcloneFile));
-    if (counter.failed || (count && !job->files))
-    {
-        jsonFail(json);
-        return;
-    }
-    hasLine = jsonNextItem(json);
-    while (hasLine)
-    {
-        Str32 line = jsonString(stack, json);
-        if (line.size < 3)
-        {
-            jsonFail(json);
-            return;
-        }
-        RcloneFile file =
-        {
-            .path = {.data = line.data + 2, .size = line.size - 2},
-            .match = RcloneMatch_Differs, // NOTE: "*", and "!" for an error.
-        };
-        if (line.data[0] == '=')
-        {
-            file.match = RcloneMatch_Same;
-        }
-        else if (line.data[0] == '+')
-        {
-            file.match = RcloneMatch_LocalOnly;
-        }
-        else if (line.data[0] == '-')
-        {
-            file.match = RcloneMatch_RemoteOnly;
-        }
-        job->files[job->fileCount] = file;
-        job->fileCount += 1;
-        hasLine = jsonNextItem(json);
-    }
-}
-
-// NOTE: operations/check succeeds as a job even when it couldn't list a side: only its status tells, "OK",
-// "5 differences found" or the error.
-static b32 rcIsCompareError(Str32 status)
-{
-    Str32 found = Str32Lit(" differences found");
-    if (status.size < found.size)
-    {
-        return status.size && !str32Equals(status, Str32Lit("OK"));
-    }
-    Str32 end =
-    {
-        .data = status.data + status.size - found.size,
-        .size = found.size,
-    };
-    return !str32Equals(end, found);
-}
-
 // NOTE: Reads a job's start reply ({"jobid": N}), a job/status reply, or an rc error ({"error": ...}) into job; a
-// listing's files from output.list, a single one from output.item, a comparison's from output.combined. Returns 0 on bad JSON.
+// listing's files from output.list or a single one from output.item. Returns 0 on bad JSON.
 static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b32* success)
 {
     JsonReader json =
@@ -425,7 +358,6 @@ static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b
         return 0;
     }
     *success = 0;
-    Str32 compareStatus = {0};
     Str8 key = {0};
     while (jsonNextMember(&json, &key))
     {
@@ -458,14 +390,6 @@ static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b
                 {
                     rcParseStatItem(stack, &json, job);
                 }
-                else if (jsonKeyIs(outputKey, "combined"))
-                {
-                    rcParseCompareList(stack, &json, job);
-                }
-                else if (jsonKeyIs(outputKey, "status"))
-                {
-                    compareStatus = jsonString(stack, &json);
-                }
                 else
                 {
                     jsonSkipValue(&json);
@@ -476,11 +400,6 @@ static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b
         {
             jsonSkipValue(&json);
         }
-    }
-    if (rcIsCompareError(compareStatus))
-    {
-        job->error = compareStatus;
-        *success = 0;
     }
     jsonPeek(&json);
     return !json.failed && json.at == json.end;
@@ -660,25 +579,6 @@ void rcListLocalTreeStart(MemoryStack* scratch, MemoryStack* stack, Str32 localP
     rcSplitLocalPath(localPath, &parentFolder, &name);
     Str32 values[] = {parentFolder, name};
     rcListCallStart(scratch, stack, "operations/list", PARTS, values, ArrayCount(values), job);
-}
-
-void rcCompareStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 localPath, Str32 remote, RcloneListJob* job)
-{
-    // NOTE: The "/" after the remote: without it rclone first asks whether that is a file, and an unreachable endpoint
-    // fails with "is a file not a directory". LogLevel: it logs an error for each file that differs or is missing.
-    static const char* const PARTS[] =
-    {
-        "{\"srcFs\": \"",
-        "\", \"dstFs\": " RC_S3_FS_START,
-        RC_S3_FS_REGION,
-        RC_S3_FS_ACCESS_KEY_ID,
-        RC_S3_FS_SECRET_ACCESS_KEY,
-        "\", \"_root\": \"",
-        "/\"}, \"combined\": true, \"missingOnSrc\": false, \"missingOnDst\": false, \"differ\": false, \"error\": false, "
-            "\"_async\": true, \"_config\": {" RC_RETRY_CONFIG ", \"UseListR\": true, \"LogLevel\": \"EMERGENCY\"}}",
-    };
-    Str32 values[] = {localPath, s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
-    rcListCallStart(scratch, stack, "operations/check", PARTS, values, ArrayCount(values), job);
 }
 
 b32 rcMakeLocalFolder(MemoryStack* scratch, Str32 root, Str32 path)

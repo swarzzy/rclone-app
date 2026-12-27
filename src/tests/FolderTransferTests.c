@@ -74,17 +74,17 @@ Test(FolderUpload)
     Expect(testOpenTransferFiles());
     FolderTransfer folder = testMakeFolder(TransferDirection_Upload);
     g_RcloneStub.unfinishedPollCount = 1;
-    // NOTE: In no order, as rclone reports them.
-    g_RcloneStub.comparison = "\"= sub/same.txt\", \"* sub/changed.txt\", \"- sub/.dir\", \"+ a.txt\", \"! locked.txt\", \"- only/there.txt\", \"= sub.txt\", \"+ empty/.dir\"";
-    g_RcloneStub.comparisonStatus = "5 differences found";
+    // NOTE: In no order. "b" is a folder in S3 and a file here.
+    g_RcloneStub.remoteTree = TEST_TREE_FILE("bucket/up/photos/sub/same.txt", "same.txt", 1) ", " TEST_TREE_DIR("bucket/up/photos/b", "b") ", "
+        TEST_TREE_FILE("bucket/up/photos/sub/changed.txt", "changed.txt", 7) ", " TEST_TREE_FILE("bucket/up/photos/sub/.dir", ".dir", 0) ", "
+        TEST_TREE_FILE("bucket/up/photos/b/there.txt", "there.txt", 1) ", " TEST_TREE_FILE("bucket/up/photos/sub.txt", "sub.txt", 9);
     g_RcloneStub.tree = TEST_TREE_FILE("photos/a.txt", "a.txt", 3) ", " TEST_TREE_DIR("photos/sub", "sub") ", "
         TEST_TREE_DIR("photos/empty", "empty") ", " TEST_TREE_FILE("photos/empty/.dir", ".dir", 0) ", "
-        TEST_TREE_FILE("photos/locked.txt", "locked.txt", 4) ", " TEST_TREE_FILE("photos/sub.txt", "sub.txt", 9) ", "
-        TEST_TREE_FILE("photos/sub/same.txt", "same.txt", 1) ", " TEST_TREE_FILE("photos/sub/changed.txt", "changed.txt", 5000000000);
+        TEST_TREE_FILE("photos/b", "b", 4) ", " TEST_TREE_FILE("photos/sub.txt", "sub.txt", 9) ", "
+        TEST_TREE_FILE("photos/sub/changed.txt", "changed.txt", 5000000000);
     Expect(!testUpdateFolder(&folder, 1.0).isFinished);
-    Expect(strstr(g_RcloneStub.lastCompareInput, "{\"srcFs\": \"C:\\\\my\\\\photos\", \"dstFs\": {\"type\": \"s3\""));
-    Expect(strstr(g_RcloneStub.lastCompareInput, "home-host"));
-    Expect(strstr(g_RcloneStub.lastCompareInput, "\"_root\": \"bucket/up/photos/\"}, \"combined\": true"));
+    Expect(strstr(g_RcloneStub.lastRemoteTreeInput, "home-host"));
+    Expect(strstr(g_RcloneStub.lastRemoteTreeInput, "\"remote\": \"bucket/up/photos\", \"opt\": {\"recurse\": true"));
 
     // NOTE: No poll before XFER_POLL_INTERVAL passed.
     testUpdateFolder(&folder, 1.03125);
@@ -94,22 +94,29 @@ Test(FolderUpload)
     Expect(strstr(g_RcloneStub.lastListInput, "{\"fs\": \"C:\\\\my\\\\\", \"remote\": \"photos\", \"opt\": {\"recurse\": true"));
     Expect(!result.error.size && !result.badNameCount && !result.failedCount);
     Expect(result.isDirMarkerMissing);
-    ExpectEq(result.fileCount, 4);
+    ExpectEq(result.fileCount, 5);
     const RemoteTreeFile* added = testFindFolderFile(&result, Str32Lit("a.txt"));
     const RemoteTreeFile* changed = testFindFolderFile(&result, Str32Lit("sub/changed.txt"));
-    const RemoteTreeFile* unreadable = testFindFolderFile(&result, Str32Lit("locked.txt"));
+    const RemoteTreeFile* wasFolder = testFindFolderFile(&result, Str32Lit("b"));
+    const RemoteTreeFile* nested = testFindFolderFile(&result, Str32Lit("sub.txt"));
     const RemoteTreeFile* empty = testFindFolderFile(&result, Str32Lit("empty"));
-    Expect(added && added->match == RemoteMatch_LocalOnly && added->size == 3);
-    Expect(changed && changed->match == RemoteMatch_Differs && changed->size == 5000000000);
-    Expect(unreadable && unreadable->match == RemoteMatch_Differs);
+    Expect(added && !added->isInS3 && added->size == 3);
+    Expect(changed && changed->isInS3 && changed->size == 5000000000);
+    Expect(wasFolder && !wasFolder->isInS3);
+    Expect(nested && nested->isInS3);
     Expect(empty && empty->isDir);
     ExpectEq(g_TestTransfers.db.pending.size, 0);
     ExpectEq(g_RcloneStub.mkdirInputs[0], 0);
 
-    // NOTE: Nothing changed: nothing to send, not even a ".dir".
-    g_RcloneStub.comparison = "\"= a.txt\", \"- .dir\"";
-    g_RcloneStub.comparisonStatus = "1 differences found";
+    // NOTE: A folder that isn't in S3 yet.
+    g_RcloneStub.remoteTree = "";
     g_RcloneStub.tree = TEST_TREE_FILE("photos/a.txt", "a.txt", 3);
+    result = testFinishFolder(&folder);
+    Expect(!result.error.size && result.fileCount == 1 && !result.files[0].isInS3 && result.isDirMarkerMissing);
+
+    // NOTE: Every ".dir" is there.
+    g_RcloneStub.remoteTree = TEST_TREE_FILE("bucket/up/photos/.dir", ".dir", 0) ", " TEST_TREE_FILE("bucket/up/photos/sub/.dir", ".dir", 0);
+    g_RcloneStub.tree = TEST_TREE_DIR("photos/sub", "sub");
     result = testFinishFolder(&folder);
     Expect(!result.error.size && !result.fileCount && !result.isDirMarkerMissing);
     testRewindFolderResult();
@@ -169,10 +176,9 @@ Test(FolderQueuesNothing)
     Expect(testOpenTransferFiles());
     g_RcloneStub.tree = TEST_TREE_FILE("photos/a.txt", "a.txt", 3);
 
-    // NOTE: A comparison that couldn't list a side: rclone reports what it saw, and the job succeeds.
+    // NOTE: A side that couldn't be listed.
     FolderTransfer folder = testMakeFolder(TransferDirection_Upload);
-    g_RcloneStub.comparison = "\"+ a.txt\"";
-    g_RcloneStub.comparisonStatus = "directory not found";
+    g_RcloneStub.error = "directory not found";
     FolderTransferResult result = testFinishFolder(&folder);
     Expect(str32Equals(result.error, Str32Lit("directory not found")));
     ExpectEq(result.fileCount, 0);

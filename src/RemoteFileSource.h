@@ -138,21 +138,13 @@ typedef struct RemoteStatJob
 void remoteStartStat(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteStatJob* job);
 void remotePollStat(Scratch scratch, RemoteStatJob* job);
 
-typedef enum RemoteMatch
-{
-    RemoteMatch_Unknown, // NOTE: Not compared.
-    RemoteMatch_Same,
-    RemoteMatch_Differs, // NOTE: Or one of the two couldn't be read.
-    RemoteMatch_LocalOnly
-} RemoteMatch;
-
 // A file or folder at any depth below the one that was read.
 typedef struct RemoteTreeFile
 {
     Str32 path; // NOTE: From that folder: "a/b.txt".
     b32 isDir;
     uptr size; // NOTE: Bytes; 0 for a folder.
-    RemoteMatch match; // NOTE: Comparisons. A folder is Same when S3 has its ".dir", else LocalOnly.
+    b32 isInS3; // NOTE: Comparisons: S3 has a file at path, the same or not. For a folder: its ".dir".
 } RemoteTreeFile;
 
 // A whole folder being read. Zeroed is not started. Keep it unchanged between polls.
@@ -166,13 +158,13 @@ typedef struct RemoteTreeJob
     b32 hasDirMarker; // NOTE: Comparisons: S3 has a ".dir" for the folder itself.
     Str32 localPath; // NOTE: Comparisons. The caller's text, like remotePath: valid until the job finished.
     Str32 remotePath;
-    i64 comparisonId; // NOTE: The backend's.
+    i64 remoteListId; // NOTE: Comparisons: the backend's finished listing of the folder in S3.
 } RemoteTreeJob;
 
 // Reads everything below "bucket/path".
 void remoteStartListTree(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteTreeJob* job);
-// Reads everything below the local folder and compares it with "bucket/path", by content. An object S3 has no MD5 of (some
-// that other programs uploaded in parts) counts as the same when its size is.
+// Reads everything below the local folder, and which of it "bucket/path" has: by name only. remoteStartStat tells about the
+// version there.
 void remoteStartCompareTree(Scratch scratch, const RemoteConnection* connection, Str32 localPath, Str32 remotePath, RemoteTreeJob* job);
 void remotePollTree(Scratch scratch, RemoteTreeJob* job);
 // No result comes after it.

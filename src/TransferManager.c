@@ -84,9 +84,8 @@ static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scra
 }
 
 // NOTE: The file in S3 is the local one: an upload that was done just as the app closed, for one.
-static b32 xferIsLocalFile(MemoryStack* scratch, const TransferRecord* record, const RemoteStatJob* job)
+b32 xferIsLocalFile(MemoryStack* scratch, Str8 localPath, const RemoteStatJob* job)
 {
-    Str8 localPath = tdbGetLocalPath(record);
     SysFileInfo local = sysGetFileInfo(scratch, localPath);
     return local.doesExist && job->modifiedTime && job->modifiedTime == local.modifiedTime && job->version.size == local.size;
 }
@@ -103,6 +102,7 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     manager->isChecking = 0;
     const TransferRecord* record = xferGetSlot(manager, 0);
     RemoteVersion replaced = record->replacedVersion;
+    Str8 localPath = tdbGetLocalPath(record);
     b32 isUnchanged = job->version.uploadTime == replaced.uploadTime && job->version.size == replaced.size;
     Str32 noError = {0};
     if (manager->isCanceling)
@@ -117,7 +117,7 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     {
         xferStartCopy(manager, db, scratch, connection);
     }
-    else if (xferIsLocalFile(scratch.first, record, job))
+    else if (xferIsLocalFile(scratch.first, localPath, job))
     {
         xferRetireFirst(manager, db, scratch.first, noError);
     }

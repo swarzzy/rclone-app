@@ -32,6 +32,7 @@ typedef struct PendingTransfer
     b32 isFolder;
     RemoteExisting existing;
     b32 needsCheck; // NOTE: Look its target up in S3 first: that sets doesTargetExist and replacedVersion.
+    b32 isFromFolder; // NOTE: Left out without a question when S3 has the same file.
     b32 doesTargetExist; // NOTE: Cleared once the prompt answers for it.
     RemoteVersion replacedVersion;
     b32 isSkipped; // NOTE: Never a folder: skipping one skips only the files that exist in it.
@@ -53,7 +54,7 @@ typedef enum TransferTab
 #define XFERUI_RETRY_WIDTH 60.0f
 #define XFERUI_FAILED_LINE_COUNT 2 // NOTE: List rows per failed transfer: its cells, then its error.
 #define XFERUI_MAX_ERROR_LENGTH 256
-#define XFERUI_MAX_CHECK_COUNT 8 // NOTE: Targets looked up at the same time.
+#define XFERUI_MAX_CHECK_COUNT 32 // NOTE: Targets looked up at the same time.
 
 struct TransferUi
 {
@@ -395,7 +396,37 @@ static void xferuiStartCheck(Scratch scratch, const TransferRemote* remotes, u32
     }
 }
 
-// NOTE: One failed check ends the batch: nothing of it is queued.
+// NOTE: Frees a finished check for the next one. Returns 0 when it failed: that ends the batch, and nothing of it is queued.
+static b32 xferuiTakeCheck(TransferUi* transferUi, MemoryStack* scratch, u32 checkIndex)
+{
+    RemoteStatJob* job = &transferUi->checks[checkIndex];
+    if (!job->isFinished)
+    {
+        return 1;
+    }
+
+    PendingTransfer* pending = &transferUi->pendingTransfers[transferUi->checkedIndexes[checkIndex]];
+    if (job->error.size)
+    {
+        Str32 name = appGetLastPathPart(pending->remotePath);
+        Str32 text = appJoinText(transferUi->frame, Str32Lit("Couldn't check "), name);
+        text = appJoinText(transferUi->frame, text, Str32Lit(": "));
+        text = appJoinText(transferUi->frame, text, job->error);
+        job->id = 0;
+        xferuiStopChecks(transferUi);
+        xferuiSetQueueError(transferUi, text);
+        return 0;
+    }
+
+    Str8 localPath = utf8FromStr32(scratch, pending->localPath);
+    pending->isSkipped = pending->isFromFolder && xferIsLocalFile(scratch, localPath, job);
+    pending->doesTargetExist = job->version.uploadTime != 0 && !pending->isSkipped;
+    pending->replacedVersion = job->version;
+    RemoteStatJob notStarted = {0};
+    *job = notStarted;
+    return 1;
+}
+
 static void xferuiUpdateChecks(TransferUi* transferUi, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, f64 now)
 {
     if (now - transferUi->lastCheckTime < XFER_POLL_INTERVAL)
@@ -404,53 +435,39 @@ static void xferuiUpdateChecks(TransferUi* transferUi, Scratch scratch, const Tr
     }
     transferUi->lastCheckTime = now;
 
-    u32 runningCount = 0;
+    b32 isAnyRunning = 0;
     for (u32 i = 0; i < XFERUI_MAX_CHECK_COUNT; i += 1)
     {
         RemoteStatJob* job = &transferUi->checks[i];
-        while (transferUi->nextCheckedIndex < transferUi->pendingTransferCount && !transferUi->pendingTransfers[transferUi->nextCheckedIndex].needsCheck)
-        {
-            transferUi->nextCheckedIndex += 1;
-        }
         if (job->id)
         {
             remotePollStat(scratch, job);
         }
-        else if (transferUi->nextCheckedIndex < transferUi->pendingTransferCount)
+        b32 isTaken = xferuiTakeCheck(transferUi, scratch.first, i);
+        if (!isTaken)
+        {
+            return;
+        }
+
+        while (transferUi->nextCheckedIndex < transferUi->pendingTransferCount && !transferUi->pendingTransfers[transferUi->nextCheckedIndex].needsCheck)
+        {
+            transferUi->nextCheckedIndex += 1;
+        }
+        if (!job->id && transferUi->nextCheckedIndex < transferUi->pendingTransferCount)
         {
             transferUi->checkedIndexes[i] = transferUi->nextCheckedIndex;
             xferuiStartCheck(scratch, remotes, remoteCount, &transferUi->pendingTransfers[transferUi->nextCheckedIndex], job);
             transferUi->nextCheckedIndex += 1;
+            isTaken = xferuiTakeCheck(transferUi, scratch.first, i);
+            if (!isTaken)
+            {
+                return;
+            }
         }
-        else
-        {
-            continue;
-        }
-
-        if (!job->isFinished)
-        {
-            runningCount += 1;
-            continue;
-        }
-        PendingTransfer* pending = &transferUi->pendingTransfers[transferUi->checkedIndexes[i]];
-        if (job->error.size)
-        {
-            Str32 name = appGetLastPathPart(pending->remotePath);
-            Str32 text = appJoinText(transferUi->frame, Str32Lit("Couldn't check "), name);
-            text = appJoinText(transferUi->frame, text, Str32Lit(": "));
-            text = appJoinText(transferUi->frame, text, job->error);
-            job->id = 0;
-            xferuiStopChecks(transferUi);
-            xferuiSetQueueError(transferUi, text);
-            return;
-        }
-        pending->replacedVersion = job->version;
-        pending->doesTargetExist = job->version.uploadTime != 0;
-        RemoteStatJob notStarted = {0};
-        *job = notStarted;
+        isAnyRunning |= job->id != 0;
     }
 
-    if (!runningCount && transferUi->nextCheckedIndex == transferUi->pendingTransferCount)
+    if (!isAnyRunning)
     {
         transferUi->isChecking = 0;
         xferuiContinuePending(transferUi);
@@ -503,7 +520,8 @@ static void xferuiAddFolderFiles(TransferUi* transferUi, const FolderTransferRes
                 .remotePath = folderJoinPath(frame, folder->remotePath, '/', file->path, noPath),
                 .localPath = folderJoinPath(frame, folder->localPath, '\\', file->path, noPath),
                 .size = file->size,
-                .needsCheck = file->match == RemoteMatch_Differs,
+                .needsCheck = file->isInS3,
+                .isFromFolder = 1,
             };
             xferuiAddPending(transferUi, pending);
         }
@@ -833,10 +851,12 @@ static void xferuiDrawOverwritePrompt(TransferUi* transferUi, UiContext* ui)
         for (u32 i = transferUi->promptedTransferIndex; i < answeredEnd; i += 1)
         {
             PendingTransfer* answered = &transferUi->pendingTransfers[i];
-            b32 isSkipped = answered->doesTargetExist && shouldSkip;
-            answered->isSkipped = isSkipped && !answered->isFolder;
-            answered->existing = isSkipped ? RemoteExisting_Skip : answered->existing;
-            answered->doesTargetExist = 0;
+            if (answered->doesTargetExist)
+            {
+                answered->isSkipped = shouldSkip && !answered->isFolder;
+                answered->existing = shouldSkip ? RemoteExisting_Skip : answered->existing;
+                answered->doesTargetExist = 0;
+            }
         }
         xferuiContinuePending(transferUi);
     }

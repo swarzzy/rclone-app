@@ -47,6 +47,9 @@ typedef struct TransferUpdateResult
     b32 didUploadsFinish; // NOTE: Once, when the slots hold no more uploads and at least one succeeded.
 } TransferUpdateResult;
 
+// The finished job found the local file itself in S3: the same size and modified time. An object without a stored modified time
+// (another program uploaded it) never is.
+b32 xferIsLocalFile(MemoryStack* scratch, Str8 localPath, const RemoteStatJob* job);
 // 0 when no remote has the name.
 const RemoteConnection* xferFindConnection(const TransferRemote* remotes, u32 remoteCount, Str32 name);
 // now is from sysGetSeconds. A transfer whose remote isn't in remotes fails.

@@ -63,7 +63,8 @@ wait old.txt present
 dialog "folders/tree"
 click "Upload folder..."
 wait "Reading folder/Cancel" present
-wait "Reading folder/Cancel" absent 5
+wait "Checking files/Cancel" present 5
+wait "Checking files/Cancel" absent 5
 expect "File exists/Skip" absent
 expect "0 of 128 transfer slots" present
 click Transfers...
@@ -73,9 +74,17 @@ wait "Transfer list/.dir[3]" present
 expect "Transfer list/.dir[4]" absent
 click "Transfers/Close"
 wait "Transfers/Close" absent
-# Change the file in S3: the local copy differs now.
+# Onto the folder it came from: a.txt and b.txt there have no modified time (another program uploaded them), so both ask.
 click ..
 wait batch present
+dialog "folders/tree"
+click "Upload folder..."
+wait "File exists/Skip" present 5
+expect "1 more exist" present
+click "File exists/Cancel all"
+wait "File exists/Skip" absent
+expect "0 of 128 transfer slots" present
+# Change the file in S3: the local copy differs now.
 click "Edit remote"
 wait "Remote setup/Region" present
 click "Remote setup/Region"
@@ -129,7 +138,7 @@ click drop
 wait old.txt present
 dialog "folders/missing"
 click "Upload folder..."
-wait "Couldn't read missing: directory not found" present
+wait "Couldn't read missing: error in ListJSON: directory not found" present
 expect "0 of 128 transfer slots" present
 # folders/tree/sub/remotes-test.ini differs from its copy in drop since the Overwrite above. Skip keeps the one in S3.
 dialog "folders/tree"

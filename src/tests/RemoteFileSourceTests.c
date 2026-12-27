@@ -5,8 +5,8 @@
 // rclone stub (#57): an RcloneLibrary whose RcloneRPC answers the rc calls the app makes, in rclone's reply shapes,
 // from a list of objects. Each test calls testUseRcloneStub, which resets it and makes it rclone for the process.
 // Listings run as jobs: job/status says "not finished" unfinishedPollCount times, then gives the listing, or error.
-// A recursive one gives the test's own items (tree). operations/check, a comparison, gives comparison and
-// comparisonStatus, also after a listing started.
+// A recursive one gives the test's own items (tree), or of S3 when it has some of its own (remoteTree), also after
+// the next listing started.
 // operations/copyfile jobs (transfers) say "not finished" copyUnfinishedPollCount times, with TEST_STUB_COPY_STEP more
 // bytes in core/stats each time, then succeed, or fail with
 // copyError. A stopped one says it once more, then fails.
@@ -45,10 +45,9 @@ static struct
     u32 pollsLeft;
     const char* tree; // NOTE: The items a recursive listing gives, as rclone writes them.
     b32 isTreeListing;
-    const char* comparison; // NOTE: The report of operations/check, as rclone writes it.
-    const char* comparisonStatus;
-    i64 comparisonJobId;
-    char lastCompareInput[1024];
+    const char* remoteTree; // NOTE: The same for S3, when a test lists both sides.
+    i64 remoteTreeJobId;
+    char lastRemoteTreeInput[1024];
     const char* mkdirError;
     char mkdirInputs[1024]; // NOTE: Every operations/mkdir input, one per line.
     i64 stoppedJobId;
@@ -229,15 +228,11 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         g_RcloneStub.lastJobId += 1;
         g_RcloneStub.runningJobId = g_RcloneStub.lastJobId;
         g_RcloneStub.pollsLeft = g_RcloneStub.unfinishedPollCount;
-        result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
-    }
-    else if (!strcmp(method, "operations/check"))
-    {
-        stbsp_snprintf(g_RcloneStub.lastCompareInput, sizeof(g_RcloneStub.lastCompareInput), "%s", input);
-        g_RcloneStub.lastJobId += 1;
-        g_RcloneStub.runningJobId = g_RcloneStub.lastJobId;
-        g_RcloneStub.comparisonJobId = g_RcloneStub.lastJobId;
-        g_RcloneStub.pollsLeft = g_RcloneStub.unfinishedPollCount;
+        if (g_RcloneStub.isTreeListing && strstr(input, "\"type\": \"s3\""))
+        {
+            g_RcloneStub.remoteTreeJobId = g_RcloneStub.lastJobId;
+            stbsp_snprintf(g_RcloneStub.lastRemoteTreeInput, sizeof(g_RcloneStub.lastRemoteTreeInput), "%s", input);
+        }
         result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
     }
     else if (!strcmp(method, "operations/stat"))
@@ -344,7 +339,7 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
                 jsonSkipValue(&json);
             }
         }
-        if (jobId != g_RcloneStub.runningJobId && jobId != g_RcloneStub.comparisonJobId)
+        if (jobId != g_RcloneStub.runningJobId && jobId != g_RcloneStub.remoteTreeJobId)
         {
             result.status = 500;
             result.output = testStubPrintf("{\"error\": \"job not found\"}");
@@ -370,14 +365,10 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
             result.output = testStubPrintf("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"item\": %s}}",
                 g_RcloneStub.statItem ? g_RcloneStub.statItem : "null");
         }
-        else if (jobId == g_RcloneStub.comparisonJobId)
-        {
-            result.output = testStubPrintf("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"combined\": [%s], "
-                "\"hashType\": \"md5\", \"status\": \"%s\", \"success\": false}}", g_RcloneStub.comparison, g_RcloneStub.comparisonStatus);
-        }
         else if (g_RcloneStub.isTreeListing)
         {
-            result.output = testStubPrintf("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"list\": [%s]}}", g_RcloneStub.tree);
+            const char* tree = jobId == g_RcloneStub.remoteTreeJobId && g_RcloneStub.remoteTree ? g_RcloneStub.remoteTree : g_RcloneStub.tree;
+            result.output = testStubPrintf("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"list\": [%s]}}", tree);
         }
         else
         {

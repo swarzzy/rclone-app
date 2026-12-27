@@ -274,60 +274,61 @@ static int remoteComparePaths(const void* left, const void* right)
     return (leftPath.size > rightPath.size) - (leftPath.size < rightPath.size);
 }
 
-// NOTE: comparison's files are sorted by path.
-static const RcloneFile* remoteFindCompared(const RcloneListJob* comparison, Str32 path)
+// NOTE: Leaves only the listing's files, sorted by path, their paths from the listed folder on: they start with its own
+// path, rootLength characters, and a "/".
+static void remoteSortFiles(RcloneListJob* listing, uptr rootLength)
+{
+    u32 fileCount = 0;
+    for (u32 i = 0; i < listing->fileCount; i += 1)
+    {
+        RcloneFile file = listing->files[i];
+        if (!file.isDir && file.path.size > rootLength)
+        {
+            file.path.data += rootLength + 1;
+            file.path.size -= rootLength + 1;
+            listing->files[fileCount] = file;
+            fileCount += 1;
+        }
+    }
+    listing->fileCount = fileCount;
+    if (fileCount)
+    {
+        qsort(listing->files, fileCount, sizeof(RcloneFile), remoteComparePaths);
+    }
+}
+
+// NOTE: remoteFiles went through remoteSortFiles.
+static b32 remoteIsInS3(const RcloneListJob* remoteFiles, Str32 path)
 {
     RcloneFile key =
     {
         .path = path,
     };
-    const RcloneFile* found = 0;
-    if (comparison->fileCount)
-    {
-        found = bsearch(&key, comparison->files, comparison->fileCount, sizeof(RcloneFile), remoteComparePaths);
-    }
-    return found;
+    return remoteFiles->fileCount && bsearch(&key, remoteFiles->files, remoteFiles->fileCount, sizeof(RcloneFile), remoteComparePaths);
 }
 
-// NOTE: S3 has the file at path, the same or not.
-static b32 remoteIsInS3(const RcloneListJob* comparison, Str32 path)
+static b32 remoteIsDirMarkerInS3(MemoryStack* scratch, const RcloneListJob* remoteFiles, Str32 path)
 {
-    const RcloneFile* compared = remoteFindCompared(comparison, path);
-    return compared && compared->match != RcloneMatch_LocalOnly;
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    Str32 end = Str32Lit("/.dir");
+    Str32 markerPath =
+    {
+        .data = mmStackPushAligned(scratch, (path.size + end.size) * sizeof(u32), _Alignof(u32)),
+    };
+    if (markerPath.data)
+    {
+        memcpy(markerPath.data, path.data, path.size * sizeof(u32));
+        memcpy(markerPath.data + path.size, end.data, end.size * sizeof(u32));
+        markerPath.size = path.size + end.size;
+    }
+    b32 isInS3 = remoteIsInS3(remoteFiles, markerPath);
+    mmStackRewind(scratch, mark);
+    return isInS3;
 }
 
-static RemoteMatch remoteGetMatch(MemoryStack* scratch, const RcloneListJob* comparison, Str32 path, b32 isDir)
-{
-    if (isDir)
-    {
-        MemoryStackMark mark = mmStackGetMark(scratch);
-        Str32 end = Str32Lit("/.dir");
-        Str32 markerPath =
-        {
-            .data = mmStackPushAligned(scratch, (path.size + end.size) * sizeof(u32), _Alignof(u32)),
-        };
-        if (markerPath.data)
-        {
-            memcpy(markerPath.data, path.data, path.size * sizeof(u32));
-            memcpy(markerPath.data + path.size, end.data, end.size * sizeof(u32));
-            markerPath.size = path.size + end.size;
-        }
-        b32 hasMarker = remoteIsInS3(comparison, markerPath);
-        mmStackRewind(scratch, mark);
-        return hasMarker ? RemoteMatch_Same : RemoteMatch_LocalOnly;
-    }
-
-    const RcloneFile* compared = remoteFindCompared(comparison, path);
-    if (compared && compared->match == RcloneMatch_Same)
-    {
-        return RemoteMatch_Same;
-    }
-    return compared && compared->match == RcloneMatch_Differs ? RemoteMatch_Differs : RemoteMatch_LocalOnly;
-}
-
-// NOTE: listing's paths start with the folder's own path, rootLength characters, and a "/". comparison is 0 for a listing
-// alone.
-static void remoteBuildTree(Scratch scratch, const RcloneListJob* listing, const RcloneListJob* comparison, uptr rootLength, RemoteTreeJob* job)
+// NOTE: listing's paths start with the folder's own path, rootLength characters, and a "/". remoteFiles is 0 for a
+// listing alone.
+static void remoteBuildTree(Scratch scratch, const RcloneListJob* listing, const RcloneListJob* remoteFiles, uptr rootLength, RemoteTreeJob* job)
 {
     job->files = mmStackPushAligned(scratch.second, listing->fileCount * sizeof(RemoteTreeFile), _Alignof(RemoteTreeFile));
     if (listing->fileCount && !job->files)
@@ -335,9 +336,9 @@ static void remoteBuildTree(Scratch scratch, const RcloneListJob* listing, const
         job->error = Str32Lit("Out of memory for the listing.");
         return;
     }
-    if (comparison)
+    if (remoteFiles)
     {
-        job->hasDirMarker = remoteIsInS3(comparison, Str32Lit(".dir"));
+        job->hasDirMarker = remoteIsInS3(remoteFiles, Str32Lit(".dir"));
     }
     for (u32 i = 0; i < listing->fileCount; i += 1)
     {
@@ -356,9 +357,9 @@ static void remoteBuildTree(Scratch scratch, const RcloneListJob* listing, const
             file.path.data = listed->path.data + rootLength + 1;
             file.path.size = listed->path.size - rootLength - 1;
         }
-        if (comparison)
+        if (remoteFiles)
         {
-            file.match = remoteGetMatch(scratch.first, comparison, file.path, file.isDir);
+            file.isInS3 = file.isDir ? remoteIsDirMarkerInS3(scratch.first, remoteFiles, file.path) : remoteIsInS3(remoteFiles, file.path);
         }
         job->files[job->fileCount] = file;
         job->fileCount += 1;
@@ -381,15 +382,17 @@ static uptr remoteGetLocalNameLength(Str32 localPath)
     return length;
 }
 
-// NOTE: rclone's comparison gives no sizes and no empty folders, so once it finished the local folder is listed too.
-// rclone keeps the finished comparison for a minute: it is read again with the listing.
+// NOTE: A comparison lists the folder in S3, then the local one. rclone keeps the finished first listing for a minute: it is
+// read again with the second.
 static void remoteTakeTreeReply(Scratch scratch, RcloneListJob* rcloneJob, RemoteTreeJob* job)
 {
     b32 isComparison = job->localPath.size != 0;
-    if (isComparison && rcloneJob->finished && !rcloneJob->error.size && !job->comparisonId)
+    if (isComparison && rcloneJob->finished && !rcloneJob->error.size && !job->remoteListId)
     {
-        job->comparisonId = rcloneJob->id;
-        rcListLocalTreeStart(scratch.first, scratch.second, job->localPath, rcloneJob);
+        job->remoteListId = rcloneJob->id;
+        RcloneListJob localJob = {0};
+        rcListLocalTreeStart(scratch.first, scratch.second, job->localPath, &localJob);
+        *rcloneJob = localJob;
     }
     job->id = rcloneJob->finished ? 0 : rcloneJob->id;
     job->isFinished = rcloneJob->finished;
@@ -404,18 +407,15 @@ static void remoteTakeTreeReply(Scratch scratch, RcloneListJob* rcloneJob, Remot
         remoteBuildTree(scratch, rcloneJob, 0, job->remotePath.size, job);
         return;
     }
-    RcloneListJob comparison = {.id = job->comparisonId};
-    rcListPoll(scratch.first, scratch.second, &comparison);
-    job->error = comparison.error;
+    RcloneListJob remoteFiles = {.id = job->remoteListId};
+    rcListPoll(scratch.first, scratch.second, &remoteFiles);
+    job->error = remoteFiles.error;
     if (!job->error.size)
     {
-        if (comparison.fileCount)
-        {
-            qsort(comparison.files, comparison.fileCount, sizeof(RcloneFile), remoteComparePaths);
-        }
+        remoteSortFiles(&remoteFiles, job->remotePath.size);
         // NOTE: A local listing's paths start with the folder's name.
         uptr nameLength = remoteGetLocalNameLength(job->localPath);
-        remoteBuildTree(scratch, rcloneJob, &comparison, nameLength, job);
+        remoteBuildTree(scratch, rcloneJob, &remoteFiles, nameLength, job);
     }
 }
 
@@ -442,7 +442,7 @@ void remoteStartCompareTree(Scratch scratch, const RemoteConnection* connection,
     *job = started;
     RcloneS3Remote s3 = remoteGetRcloneRemote(connection);
     RcloneListJob rcloneJob = {0};
-    rcCompareStart(scratch.first, scratch.second, &s3, localPath, remotePath, &rcloneJob);
+    rcListRemoteTreeStart(scratch.first, scratch.second, &s3, remotePath, &rcloneJob);
     remoteTakeTreeReply(scratch, &rcloneJob, job);
 }
 
