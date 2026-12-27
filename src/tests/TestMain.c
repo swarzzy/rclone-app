@@ -398,6 +398,7 @@ static const TestCase g_Tests[] =
     TestEntry(TransferManagerRestart),
     TestEntry(TransferManagerExisting),
     TestEntry(TransferManagerChecksUploads),
+    TestEntry(TransferManagerChecksLocalFile),
     TestEntry(TransferManagerCheckFails),
     TestEntry(TransferManagerCancelsCheck),
     TestEntry(TransferManagerOldLines),

@@ -90,6 +90,14 @@ b32 xferIsLocalFile(MemoryStack* scratch, Str8 localPath, const RemoteStatJob* j
     return local.doesExist && job->modifiedTime && job->modifiedTime == local.modifiedTime && job->version.size == local.size;
 }
 
+// NOTE: Not the file the user chose, or gone.
+static b32 xferWasLocalFileChanged(MemoryStack* scratch, const TransferRecord* record)
+{
+    Str8 localPath = tdbGetLocalPath(record);
+    SysFileInfo local = sysGetFileInfo(scratch, localPath);
+    return record->localModifiedTime && (!local.doesExist || local.modifiedTime != record->localModifiedTime || local.size != record->size);
+}
+
 static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch scratch, const RemoteConnection* connection, const RemoteStatJob* job)
 {
     if (!job->isFinished)
@@ -112,6 +120,10 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     else if (job->error.size)
     {
         xferRetireFirst(manager, db, scratch.first, job->error);
+    }
+    else if (xferWasLocalFileChanged(scratch.first, record))
+    {
+        xferRetireFirst(manager, db, scratch.first, Str32Lit("The local file was changed"));
     }
     else if (isUnchanged || !job->version.uploadTime)
     {

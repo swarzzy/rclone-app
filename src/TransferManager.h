@@ -3,9 +3,10 @@
 // Transfer manager: a circular buffer of slots. Pending transfers from TransferDb enter at its end. The first one runs
 // as a copy job of RemoteFileSource.h, and once finished it leaves for TransferDb's done or failed file. Errors go to the log.
 // An upload first looks its target up: it runs only when S3 still holds what the user chose to replace (replacedVersion),
-// or nothing. A target that is the local file already counts as done, any other fails the upload. Skip uploads aren't checked.
+// or nothing. A target that is the local file already counts as done, any other fails the upload. So does a local file
+// that isn't the one the user chose any more (size, localModifiedTime). Skip uploads aren't checked.
 //
-//     tdbAppendPending(&db, scratch, TransferDirection_Download, RemoteExisting_Overwrite, noVersion, remoteName, remotePath, localPath, size);
+//     tdbAppendPending(&db, scratch, TransferDirection_Download, RemoteExisting_Overwrite, noVersion, remoteName, remotePath, localPath, size, 0);
 //     TransferUpdateResult result = xferUpdate(&manager, &db, scratches, remotes, remoteCount, sysGetSeconds());
 //     for (u32 i = 0; i < manager.usedSlotCount; i += 1)   // 0 is running
 //     {

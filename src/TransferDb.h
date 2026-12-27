@@ -5,16 +5,19 @@
 // Retrying a failed one appends it to pending again and sets its isFinished in failed to 0.
 //
 //     {"isFinished":0,"direction":"upload","existing":"overwrite","remoteName":"Home","remote":"bucket/a.txt",
-//      "local":"C:\\a.txt","size":5,"s3Size":4,"s3UploadTime":1765000000,"error":""}
+//      "local":"C:\\a.txt","size":5,"s3Size":4,"s3UploadTime":1765000000,
+//      "localModifiedTime":17650000001234567,"error":""}
 //
 // s3Size and s3UploadTime are the version an upload may replace. Lines of older builds have neither: no file.
+// size and localModifiedTime are the local file an upload may send. Without the time (older builds, a file that was missing) it
+// isn't checked.
 
 #include "Platform.h"
 #include "RemoteFileSource.h"
 
 #define TDB_LATEST_READ_SIZE Kilobytes(256)
 #define TDB_REMOTE_NAME_SIZE 16
-#define TDB_RECORD_TEXT_SIZE 4024 // NOTE: Fills a TransferRecord up to 4 KB.
+#define TDB_RECORD_TEXT_SIZE 4016 // NOTE: Fills a TransferRecord up to 4 KB.
 
 typedef enum TransferDirection
 {
@@ -29,6 +32,7 @@ typedef struct TransferRecord
     uptr size;
     uptr lineOffset; // NOTE: Its line in the file it was read from.
     RemoteVersion replacedVersion; // NOTE: Uploads: what S3 held when the user chose the file, zeroed when nothing.
+    i64 localModifiedTime; // NOTE: Uploads: Unix time in 100 ns, when the user chose the file, like size. 0 when unknown.
     b32 isFinished; // NOTE: In pending: moved to done or failed, or canceled. In failed: 0 once it was retried.
     TransferDirection direction;
     RemoteExisting existing;
@@ -64,7 +68,7 @@ Str8 tdbGetLocalPath(const TransferRecord* record);
 Str8 tdbGetError(const TransferRecord* record);
 // 0 when tdbSetRecordTexts fails or the write failed.
 b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, RemoteExisting existing,
-    RemoteVersion replacedVersion, Str32 remoteName, Str32 remotePath, Str32 localPath, uptr size);
+    RemoteVersion replacedVersion, Str32 remoteName, Str32 remotePath, Str32 localPath, uptr size, i64 localModifiedTime);
 // 0 when every line was read, or on a file error (hasReadError). Skips finished and malformed lines.
 b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
 // Move a record tdbReadNextPending returned. A failure sets hasWriteError.

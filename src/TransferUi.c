@@ -35,6 +35,7 @@ typedef struct PendingTransfer
     b32 isFromFolder; // NOTE: Left out without a question when S3 has the same file.
     b32 doesTargetExist; // NOTE: Cleared once the prompt answers for it.
     RemoteVersion replacedVersion;
+    i64 localModifiedTime; // NOTE: Uploads: as in TransferRecord, set with size by xferuiAddPending.
     b32 isSkipped; // NOTE: Never a folder: skipping one skips only the files that exist in it.
     uptr failedLineOffset; // NOTE: Retries: in the failed file.
 } PendingTransfer;
@@ -216,9 +217,17 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
     return 1;
 }
 
-// NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending.
+// NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending. An upload gets the
+// local file's size and time of this moment: only that version is sent.
 static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
 {
+    if (pending.direction == TransferDirection_Upload && !pending.isFolder && pending.existing != RemoteExisting_Skip)
+    {
+        Str8 localPathUtf8 = utf8FromStr32(transferUi->frame, pending.localPath);
+        SysFileInfo local = sysGetFileInfo(transferUi->frame, localPathUtf8);
+        pending.size = local.size;
+        pending.localModifiedTime = local.modifiedTime;
+    }
     Str32 remotePath = appJoinText(transferUi->permanent, pending.remotePath, Str32Lit(""));
     Str32 localPath = appJoinText(transferUi->permanent, pending.localPath, Str32Lit(""));
     if (remotePath.size == pending.remotePath.size && localPath.size == pending.localPath.size)
@@ -270,7 +279,7 @@ static void xferuiQueuePending(TransferUi* transferUi)
         if (!pending->isSkipped)
         {
             b32 isQueued = tdbAppendPending(&transferUi->db, frame, pending->direction, pending->existing, pending->replacedVersion, pending->remoteName,
-                pending->remotePath, pending->localPath, pending->size);
+                pending->remotePath, pending->localPath, pending->size, pending->localModifiedTime);
             if (isQueued)
             {
                 transferUi->isAnyQueued = 1;
@@ -295,7 +304,7 @@ static void xferuiQueuePending(TransferUi* transferUi)
         {
             RemoteVersion noVersion = {0};
             isQueued = tdbAppendPending(&transferUi->db, frame, TransferDirection_Upload, RemoteExisting_Skip, noVersion, transferUi->pendingRemoteName,
-                transferUi->pendingDirMarkerPath, localPath, 0);
+                transferUi->pendingDirMarkerPath, localPath, 0, 0);
         }
         if (!isQueued)
         {
@@ -519,7 +528,6 @@ static void xferuiAddFolderFiles(TransferUi* transferUi, const FolderTransferRes
                 .remoteName = transferUi->pendingRemoteName,
                 .remotePath = folderJoinPath(frame, folder->remotePath, '/', file->path, noPath),
                 .localPath = folderJoinPath(frame, folder->localPath, '\\', file->path, noPath),
-                .size = file->size,
                 .needsCheck = file->isInS3,
                 .isFromFolder = 1,
             };
@@ -682,14 +690,12 @@ void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteNa
         MemoryStackMark mark = mmStackGetMark(frame);
         Str32 localPath = utf8ToStr32(frame, paths[i]);
         Str32 name = xferuiGetLastLocalPathPart(localPath);
-        SysFileInfo localFile = sysGetFileInfo(frame, paths[i]);
         PendingTransfer pending =
         {
             .direction = TransferDirection_Upload,
             .remoteName = transferUi->pendingRemoteName,
             .remotePath = appJoinText(frame, dirPrefix, name),
             .localPath = localPath,
-            .size = localFile.size,
             .needsCheck = 1,
         };
         xferuiAddPending(transferUi, pending);
