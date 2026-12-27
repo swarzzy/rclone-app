@@ -1,22 +1,27 @@
-# Second launch, same exe and server as Folders.txt, right after it. It asks again about the 2 changed files left waiting, not
-# about the new one, and none runs before the answers. Skip drops the first, a.txt; Overwrite uploads the second.
-wait "File exists/1 more exist" present
+# Second launch, same exe and server as Folders.txt, right after it. The uploads it left waiting continue without a question.
+# The first old.txt goes; the second one was to replace the file that was there before, so it fails.
+wait drop present
+expect "0 of 128 transfer slots" absent
 frames 60
-expect "0 of 128 transfer slots" present
-click "File exists/Skip"
-wait "File exists/1 more exist" absent
-click "File exists/Overwrite"
-wait "File exists/Overwrite" absent
-wait "2 of 128 transfer slots" present
-wait "0 of 128 transfer slots" present 5
+expect "File exists/Skip" absent
+wait "0 of 128 transfer slots" present 20
+click Transfers...
+wait "Transfers/Failed" present
+click "Transfers/Failed"
+wait "Transfer list/The file in S3 was changed by someone else" present
+expect "Transfer list/old.txt" present
+expect "Transfer list/Retry[1]" absent
+click "Transfers/Close"
+wait "Transfers/Close" absent
 wait drop present
 click drop
-wait old.txt present
-expect UiFixture.txt present
+wait UiFixture.txt present
+click old.txt
+wait "1 selected (3 B) - 3 entries" present
 click tree
 wait a.txt present
 click a.txt
-wait "1 selected (4 B) - 3 entries" present
+wait "1 selected (96 B) - 3 entries" present
 click sub
 wait remotes-test.ini present
 click remotes-test.ini

@@ -22,6 +22,10 @@
 //     remoteStartUpload(scratch, &connection, localPath, remotePath, RemoteExisting_Fail, &job);
 //     remotePollCopy(scratch, &job);                        // every update, while !job.isFinished
 //
+//     RemoteStatJob job = {0};
+//     remoteStartStat(scratch, &connection, remotePath, &job);
+//     remotePollStat(scratch, &job);                        // every update, while !job.isFinished; then use job.version
+//
 //     RemoteTreeJob job = {0};
 //     remoteStartCompareTree(scratch, &connection, localPath, remotePath, &job);
 //     remotePollTree(scratch, &job);                        // every update, while !job.isFinished; then use job.files
@@ -87,7 +91,7 @@ RemoteListDirResult remotePollListDir(RemoteFileSource* remote);
 // What a copy does when its target exists already.
 typedef enum RemoteExisting
 {
-    RemoteExisting_Overwrite,
+    RemoteExisting_Overwrite, // NOTE: Always sends it, also when both look the same.
     RemoteExisting_Skip, // NOTE: Keeps it and succeeds.
     RemoteExisting_Fail, // NOTE: Only when its size or modified time differs.
     RemoteExisting_Count
@@ -108,9 +112,31 @@ typedef struct RemoteCopyJob
 void remoteStartDownload(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, Str32 localPath, RemoteExisting existing, RemoteCopyJob* job);
 void remoteStartUpload(Scratch scratch, const RemoteConnection* connection, Str32 localPath, Str32 remotePath, RemoteExisting existing, RemoteCopyJob* job);
 void remotePollCopy(Scratch scratch, RemoteCopyJob* job);
-// Asks a running copy to stop and returns at once. It then finishes with an error, or without one if it was done already:
-// keep polling it.
-void remoteStopCopy(MemoryStack* scratch, i64 jobId);
+// Asks a running copy or stat to stop and returns at once. It then finishes with an error, or without one if it was done
+// already: keep polling a copy.
+void remoteStopJob(MemoryStack* scratch, i64 jobId);
+
+// What S3 holds at a path. The same version later means nobody wrote the file in between. Zeroed is no file.
+typedef struct RemoteVersion
+{
+    uptr size; // NOTE: Bytes.
+    i64 uploadTime; // NOTE: Unix time, seconds. 0 when there is no file.
+} RemoteVersion;
+
+// One file being looked up. Zeroed is not started.
+typedef struct RemoteStatJob
+{
+    i64 id; // NOTE: The backend's. 0 when the start failed.
+    b32 isFinished;
+    Str32 error; // NOTE: When it failed: the backend's error text, on scratch.second. A missing file isn't an error.
+    RemoteVersion version;
+    i64 modifiedTime; // NOTE: Unix time in 100 ns, of the local file it was uploaded from. 0 when S3 doesn't have it: another
+                      // program uploaded the file.
+} RemoteStatJob;
+
+// Looks up the file at "bucket/path". scratch.first is rewound.
+void remoteStartStat(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteStatJob* job);
+void remotePollStat(Scratch scratch, RemoteStatJob* job);
 
 typedef enum RemoteMatch
 {

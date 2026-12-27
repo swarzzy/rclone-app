@@ -71,6 +71,17 @@ Test(RcloneParsesTime)
     ExpectEq(rcParseTime(Str32Lit("2026-1-01T10:14:05Z")), 0);
 }
 
+Test(RcloneParsesExactTime)
+{
+    ExpectEq(rcParseExactTime(Str32Lit("1970-01-01T00:00:01Z")), 10000000);
+    ExpectEq(rcParseExactTime(Str32Lit("2023-11-14T22:13:20.1234567Z")), 17000000001234567);
+    ExpectEq(rcParseExactTime(Str32Lit("2023-11-14T14:13:20.1234567-08:00")), 17000000001234567);
+    ExpectEq(rcParseExactTime(Str32Lit("2023-11-15T03:43:20.12+05:30")), 17000000001200000);
+    // NOTE: 100 ns is the finest a local file has.
+    ExpectEq(rcParseExactTime(Str32Lit("2023-11-14T22:13:20.123456789Z")), 17000000001234567);
+    ExpectEq(rcParseExactTime(Str32Lit("")), 0);
+}
+
 Test(RcloneParseListReply)
 {
     MemoryStack stack = mmStackReserve(Megabytes(1));

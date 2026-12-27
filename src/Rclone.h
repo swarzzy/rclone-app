@@ -52,6 +52,9 @@ typedef struct RcloneFile
     i64 size; // NOTE: Bytes, as rclone reports them.
     i64 modifiedTime; // NOTE: Unix time, seconds; for S3, the object's LastModified.
     RcloneMatch match;
+    // NOTE: From rcStatStart only.
+    i64 uploadTime; // NOTE: Unix time, seconds: the object's LastModified. 0 when rclone gave none.
+    i64 storedModifiedTime; // NOTE: Unix time in 100 ns: the local file's, which rclone stores with an upload. 0 when there is none.
 } RcloneFile;
 
 // NOTE: An S3 remote's settings. Empty keys list anonymously.
@@ -63,7 +66,7 @@ typedef struct RcloneS3Remote
     Str32 secretAccessKey;
 } RcloneS3Remote;
 
-// NOTE: An operations/list or operations/check run as an rclone background job (rc "_async"), polled with job/status. Zeroed is not started.
+// NOTE: An operations/list, operations/stat or operations/check run as an rclone background job (rc "_async"), polled with job/status. Zeroed is not started.
 typedef struct RcloneListJob
 {
     i64 id;
@@ -80,6 +83,8 @@ void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote*
 // modified times. The files' paths start with remote, or with the local folder's name.
 void rcListRemoteTreeStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);
 void rcListLocalTreeStart(MemoryStack* scratch, MemoryStack* stack, Str32 localPath, RcloneListJob* job);
+// Reads one object, s3 "bucket/path": job's only file, or none when it isn't there.
+void rcStatStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);
 // Compares the files below the local folder at localPath with those below s3 "bucket/path", by size and MD5. job's files
 // then have only a path, from the two folders, and a match, in no order. An object without an MD5 (uploaded in parts by
 // another program) counts as the same when its size is.
@@ -101,7 +106,7 @@ typedef struct RcloneCopyJob
 // What a copy does when its target exists already.
 typedef enum RcloneExisting
 {
-    RcloneExisting_Overwrite,
+    RcloneExisting_Overwrite, // NOTE: Always copies, also over a file of the same size and time.
     RcloneExisting_Skip, // NOTE: Keeps it and succeeds.
     RcloneExisting_Fail, // NOTE: Only when its size or modified time differs.
     RcloneExisting_Count

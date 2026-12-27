@@ -216,9 +216,47 @@ void remotePollCopy(Scratch scratch, RemoteCopyJob* job)
     remoteTakeCopyJob(&rcloneJob, job);
 }
 
-void remoteStopCopy(MemoryStack* scratch, i64 jobId)
+void remoteStopJob(MemoryStack* scratch, i64 jobId)
 {
     rcJobStop(scratch, jobId);
+}
+
+static void remoteTakeStatReply(const RcloneListJob* rcloneJob, RemoteStatJob* job)
+{
+    job->id = rcloneJob->id;
+    job->isFinished = rcloneJob->finished;
+    job->error = rcloneJob->error;
+    if (!rcloneJob->fileCount)
+    {
+        return;
+    }
+
+    const RcloneFile* file = &rcloneJob->files[0];
+    job->version.size = file->size > 0 ? (uptr)file->size : 0;
+    job->version.uploadTime = file->uploadTime;
+    job->modifiedTime = file->storedModifiedTime;
+    if (file->uploadTime <= 0)
+    {
+        // NOTE: Else it would look like no file and be replaced.
+        job->error = Str32Lit("S3 doesn't say when the file was uploaded");
+    }
+}
+
+void remoteStartStat(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteStatJob* job)
+{
+    RemoteStatJob none = {0};
+    *job = none;
+    RcloneS3Remote s3 = remoteGetRcloneRemote(connection);
+    RcloneListJob rcloneJob = {0};
+    rcStatStart(scratch.first, scratch.second, &s3, remotePath, &rcloneJob);
+    remoteTakeStatReply(&rcloneJob, job);
+}
+
+void remotePollStat(Scratch scratch, RemoteStatJob* job)
+{
+    RcloneListJob rcloneJob = {.id = job->id};
+    rcListPoll(scratch.first, scratch.second, &rcloneJob);
+    remoteTakeStatReply(&rcloneJob, job);
 }
 
 static int remoteComparePaths(const void* left, const void* right)

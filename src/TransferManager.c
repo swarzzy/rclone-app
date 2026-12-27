@@ -23,20 +23,11 @@ const RemoteConnection* xferFindConnection(const TransferRemote* remotes, u32 re
     return 0;
 }
 
-// NOTE: Keeps a running job's id and progress. A finished one retires the first slot to done, or to failed with its
-// error logged. One that was canceled and stopped just leaves.
-static void xferTakeJobReply(TransferManager* manager, TransferDb* db, MemoryStack* scratch, const RemoteCopyJob* job)
+// NOTE: Moves the first slot to done, or to failed with its error logged. One that was canceled and stopped just leaves.
+static void xferRetireFirst(TransferManager* manager, TransferDb* db, MemoryStack* scratch, Str32 error)
 {
     TransferRecord* record = xferGetSlot(manager, 0);
-    if (!job->isFinished)
-    {
-        manager->jobId = job->id;
-        manager->bytesDone = job->bytesDone < record->size ? job->bytesDone : record->size;
-        manager->bytesPerSecond = job->bytesPerSecond;
-        return;
-    }
-
-    if (!job->error.size)
+    if (!error.size)
     {
         tdbAppendDone(db, scratch, record);
         manager->hasUploadSucceeded |= record->direction == TransferDirection_Upload;
@@ -45,61 +36,147 @@ static void xferTakeJobReply(TransferManager* manager, TransferDb* db, MemorySta
     {
         MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer error");
         Str8 remotePath = tdbGetRemotePath(record);
-        Str8 error = utf8FromStr32(scratch, job->error);
-        LogError("transfer of %.*s failed: %.*s", (int)remotePath.size, (char*)remotePath.data, (int)error.size, (char*)error.data);
+        Str8 errorUtf8 = utf8FromStr32(scratch, error);
+        LogError("transfer of %.*s failed: %.*s", (int)remotePath.size, (char*)remotePath.data, (int)errorUtf8.size, (char*)errorUtf8.data);
         mmStackRewind(scratch, mark);
-        tdbAppendFailed(db, scratch, record, job->error);
+        tdbAppendFailed(db, scratch, record, error);
     }
     manager->jobId = 0;
+    manager->isChecking = 0;
     manager->isCanceling = 0;
     manager->firstSlot = (manager->firstSlot + 1) % XFER_SLOT_COUNT;
     manager->usedSlotCount -= 1;
 }
 
-static void xferStartFirst(TransferManager* manager, TransferDb* db, Scratch scratch, const TransferRemote* remotes, u32 remoteCount)
+// NOTE: Keeps a running job's id and progress.
+static void xferTakeJobReply(TransferManager* manager, TransferDb* db, MemoryStack* scratch, const RemoteCopyJob* job)
+{
+    if (job->isFinished)
+    {
+        xferRetireFirst(manager, db, scratch, job->error);
+        return;
+    }
+    TransferRecord* record = xferGetSlot(manager, 0);
+    manager->jobId = job->id;
+    manager->bytesDone = job->bytesDone < record->size ? job->bytesDone : record->size;
+    manager->bytesPerSecond = job->bytesPerSecond;
+}
+
+static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scratch, const RemoteConnection* connection)
 {
     MemoryStackMark mark = mmStackGetMarkNamed(scratch.first, "transfer start");
-    MemoryStackMark errorMark = mmStackGetMarkNamed(scratch.second, "transfer error");
     const TransferRecord* record = xferGetSlot(manager, 0);
     Str8 remotePathUtf8 = tdbGetRemotePath(record);
     Str8 localPathUtf8 = tdbGetLocalPath(record);
-    Str8 remoteNameUtf8 = tdbGetRemoteName(record);
     Str32 remotePath = utf8ToStr32(scratch.first, remotePathUtf8);
     Str32 localPath = utf8ToStr32(scratch.first, localPathUtf8);
-    Str32 remoteName = utf8ToStr32(scratch.first, remoteNameUtf8);
     RemoteCopyJob job = {0};
-    const RemoteConnection* connection = xferFindConnection(remotes, remoteCount, remoteName);
-    if (connection)
+    if (record->direction == TransferDirection_Upload)
     {
-        if (record->direction == TransferDirection_Upload)
-        {
-            remoteStartUpload(scratch, connection, localPath, remotePath, record->existing, &job);
-        }
-        else
-        {
-            remoteStartDownload(scratch, connection, remotePath, localPath, record->existing, &job);
-        }
+        remoteStartUpload(scratch, connection, localPath, remotePath, record->existing, &job);
     }
     else
     {
-        job.isFinished = 1;
-        job.error = Str32Lit("its remote was removed or renamed");
+        remoteStartDownload(scratch, connection, remotePath, localPath, record->existing, &job);
     }
     xferTakeJobReply(manager, db, scratch.first, &job);
-    mmStackRewind(scratch.second, errorMark);
     mmStackRewind(scratch.first, mark);
 }
 
-static void xferPollFirst(TransferManager* manager, TransferDb* db, Scratch scratch)
+// NOTE: The file in S3 is the local one: an upload that was done just as the app closed, for one.
+static b32 xferIsLocalFile(MemoryStack* scratch, const TransferRecord* record, const RemoteStatJob* job)
 {
-    MemoryStackMark errorMark = mmStackGetMarkNamed(scratch.second, "transfer error");
-    RemoteCopyJob job =
+    Str8 localPath = tdbGetLocalPath(record);
+    SysFileInfo local = sysGetFileInfo(scratch, localPath);
+    return local.doesExist && job->modifiedTime && job->modifiedTime == local.modifiedTime && job->version.size == local.size;
+}
+
+static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch scratch, const RemoteConnection* connection, const RemoteStatJob* job)
+{
+    if (!job->isFinished)
     {
-        .id = manager->jobId,
-    };
-    remotePollCopy(scratch, &job);
-    xferTakeJobReply(manager, db, scratch.first, &job);
+        manager->jobId = job->id;
+        manager->isChecking = 1;
+        return;
+    }
+
+    manager->isChecking = 0;
+    const TransferRecord* record = xferGetSlot(manager, 0);
+    RemoteVersion replaced = record->replacedVersion;
+    b32 isUnchanged = job->version.uploadTime == replaced.uploadTime && job->version.size == replaced.size;
+    Str32 noError = {0};
+    if (manager->isCanceling)
+    {
+        xferRetireFirst(manager, db, scratch.first, Str32Lit("canceled"));
+    }
+    else if (job->error.size)
+    {
+        xferRetireFirst(manager, db, scratch.first, job->error);
+    }
+    else if (isUnchanged || !job->version.uploadTime)
+    {
+        xferStartCopy(manager, db, scratch, connection);
+    }
+    else if (xferIsLocalFile(scratch.first, record, job))
+    {
+        xferRetireFirst(manager, db, scratch.first, noError);
+    }
+    else
+    {
+        xferRetireFirst(manager, db, scratch.first, Str32Lit("The file in S3 was changed by someone else"));
+    }
+}
+
+// NOTE: Starts the first slot, or asks how its job is doing. Errors live on scratch.second until they are saved.
+static void xferUpdateFirst(TransferManager* manager, TransferDb* db, Scratch scratch, const TransferRemote* remotes, u32 remoteCount)
+{
+    MemoryStackMark mark = mmStackGetMarkNamed(scratch.first, "transfer remote");
+    MemoryStackMark errorMark = mmStackGetMarkNamed(scratch.second, "transfer error");
+    const TransferRecord* record = xferGetSlot(manager, 0);
+    Str8 remoteNameUtf8 = tdbGetRemoteName(record);
+    Str8 remotePathUtf8 = tdbGetRemotePath(record);
+    Str32 remoteName = utf8ToStr32(scratch.first, remoteNameUtf8);
+    Str32 remotePath = utf8ToStr32(scratch.first, remotePathUtf8);
+    const RemoteConnection* connection = xferFindConnection(remotes, remoteCount, remoteName);
+    b32 needsCheck = record->direction == TransferDirection_Upload && record->existing != RemoteExisting_Skip;
+    b32 isCopying = manager->jobId && !manager->isChecking;
+    if (isCopying)
+    {
+        RemoteCopyJob job =
+        {
+            .id = manager->jobId,
+        };
+        remotePollCopy(scratch, &job);
+        xferTakeJobReply(manager, db, scratch.first, &job);
+    }
+    else if (!connection)
+    {
+        xferRetireFirst(manager, db, scratch.first, Str32Lit("its remote was removed or renamed"));
+    }
+    else if (needsCheck)
+    {
+        RemoteStatJob job =
+        {
+            .id = manager->jobId,
+        };
+        if (job.id)
+        {
+            remotePollStat(scratch, &job);
+        }
+        else
+        {
+            manager->bytesDone = 0;
+            manager->bytesPerSecond = 0;
+            remoteStartStat(scratch, connection, remotePath, &job);
+        }
+        xferTakeCheckReply(manager, db, scratch, connection, &job);
+    }
+    else
+    {
+        xferStartCopy(manager, db, scratch, connection);
+    }
     mmStackRewind(scratch.second, errorMark);
+    mmStackRewind(scratch.first, mark);
 }
 
 static b32 xferHasUpload(TransferManager* manager)
@@ -119,7 +196,7 @@ TransferUpdateResult xferUpdate(TransferManager* manager, TransferDb* db, Scratc
     if (manager->jobId && now - manager->lastPollTime >= XFER_POLL_INTERVAL)
     {
         manager->lastPollTime = now;
-        xferPollFirst(manager, db, scratch);
+        xferUpdateFirst(manager, db, scratch, remotes, remoteCount);
     }
 
     while (manager->usedSlotCount < XFER_SLOT_COUNT && tdbReadNextPending(db, scratch.first, xferGetSlot(manager, manager->usedSlotCount)))
@@ -130,7 +207,7 @@ TransferUpdateResult xferUpdate(TransferManager* manager, TransferDb* db, Scratc
     if (manager->usedSlotCount && !manager->jobId)
     {
         manager->lastPollTime = now;
-        xferStartFirst(manager, db, scratch, remotes, remoteCount);
+        xferUpdateFirst(manager, db, scratch, remotes, remoteCount);
     }
 
     TransferUpdateResult result =
@@ -149,7 +226,7 @@ static void xferCancelRunning(TransferManager* manager, TransferDb* db, MemorySt
     {
         manager->isCanceling = 1;
         tdbCancelPending(db, xferGetSlot(manager, 0));
-        remoteStopCopy(scratch, manager->jobId);
+        remoteStopJob(scratch, manager->jobId);
     }
 }
 

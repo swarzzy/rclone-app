@@ -25,6 +25,8 @@ typedef struct TestTransfers
     TransferRecord latest[XFER_SLOT_COUNT];
 } TestTransfers;
 
+static const RemoteVersion g_TestNoVersion = {0};
+
 // NOTE: Big: kept off the C stack.
 static TestTransfers g_TestTransfers;
 
@@ -90,7 +92,7 @@ static b32 testAppendNumbered(u32 number)
         .data = path,
         .size = ArrayCount(path),
     };
-    return tdbAppendPending(&g_TestTransfers.db, &g_TestTransfers.scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("Home"), remotePath, Str32Lit("C:\\f"), number);
+    return tdbAppendPending(&g_TestTransfers.db, &g_TestTransfers.scratch, TransferDirection_Download, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home"), remotePath, Str32Lit("C:\\f"), number);
 }
 
 static b32 testStr8Is(Str8 value, Str8 expected)
@@ -113,8 +115,8 @@ Test(TransferDbPending)
     Expect(testOpenTransferFiles());
     Expect(!testReadNext());
 
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("Home"), Str32Lit("bucket/a \"1\".txt"), Str32Lit("C:\\a.txt"), 5));
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Download, RemoteExisting_Overwrite, Str32Lit("Home"), Str32Lit("bucket/\u0444\U0001f600"), Str32Lit("D:\\\u0444"), 5000000000));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home"), Str32Lit("bucket/a \"1\".txt"), Str32Lit("C:\\a.txt"), 5));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Download, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home"), Str32Lit("bucket/\u0444\U0001f600"), Str32Lit("D:\\\u0444"), 5000000000));
     Expect(testReadNext());
     Expect(testRecordIs(&g_TestTransfers.record, TransferDirection_Upload, Str8Lit("bucket/a \"1\".txt"), Str8Lit("C:\\a.txt"), 5));
     Expect(testReadNext());
@@ -151,17 +153,17 @@ Test(TransferDbPathLimit)
         .data = characters,
         .size = TDB_RECORD_TEXT_SIZE - 1,
     };
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("Home"), longPath, Str32Lit("a"), UINT32_MAX));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home"), longPath, Str32Lit("a"), UINT32_MAX));
     Expect(testReadNext());
     ExpectEq(g_TestTransfers.record.remotePathSize, TDB_RECORD_TEXT_SIZE - 1);
     ExpectEq(g_TestTransfers.record.text[TDB_RECORD_TEXT_SIZE - 1], 'a');
 
     uptr size = db->pending.size;
     longPath.size += 1;
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("Home"), longPath, Str32Lit("a"), 0));
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("Home"), Str32Lit(""), Str32Lit("a"), 0));
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("Home"), Str32Lit("a"), Str32Lit(""), 0));
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit(""), Str32Lit("a"), Str32Lit("a"), 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home"), longPath, Str32Lit("a"), 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home"), Str32Lit(""), Str32Lit("a"), 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home"), Str32Lit("a"), Str32Lit(""), 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit(""), Str32Lit("a"), Str32Lit("a"), 0));
     ExpectEq(db->pending.size, size);
     testEndTransfers();
 }
@@ -173,10 +175,10 @@ Test(TransferDbRemoteName)
     MemoryStack* scratch = &g_TestTransfers.scratch;
     Expect(testOpenTransferFiles());
     Str32 path = Str32Lit("a");
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("0123456789abcdef"), path, path, 0));
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("Home 1"), path, path, 0));
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("0123456789abcdefg"), path, path, 0));
-    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("D\u043eм"), path, path, 0));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("0123456789abcdef"), path, path, 0));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home 1"), path, path, 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("0123456789abcdefg"), path, path, 0));
+    Expect(!tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("D\u043eм"), path, path, 0));
 
     // NOTE: The second one is shorter: nothing of the first one's name is left.
     Expect(testReadNext());
@@ -277,7 +279,7 @@ Test(TransferDbLatest)
         }
     }
     ExpectEq(tdbReadLatestDone(db, scratch, latest, XFER_SLOT_COUNT), 4);
-    Expect(testRecordIs(&latest[0], TransferDirection_Upload, Str8Lit("b/f004"), Str8Lit("C:\\f"), 4));
+    Expect(testRecordIs(&latest[0], TransferDirection_Download, Str8Lit("b/f004"), Str8Lit("C:\\f"), 4));
     ExpectEq(latest[3].size, 0);
     ExpectEq(tdbReadLatestDone(db, scratch, latest, 2), 2);
     ExpectEq(latest[1].size, 3);
@@ -299,7 +301,7 @@ Test(TransferDbLatest)
     uptr lineSize = 0;
     for (u32 i = 0; i < 100; i += 1)
     {
-        Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("Home"), longPath, Str32Lit("a"), 100 + i));
+        Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home"), longPath, Str32Lit("a"), 100 + i));
         Expect(testReadNext());
         uptr sizeBefore = db->done.size;
         tdbAppendDone(db, scratch, &g_TestTransfers.record);
@@ -366,10 +368,13 @@ Test(TransferManagerCopies)
     Expect(!testUpdateTransfers(1.0).isActive);
 
     g_RcloneStub.copyUnfinishedPollCount = 1;
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("Home"), Str32Lit("bucket/sub/up.txt"), Str32Lit("C:\\src\\up.txt"), 1));
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Download, RemoteExisting_Overwrite, Str32Lit("Home"), Str32Lit("bucket/a.txt"), Str32Lit("C:\\dl\\b.txt"), 2));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home"), Str32Lit("bucket/sub/up.txt"), Str32Lit("C:\\src\\up.txt"), 1));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Download, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home"), Str32Lit("bucket/a.txt"), Str32Lit("C:\\dl\\b.txt"), 2));
     Expect(testUpdateTransfers(2.0).isActive);
     ExpectEq(manager->usedSlotCount, 2);
+    // NOTE: The upload is checked first.
+    ExpectEq(g_RcloneStub.copyJobCount, 0);
+    testUpdateTransfers(2.125);
     ExpectEq(g_RcloneStub.copyJobCount, 1);
     Expect(strstr(g_RcloneStub.lastCopyInput, "{\"srcFs\": \"C:\\\\src\\\\\", \"srcRemote\": \"up.txt\", \"dstFs\": {"));
     Expect(strstr(g_RcloneStub.lastCopyInput, "\"dstRemote\": \"bucket/sub/up.txt\""));
@@ -377,7 +382,7 @@ Test(TransferManagerCopies)
     Expect(strstr(g_RcloneStub.lastCopyInput, "home-id") && strstr(g_RcloneStub.lastCopyInput, "home-key"));
 
     // NOTE: No poll before XFER_POLL_INTERVAL passed.
-    testUpdateTransfers(2.03125);
+    testUpdateTransfers(2.15625);
     ExpectEq(g_RcloneStub.copyPollsLeft[0], 1);
     Expect(!testUpdateTransfers(2.25).didUploadsFinish);
     ExpectEq(manager->usedSlotCount, 2);
@@ -412,13 +417,13 @@ Test(TransferManagerFails)
 
     // NOTE: A remote that is gone fails before rclone is asked, and the next transfer runs.
     g_RcloneStub.copyError = 0;
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("Gone"), Str32Lit("b/f"), Str32Lit("C:\\f"), 2));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Gone"), Str32Lit("b/f"), Str32Lit("C:\\f"), 2));
     Expect(testAppendNumbered(3));
     Expect(testUpdateTransfers(2.0).isActive);
     ExpectEq(g_RcloneStub.copyJobCount, 1);
     Expect(testUpdateTransfers(2.25).isActive);
     ExpectEq(g_RcloneStub.copyJobCount, 2);
-    Expect(testUpdateTransfers(2.5).didUploadsFinish);
+    Expect(!testUpdateTransfers(2.5).isActive);
     ExpectEq(tdbReadLatestFailed(db, scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 2);
     ExpectEq(g_TestTransfers.latest[0].size, 2);
     ExpectEq(tdbReadLatestDone(db, scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 1);
@@ -501,7 +506,7 @@ Test(TransferManagerCancelsRunning)
     g_RcloneStub.isStopTooLate = 1;
     xferCancel(manager, db, scratch, 0);
     testUpdateTransfers(1.75);
-    Expect(testUpdateTransfers(2.0).didUploadsFinish);
+    Expect(!testUpdateTransfers(2.0).isActive);
     testExpectFinishedCounts(1, 0);
     testExpectPendingAfterRestart(0);
     testEndTransfers();
@@ -627,7 +632,7 @@ Test(TransferDbErrorText)
         .data = characters,
         .size = TDB_RECORD_TEXT_SIZE - 4,
     };
-    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, Str32Lit("Home"), longPath, Str32Lit("b"), 2));
+    Expect(tdbAppendPending(db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, g_TestNoVersion, Str32Lit("Home"), longPath, Str32Lit("b"), 2));
     Expect(testReadNext());
     ExpectEq(g_TestTransfers.record.errorSize, 0);
     tdbAppendFailed(db, scratch, &g_TestTransfers.record, Str32Lit("\u0444\u0444"));
@@ -643,74 +648,37 @@ Test(TransferDbRetry)
     testBeginTransfers();
     TransferDb* db = &g_TestTransfers.db;
     MemoryStack* scratch = &g_TestTransfers.scratch;
-    TransferRecord* latest = g_TestTransfers.latest;
+    TransferRecord* record = &g_TestTransfers.record;
     Expect(testOpenTransferFiles());
     for (u32 i = 1; i <= 3; i += 1)
     {
         Expect(testFailNumbered(i));
     }
 
-    ExpectEq(tdbReadLatestFailed(db, scratch, latest, XFER_SLOT_COUNT), 3);
-    ExpectEq(latest[1].size, 2);
-    Expect(tdbRetryFailed(db, scratch, &latest[1]));
-    ExpectEq(tdbReadLatestFailed(db, scratch, latest, XFER_SLOT_COUNT), 2);
-    ExpectEq(latest[0].size, 3);
-    ExpectEq(latest[1].size, 1);
-    testExpectPendingAfterRestart(1);
-    ExpectEq(g_TestTransfers.record.size, 2);
-    ExpectEq(g_TestTransfers.record.errorSize, 0);
+    // NOTE: Oldest first. Taking out the second leaves the others, also after a restart.
+    uptr offset = 0;
+    Expect(tdbReadNextFailed(db, &offset, scratch, record));
+    ExpectEq(record->size, 1);
+    Expect(tdbReadNextFailed(db, &offset, scratch, record));
+    ExpectEq(record->size, 2);
+    tdbRemoveFailed(db, record->lineOffset);
+    tdbTrimFailed(db, scratch);
+    testExpectPendingAfterRestart(0);
     testExpectFinishedCounts(0, 2);
+    offset = 0;
+    Expect(tdbReadNextFailed(db, &offset, scratch, record));
+    ExpectEq(record->size, 1);
+    tdbRemoveFailed(db, record->lineOffset);
+    Expect(tdbReadNextFailed(db, &offset, scratch, record));
+    ExpectEq(record->size, 3);
+    tdbRemoveFailed(db, record->lineOffset);
+    Expect(!tdbReadNextFailed(db, &offset, scratch, record));
 
-    // NOTE: The retried one doesn't run a second time.
-    tdbRetryAllFailed(db, scratch);
+    // NOTE: None is left: the file is emptied.
+    Expect(db->failed.size);
+    tdbTrimFailed(db, scratch);
     ExpectEq(db->failed.size, 0);
-    Expect(testReadNext());
-    ExpectEq(g_TestTransfers.record.size, 1);
-    Expect(testReadNext());
-    ExpectEq(g_TestTransfers.record.size, 3);
-    Expect(!testReadNext());
-    testEndTransfers();
-}
-
-Test(TransferDbRetryAllBeyondShown)
-{
-    testBeginTransfers();
-    TransferDb* db = &g_TestTransfers.db;
-    Expect(testOpenTransferFiles());
-    for (u32 i = 0; i < 300; i += 1)
-    {
-        Expect(testFailNumbered(i));
-    }
-    tdbRetryAllFailed(db, &g_TestTransfers.scratch);
-    ExpectEq(db->failed.size, 0);
-    for (u32 i = 0; i < 300; i += 1)
-    {
-        Expect(testReadNext());
-        ExpectEq(g_TestTransfers.record.size, i);
-    }
-    Expect(!testReadNext());
     Expect(!db->hasReadError && !db->hasWriteError);
-    testEndTransfers();
-}
-
-Test(TransferDbRetryKeepsUnsaved)
-{
-    testBeginTransfers();
-    TransferDb* db = &g_TestTransfers.db;
-    MemoryStack* scratch = &g_TestTransfers.scratch;
-    Expect(testOpenTransferFiles());
-    Expect(testFailNumbered(1));
-    Expect(testFailNumbered(2));
-    ExpectEq(tdbReadLatestFailed(db, scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 2);
-
-    // NOTE: Nothing can be appended to a closed file.
-    sysCloseFile(&db->pending);
-    Expect(!tdbRetryFailed(db, scratch, &g_TestTransfers.latest[0]));
-    Expect(db->hasWriteError);
-    db->hasWriteError = 0;
-    tdbRetryAllFailed(db, scratch);
-    Expect(db->hasWriteError);
-    testExpectFinishedCounts(0, 2);
     testEndTransfers();
 }
 
@@ -730,15 +698,17 @@ Test(TransferManagerRetry)
     Expect(testStr8Is(tdbGetError(&latest[0]), Str8Lit("AccessDenied: Access Denied")));
 
     // NOTE: Without its remote it fails again, with the new error.
-    Expect(tdbRetryFailed(db, scratch, &latest[0]));
+    tdbRemoveFailed(db, latest[0].lineOffset);
     testExpectFinishedCounts(0, 0);
+    Expect(testAppendNumbered(1));
     Scratch both = {&g_TestTransfers.scratch, &g_TestTransfers.secondScratch};
     xferUpdate(manager, db, both, 0, 0, 1.5);
     ExpectEq(tdbReadLatestFailed(db, scratch, latest, XFER_SLOT_COUNT), 1);
     Expect(testStr8Is(tdbGetError(&latest[0]), Str8Lit("its remote was removed or renamed")));
 
     g_RcloneStub.copyError = 0;
-    Expect(tdbRetryFailed(db, scratch, &latest[0]));
+    tdbRemoveFailed(db, latest[0].lineOffset);
+    Expect(testAppendNumbered(1));
     testUpdateTransfers(1.75);
     testUpdateTransfers(2.0);
     testExpectFinishedCounts(1, 0);
@@ -843,24 +813,178 @@ Test(TransferManagerExisting)
     Expect(testOpenTransferFiles());
     static const char* const EXPECTED_ENDS[RemoteExisting_Count] =
     {
-        [RemoteExisting_Overwrite] = "\"ConnectTimeout\": \"10s\"}}",
+        [RemoteExisting_Overwrite] = "\"ConnectTimeout\": \"10s\", \"IgnoreTimes\": true}}",
         [RemoteExisting_Skip] = "\"ConnectTimeout\": \"10s\", \"IgnoreExisting\": true}}",
         [RemoteExisting_Fail] = "\"ConnectTimeout\": \"10s\", \"Immutable\": true}}",
     };
     for (u32 i = 0; i < 2 * RemoteExisting_Count; i += 1)
     {
         TransferDirection direction = i < RemoteExisting_Count ? TransferDirection_Upload : TransferDirection_Download;
-        Expect(tdbAppendPending(db, scratch, direction, i % RemoteExisting_Count, Str32Lit("Home"), Str32Lit("b/f"), Str32Lit("C:\\f"), i));
+        Expect(tdbAppendPending(db, scratch, direction, i % RemoteExisting_Count, g_TestNoVersion, Str32Lit("Home"), Str32Lit("b/f"), Str32Lit("C:\\f"), i));
     }
 
     // NOTE: The answers are in the file: a new run still has them.
     testCloseTransferFiles();
     Expect(testOpenTransferFiles());
+    f64 now = 0.0;
     for (u32 i = 0; i < 2 * RemoteExisting_Count; i += 1)
     {
-        testUpdateTransfers(0.25 * i);
+        for (u32 j = 0; j < 2 && g_RcloneStub.copyJobCount == i; j += 1)
+        {
+            testUpdateTransfers(now);
+            now += 0.25;
+        }
         ExpectEq(g_RcloneStub.copyJobCount, i + 1);
         Expect(strstr(g_RcloneStub.lastCopyInput, EXPECTED_ENDS[i % RemoteExisting_Count]));
     }
+    testEndTransfers();
+}
+
+#define TEST_LOCAL_PATH "test-upload.bin"
+
+// NOTE: One upload of a 4-byte file, modified 2023-11-14 22:13:20.1234567 UTC, that may replace replacedVersion, while S3
+// answers statItem.
+static void testBeginCheckedUpload(RemoteVersion replacedVersion, const char* statItem)
+{
+    testBeginTransfers();
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    HANDLE file = CreateFileA(TEST_LOCAL_PATH, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+    DWORD writtenSize = 0;
+    Expect(WriteFile(file, "AAAA", 4, &writtenSize, 0));
+    ULARGE_INTEGER ticks = {.QuadPart = 116444736000000000ull + 17000000001234567ull};
+    FILETIME time = {ticks.LowPart, ticks.HighPart};
+    Expect(SetFileTime(file, 0, 0, &time));
+    CloseHandle(file);
+    g_RcloneStub.statItem = statItem;
+    Expect(testOpenTransferFiles());
+    Expect(tdbAppendPending(&g_TestTransfers.db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, replacedVersion,
+        Str32Lit("Home"), Str32Lit("bucket/up.bin"), Str32Lit(TEST_LOCAL_PATH), 4));
+    // NOTE: The version is in the file: a new run still has it.
+    testCloseTransferFiles();
+    Expect(testOpenTransferFiles());
+}
+
+static void testEndCheckedUpload(void)
+{
+    testEndTransfers();
+    DeleteFileA(TEST_LOCAL_PATH);
+}
+
+// NOTE: S3's file: 5 bytes uploaded at 1765000000, or the local file itself, uploaded later.
+#define TEST_STAT_OLD "{\"Size\": 5, \"IsDir\": false, \"Metadata\": {\"btime\": \"2025-12-06T05:46:40Z\"}}"
+#define TEST_STAT_LOCAL "{\"Size\": 4, \"IsDir\": false, \"Metadata\": {\"btime\": \"2025-12-06T05:46:41Z\", \"mtime\": \"2023-11-14T14:13:20.1234567-08:00\"}}"
+#define TEST_CHANGED_ERROR "The file in S3 was changed by someone else"
+
+Test(TransferManagerChecksUploads)
+{
+    typedef struct Case
+    {
+        RemoteVersion replacedVersion;
+        const char* statItem;
+        b32 isSent;
+        const char* error; // NOTE: 0 when it ends in done.
+    } Case;
+    RemoteVersion none = {0};
+    RemoteVersion old = {.size = 5, .uploadTime = 1765000000};
+    RemoteVersion otherSize = {.size = 6, .uploadTime = 1765000000};
+    RemoteVersion otherTime = {.size = 5, .uploadTime = 1764999999};
+    RemoteVersion local = {.size = 4, .uploadTime = 1765000001};
+    const Case cases[] =
+    {
+        {none, "null", 1, 0},
+        {old, TEST_STAT_OLD, 1, 0},
+        {old, "null", 1, 0}, // NOTE: Deleted meanwhile.
+        {none, TEST_STAT_OLD, 0, TEST_CHANGED_ERROR},
+        {otherSize, TEST_STAT_OLD, 0, TEST_CHANGED_ERROR},
+        {otherTime, TEST_STAT_OLD, 0, TEST_CHANGED_ERROR},
+        {none, TEST_STAT_LOCAL, 0, 0},
+        {old, TEST_STAT_LOCAL, 0, 0},
+        // NOTE: Chosen although it looks the same, as a VeraCrypt container does: sent.
+        {local, TEST_STAT_LOCAL, 1, 0},
+        // NOTE: The local file but for its size, or for 100 ns.
+        {none, "{\"Size\": 5, \"Metadata\": {\"btime\": \"2025-12-06T05:46:41Z\", \"mtime\": \"2023-11-14T22:13:20.1234567Z\"}}", 0, TEST_CHANGED_ERROR},
+        {none, "{\"Size\": 4, \"Metadata\": {\"btime\": \"2025-12-06T05:46:41Z\", \"mtime\": \"2023-11-14T22:13:20.1234568Z\"}}", 0, TEST_CHANGED_ERROR},
+        // NOTE: Another program's file: no modified time.
+        {none, "{\"Size\": 4, \"Metadata\": {\"btime\": \"2025-12-06T05:46:41Z\"}}", 0, TEST_CHANGED_ERROR},
+        {none, "{\"Size\": 4, \"Metadata\": {}}", 0, "S3 doesn't say when the file was uploaded"},
+    };
+    for (u32 i = 0; i < ArrayCount(cases); i += 1)
+    {
+        testBeginCheckedUpload(cases[i].replacedVersion, cases[i].statItem);
+        testUpdateTransfers(1.0);
+        Expect(strstr(g_RcloneStub.lastStatInput, "\"remote\": \"bucket/up.bin\""));
+        testUpdateTransfers(1.25);
+        ExpectEq(g_RcloneStub.copyJobCount, cases[i].isSent ? 1 : 0);
+        Expect(!testUpdateTransfers(1.5).isActive);
+        testExpectFinishedCounts(!cases[i].error, cases[i].error != 0);
+        if (cases[i].isSent)
+        {
+            Expect(strstr(g_RcloneStub.lastCopyInput, "\"IgnoreTimes\": true"));
+        }
+        if (cases[i].error)
+        {
+            Str8 error = tdbGetError(&g_TestTransfers.latest[0]);
+            ExpectEq(error.size, strlen(cases[i].error));
+            Expect(!memcmp(error.data, cases[i].error, error.size));
+        }
+        testEndCheckedUpload();
+    }
+}
+
+Test(TransferManagerCheckFails)
+{
+    RemoteVersion none = {0};
+    testBeginCheckedUpload(none, "null");
+    g_RcloneStub.error = "no route to host";
+    testUpdateTransfers(1.0);
+    Expect(!testUpdateTransfers(1.25).isActive);
+    ExpectEq(g_RcloneStub.copyJobCount, 0);
+    testExpectFinishedCounts(0, 1);
+    Expect(testStr8Is(tdbGetError(&g_TestTransfers.latest[0]), Str8Lit("no route to host")));
+    testEndCheckedUpload();
+}
+
+Test(TransferManagerCancelsCheck)
+{
+    RemoteVersion none = {0};
+    testBeginCheckedUpload(none, "null");
+    g_RcloneStub.unfinishedPollCount = 5;
+    testUpdateTransfers(1.0);
+    Expect(g_TestTransfers.manager.isChecking);
+    xferCancel(&g_TestTransfers.manager, &g_TestTransfers.db, &g_TestTransfers.scratch, 0);
+    ExpectEq(g_RcloneStub.stoppedJobId, 1);
+    Expect(!testUpdateTransfers(1.25).isActive);
+    ExpectEq(g_RcloneStub.copyJobCount, 0);
+    testExpectFinishedCounts(0, 0);
+    testExpectPendingAfterRestart(0);
+    testEndCheckedUpload();
+
+    // NOTE: The check was done before it could stop: still nothing is sent.
+    testBeginCheckedUpload(none, "null");
+    testUpdateTransfers(1.0);
+    g_TestTransfers.manager.isCanceling = 1;
+    tdbCancelPending(&g_TestTransfers.db, xferGetSlot(&g_TestTransfers.manager, 0));
+    Expect(!testUpdateTransfers(1.25).isActive);
+    ExpectEq(g_RcloneStub.copyJobCount, 0);
+    testExpectFinishedCounts(0, 0);
+    testEndCheckedUpload();
+}
+
+// NOTE: Lines of older builds don't say what S3 had: nothing is replaced.
+Test(TransferManagerOldLines)
+{
+    testBeginTransfers();
+    Expect(testWriteTransferFile(TestTransferFile_Pending,
+        Str8Lit("{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"overwrite\",\"remoteName\":\"Home\",\"remote\":\"b/x\",\"local\":\"x\",\"size\":1,\"error\":\"\"}\n"
+                "{\"isFinished\":0,\"direction\":\"upload\",\"existing\":\"fail\",\"remoteName\":\"Home\",\"remote\":\"b/y\",\"local\":\"y\",\"size\":1,\"error\":\"\"}\n")));
+    g_RcloneStub.statItem = TEST_STAT_OLD;
+    Expect(testOpenTransferFiles());
+    for (u32 i = 0; i < 4; i += 1)
+    {
+        testUpdateTransfers(0.25 * i);
+    }
+    ExpectEq(g_RcloneStub.copyJobCount, 0);
+    testExpectFinishedCounts(0, 2);
+    Expect(!g_TestTransfers.db.hasReadError);
     testEndTransfers();
 }

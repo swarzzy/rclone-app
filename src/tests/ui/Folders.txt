@@ -139,6 +139,26 @@ expect "File exists/Apply to remaining" absent
 click "File exists/Skip"
 wait "File exists/Skip" absent
 expect "0 of 128 transfer slots" present
+# Two different files to upload as old.txt, below.
+click old.txt
+wait "1 selected (5 B) - 2 entries" present
+dialog "folders/one/old.txt"
+click Download...
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+click ..
+wait batch present
+click batch
+wait file1.txt present
+click file1.txt
+dialog "folders/two/old.txt"
+click Download...
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+click ..
+wait drop present
+click drop
+wait old.txt present
 # Change a.txt too: put the other file over it.
 click ..
 wait batch present
@@ -165,7 +185,19 @@ wait "File exists/1 more exist" present 5
 click "File exists/Apply to remaining"
 click "File exists/Overwrite"
 wait "2 of 128 transfer slots" present
-# A new file waits behind them: the next launch doesn't ask about it.
+# Behind them wait a new file and two for the same old.txt, both chosen while it is unchanged in S3.
 dialog "UiFixture.txt"
 click Upload...
-wait "3 of 128 transfer slots" present
+wait "Checking files/Cancel" present
+wait "Checking files/Cancel" absent
+dialog "folders/two/old.txt"
+click Upload...
+wait "File exists/Overwrite" present
+click "File exists/Overwrite"
+wait "File exists/Overwrite" absent
+dialog "folders/one/old.txt"
+click Upload...
+wait "File exists/Overwrite" present
+click "File exists/Overwrite"
+wait "File exists/Overwrite" absent
+expect "0 of 128 transfer slots" absent

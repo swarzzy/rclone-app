@@ -70,7 +70,8 @@ static void folderQueueFile(const FolderTransfer* folder, TransferDb* db, Memory
     MemoryStackMark mark = mmStackGetMark(scratch);
     Str32 remotePath = folderJoinPath(scratch, folder->remotePath, '/', path, Str32Lit(""));
     Str32 localPath = folderJoinPath(scratch, folder->localPath, '\\', path, Str32Lit(""));
-    b32 isQueued = tdbAppendPending(db, scratch, folder->direction, folder->existing, folder->remoteName, remotePath, localPath, size);
+    RemoteVersion noVersion = {0};
+    b32 isQueued = tdbAppendPending(db, scratch, folder->direction, folder->existing, noVersion, folder->remoteName, remotePath, localPath, size);
     folderCountQueued(result, isQueued);
     mmStackRewind(scratch, mark);
 }

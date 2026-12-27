@@ -54,6 +54,9 @@ static struct
     i64 stoppedJobId;
     char remote[256]; // NOTE: The running listing's path, UTF-8.
     char lastListInput[1024];
+    const char* statItem; // NOTE: What operations/stat finds, as rclone writes it. 0 is "null", no file.
+    i64 statJobId;
+    char lastStatInput[1024];
     u32 copyUnfinishedPollCount;
     const char* copyError;
     i64 copyJobIds[TEST_STUB_MAX_COPY_JOBS];
@@ -237,6 +240,15 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         g_RcloneStub.pollsLeft = g_RcloneStub.unfinishedPollCount;
         result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
     }
+    else if (!strcmp(method, "operations/stat"))
+    {
+        stbsp_snprintf(g_RcloneStub.lastStatInput, sizeof(g_RcloneStub.lastStatInput), "%s", input);
+        g_RcloneStub.lastJobId += 1;
+        g_RcloneStub.runningJobId = g_RcloneStub.lastJobId;
+        g_RcloneStub.statJobId = g_RcloneStub.lastJobId;
+        g_RcloneStub.pollsLeft = g_RcloneStub.unfinishedPollCount;
+        result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
+    }
     else if (!strcmp(method, "operations/mkdir"))
     {
         uptr usedSize = strlen(g_RcloneStub.mkdirInputs);
@@ -352,6 +364,11 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         {
             result.output = testStubPrintf("{\"finished\": true, \"success\": false, \"error\": \"%s\", \"output\": {}}",
                 g_RcloneStub.error);
+        }
+        else if (jobId == g_RcloneStub.statJobId)
+        {
+            result.output = testStubPrintf("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"item\": %s}}",
+                g_RcloneStub.statItem ? g_RcloneStub.statItem : "null");
         }
         else if (jobId == g_RcloneStub.comparisonJobId)
         {

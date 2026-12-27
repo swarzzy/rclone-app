@@ -21,6 +21,8 @@ typedef enum TransferField
     TransferField_Remote,
     TransferField_Local,
     TransferField_Size,
+    TransferField_S3Size,
+    TransferField_S3UploadTime,
     TransferField_Error,
     TransferField_Count
 } TransferField;
@@ -195,8 +197,12 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
         [TransferField_Remote] = jsonMakeTextField("remote", noText),
         [TransferField_Local] = jsonMakeTextField("local", noText),
         [TransferField_Size] = jsonMakeNumberField("size", 0),
+        [TransferField_S3Size] = jsonMakeNumberField("s3Size", 0),
+        [TransferField_S3UploadTime] = jsonMakeNumberField("s3UploadTime", 0),
         [TransferField_Error] = jsonMakeTextField("error", noText),
     };
+    fields[TransferField_S3Size].isOptional = 1;
+    fields[TransferField_S3UploadTime].isOptional = 1;
     if (!jsonReadObjectLine(scratch, line, fields, ArrayCount(fields)))
     {
         return 0;
@@ -222,6 +228,8 @@ static b32 tdbParseLine(MemoryStack* scratch, Str8 line, TransferRecord* record)
     record->existing = existing;
     record->direction = isUpload ? TransferDirection_Upload : TransferDirection_Download;
     record->size = fields[TransferField_Size].number;
+    record->replacedVersion.size = fields[TransferField_S3Size].number;
+    record->replacedVersion.uploadTime = (i64)fields[TransferField_S3UploadTime].number;
     b32 doTextsFit = tdbSetRecordTexts(record, scratch, fields[TransferField_RemoteName].text, fields[TransferField_Remote].text,
         fields[TransferField_Local].text);
     if (doTextsFit)
@@ -249,6 +257,8 @@ static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferReco
         [TransferField_Remote] = jsonMakeTextField("remote", remotePath),
         [TransferField_Local] = jsonMakeTextField("local", localPath),
         [TransferField_Size] = jsonMakeNumberField("size", record->size),
+        [TransferField_S3Size] = jsonMakeNumberField("s3Size", record->replacedVersion.size),
+        [TransferField_S3UploadTime] = jsonMakeNumberField("s3UploadTime", (u64)record->replacedVersion.uploadTime),
         [TransferField_Error] = jsonMakeTextField("error", error),
     };
     Str8 line = jsonWriteObjectLine(scratch, fields, ArrayCount(fields));
@@ -258,13 +268,14 @@ static b32 tdbAppendLine(SysFile* file, MemoryStack* scratch, const TransferReco
 }
 
 b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, RemoteExisting existing,
-    Str32 remoteName, Str32 remotePath, Str32 localPath, uptr size)
+    RemoteVersion replacedVersion, Str32 remoteName, Str32 remotePath, Str32 localPath, uptr size)
 {
     TransferRecord record =
     {
         .size = size,
         .direction = direction,
         .existing = existing,
+        .replacedVersion = replacedVersion,
     };
     return tdbSetRecordTexts(&record, scratch, remoteName, remotePath, localPath) && tdbAppendLine(&db->pending, scratch, &record);
 }
@@ -384,35 +395,28 @@ void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* recor
     tdbFinishPending(db, &db->failed, scratch, record);
 }
 
-// NOTE: Marked last: a crash in between leaves it in both files instead of losing it.
-b32 tdbRetryFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
+b32 tdbReadNextFailed(TransferDb* db, uptr* offset, MemoryStack* scratch, TransferRecord* record)
 {
-    record->isFinished = 0;
-    record->errorSize = 0;
-    b32 isMoved = tdbAppendLine(&db->pending, scratch, record);
-    if (isMoved)
+    b32 isFound = tdbReadNext(db, db->failed, offset, scratch, record);
+    while (isFound && !record->isFinished)
     {
-        isMoved = sysWriteAt(db->failed, record->lineOffset + TDB_FINISHED_OFFSET, Str8Lit("0"));
+        isFound = tdbReadNext(db, db->failed, offset, scratch, record);
     }
-    db->hasWriteError |= !isMoved;
-    return isMoved;
+    return isFound;
 }
 
-void tdbRetryAllFailed(TransferDb* db, MemoryStack* scratch)
+void tdbRemoveFailed(TransferDb* db, uptr lineOffset)
+{
+    b32 isMarked = sysWriteAt(db->failed, lineOffset + TDB_FINISHED_OFFSET, Str8Lit("0"));
+    db->hasWriteError |= !isMarked;
+}
+
+void tdbTrimFailed(TransferDb* db, MemoryStack* scratch)
 {
     TransferRecord record;
     uptr offset = 0;
-    b32 isMoved = 1;
-    b32 isFound = tdbReadNext(db, db->failed, &offset, scratch, &record);
-    while (isFound && isMoved)
-    {
-        if (record.isFinished)
-        {
-            isMoved = tdbRetryFailed(db, scratch, &record);
-        }
-        isFound = tdbReadNext(db, db->failed, &offset, scratch, &record);
-    }
-    if (isMoved && offset == db->failed.size)
+    b32 isFound = tdbReadNextFailed(db, &offset, scratch, &record);
+    if (!isFound && offset == db->failed.size)
     {
         tdbClearFailed(db);
     }

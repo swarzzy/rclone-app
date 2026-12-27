@@ -550,6 +550,10 @@ b32 jsonReadObjectLine(MemoryStack* stack, Str8 line, JsonField* fields, uptr co
         foundCount += !(foundFields & fieldBit);
         foundFields |= fieldBit;
     }
+    for (uptr i = 0; i < count; i += 1)
+    {
+        foundCount += fields[i].isOptional && !(foundFields & (1ull << i));
+    }
     jsonPeek(&json);
     return !json.failed && json.at == json.end && foundCount == count;
 }

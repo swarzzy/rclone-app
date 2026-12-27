@@ -46,6 +46,7 @@ typedef struct JsonField
     Str32 text;
     u64 number;
     b32 isNumber;
+    b32 isOptional; // NOTE: Reading keeps its value when the object has no such member.
 } JsonField;
 
 JsonField jsonMakeTextField(const char* name, Str32 value);
@@ -53,5 +54,5 @@ JsonField jsonMakeNumberField(const char* name, u64 value);
 // Includes the newline. Empty on allocation failure.
 Str8 jsonWriteObjectLine(MemoryStack* stack, const JsonField* fields, uptr count);
 // Reads such an object back: fills the value of each field from the member with its name, text on stack. Skips other
-// members. 0 when the JSON is invalid, a field is missing or its value has the wrong type.
+// members. 0 when the JSON is invalid, a field that isn't optional is missing or a value has the wrong type.
 b32 jsonReadObjectLine(MemoryStack* stack, Str8 line, JsonField* fields, uptr count);

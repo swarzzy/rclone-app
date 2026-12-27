@@ -25,9 +25,10 @@ static RcloneLibrary g_Rclone;
 #define RC_TREE_LIST_END "\", \"opt\": {\"recurse\": true, \"noModTime\": true, \"noMimeType\": true}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}"
 #define RC_COPY_END "\", \"_async\": true, \"_config\": {" RC_RETRY_CONFIG
 
+// NOTE: IgnoreTimes: rclone leaves out a file of the same size and time, and a changed VeraCrypt container has both.
 static const char* const RC_COPY_ENDS[RcloneExisting_Count] =
 {
-    [RcloneExisting_Overwrite] = RC_COPY_END "}}",
+    [RcloneExisting_Overwrite] = RC_COPY_END ", \"IgnoreTimes\": true}}",
     [RcloneExisting_Skip] = RC_COPY_END ", \"IgnoreExisting\": true}}",
     [RcloneExisting_Fail] = RC_COPY_END ", \"Immutable\": true}}",
 };
@@ -185,6 +186,101 @@ static i64 rcParseTime(Str32 text)
     return daysSinceEpoch * SECONDS_PER_DAY + numbers[3] * SECONDS_PER_HOUR + numbers[4] * SECONDS_PER_MINUTE + numbers[5];
 }
 
+// NOTE: As rcParseTime, but in 100 ns, with the fraction and a "+02:00" at the end: "2026-12-01T10:14:05.1234567-08:00".
+static i64 rcParseExactTime(Str32 text)
+{
+    static const i64 TICKS_PER_SECOND = 10000000;
+    uptr at = sizeof("0000-00-00T00:00:00") - 1;
+    if (text.size < at)
+    {
+        return 0;
+    }
+    i64 ticks = rcParseTime(text) * TICKS_PER_SECOND;
+    if (at < text.size && text.data[at] == '.')
+    {
+        i64 digitTicks = TICKS_PER_SECOND / 10;
+        at += 1;
+        while (at < text.size && text.data[at] >= '0' && text.data[at] <= '9')
+        {
+            ticks += (text.data[at] - '0') * digitTicks;
+            digitTicks /= 10;
+            at += 1;
+        }
+    }
+    if (text.size - at == sizeof("+00:00") - 1)
+    {
+        const u32* offset = text.data + at;
+        i64 minutes = ((i64)offset[1] - '0') * 600 + ((i64)offset[2] - '0') * 60 + ((i64)offset[4] - '0') * 10 + ((i64)offset[5] - '0');
+        ticks += (offset[0] == '-' ? minutes : -minutes) * 60 * TICKS_PER_SECOND;
+    }
+    return ticks;
+}
+
+// NOTE: operations/stat's Metadata. mtime is there only when rclone uploaded the object, btime is S3's LastModified.
+static void rcParseFileTimes(MemoryStack* scratch, JsonReader* json, RcloneFile* file)
+{
+    Str8 key = {0};
+    while (jsonNextMember(json, &key))
+    {
+        MemoryStackMark mark = mmStackGetMark(scratch);
+        if (jsonKeyIs(key, "btime"))
+        {
+            Str32 text = jsonString(scratch, json);
+            file->uploadTime = rcParseTime(text);
+        }
+        else if (jsonKeyIs(key, "mtime"))
+        {
+            Str32 text = jsonString(scratch, json);
+            file->storedModifiedTime = rcParseExactTime(text);
+        }
+        else
+        {
+            jsonSkipValue(json);
+        }
+        mmStackRewind(scratch, mark);
+    }
+}
+
+static RcloneFile rcParseFile(MemoryStack* stack, JsonReader* json)
+{
+    RcloneFile file = {0};
+    Str8 key = {0};
+    while (jsonNextMember(json, &key))
+    {
+        if (jsonKeyIs(key, "Path"))
+        {
+            file.path = jsonString(stack, json);
+        }
+        else if (jsonKeyIs(key, "Name"))
+        {
+            file.name = jsonString(stack, json);
+        }
+        else if (jsonKeyIs(key, "IsDir"))
+        {
+            file.isDir = jsonBool(json);
+        }
+        else if (jsonKeyIs(key, "Size"))
+        {
+            file.size = jsonInteger(json);
+        }
+        else if (jsonKeyIs(key, "ModTime"))
+        {
+            MemoryStackMark mark = mmStackGetMark(stack);
+            file.modifiedTime = rcParseTime(jsonString(stack, json));
+            mmStackRewind(stack, mark);
+        }
+        else if (jsonKeyIs(key, "Metadata"))
+        {
+            rcParseFileTimes(stack, json, &file);
+        }
+        else
+        {
+            jsonSkipValue(json);
+        }
+    }
+    return file;
+}
+
 static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
 {
     if (jsonPeek(json) != '[')
@@ -210,37 +306,7 @@ static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob*
     u32 files = count;
     while (jsonNextItem(json))
     {
-        RcloneFile file = {0};
-        Str8 key = {0};
-        while (jsonNextMember(json, &key))
-        {
-            if (jsonKeyIs(key, "Path"))
-            {
-                file.path = jsonString(stack, json);
-            }
-            else if (jsonKeyIs(key, "Name"))
-            {
-                file.name = jsonString(stack, json);
-            }
-            else if (jsonKeyIs(key, "IsDir"))
-            {
-                file.isDir = jsonBool(json);
-            }
-            else if (jsonKeyIs(key, "Size"))
-            {
-                file.size = jsonInteger(json);
-            }
-            else if (jsonKeyIs(key, "ModTime"))
-            {
-                MemoryStackMark mark = mmStackGetMark(stack);
-                file.modifiedTime = rcParseTime(jsonString(stack, json));
-                mmStackRewind(stack, mark);
-            }
-            else
-            {
-                jsonSkipValue(json);
-            }
-        }
+        RcloneFile file = rcParseFile(stack, json);
         if (file.isDir)
         {
             job->files[dirs++] = file;
@@ -258,6 +324,24 @@ static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob*
         job->files[count - 1 - i] = file;
     }
     job->fileCount = count;
+}
+
+// NOTE: operations/stat's item: null when the object isn't there.
+static void rcParseStatItem(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
+{
+    if (jsonPeek(json) != '{')
+    {
+        jsonSkipValue(json);
+        return;
+    }
+    job->files = mmStackPushAligned(stack, sizeof(RcloneFile), _Alignof(RcloneFile));
+    if (!job->files)
+    {
+        jsonFail(json);
+        return;
+    }
+    job->files[0] = rcParseFile(stack, json);
+    job->fileCount = 1;
 }
 
 // NOTE: operations/check's report: "= a/b.txt", with one of the marks below.
@@ -328,7 +412,7 @@ static b32 rcIsCompareError(Str32 status)
 }
 
 // NOTE: Reads a job's start reply ({"jobid": N}), a job/status reply, or an rc error ({"error": ...}) into job; a
-// listing's files from output.list, a comparison's from output.combined. Returns 0 on bad JSON.
+// listing's files from output.list, a single one from output.item, a comparison's from output.combined. Returns 0 on bad JSON.
 static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b32* success)
 {
     JsonReader json =
@@ -369,6 +453,10 @@ static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b
                 if (jsonKeyIs(outputKey, "list"))
                 {
                     rcParseFileList(stack, &json, job);
+                }
+                else if (jsonKeyIs(outputKey, "item"))
+                {
+                    rcParseStatItem(stack, &json, job);
                 }
                 else if (jsonKeyIs(outputKey, "combined"))
                 {
@@ -515,6 +603,22 @@ void rcListRemoteTreeStart(MemoryStack* scratch, MemoryStack* stack, const Rclon
     };
     Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
     rcListCallStart(scratch, stack, "operations/list", PARTS, values, ArrayCount(values), job);
+}
+
+void rcStatStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
+{
+    // NOTE: metadata has both times. The item's own ModTime is the upload time when no other is stored.
+    static const char* const PARTS[] =
+    {
+        "{\"fs\": " RC_S3_FS_START,
+        RC_S3_FS_REGION,
+        RC_S3_FS_ACCESS_KEY_ID,
+        RC_S3_FS_SECRET_ACCESS_KEY,
+        "\"}, \"remote\": \"",
+        "\", \"opt\": {\"filesOnly\": true, \"metadata\": true, \"noMimeType\": true}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}",
+    };
+    Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
+    rcListCallStart(scratch, stack, "operations/stat", PARTS, values, ArrayCount(values), job);
 }
 
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
