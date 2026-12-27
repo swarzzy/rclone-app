@@ -1266,8 +1266,7 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
     mmStackRewind(&g_App.secondFrame, secondFrameStart);
     mmStackRewind(&g_App.frame, frameStart);
     return hasUiChanged || isScriptRunning || shouldNavigate || shouldEditRemote || isLoading || shouldUpload ||
-        shouldUploadFolder || shouldDownload ||
-        transferResult.isActive;
+        shouldUploadFolder || shouldDownload || transferResult.isActive;
 }
 
 void appRender(void)

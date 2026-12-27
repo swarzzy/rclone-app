@@ -570,7 +570,7 @@ void rSubmit(const DrawList* list)
             continue;
         }
 
-        D3D11_RECT scissor = 
+        D3D11_RECT scissor =
         {
             .left = command->clip.x0,
             .top = command->clip.y0,
