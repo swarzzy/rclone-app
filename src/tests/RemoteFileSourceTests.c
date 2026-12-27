@@ -54,6 +54,8 @@ static struct
     char remote[256]; // NOTE: The running listing's path, UTF-8.
     char lastListInput[1024];
     const char* statItem; // NOTE: What operations/stat finds, as rclone writes it. 0 is "null", no file.
+    const char* localItem; // NOTE: The same for a local path. It answers at once.
+    char lastLocalStatInput[1024];
     i64 statJobId;
     char lastStatInput[1024];
     u32 copyUnfinishedPollCount;
@@ -234,6 +236,11 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
             stbsp_snprintf(g_RcloneStub.lastRemoteTreeInput, sizeof(g_RcloneStub.lastRemoteTreeInput), "%s", input);
         }
         result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
+    }
+    else if (!strcmp(method, "operations/stat") && !strstr(input, "\"_async\""))
+    {
+        stbsp_snprintf(g_RcloneStub.lastLocalStatInput, sizeof(g_RcloneStub.lastLocalStatInput), "%s", input);
+        result.output = testStubPrintf("{\"item\": %s}", g_RcloneStub.localItem ? g_RcloneStub.localItem : "null");
     }
     else if (!strcmp(method, "operations/stat"))
     {

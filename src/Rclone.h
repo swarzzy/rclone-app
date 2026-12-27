@@ -41,6 +41,7 @@ typedef struct RcloneFile
     b32 isDir;
     i64 size; // NOTE: Bytes, as rclone reports them.
     i64 modifiedTime; // NOTE: Unix time, seconds; for S3, the object's LastModified.
+    i64 exactModifiedTime; // NOTE: The same in 100 ns, as fine as NTFS keeps it.
     // NOTE: From rcStatStart only.
     i64 uploadTime; // NOTE: Unix time, seconds: the object's LastModified. 0 when rclone gave none.
     i64 storedModifiedTime; // NOTE: Unix time in 100 ns: the local file's, which rclone stores with an upload. 0 when there is none.
@@ -68,12 +69,15 @@ typedef struct RcloneListJob
 // Lists one level of s3 at remote, "bucket/path" (empty lists the buckets). A failed start finishes the job with an
 // error on stack. The reply goes on scratch, which is rewound.
 void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);
-// Lists everything below s3 "bucket/path", or below the local folder at localPath, an absolute path: all levels, with no
-// modified times. The files' paths start with remote, or with the local folder's name.
+// Lists everything below s3 "bucket/path", or below the local folder at localPath, an absolute path: all levels. Only
+// local files have modified times. The files' paths start with remote, or with the local folder's name.
 void rcListRemoteTreeStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);
 void rcListLocalTreeStart(MemoryStack* scratch, MemoryStack* stack, Str32 localPath, RcloneListJob* job);
 // Reads one object, s3 "bucket/path": job's only file, or none when it isn't there.
 void rcStatStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);
+// The local file at localPath, an absolute path, named as rclone lists it: "a:b" is the file Windows shows as "a：b". Answers
+// at once, with only size and times set. Returns 0 when it isn't there. scratch is rewound.
+b32 rcGetLocalFile(MemoryStack* scratch, Str32 localPath, RcloneFile* file);
 // Asks rclone how the job is doing, while !job->finished. Once it finished, its files or error are pushed on stack.
 // rclone forgets a finished job after a minute, so poll more often than that.
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job);

@@ -35,7 +35,7 @@ typedef struct PendingTransfer
     b32 isFromFolder; // NOTE: Left out without a question when S3 has the same file.
     b32 doesTargetExist; // NOTE: Cleared once the prompt answers for it.
     RemoteVersion replacedVersion;
-    i64 localModifiedTime; // NOTE: Uploads: as in TransferRecord, set with size by xferuiAddPending.
+    i64 localModifiedTime; // NOTE: Uploads: as in TransferRecord, of the same moment as size.
     b32 isSkipped; // NOTE: Never a folder: skipping one skips only the files that exist in it.
     uptr failedLineOffset; // NOTE: Retries: in the failed file.
 } PendingTransfer;
@@ -218,13 +218,12 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
 }
 
 // NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending. An upload gets the
-// local file's size and time of this moment: only that version is sent.
+// local file's size and time of this moment, or from the folder's listing: only that version is sent.
 static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
 {
-    if (pending.direction == TransferDirection_Upload && !pending.isFolder && pending.existing != RemoteExisting_Skip)
+    if (pending.direction == TransferDirection_Upload && !pending.isFolder && !pending.isFromFolder && pending.existing != RemoteExisting_Skip)
     {
-        Str8 localPathUtf8 = utf8FromStr32(transferUi->frame, pending.localPath);
-        SysFileInfo local = sysGetFileInfo(transferUi->frame, localPathUtf8);
+        RemoteLocalFile local = remoteGetLocalFile(transferUi->frame, pending.localPath);
         pending.size = local.size;
         pending.localModifiedTime = local.modifiedTime;
     }
@@ -405,8 +404,9 @@ static void xferuiStartCheck(Scratch scratch, const TransferRemote* remotes, u32
     }
 }
 
-// NOTE: Frees a finished check for the next one. Returns 0 when it failed: that ends the batch, and nothing of it is queued.
-static b32 xferuiTakeCheck(TransferUi* transferUi, MemoryStack* scratch, u32 checkIndex)
+// NOTE: Frees a finished check for the next one. A failed one shows its error. A retry leaves that transfer in Failed and goes
+// on; else the batch ends, nothing of it is queued, and this returns 0.
+static b32 xferuiTakeCheck(TransferUi* transferUi, u32 checkIndex)
 {
     RemoteStatJob* job = &transferUi->checks[checkIndex];
     if (!job->isFinished)
@@ -421,14 +421,25 @@ static b32 xferuiTakeCheck(TransferUi* transferUi, MemoryStack* scratch, u32 che
         Str32 text = appJoinText(transferUi->frame, Str32Lit("Couldn't check "), name);
         text = appJoinText(transferUi->frame, text, Str32Lit(": "));
         text = appJoinText(transferUi->frame, text, job->error);
-        job->id = 0;
-        xferuiStopChecks(transferUi);
         xferuiSetQueueError(transferUi, text);
-        return 0;
+        RemoteStatJob notStarted = {0};
+        *job = notStarted;
+        pending->isSkipped = 1;
+        if (!transferUi->isRetrying)
+        {
+            xferuiStopChecks(transferUi);
+            return 0;
+        }
+        return 1;
     }
 
-    Str8 localPath = utf8FromStr32(scratch, pending->localPath);
-    pending->isSkipped = pending->isFromFolder && xferIsLocalFile(scratch, localPath, job);
+    RemoteLocalFile local =
+    {
+        .doesExist = pending->localModifiedTime != 0,
+        .size = pending->size,
+        .modifiedTime = pending->localModifiedTime,
+    };
+    pending->isSkipped = pending->isFromFolder && xferIsLocalFile(local, job);
     pending->doesTargetExist = job->version.uploadTime != 0 && !pending->isSkipped;
     pending->replacedVersion = job->version;
     RemoteStatJob notStarted = {0};
@@ -452,7 +463,7 @@ static void xferuiUpdateChecks(TransferUi* transferUi, Scratch scratch, const Tr
         {
             remotePollStat(scratch, job);
         }
-        b32 isTaken = xferuiTakeCheck(transferUi, scratch.first, i);
+        b32 isTaken = xferuiTakeCheck(transferUi, i);
         if (!isTaken)
         {
             return;
@@ -467,7 +478,7 @@ static void xferuiUpdateChecks(TransferUi* transferUi, Scratch scratch, const Tr
             transferUi->checkedIndexes[i] = transferUi->nextCheckedIndex;
             xferuiStartCheck(scratch, remotes, remoteCount, &transferUi->pendingTransfers[transferUi->nextCheckedIndex], job);
             transferUi->nextCheckedIndex += 1;
-            isTaken = xferuiTakeCheck(transferUi, scratch.first, i);
+            isTaken = xferuiTakeCheck(transferUi, i);
             if (!isTaken)
             {
                 return;
@@ -530,6 +541,8 @@ static void xferuiAddFolderFiles(TransferUi* transferUi, const FolderTransferRes
                 .localPath = folderJoinPath(frame, folder->localPath, '\\', file->path, noPath),
                 .needsCheck = file->isInS3,
                 .isFromFolder = 1,
+                .size = file->size,
+                .localModifiedTime = file->modifiedTime,
             };
             xferuiAddPending(transferUi, pending);
         }

@@ -290,6 +290,44 @@ static void testListS3(MemoryStack* stack, MemoryStack* scratch, FILE* fixture, 
     }
 }
 
+// NOTE: Windows shows a ":" in a name from S3 as the similar U+FF1A. rclone lists it as ":" again, and finds the file by that.
+static void testLocalFile(MemoryStack* stack, MemoryStack* scratch, Str8 exeDirectory)
+{
+    static const i64 MODIFIED_TIME = 17000000001234567; // NOTE: Unix time in 100 ns.
+    Str32 folder = utf8ToStr32(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names")));
+    Str32 path = utf8ToStr32(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names\\a:b.txt")));
+    wchar_t* wideFolder = win32ToWide(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names")), 0);
+    wchar_t* widePath = win32ToWide(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names\\a\xEF\xBC\x9A" "b.txt")), 0);
+    CreateDirectoryW(wideFolder, 0);
+    HANDLE file = CreateFileW(widePath, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+    DWORD writtenSize = 0;
+    Expect(WriteFile(file, "AAAA", 4, &writtenSize, 0));
+    ULARGE_INTEGER ticks = {.QuadPart = 116444736000000000ull + (u64)MODIFIED_TIME};
+    FILETIME time = {ticks.LowPart, ticks.HighPart};
+    Expect(SetFileTime(file, 0, 0, &time));
+    CloseHandle(file);
+
+    RcloneFile local = {0};
+    Expect(rcGetLocalFile(scratch, path, &local));
+    ExpectEq(local.size, 4);
+    ExpectEq(local.exactModifiedTime, MODIFIED_TIME);
+
+    RcloneListJob tree = {0};
+    rcListLocalTreeStart(scratch, stack, folder, &tree);
+    for (u32 i = 0; i < 500 && !tree.finished; i += 1)
+    {
+        Sleep(10);
+        rcListPoll(scratch, stack, &tree);
+    }
+    Require(tree.fileCount == 1);
+    Expect(str32Equals(tree.files[0].path, Str32Lit("test-names/a:b.txt")));
+    ExpectEq(tree.files[0].exactModifiedTime, MODIFIED_TIME);
+
+    DeleteFileW(widePath);
+    RemoveDirectoryW(wideFolder);
+    Expect(!rcGetLocalFile(scratch, path, &local));
+}
+
 // NOTE: rclone starts once per process and can't stop, so all librclone checks are one test.
 Test(RcloneInit)
 {
@@ -372,6 +410,8 @@ Test(RcloneInit)
         }
     }
     fclose(fixture);
+
+    testLocalFile(&stack, &scratch, exeDirectory);
 
     // NOTE: A secret without a key fails in rclone before any request.
     RcloneS3Remote halfKey =

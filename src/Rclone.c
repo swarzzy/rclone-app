@@ -266,7 +266,9 @@ static RcloneFile rcParseFile(MemoryStack* stack, JsonReader* json)
         else if (jsonKeyIs(key, "ModTime"))
         {
             MemoryStackMark mark = mmStackGetMark(stack);
-            file.modifiedTime = rcParseTime(jsonString(stack, json));
+            Str32 text = jsonString(stack, json);
+            file.modifiedTime = rcParseTime(text);
+            file.exactModifiedTime = rcParseExactTime(text);
             mmStackRewind(stack, mark);
         }
         else if (jsonKeyIs(key, "Metadata"))
@@ -572,13 +574,66 @@ void rcListLocalTreeStart(MemoryStack* scratch, MemoryStack* stack, Str32 localP
     {
         "{\"fs\": \"",
         "\", \"remote\": \"",
-        RC_TREE_LIST_END,
+        "\", \"opt\": {\"recurse\": true, \"noMimeType\": true}, \"_async\": true}",
     };
     Str32 parentFolder = {0};
     Str32 name = {0};
     rcSplitLocalPath(localPath, &parentFolder, &name);
     Str32 values[] = {parentFolder, name};
     rcListCallStart(scratch, stack, "operations/list", PARTS, values, ArrayCount(values), job);
+}
+
+b32 rcGetLocalFile(MemoryStack* scratch, Str32 localPath, RcloneFile* file)
+{
+    static const char* const PARTS[] =
+    {
+        "{\"fs\": \"",
+        "\", \"remote\": \"",
+        "\", \"opt\": {\"filesOnly\": true, \"noMimeType\": true}}",
+    };
+    RcloneFile none = {0};
+    *file = none;
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    Str32 folder = {0};
+    Str32 name = {0};
+    rcSplitLocalPath(localPath, &folder, &name);
+    Str32 values[] = {folder, name};
+    char* input = rcBuildInput(scratch, PARTS, values, ArrayCount(values));
+    Str8 reply = Str8Lit("out of memory");
+    i32 status = input ? rcCall(scratch, "operations/stat", input, &reply) : 0;
+    RcloneListJob job = {0};
+    if (status == 200)
+    {
+        JsonReader json =
+        {
+            .at = reply.data,
+            .end = reply.data + reply.size,
+        };
+        Str8 key = {0};
+        while (jsonNextMember(&json, &key))
+        {
+            if (jsonKeyIs(key, "item"))
+            {
+                rcParseStatItem(scratch, &json, &job);
+            }
+            else
+            {
+                jsonSkipValue(&json);
+            }
+        }
+    }
+    else
+    {
+        LogError("rclone: operations/stat failed: %.*s", (int)reply.size, (char*)reply.data);
+    }
+    if (job.fileCount)
+    {
+        file->size = job.files[0].size;
+        file->modifiedTime = job.files[0].modifiedTime;
+        file->exactModifiedTime = job.files[0].exactModifiedTime;
+    }
+    mmStackRewind(scratch, mark);
+    return job.fileCount != 0;
 }
 
 b32 rcMakeLocalFolder(MemoryStack* scratch, Str32 root, Str32 path)

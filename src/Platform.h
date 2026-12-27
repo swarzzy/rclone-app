@@ -86,7 +86,6 @@ typedef struct SysFileInfo
     b32 doesExist; // NOTE: A file is there; a folder isn't one.
     b32 isFolder; // NOTE: A folder is there.
     uptr size; // NOTE: Bytes.
-    i64 modifiedTime; // NOTE: Unix time in 100 ns, as fine as NTFS keeps it.
 } SysFileInfo;
 
 // scratch is rewound.

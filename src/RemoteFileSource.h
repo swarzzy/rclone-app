@@ -31,7 +31,8 @@
 //     remotePollTree(scratch, &job);                        // every update, while !job.isFinished; then use job.files
 //
 // Local paths are absolute. A name in S3 can have characters the local file system doesn't allow: a download and
-// remoteMakeLocalFolder write similar ones instead, and an upload or comparison turns them back.
+// remoteMakeLocalFolder write similar ones instead, and an upload or comparison turns them back. Local paths here have the
+// S3 characters, so read a local file with remoteGetLocalFile: the platform layer doesn't find such a name.
 
 #include "Base.h"
 #include "Memory.h"
@@ -138,12 +139,23 @@ typedef struct RemoteStatJob
 void remoteStartStat(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteStatJob* job);
 void remotePollStat(Scratch scratch, RemoteStatJob* job);
 
+typedef struct RemoteLocalFile
+{
+    b32 doesExist;
+    uptr size; // NOTE: Bytes.
+    i64 modifiedTime; // NOTE: Unix time in 100 ns, as in RemoteStatJob.
+} RemoteLocalFile;
+
+// The local file an upload from localPath would send, right now. scratch is rewound.
+RemoteLocalFile remoteGetLocalFile(MemoryStack* scratch, Str32 localPath);
+
 // A file or folder at any depth below the one that was read.
 typedef struct RemoteTreeFile
 {
     Str32 path; // NOTE: From that folder: "a/b.txt".
     b32 isDir;
     uptr size; // NOTE: Bytes; 0 for a folder.
+    i64 modifiedTime; // NOTE: Comparisons: the local file's, Unix time in 100 ns.
     b32 isInS3; // NOTE: Comparisons: S3 has a file at path, the same or not. For a folder: its ".dir".
 } RemoteTreeFile;
 

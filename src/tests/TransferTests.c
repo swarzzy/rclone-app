@@ -840,20 +840,8 @@ Test(TransferManagerExisting)
     testEndTransfers();
 }
 
-#define TEST_LOCAL_PATH "test-upload.bin"
-
 #define TEST_LOCAL_TIME 17000000001234567 // NOTE: Unix time in 100 ns: 2023-11-14 22:13:20.1234567 UTC.
-
-static void testWriteLocalFile(const char* text, i64 modifiedTime)
-{
-    HANDLE file = CreateFileA(TEST_LOCAL_PATH, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
-    DWORD writtenSize = 0;
-    Expect(WriteFile(file, text, (DWORD)strlen(text), &writtenSize, 0));
-    ULARGE_INTEGER ticks = {.QuadPart = 116444736000000000ull + (u64)modifiedTime};
-    FILETIME time = {ticks.LowPart, ticks.HighPart};
-    Expect(SetFileTime(file, 0, 0, &time));
-    CloseHandle(file);
-}
+#define TEST_LOCAL_ITEM(size, time) "{\"Size\": " #size ", \"ModTime\": \"" time "\", \"IsDir\": false}"
 
 // NOTE: One upload of a 4-byte file, modified at TEST_LOCAL_TIME, that may replace replacedVersion, while S3 answers
 // statItem.
@@ -861,20 +849,15 @@ static void testBeginCheckedUpload(RemoteVersion replacedVersion, const char* st
 {
     testBeginTransfers();
     MemoryStack* scratch = &g_TestTransfers.scratch;
-    testWriteLocalFile("AAAA", TEST_LOCAL_TIME);
+    // NOTE: In local time, as rclone gives it.
+    g_RcloneStub.localItem = TEST_LOCAL_ITEM(4, "2023-11-14T14:13:20.1234567-08:00");
     g_RcloneStub.statItem = statItem;
     Expect(testOpenTransferFiles());
     Expect(tdbAppendPending(&g_TestTransfers.db, scratch, TransferDirection_Upload, RemoteExisting_Overwrite, replacedVersion,
-        Str32Lit("Home"), Str32Lit("bucket/up.bin"), Str32Lit(TEST_LOCAL_PATH), 4, TEST_LOCAL_TIME));
+        Str32Lit("Home"), Str32Lit("bucket/up.bin"), Str32Lit("C:\\src\\u:p.bin"), 4, TEST_LOCAL_TIME));
     // NOTE: Both versions are in the file: a new run still has them.
     testCloseTransferFiles();
     Expect(testOpenTransferFiles());
-}
-
-static void testEndCheckedUpload(void)
-{
-    testEndTransfers();
-    DeleteFileA(TEST_LOCAL_PATH);
 }
 
 // NOTE: S3's file: 5 bytes uploaded at 1765000000, or the local file itself, uploaded later.
@@ -934,7 +917,7 @@ Test(TransferManagerChecksUploads)
             ExpectEq(error.size, strlen(cases[i].error));
             Expect(!memcmp(error.data, cases[i].error, error.size));
         }
-        testEndCheckedUpload();
+        testEndTransfers();
     }
 }
 
@@ -942,19 +925,18 @@ Test(TransferManagerChecksLocalFile)
 {
     typedef struct Case
     {
-        const char* text; // NOTE: 0 deletes the file.
-        i64 modifiedTime;
+        const char* localItem;
         const char* statItem;
     } Case;
     const Case cases[] =
     {
-        {"BBBB", TEST_LOCAL_TIME + 1, "null"},
-        {"BBBBB", TEST_LOCAL_TIME, "null"},
-        {0, 0, "null"},
+        {TEST_LOCAL_ITEM(4, "2023-11-14T22:13:20.1234568Z"), "null"},
+        {TEST_LOCAL_ITEM(5, "2023-11-14T22:13:20.1234567Z"), "null"},
+        {"null", "null"}, // NOTE: Deleted.
         // NOTE: S3 has the version that was chosen: sent just as the app closed.
-        {"BBBB", TEST_LOCAL_TIME + 1, TEST_STAT_LOCAL},
+        {TEST_LOCAL_ITEM(4, "2023-11-14T22:13:20.1234568Z"), TEST_STAT_LOCAL},
         // NOTE: And the changed one.
-        {"BBBB", TEST_LOCAL_TIME + 1, "{\"Size\": 4, \"Metadata\": {\"btime\": \"2025-12-06T05:46:41Z\", \"mtime\": \"2023-11-14T22:13:20.1234568Z\"}}"},
+        {TEST_LOCAL_ITEM(4, "2023-11-14T22:13:20.1234568Z"), "{\"Size\": 4, \"Metadata\": {\"btime\": \"2025-12-06T05:46:41Z\", \"mtime\": \"2023-11-14T22:13:20.1234568Z\"}}"},
     };
     RemoteVersion none = {0};
     for (u32 i = 0; i < ArrayCount(cases); i += 1)
@@ -962,19 +944,14 @@ Test(TransferManagerChecksLocalFile)
         testBeginCheckedUpload(none, cases[i].statItem);
         testUpdateTransfers(1.0);
         // NOTE: While S3 is asked: the last moment before the copy.
-        if (cases[i].text)
-        {
-            testWriteLocalFile(cases[i].text, cases[i].modifiedTime);
-        }
-        else
-        {
-            DeleteFileA(TEST_LOCAL_PATH);
-        }
+        g_RcloneStub.localItem = cases[i].localItem;
         Expect(!testUpdateTransfers(1.25).isActive);
+        // NOTE: The name as it is in S3: rclone finds the local file from it.
+        Expect(strstr(g_RcloneStub.lastLocalStatInput, "{\"fs\": \"C:\\\\src\\\\\", \"remote\": \"u:p.bin\""));
         ExpectEq(g_RcloneStub.copyJobCount, 0);
         testExpectFinishedCounts(0, 1);
         Expect(testStr8Is(tdbGetError(&g_TestTransfers.latest[0]), Str8Lit("The local file was changed")));
-        testEndCheckedUpload();
+        testEndTransfers();
     }
 }
 
@@ -988,7 +965,7 @@ Test(TransferManagerCheckFails)
     ExpectEq(g_RcloneStub.copyJobCount, 0);
     testExpectFinishedCounts(0, 1);
     Expect(testStr8Is(tdbGetError(&g_TestTransfers.latest[0]), Str8Lit("no route to host")));
-    testEndCheckedUpload();
+    testEndTransfers();
 }
 
 Test(TransferManagerCancelsCheck)
@@ -1004,7 +981,7 @@ Test(TransferManagerCancelsCheck)
     ExpectEq(g_RcloneStub.copyJobCount, 0);
     testExpectFinishedCounts(0, 0);
     testExpectPendingAfterRestart(0);
-    testEndCheckedUpload();
+    testEndTransfers();
 
     // NOTE: The check was done before it could stop: still nothing is sent.
     testBeginCheckedUpload(none, "null");
@@ -1014,7 +991,7 @@ Test(TransferManagerCancelsCheck)
     Expect(!testUpdateTransfers(1.25).isActive);
     ExpectEq(g_RcloneStub.copyJobCount, 0);
     testExpectFinishedCounts(0, 0);
-    testEndCheckedUpload();
+    testEndTransfers();
 }
 
 // NOTE: Lines of older builds don't say what S3 had: nothing is replaced. Nor when the local file was modified: not checked.

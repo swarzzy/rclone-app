@@ -81,7 +81,7 @@ Test(FolderUpload)
     g_RcloneStub.tree = TEST_TREE_FILE("photos/a.txt", "a.txt", 3) ", " TEST_TREE_DIR("photos/sub", "sub") ", "
         TEST_TREE_DIR("photos/empty", "empty") ", " TEST_TREE_FILE("photos/empty/.dir", ".dir", 0) ", "
         TEST_TREE_FILE("photos/b", "b", 4) ", " TEST_TREE_FILE("photos/sub.txt", "sub.txt", 9) ", "
-        TEST_TREE_FILE("photos/sub/changed.txt", "changed.txt", 5000000000);
+        "{\"Path\": \"photos/sub/changed.txt\", \"Name\": \"changed.txt\", \"Size\": 5000000000, \"ModTime\": \"2023-11-14T14:13:20.1234567-08:00\", \"IsDir\": false}";
     Expect(!testUpdateFolder(&folder, 1.0).isFinished);
     Expect(strstr(g_RcloneStub.lastRemoteTreeInput, "home-host"));
     Expect(strstr(g_RcloneStub.lastRemoteTreeInput, "\"remote\": \"bucket/up/photos\", \"opt\": {\"recurse\": true"));
@@ -101,7 +101,7 @@ Test(FolderUpload)
     const RemoteTreeFile* nested = testFindFolderFile(&result, Str32Lit("sub.txt"));
     const RemoteTreeFile* empty = testFindFolderFile(&result, Str32Lit("empty"));
     Expect(added && !added->isInS3 && added->size == 3);
-    Expect(changed && changed->isInS3 && changed->size == 5000000000);
+    Expect(changed && changed->isInS3 && changed->size == 5000000000 && changed->modifiedTime == 17000000001234567);
     Expect(wasFolder && !wasFolder->isInS3);
     Expect(nested && nested->isInS3);
     Expect(empty && empty->isDir);

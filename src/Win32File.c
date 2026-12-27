@@ -37,26 +37,6 @@ static wchar_t* win32ToWide(MemoryStack* stack, Str8 s, u32 extraChars)
     return wide;
 }
 
-SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path)
-{
-    SysFileInfo info = {0};
-    MemoryStackMark mark = mmStackGetMark(scratch);
-    wchar_t* widePath = win32ToWide(scratch, path, 0);
-    WIN32_FILE_ATTRIBUTE_DATA attributes = {0};
-    b32 isFound = widePath ? GetFileAttributesExW(widePath, GetFileExInfoStandard, &attributes) : 0;
-    if (isFound)
-    {
-        info.isFolder = (attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        info.doesExist = !info.isFolder;
-        info.size = info.isFolder ? 0 : ((uptr)attributes.nFileSizeHigh << 32) | attributes.nFileSizeLow;
-        static const i64 UNIX_EPOCH = 116444736000000000; // NOTE: 1970 as a FILETIME: 100 ns since 1601.
-        FILETIME writeTime = attributes.ftLastWriteTime;
-        info.modifiedTime = (i64)(((u64)writeTime.dwHighDateTime << 32) | writeTime.dwLowDateTime) - UNIX_EPOCH;
-    }
-    mmStackRewind(scratch, mark);
-    return info;
-}
-
 // TODO: Paths over MAX_PATH need a \\?\ prefix or a longPathAware manifest.
 SysReadFileResult sysReadFile(MemoryStack* stack, Str8 path)
 {
