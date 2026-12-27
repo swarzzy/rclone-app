@@ -116,13 +116,13 @@ static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scra
 }
 
 // NOTE: The file in S3 is the local one: an upload that was done just as the app closed, for one.
-b32 xferIsLocalFile(RemoteLocalFile local, const RemoteStatJob* job)
+b32 xferIsLocalFile(SysFileInfo local, const RemoteStatJob* job)
 {
     return local.doesExist && job->modifiedTime && job->modifiedTime == local.modifiedTime && job->version.size == local.size;
 }
 
 // NOTE: Not the file the user chose, or gone.
-static b32 xferWasLocalFileChanged(RemoteLocalFile local, const TransferRecord* record)
+static b32 xferWasLocalFileChanged(SysFileInfo local, const TransferRecord* record)
 {
     return record->localModifiedTime && (!local.doesExist || local.modifiedTime != record->localModifiedTime || local.size != record->size);
 }
@@ -139,9 +139,8 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     manager->isChecking = 0;
     const TransferRecord* record = xferGetSlot(manager, 0);
     RemoteVersion replaced = record->replacedVersion;
-    Str8 localPathUtf8 = tdbGetLocalPath(record);
-    Str32 localPath = utf8ToStr32(scratch.first, localPathUtf8);
-    RemoteLocalFile local = remoteGetLocalFile(scratch.first, localPath);
+    Str8 localPath = tdbGetLocalPath(record);
+    SysFileInfo local = sysGetFileInfo(scratch.first, localPath);
     b32 isUnchanged = job->version.uploadTime == replaced.uploadTime && job->version.size == replaced.size;
     b32 wasLocalFileChanged = xferWasLocalFileChanged(local, record);
     b32 isLocalFile = xferIsLocalFile(local, job);

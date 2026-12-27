@@ -217,15 +217,38 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
     return 1;
 }
 
+// NOTE: Copies the text, cut to XFERUI_MAX_ERROR_LENGTH.
+static void xferuiSetQueueError(TransferUi* transferUi, Str32 text)
+{
+    Str32 error =
+    {
+        .data = transferUi->queueErrorText,
+        .size = text.size < XFERUI_MAX_ERROR_LENGTH ? text.size : XFERUI_MAX_ERROR_LENGTH,
+    };
+    memcpy(error.data, text.data, error.size * sizeof(u32));
+    transferUi->queueError = error;
+}
+
 // NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending. An upload gets the
-// local file's size and time of this moment, or from the folder's listing: only that version is sent.
+// local file's size and time of this moment, or from the folder's listing: only that version is sent. A file dated before
+// 1970 is refused: the transfer files keep no negative times.
 static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
 {
+    b32 isTooOld = pending.isFromFolder && pending.localModifiedTime <= 0;
     if (pending.direction == TransferDirection_Upload && !pending.isFolder && !pending.isFromFolder && pending.existing != RemoteExisting_Skip)
     {
-        RemoteLocalFile local = remoteGetLocalFile(transferUi->frame, pending.localPath);
+        Str8 localPathUtf8 = utf8FromStr32(transferUi->frame, pending.localPath);
+        SysFileInfo local = sysGetFileInfo(transferUi->frame, localPathUtf8);
         pending.size = local.size;
         pending.localModifiedTime = local.modifiedTime;
+        isTooOld = local.doesExist && local.modifiedTime <= 0;
+    }
+    if (isTooOld)
+    {
+        Str32 name = xferuiGetLastLocalPathPart(pending.localPath);
+        Str32 text = str32Concat(transferUi->frame, name, Str32Lit(": files dated before 1970 can't be uploaded."));
+        xferuiSetQueueError(transferUi, text);
+        return;
     }
     Str32 remotePath = str32Concat(transferUi->permanent, pending.remotePath, Str32Lit(""));
     Str32 localPath = str32Concat(transferUi->permanent, pending.localPath, Str32Lit(""));
@@ -316,18 +339,6 @@ static void xferuiQueuePending(TransferUi* transferUi)
         transferUi->finishedTab = TransferTab_Pending; // NOTE: Read again: the file can keep its size.
     }
     xferuiEndPending(transferUi);
-}
-
-// NOTE: Copies the text, cut to XFERUI_MAX_ERROR_LENGTH.
-static void xferuiSetQueueError(TransferUi* transferUi, Str32 text)
-{
-    Str32 error =
-    {
-        .data = transferUi->queueErrorText,
-        .size = text.size < XFERUI_MAX_ERROR_LENGTH ? text.size : XFERUI_MAX_ERROR_LENGTH,
-    };
-    memcpy(error.data, text.data, error.size * sizeof(u32));
-    transferUi->queueError = error;
 }
 
 static void xferuiShowFolderResult(TransferUi* transferUi, const FolderTransferResult* result)
@@ -426,7 +437,7 @@ static b32 xferuiTakeCheck(TransferUi* transferUi, u32 checkIndex)
         return 1;
     }
 
-    RemoteLocalFile local =
+    SysFileInfo local =
     {
         .doesExist = pending->localModifiedTime != 0,
         .size = pending->size,
@@ -790,7 +801,7 @@ static void xferuiStartRetry(TransferUi* transferUi, uptr failedLineOffset, b32 
 
     transferUi->isRetrying = 1;
     uptr offset = isAll ? 0 : failedLineOffset;
-    while (transferUi->pendingTransferCount < count)
+    for (u32 i = 0; i < count; i += 1)
     {
         b32 isFound = tdbReadNextFailed(db, &offset, frame, &record);
         if (!isFound)

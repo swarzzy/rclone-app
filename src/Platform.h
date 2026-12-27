@@ -86,9 +86,10 @@ typedef struct SysFileInfo
     b32 doesExist; // NOTE: A file is there; a folder isn't one.
     b32 isFolder; // NOTE: A folder is there.
     uptr size; // NOTE: Bytes.
+    i64 modifiedTime; // NOTE: Unix time in 100 ns, as fine as NTFS keeps it.
 } SysFileInfo;
 
-// scratch is rewound.
+// path is absolute, of any length. Zeroed when nothing is there. scratch is rewound.
 SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path);
 
 // Native file dialogs over the app's window. Each blocks until it closes and returns 0 when the user cancels. The paths

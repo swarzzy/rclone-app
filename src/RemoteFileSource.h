@@ -138,17 +138,6 @@ typedef struct RemoteStatJob
 void remoteStartStat(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteStatJob* job);
 void remotePollStat(Scratch scratch, RemoteStatJob* job);
 
-typedef struct RemoteLocalFile
-{
-    b32 doesExist;
-    uptr size; // NOTE: Bytes.
-    i64 modifiedTime; // NOTE: Unix time in 100 ns, as in RemoteStatJob.
-} RemoteLocalFile;
-
-// The local file an upload from localPath would send, right now. Unlike sysGetFileInfo it finds paths of over 260
-// characters. scratch is rewound.
-RemoteLocalFile remoteGetLocalFile(MemoryStack* scratch, Str32 localPath);
-
 // A file or folder at any depth below the one that was read.
 typedef struct RemoteTreeFile
 {

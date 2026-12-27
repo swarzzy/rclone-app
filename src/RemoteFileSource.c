@@ -259,19 +259,6 @@ void remotePollStat(Scratch scratch, RemoteStatJob* job)
     remoteTakeStatReply(&rcloneJob, job);
 }
 
-RemoteLocalFile remoteGetLocalFile(MemoryStack* scratch, Str32 localPath)
-{
-    RcloneFile file = {0};
-    b32 doesExist = rcGetLocalFile(scratch, localPath, &file);
-    RemoteLocalFile local =
-    {
-        .doesExist = doesExist,
-        .size = file.size > 0 ? (uptr)file.size : 0,
-        .modifiedTime = file.exactModifiedTime,
-    };
-    return local;
-}
-
 static int remoteComparePaths(const void* left, const void* right)
 {
     Str32 leftPath = ((const RcloneFile*)left)->path;

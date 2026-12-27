@@ -75,8 +75,6 @@ void rcListRemoteTreeStart(MemoryStack* scratch, MemoryStack* stack, const Rclon
 void rcListLocalTreeStart(MemoryStack* scratch, MemoryStack* stack, Str32 localPath, RcloneListJob* job);
 // Reads one object, s3 "bucket/path": job's only file, or none when it isn't there.
 void rcStatStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);
-// The local file at localPath, an absolute path. Answers at once, with only size and times set. Returns 0 when it isn't there. scratch is rewound.
-b32 rcGetLocalFile(MemoryStack* scratch, Str32 localPath, RcloneFile* file);
 // Asks rclone how the job is doing, while !job->finished. Once it finished, its files or error are pushed on stack.
 // rclone forgets a finished job after a minute, so poll more often than that.
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job);

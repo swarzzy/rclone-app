@@ -4,23 +4,6 @@
 
 #include "S3Seed.c"
 
-static Str8 testExeDirectory(MemoryStack* stack)
-{
-    char path[MAX_PATH];
-    DWORD length = GetModuleFileNameA(NULL, path, ArrayCount(path));
-    while (length > 0 && path[length - 1] != '\\')
-    {
-        length -= 1;
-    }
-    Str8 result =
-    {
-        .data = mmStackPush(stack, length),
-        .size = length,
-    };
-    memcpy(result.data, path, length);
-    return result;
-}
-
 // NOTE: How the path shows up in rclone's JSON: backslashes doubled, in quotes.
 static const char* testJsonPath(MemoryStack* stack, Str8 directory, const char* file)
 {
@@ -295,22 +278,11 @@ static void testLocalFile(MemoryStack* stack, MemoryStack* scratch, Str8 exeDire
 {
     static const i64 MODIFIED_TIME = 17000000001234567; // NOTE: Unix time in 100 ns.
     Str32 folder = utf8ToStr32(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names")));
-    Str32 path = utf8ToStr32(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names\\a\xEF\xBC\x9A" "b.txt")));
+    Str8 path = str8Concat(stack, exeDirectory, Str8Lit("test-names\\a\xEF\xBC\x9A" "b.txt"));
     wchar_t* wideFolder = win32ToWide(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names")), 0);
-    wchar_t* widePath = win32ToWide(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names\\a\xEF\xBC\x9A" "b.txt")), 0);
+    wchar_t* widePath = win32ToWide(stack, path, 0);
     CreateDirectoryW(wideFolder, 0);
-    HANDLE file = CreateFileW(widePath, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
-    DWORD writtenSize = 0;
-    Expect(WriteFile(file, "AAAA", 4, &writtenSize, 0));
-    ULARGE_INTEGER ticks = {.QuadPart = 116444736000000000ull + (u64)MODIFIED_TIME};
-    FILETIME time = {ticks.LowPart, ticks.HighPart};
-    Expect(SetFileTime(file, 0, 0, &time));
-    CloseHandle(file);
-
-    RcloneFile local = {0};
-    Expect(rcGetLocalFile(scratch, path, &local));
-    ExpectEq(local.size, 4);
-    ExpectEq(local.exactModifiedTime, MODIFIED_TIME);
+    testWriteLocalFile(scratch, path, 4, MODIFIED_TIME);
 
     RcloneListJob tree = {0};
     rcListLocalTreeStart(scratch, stack, folder, &tree);
@@ -323,11 +295,13 @@ static void testLocalFile(MemoryStack* stack, MemoryStack* scratch, Str8 exeDire
     // NOTE: The name as it is on disk: rclone would list its "：" as ":".
     Str32 listedPath = utf8ToStr32(stack, Str8Lit("test-names/a\xEF\xBC\x9A" "b.txt"));
     Expect(str32Equals(tree.files[0].path, listedPath));
-    ExpectEq(tree.files[0].exactModifiedTime, MODIFIED_TIME);
+    // NOTE: A folder's file and a single one get the same time, to 100 ns.
+    SysFileInfo info = sysGetFileInfo(scratch, path);
+    ExpectEq(info.modifiedTime, MODIFIED_TIME);
+    ExpectEq(tree.files[0].exactModifiedTime, info.modifiedTime);
 
     DeleteFileW(widePath);
     RemoveDirectoryW(wideFolder);
-    Expect(!rcGetLocalFile(scratch, path, &local));
 }
 
 // NOTE: rclone starts once per process and can't stop, so all librclone checks are one test.

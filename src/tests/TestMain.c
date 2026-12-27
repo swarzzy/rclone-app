@@ -321,6 +321,7 @@ static const TestCase g_Tests[] =
     TestEntry(ProtectTextAppIdNeverChanges),
     TestEntry(ProtectTextRoundTrip),
     TestEntry(ProtectTextRejectsBadInput),
+    TestEntry(FileInfo),
     TestEntry(JsonPeekAcceptExpect),
     TestEntry(JsonFailureStopsIteration),
     TestEntry(JsonEmptyContainers),
