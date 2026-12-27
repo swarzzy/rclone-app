@@ -145,7 +145,6 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - The bottom bar shows how many slots are filled. Transfers... opens the window that lists them in its Pending tab, the running one with its bytes copied and speed. Done and Failed show the newest 128 transfers of their files, read from the last 256 KB when the tab opens or the file changes size. Clear empties the open tab's file. Failed shows each error under its transfer.
 - Retry in Failed appends the transfer to `pending.jsonl` again and marks its line in `failed.jsonl` with `isFinished` 0, which reading skips. Uploads are looked up and asked about again first; Skip leaves them in Failed, and so does a failed lookup, while the rest goes on. Downloads keep their stored answer. Retry all does that for the whole file, also beyond the 128 shown. Once no failed transfer is left, the file is emptied.
 - Closing the app cuts the running copy off, and it starts from zero at the next launch. A download's `.partial` file is replaced then. An upload over 200 MB leaves an unfinished multipart upload in the bucket, which takes up space and isn't listed: a lifecycle rule on the bucket can remove those.
-- Not yet: drag and drop.
 
 ### Fake S3 server
 

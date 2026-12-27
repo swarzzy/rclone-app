@@ -257,9 +257,9 @@ static void xferuiSetQueueError(TransferUi* transferUi, Str32 text)
     transferUi->queueError = error;
 }
 
-// NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending or xferuiGrowPending. An upload gets the
-// local file's size and time of this moment, or from the folder's listing: only that version is sent. A file dated before
-// 1970 is refused: the transfer files keep no negative times.
+// NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending or xferuiGrowPending.
+// An upload gets the local file's size and time of this moment, or from the folder's listing: only that version is sent. A
+// file dated before 1970 is refused: the transfer files keep no negative times.
 static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
 {
     b32 isTooOld = pending.isFromFolder && pending.localModifiedTime <= 0;

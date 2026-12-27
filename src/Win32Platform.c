@@ -403,6 +403,20 @@ void sysSetDropAllowed(b32 isAllowed)
     }
 }
 
+// NOTE: Explorer gives a path of over 260 characters with short 8.3 names ("LONGNA~1.TXT"), and the file would get that name
+// in S3. A path Windows can't look up stays as it is.
+static b32 win32FromDroppedPath(MemoryStack* stack, const wchar_t* path, Str8* out)
+{
+    DWORD longPathSize = GetLongPathNameW(path, NULL, 0); // NOTE: In characters, with the terminator.
+    if (!longPathSize)
+    {
+        return win32FromWide(stack, path, lstrlenW(path), out);
+    }
+    wchar_t* longPath = mmStackPushAligned(stack, longPathSize * sizeof(wchar_t), _Alignof(wchar_t));
+    DWORD longPathLength = longPath ? GetLongPathNameW(path, longPath, longPathSize) : 0;
+    return longPathLength && longPathLength < longPathSize && win32FromWide(stack, longPath, (int)longPathLength, out);
+}
+
 b32 sysTakeDroppedPaths(MemoryStack* stack, Str8** paths, u32* pathCount)
 {
     HDROP drop = g_Win32.drop;
@@ -423,7 +437,7 @@ b32 sysTakeDroppedPaths(MemoryStack* stack, Str8** paths, u32* pathCount)
         if (ok)
         {
             DragQueryFileW(drop, i, widePath, length + 1);
-            ok = win32FromWide(stack, widePath, (int)length, &(*paths)[i]);
+            ok = win32FromDroppedPath(stack, widePath, &(*paths)[i]);
         }
     }
     DragFinish(drop);
