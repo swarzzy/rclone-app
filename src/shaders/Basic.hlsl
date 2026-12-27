@@ -3,35 +3,35 @@ cbuffer Frame : register(b0)
     float2 pixelToClip; // (2 / width, -2 / height)
 };
 
-Texture2D tex : register(t0);
-SamplerState texSampler : register(s0);
+Texture2D sourceTexture : register(t0);
+SamplerState sourceSampler : register(s0);
 
-struct VsIn
+struct VertexInput
 {
     float2 position : POSITION;
     float2 uv : TEXCOORD;
     float4 color : COLOR;
 };
 
-struct VsOut
+struct VertexOutput
 {
     float4 position : SV_Position;
     float2 uv : TEXCOORD;
     float4 color : COLOR;
 };
 
-VsOut vsMain(VsIn input)
+VertexOutput vsMain(VertexInput input)
 {
-    VsOut output;
+    VertexOutput output;
     output.position = float4(input.position * pixelToClip + float2(-1.0, 1.0), 0.0, 1.0);
     output.uv = input.uv;
     output.color = input.color;
     return output;
 }
 
-float4 psMain(VsOut input) : SV_Target
+float4 psMain(VertexOutput input) : SV_Target
 {
-    return tex.Sample(texSampler, input.uv) * input.color;
+    return sourceTexture.Sample(sourceSampler, input.uv) * input.color;
 }
 
 // NOTE: DrawShader_DistanceField, for SDF glyphs and icons: the R channel is 128/255 on the outline and changes by 32/255 per
@@ -39,7 +39,7 @@ float4 psMain(VsOut input) : SV_Target
 // wrong where two edges are closer than a pixel or two (thin stems, corners). Averages 4 samples per pixel in a rotated grid,
 // each with an edge a quarter of a pixel wide: the samples are that far apart on x and y, so an edge on a pixel's border stays
 // sharp.
-float4 psDistanceField(VsOut input) : SV_Target
+float4 psDistanceField(VertexOutput input) : SV_Target
 {
     static const float2 offsets[4] =
     {
@@ -51,14 +51,14 @@ float4 psDistanceField(VsOut input) : SV_Target
     float2 uvPerPixelX = ddx(input.uv);
     float2 uvPerPixelY = ddy(input.uv);
     float2 textureSize;
-    tex.GetDimensions(textureSize.x, textureSize.y);
+    sourceTexture.GetDimensions(textureSize.x, textureSize.y);
     float texelsPerPixel = dot((abs(uvPerPixelX) + abs(uvPerPixelY)) * textureSize, 0.5);
     float width = 0.25 * texelsPerPixel * 32.0 / 255.0;
     float coverage = 0.0;
     for (uint i = 0; i < 4; i += 1)
     {
         float2 uv = input.uv + offsets[i].x * uvPerPixelX + offsets[i].y * uvPerPixelY;
-        float distance = tex.SampleLevel(texSampler, uv, 0.0).r - 128.0 / 255.0;
+        float distance = sourceTexture.SampleLevel(sourceSampler, uv, 0.0).r - 128.0 / 255.0;
         coverage += 0.25 * saturate(distance / width + 0.5);
     }
     // NOTE: We blend sRGB values, which leaves the half-covered pixels of light shapes too dark and of dark ones too heavy, so
@@ -72,9 +72,9 @@ float4 psDistanceField(VsOut input) : SV_Target
 
 // NOTE: psDistanceField as it was before, for comparison (rSetImprovedDistanceFields): one sample, the edge's width from the
 // distance's derivatives, no gamma correction.
-float4 psDistanceFieldOld(VsOut input) : SV_Target
+float4 psDistanceFieldOld(VertexOutput input) : SV_Target
 {
-    float distance = tex.Sample(texSampler, input.uv).r - 128.0 / 255.0;
+    float distance = sourceTexture.Sample(sourceSampler, input.uv).r - 128.0 / 255.0;
     float width = max(length(float2(ddx(distance), ddy(distance))), 1e-5);
     float coverage = saturate(distance / width + 0.5);
     return float4(input.color.rgb, input.color.a * coverage);

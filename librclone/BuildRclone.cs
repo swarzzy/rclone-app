@@ -3,8 +3,8 @@
 //   dotnet run --file librclone/BuildRclone.cs   (from the repo root; --file because of build.csproj)
 //
 // Needs x86_64-w64-mingw32-clang on PATH, cgo's C compiler and linker for the DLL: any clang mingw-w64 toolchain
-// targeting the UCRT, e.g. MSYS2 CLANG64 (pacman -S mingw-w64-clang-x86_64-clang) or llvm-mingw. Downloads pinned portable Go into build/temp/librclone (once) and
-// checks its SHA-256.
+// targeting the UCRT, e.g. MSYS2 CLANG64 (pacman -S mingw-w64-clang-x86_64-clang) or llvm-mingw. Downloads
+// pinned portable Go into build/temp/librclone (once) and checks its SHA-256.
 //
 // The rclone version is the one go.mod requires. Every other module version follows from rclone's own
 // go.mod, and Go checks each download against the public checksum database (sum.golang.org), so the

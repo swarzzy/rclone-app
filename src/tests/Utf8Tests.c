@@ -1,18 +1,18 @@
 // UTF-8 decoding and encoding (Utf8.c).
 
 // NOTE: Decodes all of bytes into out and returns the character count.
-static u32 testUtf8DecodeAll(const char* bytes, uptr size, u32* out, u32 outCount)
+static u32 testUtf8DecodeAll(const char* bytes, uptr size, u32* characters, u32 capacity)
 {
-    Str8 s =
+    Str8 text =
     {
         .data = (u8*)bytes,
         .size = size,
     };
-    uptr at = 0;
+    uptr offset = 0;
     u32 count = 0;
-    while (at < s.size && count < outCount)
+    while (offset < text.size && count < capacity)
     {
-        out[count] = utf8Decode(s, &at);
+        characters[count] = utf8Decode(text, &offset);
         count += 1;
     }
     return count;
@@ -70,32 +70,32 @@ Test(Utf8DecodeStaysInside)
     u8 bytes[] = {0xF0, 0x9F, 0x98, 0x80};
     for (uptr size = 1; size < 4; size += 1)
     {
-        Str8 s =
+        Str8 text =
         {
             .data = bytes,
             .size = size,
         };
-        uptr at = 0;
-        ExpectEq(utf8Decode(s, &at), UTF8_REPLACEMENT);
-        ExpectEq(at, size);
+        uptr offset = 0;
+        ExpectEq(utf8Decode(text, &offset), UTF8_REPLACEMENT);
+        ExpectEq(offset, size);
     }
 
-    // NOTE: Decoding starts at *at, not at 0, and from the middle of a character every continuation byte is U+FFFD.
-    Str8 s =
+    // NOTE: Decoding starts at *offset, not at 0, and from the middle of a character every continuation byte is U+FFFD.
+    Str8 text =
     {
         .data = bytes,
         .size = 4,
     };
-    uptr at = 1;
-    ExpectEq(utf8Decode(s, &at), UTF8_REPLACEMENT);
-    ExpectEq(at, 2);
-    ExpectEq(utf8Decode(s, &at), UTF8_REPLACEMENT);
-    ExpectEq(at, 3);
-    ExpectEq(utf8Decode(s, &at), UTF8_REPLACEMENT);
-    ExpectEq(at, 4);
-    at = 0;
-    ExpectEq(utf8Decode(s, &at), 0x1F600);
-    ExpectEq(at, 4);
+    uptr offset = 1;
+    ExpectEq(utf8Decode(text, &offset), UTF8_REPLACEMENT);
+    ExpectEq(offset, 2);
+    ExpectEq(utf8Decode(text, &offset), UTF8_REPLACEMENT);
+    ExpectEq(offset, 3);
+    ExpectEq(utf8Decode(text, &offset), UTF8_REPLACEMENT);
+    ExpectEq(offset, 4);
+    offset = 0;
+    ExpectEq(utf8Decode(text, &offset), 0x1F600);
+    ExpectEq(offset, 4);
 }
 
 Test(Utf8DecodeBroken)
@@ -132,101 +132,101 @@ Test(Utf8DecodeBroken)
 
 Test(Utf8Encode)
 {
-    u8 out[UTF8_MAX_BYTES] = {0};
-    ExpectEq(utf8Encode('A', out), 1);
-    ExpectEq(out[0], 'A');
-    ExpectEq(utf8Encode(0x20AC, out), 3);
-    Expect(memcmp(out, "\xE2\x82\xAC", 3) == 0);
-    ExpectEq(utf8Encode(0x10FFFF, out), 4);
-    Expect(memcmp(out, "\xF4\x8F\xBF\xBF", 4) == 0);
+    u8 encoded[UTF8_MAX_BYTES] = {0};
+    ExpectEq(utf8Encode('A', encoded), 1);
+    ExpectEq(encoded[0], 'A');
+    ExpectEq(utf8Encode(0x20AC, encoded), 3);
+    Expect(memcmp(encoded, "\xE2\x82\xAC", 3) == 0);
+    ExpectEq(utf8Encode(0x10FFFF, encoded), 4);
+    Expect(memcmp(encoded, "\xF4\x8F\xBF\xBF", 4) == 0);
 
     // NOTE: Both sides of every length change.
-    ExpectEq(utf8Encode(0, out), 1);
-    ExpectEq(out[0], 0);
-    ExpectEq(utf8Encode(0x7F, out), 1);
-    ExpectEq(out[0], 0x7F);
-    ExpectEq(utf8Encode(0x80, out), 2);
-    Expect(memcmp(out, "\xC2\x80", 2) == 0);
-    ExpectEq(utf8Encode(0x7FF, out), 2);
-    Expect(memcmp(out, "\xDF\xBF", 2) == 0);
-    ExpectEq(utf8Encode(0x800, out), 3);
-    Expect(memcmp(out, "\xE0\xA0\x80", 3) == 0);
-    ExpectEq(utf8Encode(0xD7FF, out), 3);
-    Expect(memcmp(out, "\xED\x9F\xBF", 3) == 0);
-    ExpectEq(utf8Encode(0xE000, out), 3);
-    Expect(memcmp(out, "\xEE\x80\x80", 3) == 0);
-    ExpectEq(utf8Encode(0xFFFF, out), 3);
-    Expect(memcmp(out, "\xEF\xBF\xBF", 3) == 0);
-    ExpectEq(utf8Encode(0x10000, out), 4);
-    Expect(memcmp(out, "\xF0\x90\x80\x80", 4) == 0);
+    ExpectEq(utf8Encode(0, encoded), 1);
+    ExpectEq(encoded[0], 0);
+    ExpectEq(utf8Encode(0x7F, encoded), 1);
+    ExpectEq(encoded[0], 0x7F);
+    ExpectEq(utf8Encode(0x80, encoded), 2);
+    Expect(memcmp(encoded, "\xC2\x80", 2) == 0);
+    ExpectEq(utf8Encode(0x7FF, encoded), 2);
+    Expect(memcmp(encoded, "\xDF\xBF", 2) == 0);
+    ExpectEq(utf8Encode(0x800, encoded), 3);
+    Expect(memcmp(encoded, "\xE0\xA0\x80", 3) == 0);
+    ExpectEq(utf8Encode(0xD7FF, encoded), 3);
+    Expect(memcmp(encoded, "\xED\x9F\xBF", 3) == 0);
+    ExpectEq(utf8Encode(0xE000, encoded), 3);
+    Expect(memcmp(encoded, "\xEE\x80\x80", 3) == 0);
+    ExpectEq(utf8Encode(0xFFFF, encoded), 3);
+    Expect(memcmp(encoded, "\xEF\xBF\xBF", 3) == 0);
+    ExpectEq(utf8Encode(0x10000, encoded), 4);
+    Expect(memcmp(encoded, "\xF0\x90\x80\x80", 4) == 0);
 
     // NOTE: What has no UTF-8 form writes U+FFFD.
-    u32 bad[] = {0xD800, 0xDBFF, 0xDC00, 0xDFFF, 0x110000, 0x1FFFFF, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF};
-    for (u32 i = 0; i < ArrayCount(bad); i += 1)
+    u32 invalidCodepoints[] = {0xD800, 0xDBFF, 0xDC00, 0xDFFF, 0x110000, 0x1FFFFF, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF};
+    for (u32 i = 0; i < ArrayCount(invalidCodepoints); i += 1)
     {
-        memset(out, 0, sizeof(out));
-        ExpectEq(utf8Encode(bad[i], out), 3);
-        Expect(memcmp(out, "\xEF\xBF\xBD", 3) == 0);
+        memset(encoded, 0, sizeof(encoded));
+        ExpectEq(utf8Encode(invalidCodepoints[i], encoded), 3);
+        Expect(memcmp(encoded, "\xEF\xBF\xBD", 3) == 0);
     }
 }
 
 // NOTE: Every codepoint survives encode then decode, with the length set by its range.
 Test(Utf8RoundTripAll)
 {
-    u32 failures = 0;
+    u32 failureCount = 0;
     for (u32 codepoint = 0; codepoint <= 0x10FFFF; codepoint += 1)
     {
         if (codepoint >= 0xD800 && codepoint <= 0xDFFF)
         {
             continue;
         }
-        u32 length = 4;
+        u32 encodedSize = 4;
         if (codepoint < 0x80)
         {
-            length = 1;
+            encodedSize = 1;
         }
         else if (codepoint < 0x800)
         {
-            length = 2;
+            encodedSize = 2;
         }
         else if (codepoint < 0x10000)
         {
-            length = 3;
+            encodedSize = 3;
         }
-        u8 out[UTF8_MAX_BYTES] = {0};
-        Str8 s =
+        u8 encoded[UTF8_MAX_BYTES] = {0};
+        Str8 text =
         {
-            .data = out,
-            .size = utf8Encode(codepoint, out),
+            .data = encoded,
+            .size = utf8Encode(codepoint, encoded),
         };
-        uptr at = 0;
-        u32 decoded = utf8Decode(s, &at);
-        if (s.size != length || decoded != codepoint || at != length)
+        uptr offset = 0;
+        u32 decoded = utf8Decode(text, &offset);
+        if (text.size != encodedSize || decoded != codepoint || offset != encodedSize)
         {
-            failures += 1;
+            failureCount += 1;
         }
     }
-    ExpectEq(failures, 0);
+    ExpectEq(failureCount, 0);
 }
 
 // NOTE: Decodes s and checks every step: it moves forward and stays inside s, and a character it returns is spelled
 // exactly as utf8Encode spells it, so no overlong or other non-canonical form gets through. Returns 1 when all hold.
-static b32 testUtf8Canonical(Str8 s)
+static b32 testIsUtf8Canonical(Str8 text)
 {
-    uptr at = 0;
-    while (at < s.size)
+    uptr offset = 0;
+    while (offset < text.size)
     {
-        uptr start = at;
-        u32 codepoint = utf8Decode(s, &at);
-        if (at <= start || at > s.size)
+        uptr startOffset = offset;
+        u32 codepoint = utf8Decode(text, &offset);
+        if (offset <= startOffset || offset > text.size)
         {
             return 0;
         }
-        u8 out[UTF8_MAX_BYTES] = {0};
-        u32 length = utf8Encode(codepoint, out);
-        b32 same = at - start == length && memcmp(out, s.data + start, length) == 0;
+        u8 encoded[UTF8_MAX_BYTES] = {0};
+        u32 encodedSize = utf8Encode(codepoint, encoded);
+        b32 isSame = offset - startOffset == encodedSize && memcmp(encoded, text.data + startOffset, encodedSize) == 0;
         // NOTE: A U+FFFD that stands for broken bytes is the only character not spelled by its own bytes.
-        if (!same && codepoint != UTF8_REPLACEMENT)
+        if (!isSame && codepoint != UTF8_REPLACEMENT)
         {
             return 0;
         }
@@ -240,50 +240,50 @@ static b32 testUtf8Canonical(Str8 s)
 Test(Utf8DecodeAllShortStrings)
 {
     u8 bytes[4] = {0};
-    Str8 s =
+    Str8 text =
     {
         .data = bytes,
     };
-    u32 failures = 0;
-    for (u32 a = 0; a < 256; a += 1)
+    u32 failureCount = 0;
+    for (u32 firstByte = 0; firstByte < 256; firstByte += 1)
     {
-        bytes[0] = (u8)a;
-        s.size = 1;
-        failures += !testUtf8Canonical(s);
-        for (u32 b = 0; b < 256; b += 1)
+        bytes[0] = (u8)firstByte;
+        text.size = 1;
+        failureCount += !testIsUtf8Canonical(text);
+        for (u32 secondByte = 0; secondByte < 256; secondByte += 1)
         {
-            bytes[1] = (u8)b;
-            s.size = 2;
-            failures += !testUtf8Canonical(s);
-            for (u32 c = 0; c < 256; c += 1)
+            bytes[1] = (u8)secondByte;
+            text.size = 2;
+            failureCount += !testIsUtf8Canonical(text);
+            for (u32 thirdByte = 0; thirdByte < 256; thirdByte += 1)
             {
-                bytes[2] = (u8)c;
-                s.size = 3;
-                failures += !testUtf8Canonical(s);
+                bytes[2] = (u8)thirdByte;
+                text.size = 3;
+                failureCount += !testIsUtf8Canonical(text);
             }
         }
     }
 
     static const u8 edges[] = {0x00, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xFF};
-    s.size = 4;
-    for (u32 a = 0xF0; a <= 0xF4; a += 1)
+    text.size = 4;
+    for (u32 firstByte = 0xF0; firstByte <= 0xF4; firstByte += 1)
     {
-        bytes[0] = (u8)a;
-        for (u32 b = 0; b < 256; b += 1)
+        bytes[0] = (u8)firstByte;
+        for (u32 secondByte = 0; secondByte < 256; secondByte += 1)
         {
-            bytes[1] = (u8)b;
-            for (u32 c = 0; c < 256; c += 1)
+            bytes[1] = (u8)secondByte;
+            for (u32 thirdByte = 0; thirdByte < 256; thirdByte += 1)
             {
-                bytes[2] = (u8)c;
-                for (u32 d = 0; d < ArrayCount(edges); d += 1)
+                bytes[2] = (u8)thirdByte;
+                for (u32 edgeIndex = 0; edgeIndex < ArrayCount(edges); edgeIndex += 1)
                 {
-                    bytes[3] = edges[d];
-                    failures += !testUtf8Canonical(s);
+                    bytes[3] = edges[edgeIndex];
+                    failureCount += !testIsUtf8Canonical(text);
                 }
             }
         }
     }
-    ExpectEq(failures, 0);
+    ExpectEq(failureCount, 0);
 }
 
 #undef R
@@ -293,24 +293,24 @@ Test(Utf8Str32Conversions)
     static u8 memory[1024];
     MemoryStack stack = mmStackCreate(memory, sizeof(memory));
     Str8 text = Str8Lit("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
-    Str32 wide = utf8ToStr32(&stack, text);
-    Require(wide.size == 4);
-    ExpectEq(wide.data[0], 'a');
-    ExpectEq(wide.data[1], 0xE9);
-    ExpectEq(wide.data[2], 0x20AC);
-    ExpectEq(wide.data[3], 0x1F600);
+    Str32 characters = utf8ToStr32(&stack, text);
+    Require(characters.size == 4);
+    ExpectEq(characters.data[0], 'a');
+    ExpectEq(characters.data[1], 0xE9);
+    ExpectEq(characters.data[2], 0x20AC);
+    ExpectEq(characters.data[3], 0x1F600);
     // NOTE: Str32Lit gives the same characters (the source is compiled as UTF-8).
     Str32 literal = Str32Lit("aé€😀");
-    Expect(literal.size == wide.size && memcmp(literal.data, wide.data, wide.size * sizeof(u32)) == 0);
-    Str8 back = utf8FromStr32(&stack, wide);
-    Expect(back.size == text.size && memcmp(back.data, text.data, text.size) == 0);
+    Expect(literal.size == characters.size && memcmp(literal.data, characters.data, characters.size * sizeof(u32)) == 0);
+    Str8 roundTrip = utf8FromStr32(&stack, characters);
+    Expect(roundTrip.size == text.size && memcmp(roundTrip.data, text.data, text.size) == 0);
     // NOTE: Broken UTF-8 comes back as U+FFFD.
     Str32 broken = utf8ToStr32(&stack, Str8Lit("a\x80"));
     Require(broken.size == 2);
     ExpectEq(broken.data[1], UTF8_REPLACEMENT);
     // NOTE: A full stack gives size 0.
-    MemoryStack tiny = mmStackCreate(memory, 2);
-    ExpectEq(utf8ToStr32(&tiny, text).size, 0);
+    MemoryStack tinyStack = mmStackCreate(memory, 2);
+    ExpectEq(utf8ToStr32(&tinyStack, text).size, 0);
 }
 
 Test(Utf8TextForLog)
@@ -328,7 +328,7 @@ Test(Utf8TextForLog)
         .data = euros,
         .size = UTF8_TEXT_MAX,
     };
-    Utf8Text cut = utf8Text(tooLong);
-    uptr fits = (UTF8_TEXT_MAX - 1) / 3;
-    ExpectEq(strlen(cut.data), fits * 3);
+    Utf8Text cutText = utf8Text(tooLong);
+    uptr fittingCount = (UTF8_TEXT_MAX - 1) / 3;
+    ExpectEq(strlen(cutText.data), fittingCount * 3);
 }

@@ -26,24 +26,28 @@ typedef struct S3FixtureObject
 static b32 s3ReadLine(FILE* fixture, S3FixtureObject* object, const char** error)
 {
     char* line = object->line;
-    if (!fgets(line, sizeof(object->line), fixture))
+    char* readLine = fgets(line, sizeof(object->line), fixture);
+    if (!readLine)
     {
         *error = ferror(fixture) ? "can't read the fixture" : 0;
         return 0;
     }
+
     object->lineNumber += 1;
     char* end = 0;
     unsigned long long size = strtoull(line, &end, 10);
     // NOTE: WinHTTP sends at most 4 GB in one request.
-    if (line[0] < '0' || line[0] > '9' || *end != ' ' || size > 0xffffffffull)
+    if (line[0] < '0' || line[0] > '9' || *end != ' ' || size > UINT32_MAX)
     {
         *error = "a line doesn't start with a size in bytes and a space";
         return 0;
     }
+
     char* at = end + 1;
     uptr length = strcspn(at, "\r\n");
     // NOTE: A line longer than the buffer would be read as two records.
-    if (!at[length] && !feof(fixture))
+    b32 isLineCut = !at[length] && !feof(fixture);
+    if (isLineCut)
     {
         *error = "a line is too long";
         return 0;
@@ -90,9 +94,10 @@ static b32 s3ReadLine(FILE* fixture, S3FixtureObject* object, const char** error
         *error = "a path isn't bucket/path";
         return 0;
     }
+
     char* number = strstr(at, "{n}");
-    b32 numberMissing = object->count > 1 && !number;
-    if (numberMissing || (number && number < slash))
+    b32 isNumberMissing = object->count > 1 && !number;
+    if (isNumberMissing || (number && number < slash))
     {
         *error = "count needs {n} in the path, after the bucket";
         return 0;
@@ -107,9 +112,13 @@ static b32 s3ReadLine(FILE* fixture, S3FixtureObject* object, const char** error
 // Returns 0 at EOF or on a bad line (*error and object->lineNumber say why and where).
 static b32 s3ReadObject(FILE* fixture, S3FixtureObject* object, const char** error)
 {
-    if (object->done == object->count && !s3ReadLine(fixture, object, error))
+    if (object->done == object->count)
     {
-        return 0;
+        b32 isLineRead = s3ReadLine(fixture, object, error);
+        if (!isLineRead)
+        {
+            return 0;
+        }
     }
 
     // NOTE: Every {n} becomes the copy number, from 1.

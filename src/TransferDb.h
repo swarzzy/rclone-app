@@ -31,7 +31,7 @@ typedef struct TransferRecord
     uptr size;
     uptr lineOffset; // NOTE: Its line in the file it was read from.
     RemoteVersion replacedVersion; // NOTE: Uploads: what S3 held when the user chose the file, zeroed when nothing.
-    i64 localModifiedTime; // NOTE: Uploads: Unix time in 100 ns, when the user chose the file, like size. 0 when unknown.
+    i64 localModifiedTime100ns; // NOTE: Uploads: Unix time in 100 ns, when the user chose the file, like size. 0 when unknown.
     b32 isFinished; // NOTE: In pending: moved to done or failed, or canceled. In failed: 0 once it was retried.
     TransferDirection direction;
     RemoteExisting existing;
@@ -41,6 +41,7 @@ typedef struct TransferRecord
     u32 errorSize;
     u8 text[TDB_RECORD_TEXT_SIZE]; // NOTE: UTF-8: the remote path, the local path, then the error.
 } TransferRecord;
+
 _Static_assert(sizeof(TransferRecord) == Kilobytes(4), "TDB_RECORD_TEXT_SIZE must fill the record");
 
 typedef struct TransferDb
@@ -67,7 +68,7 @@ Str8 tdbGetLocalPath(const TransferRecord* record);
 Str8 tdbGetError(const TransferRecord* record);
 // 0 when tdbSetRecordTexts fails or the write failed.
 b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, RemoteExisting existing,
-    RemoteVersion replacedVersion, Str32 remoteName, Str32 remotePath, Str32 localPath, uptr size, i64 localModifiedTime);
+    RemoteVersion replacedVersion, Str32 remoteName, Str32 remotePath, Str32 localPath, uptr size, i64 localModifiedTime100ns);
 // 0 when every line was read, or on a file error (hasReadError). Skips finished and malformed lines.
 b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
 // Move a record tdbReadNextPending returned. A failure sets hasWriteError.
@@ -83,12 +84,12 @@ void tdbClearFailed(TransferDb* db);
 // The failed transfer at or after *offset, oldest first, and moves *offset past it. 0 at the end, or on a file error
 // (hasReadError). Skips retried and malformed lines.
 b32 tdbReadNextFailed(TransferDb* db, uptr* offset, MemoryStack* scratch, TransferRecord* record);
-// Take the one at lineOffset out of failed. Append it to pending first: a crash in between leaves it in both files. A failure
-// sets hasWriteError.
+// Take the one at lineOffset out of failed. Append it to pending first: a crash in between leaves it in both files.
+// A failure sets hasWriteError.
 void tdbRemoveFailed(TransferDb* db, uptr lineOffset);
 // Empties failed when every transfer in it was retried.
 void tdbTrimFailed(TransferDb* db, MemoryStack* scratch);
-// Fill records with the last transfers of a file but the retried ones, newest first, and return how many: at most maxRecordCount, and only
-// those in the file's last TDB_LATEST_READ_SIZE bytes. Skip malformed lines (hasReadError).
+// Fill records with the last transfers of a file but the retried ones, newest first, and return how many: at most
+// maxRecordCount, and only those in the file's last TDB_LATEST_READ_SIZE bytes. Skip malformed lines (hasReadError).
 u32 tdbReadLatestDone(TransferDb* db, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount);
 u32 tdbReadLatestFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* records, u32 maxRecordCount);

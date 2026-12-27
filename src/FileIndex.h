@@ -35,7 +35,7 @@ typedef struct FileIndexEntry
 {
     uptr pathOffset; // NOTE: Bytes from the start of pathText.
     uptr size; // NOTE: Bytes; 0 for a directory.
-    i64 modifiedTime; // NOTE: Unix time, seconds; 0 for a directory.
+    i64 modifiedTimeSeconds; // NOTE: Unix time, seconds; 0 for a directory.
     u32 pathLength; // NOTE: Characters. The full path.
     b32 isDir;
     b32 isSelected; // NOTE: The UI's selection; sorting keeps it.

@@ -21,13 +21,13 @@
 static b32 fakeCall(RcloneLibrary* rclone, const char* method, const char* input)
 {
     RcloneRpcResult result = rclone->rpc((char*)method, (char*)input);
-    b32 ok = result.status == 200;
-    if (!ok)
+    b32 isSuccessful = result.status == HTTP_STATUS_OK;
+    if (!isSuccessful)
     {
         printf("rclone %s failed: %s\n", method, result.output);
     }
     rclone->freeString(result.output);
-    return ok;
+    return isSuccessful;
 }
 
 #define FAKE_RELAY_BUFFER_SIZE 65536
@@ -44,7 +44,7 @@ typedef struct FakeRelay
 } FakeRelay;
 
 // NOTE: Copies one direction until the sender closes, then passes the close on.
-static DWORD WINAPI fakeRelay(void* parameter)
+static DWORD WINAPI fakeCopyDirection(void* parameter)
 {
     FakeRelay* relay = parameter;
     char buffer[FAKE_RELAY_BUFFER_SIZE];
@@ -69,12 +69,13 @@ static DWORD WINAPI fakeRelay(void* parameter)
             sentSize += size;
         }
     }
+
     shutdown(relay->to, SD_SEND);
     return 0;
 }
 
 // NOTE: One client connection: requests go to serve s3 delayed, replies come back at once.
-static DWORD WINAPI fakeRelayConnection(void* parameter)
+static DWORD WINAPI fakeRunConnection(void* parameter)
 {
     SOCKET client = (SOCKET)parameter;
     SOCKET server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -84,7 +85,9 @@ static DWORD WINAPI fakeRelayConnection(void* parameter)
         .sin_port = htons((u16)g_ServePort),
     };
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (server != INVALID_SOCKET && connect(server, (struct sockaddr*)&address, sizeof(address)) == 0)
+
+    b32 isConnected = server != INVALID_SOCKET && connect(server, (struct sockaddr*)&address, sizeof(address)) == 0;
+    if (isConnected)
     {
         FakeRelay requests =
         {
@@ -97,14 +100,15 @@ static DWORD WINAPI fakeRelayConnection(void* parameter)
             .from = server,
             .to = client,
         };
-        HANDLE replyThread = CreateThread(0, 0, fakeRelay, &replies, 0, 0);
+        HANDLE replyThread = CreateThread(0, 0, fakeCopyDirection, &replies, 0, 0);
         if (replyThread)
         {
-            fakeRelay(&requests);
+            fakeCopyDirection(&requests);
             WaitForSingleObject(replyThread, INFINITE);
             CloseHandle(replyThread);
         }
     }
+
     if (server != INVALID_SOCKET)
     {
         closesocket(server);
@@ -116,19 +120,25 @@ static DWORD WINAPI fakeRelayConnection(void* parameter)
 // NOTE: Returns INVALID_SOCKET when the port can't be listened on.
 static SOCKET fakeListen(u32 port)
 {
-    WSADATA data;
-    SOCKET listener = WSAStartup(MAKEWORD(2, 2), &data) == 0 ? socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) : INVALID_SOCKET;
+    WSADATA data = {0};
+    b32 hasSockets = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    SOCKET listener = hasSockets ? socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) : INVALID_SOCKET;
     struct sockaddr_in address =
     {
         .sin_family = AF_INET,
         .sin_port = htons((u16)port),
     };
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (listener != INVALID_SOCKET && (bind(listener, (struct sockaddr*)&address, sizeof(address)) != 0 ||
-        listen(listener, SOMAXCONN) != 0))
+
+    if (listener != INVALID_SOCKET)
     {
-        closesocket(listener);
-        listener = INVALID_SOCKET;
+        b32 isListening = bind(listener, (struct sockaddr*)&address, sizeof(address)) == 0 &&
+            listen(listener, SOMAXCONN) == 0;
+        if (!isListening)
+        {
+            closesocket(listener);
+            listener = INVALID_SOCKET;
+        }
     }
     return listener;
 }
@@ -143,7 +153,7 @@ static void fakeRunRelay(SOCKET listener)
         {
             continue;
         }
-        HANDLE thread = CreateThread(0, 0, fakeRelayConnection, (void*)client, 0, 0);
+        HANDLE thread = CreateThread(0, 0, fakeRunConnection, (void*)client, 0, 0);
         if (thread)
         {
             CloseHandle(thread);
@@ -159,7 +169,7 @@ int main(int argCount, char** args)
 {
     char* end = 0;
     unsigned long portArgument = argCount == 3 || argCount == 4 ? strtoul(args[2], &end, 10) : 0;
-    b32 isValid = portArgument != 0 && portArgument <= 65535 && !*end;
+    b32 isValid = portArgument != 0 && portArgument <= UINT16_MAX && !*end;
     u32 port = (u32)portArgument;
     if (isValid && argCount == 4)
     {
@@ -173,6 +183,7 @@ int main(int argCount, char** args)
         printf("Usage: s3-fake-server.exe <fixture> <port> [delayMs]\n");
         return 1;
     }
+
     FILE* fixture = fopen(args[1], "rb");
     if (!fixture)
     {
@@ -192,9 +203,11 @@ int main(int argCount, char** args)
         printf("Can't load librclone.dll from next to the exe\n");
         return 1;
     }
+
     // NOTE: No config file: serving :memory: needs no remote, and the user's rclone.conf stays untouched.
     // rclone logs to stderr.
-    if (!fakeCall(&rclone, "config/setpath", "{\"path\": \"\"}"))
+    b32 isPathSet = fakeCall(&rclone, "config/setpath", "{\"path\": \"\"}");
+    if (!isPathSet)
     {
         return 1;
     }
@@ -208,7 +221,9 @@ int main(int argCount, char** args)
         g_ServePort);
     RcloneRpcResult started = rclone.rpc("serve/start", start);
     const char* addressText = started.output ? strstr(started.output, "\"addr\": \"127.0.0.1:") : 0;
-    if (started.status != 200 || !addressText || sscanf(addressText, "\"addr\": \"127.0.0.1:%u", &g_ServePort) != 1)
+    b32 isServing = started.status == HTTP_STATUS_OK && addressText &&
+        sscanf(addressText, "\"addr\": \"127.0.0.1:%u", &g_ServePort) == 1;
+    if (!isServing)
     {
         printf("rclone serve/start failed: %s\n", started.output);
         return 1;
@@ -222,6 +237,7 @@ int main(int argCount, char** args)
         printf("Can't connect to 127.0.0.1:%u\n", g_ServePort);
         return 1;
     }
+
     S3FixtureObject object = {0};
     const char* error = 0;
     u32 count = 0;
@@ -234,6 +250,7 @@ int main(int argCount, char** args)
         printf("%s, line %u: %s\n", args[1], object.lineNumber, error);
         return 1;
     }
+
     WinHttpCloseHandle(connection);
     WinHttpCloseHandle(session);
     fclose(fixture);
@@ -245,6 +262,7 @@ int main(int argCount, char** args)
         printf("Can't listen on 127.0.0.1:%u\n", port);
         return 1;
     }
+
     printf("Serving %u objects from %s at http://127.0.0.1:%u, %u ms delay. Ctrl+C stops.\n", count, args[1], port,
         g_RelayDelayMs);
     fflush(stdout);

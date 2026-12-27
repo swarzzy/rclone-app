@@ -3,7 +3,7 @@
 #include "Platform.h"
 
 b32 ovlInit(void);
-b32 ovlUpdate(SysInput* input, f32 dt);
+b32 ovlUpdate(SysInput* input, f32 deltaSeconds);
 void ovlBuild(void);
 void ovlRender(void);
 // NOTE: Shows the overlay and returns the UI that receives script input and dumps.

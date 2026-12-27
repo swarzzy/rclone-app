@@ -30,6 +30,8 @@
 #pragma warning(pop)
 #endif
 
+#define SVG_DPI 96.0f
+
 int main(int argCount, char** args)
 {
     int height = argCount == 4 ? atoi(args[3]) : 0;
@@ -39,7 +41,7 @@ int main(int argCount, char** args)
         return 1;
     }
 
-    NSVGimage* svg = nsvgParseFromFile(args[1], "px", 96.0f);
+    NSVGimage* svg = nsvgParseFromFile(args[1], "px", SVG_DPI);
     if (!svg || !svg->shapes)
     {
         printf("Can't read %s, or it has no shapes nanosvg knows\n", args[1]);

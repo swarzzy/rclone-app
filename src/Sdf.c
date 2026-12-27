@@ -7,12 +7,13 @@
 
 #define SDF_DOWNSCALE 16 // NOTE: Image pixels per distance field texel, on each axis.
 #define SDF_PADDING 8 // NOTE: Texels added on each side: the UI atlas's UI_SPRITE_PADDING.
+#define SDF_INSIDE_ALPHA 128
 #define SDF_RANGE (128 / RENDER_DISTANCE_PER_TEXEL * SDF_DOWNSCALE) // NOTE: Image pixels; a byte holds no larger distance.
 
-// NOTE: The shape is where alpha is at least 128; its colors don't matter.
+// NOTE: The shape is where alpha is at least SDF_INSIDE_ALPHA; its colors don't matter.
 static b32 sdfIsInside(const u8* rgba, i32 width, i32 height, i32 x, i32 y)
 {
-    return x >= 0 && x < width && y >= 0 && y < height && rgba[(y * width + x) * 4 + 3] >= 128;
+    return x >= 0 && x < width && y >= 0 && y < height && rgba[(y * width + x) * 4 + 3] >= SDF_INSIDE_ALPHA;
 }
 
 // NOTE: rgba is 4 bytes per pixel. The sides must be multiples of SDF_DOWNSCALE. The field is one byte per texel, as
@@ -25,7 +26,8 @@ static u8* sdfCreateField(const u8* rgba, i32 width, i32 height, i32* fieldWidth
     u8* field = malloc((uptr)*fieldWidth * *fieldHeight);
     for (i32 texel = 0; texel < *fieldWidth * *fieldHeight; texel += 1)
     {
-        // NOTE: The texel's center, a corner between four image pixels. Finds the nearest pixel on the other side of the outline.
+        // NOTE: The texel's center, a corner between four image pixels. Finds the nearest pixel on the other side of the
+        // outline.
         i32 centerX = (texel % *fieldWidth - SDF_PADDING) * SDF_DOWNSCALE + SDF_DOWNSCALE / 2;
         i32 centerY = (texel / *fieldWidth - SDF_PADDING) * SDF_DOWNSCALE + SDF_DOWNSCALE / 2;
         b32 isCenterInside = sdfIsInside(rgba, width, height, centerX, centerY);

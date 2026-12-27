@@ -39,12 +39,15 @@ static b32 uiAddSprite(Image image, Sprite* sprite)
     }
 
     DrawRect rect = {0};
-    while (!atlAdd(&g_UiAtlas.atlas, UI_SPRITE_IMAGE_SIZE, UI_SPRITE_IMAGE_SIZE, distances, &rect))
+    b32 isAdded = atlAdd(&g_UiAtlas.atlas, UI_SPRITE_IMAGE_SIZE, UI_SPRITE_IMAGE_SIZE, distances, &rect);
+    while (!isAdded)
     {
-        if (!atlGrow(&g_UiAtlas.atlas))
+        b32 hasGrown = atlGrow(&g_UiAtlas.atlas);
+        if (!hasGrown)
         {
             return 0;
         }
+        isAdded = atlAdd(&g_UiAtlas.atlas, UI_SPRITE_IMAGE_SIZE, UI_SPRITE_IMAGE_SIZE, distances, &rect);
     }
 
     Sprite result =
@@ -88,6 +91,7 @@ static void uiLoadSprites(MemoryStack* stack, MemoryStack* scratch, Str8 exeDire
             .size = sizeof(g_DebugWindowClosePng),
         },
     };
+
     for (u32 i = UiSprite_None + 1; i < UiSprite_Count; i += 1)
     {
         MemoryStackMark mark = mmStackGetMarkNamed(stack, "UI sprite");
@@ -104,11 +108,13 @@ static void uiLoadSprites(MemoryStack* stack, MemoryStack* scratch, Str8 exeDire
                 .data = (u8*)names[i],
                 .size = strlen(names[i]),
             };
-            Str8 path = str8Concat(stack, str8Concat(stack, exeDirectory, Str8Lit("assets/icons/")), name);
+            Str8 iconDirectory = str8Concat(stack, exeDirectory, Str8Lit("assets/icons/"));
+            Str8 path = str8Concat(stack, iconDirectory, name);
             isDecoded = path.data && imgLoadPng(stack, scratch, path, &image);
         }
 
-        if (!isDecoded || !uiAddSprite(image, &g_UiAtlas.sprites[i]))
+        b32 isLoaded = isDecoded && uiAddSprite(image, &g_UiAtlas.sprites[i]);
+        if (!isLoaded)
         {
             LogError("can't load the icon %s", names[i] ? names[i] : "compiled into the exe");
         }
@@ -118,7 +124,8 @@ static void uiLoadSprites(MemoryStack* stack, MemoryStack* scratch, Str8 exeDire
 
 void uiLoadAtlas(MemoryStack* stack, MemoryStack* scratch, Str8 exeDirectory)
 {
-    if (!atlCreate(&g_UiAtlas.atlas, "UI atlas", UI_ATLAS_WIDTH, UI_ATLAS_HEIGHT, UI_MAX_ATLAS_HEIGHT))
+    b32 isCreated = atlCreate(&g_UiAtlas.atlas, "UI atlas", UI_ATLAS_WIDTH, UI_ATLAS_HEIGHT, UI_MAX_ATLAS_HEIGHT);
+    if (!isCreated)
     {
         LogError("can't create the UI atlas");
         return;

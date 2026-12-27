@@ -9,31 +9,33 @@
 
 // Included by Win32Platform.c and the unit tests.
 
-// Pushes a NUL-terminated UTF-16 copy of s with room for extraChars more characters. Returns 0
+// Pushes a NUL-terminated UTF-16 copy of text with room for extraCharCount more characters. Returns 0
 // on invalid UTF-8 or when the stack is full.
-static wchar_t* win32ToWide(MemoryStack* stack, Str8 s, u32 extraChars)
+static wchar_t* win32ToWide(MemoryStack* stack, Str8 text, u32 extraCharCount)
 {
     int count = 0;
-    if (s.size > 0)
+    if (text.size > 0)
     {
-        if (s.size > INT_MAX)
+        if (text.size > INT_MAX)
         {
             return 0;
         }
-        count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (char*)s.data, (int)s.size, NULL, 0);
+        count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (char*)text.data, (int)text.size, NULL, 0);
         if (count == 0)
         {
             return 0;
         }
     }
-    wchar_t* wide = mmStackPushAligned(stack, ((uptr)count + extraChars + 1) * sizeof(wchar_t), sizeof(wchar_t));
+
+    wchar_t* wide = mmStackPushAligned(stack, ((uptr)count + extraCharCount + 1) * sizeof(wchar_t), sizeof(wchar_t));
     if (!wide)
     {
         return 0;
     }
+
     if (count > 0)
     {
-        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (char*)s.data, (int)s.size, wide, count);
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (char*)text.data, (int)text.size, wide, count);
     }
     wide[count] = 0;
     return wide;
@@ -64,14 +66,16 @@ SysReadFileResult sysReadFile(MemoryStack* stack, Str8 path)
         return result;
     }
 
-    LARGE_INTEGER size;
-    if (GetFileSizeEx(file, &size) && size.QuadPart >= 0 && size.QuadPart <= 0xFFFFFFFF)
+    LARGE_INTEGER size = {0};
+    b32 isSizeValid = GetFileSizeEx(file, &size) && size.QuadPart >= 0 && size.QuadPart <= UINT32_MAX;
+    if (isSizeValid)
     {
         uptr fileSize = (uptr)size.QuadPart;
         mmStackGetMarkNamed(stack, "file buffer");
         u8* data = mmStackPushAligned(stack, fileSize, 1);
         DWORD bytesRead = 0;
-        if (!fileSize || (data && ReadFile(file, data, (DWORD)fileSize, &bytesRead, NULL) && bytesRead == fileSize))
+        b32 isDataRead = !fileSize || (data && ReadFile(file, data, (DWORD)fileSize, &bytesRead, NULL) && bytesRead == fileSize);
+        if (isDataRead)
         {
             result.data.data = data;
             result.data.size = fileSize;
@@ -83,6 +87,7 @@ SysReadFileResult sysReadFile(MemoryStack* stack, Str8 path)
     {
         mmStackRewind(stack, mark);
     }
+
     return result;
 }
 
@@ -90,15 +95,16 @@ SysFile sysOpenFile(MemoryStack* scratch, Str8 path)
 {
     SysFile result = {0};
     MemoryStackMark mark = mmStackGetMark(scratch);
-    wchar_t* name = win32ToWide(scratch, path, 0);
-    if (name)
+    wchar_t* widePath = win32ToWide(scratch, path, 0);
+    if (widePath)
     {
-        HANDLE handle = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL,
+        HANDLE handle = CreateFileW(widePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL,
             OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (handle != INVALID_HANDLE_VALUE)
         {
-            LARGE_INTEGER size;
-            if (GetFileSizeEx(handle, &size))
+            LARGE_INTEGER size = {0};
+            b32 isSizeKnown = GetFileSizeEx(handle, &size);
+            if (isSizeKnown)
             {
                 result.handle = handle;
                 result.size = (uptr)size.QuadPart;
@@ -109,6 +115,7 @@ SysFile sysOpenFile(MemoryStack* scratch, Str8 path)
             }
         }
     }
+
     mmStackRewind(scratch, mark);
     return result;
 }
@@ -125,9 +132,11 @@ void sysCloseFile(SysFile* file)
 
 SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path)
 {
-    static const i64 FILETIME_UNIX_EPOCH = 116444736000000000; // NOTE: 1970 in 100 ns since 1601.
+    static const i64 UNIX_EPOCH_FILETIME_100NS = 116444736000000000; // NOTE: 1970 in 100 ns since 1601.
+
     SysFileInfo info = {0};
     MemoryStackMark mark = mmStackGetMark(scratch);
+
     // NOTE: Windows takes a path of over 260 characters only behind "\\?\" (a network share's: "\\?\UNC\pc\share"), and there
     // only with "\".
     b32 isShare = path.size > 2 && path.data[0] == '\\' && path.data[1] == '\\';
@@ -142,6 +151,7 @@ SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path)
     {
         fullPath.data[i] = fullPath.data[i] == '/' ? '\\' : fullPath.data[i];
     }
+
     wchar_t* widePath = win32ToWide(scratch, fullPath, 0);
     WIN32_FILE_ATTRIBUTE_DATA attributes = {0};
     b32 isFound = widePath ? GetFileAttributesExW(widePath, GetFileExInfoStandard, &attributes) : 0;
@@ -151,7 +161,7 @@ SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path)
         info.doesExist = !info.isFolder;
         info.size = info.isFolder ? 0 : ((uptr)attributes.nFileSizeHigh << 32) | attributes.nFileSizeLow;
         FILETIME time = attributes.ftLastWriteTime;
-        info.modifiedTime = (i64)(((u64)time.dwHighDateTime << 32) | time.dwLowDateTime) - FILETIME_UNIX_EPOCH;
+        info.modifiedTime100ns = (i64)(((u64)time.dwHighDateTime << 32) | time.dwLowDateTime) - UNIX_EPOCH_FILETIME_100NS;
     }
     mmStackRewind(scratch, mark);
     return info;
@@ -159,7 +169,7 @@ SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path)
 
 static b32 win32Seek(SysFile file, uptr offset)
 {
-    LARGE_INTEGER position;
+    LARGE_INTEGER position = {0};
     position.QuadPart = (i64)offset;
     return file.handle && offset <= file.size && SetFilePointerEx(file.handle, position, NULL, FILE_BEGIN);
 }
@@ -186,7 +196,8 @@ b32 sysWriteAt(SysFile file, uptr offset, Str8 data)
 
 b32 sysAppendFile(SysFile* file, Str8 data)
 {
-    if (!win32WriteAt(*file, file->size, data))
+    b32 isWritten = win32WriteAt(*file, file->size, data);
+    if (!isWritten)
     {
         return 0;
     }
@@ -196,7 +207,8 @@ b32 sysAppendFile(SysFile* file, Str8 data)
 
 b32 sysTruncateFile(SysFile* file, uptr size)
 {
-    if (!win32Seek(*file, size) || !SetEndOfFile(file->handle))
+    b32 isTruncated = win32Seek(*file, size) && SetEndOfFile(file->handle);
+    if (!isTruncated)
     {
         return 0;
     }
@@ -244,8 +256,10 @@ b32 sysProtectText(MemoryStack* stack, Str8 text, Str8* protectedText)
         .cbData = sizeof(appIdBytes),
         .pbData = appIdBytes,
     };
+
     DATA_BLOB encrypted = {0};
-    if (!CryptProtectData(&plain, NULL, &appId, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &encrypted))
+    b32 isEncrypted = CryptProtectData(&plain, NULL, &appId, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &encrypted);
+    if (!isEncrypted)
     {
         LogError("CryptProtectData failed: %u", (u32)GetLastError());
         return 0;
@@ -254,16 +268,16 @@ b32 sysProtectText(MemoryStack* stack, Str8 text, Str8* protectedText)
     // NOTE: The first call's length includes the NUL, the second's doesn't.
     DWORD length = 0;
     DWORD format = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
-    b32 ok = CryptBinaryToStringA(encrypted.pbData, encrypted.cbData, format, NULL, &length);
-    char* base64 = ok ? mmStackPush(stack, length) : 0;
-    ok = base64 && CryptBinaryToStringA(encrypted.pbData, encrypted.cbData, format, base64, &length);
+    b32 isEncoded = CryptBinaryToStringA(encrypted.pbData, encrypted.cbData, format, NULL, &length);
+    char* base64 = isEncoded ? mmStackPush(stack, length) : 0;
+    isEncoded = base64 && CryptBinaryToStringA(encrypted.pbData, encrypted.cbData, format, base64, &length);
     LocalFree(encrypted.pbData);
-    if (ok)
+    if (isEncoded)
     {
         protectedText->data = (u8*)base64;
         protectedText->size = length;
     }
-    return ok;
+    return isEncoded;
 }
 
 b32 sysUnprotectText(MemoryStack* stack, Str8 protectedText, Str8* text)
@@ -277,13 +291,16 @@ b32 sysUnprotectText(MemoryStack* stack, Str8 protectedText, Str8* text)
     const char* base64 = (const char*)protectedText.data;
     DWORD base64Length = (DWORD)protectedText.size;
     DATA_BLOB encrypted = {0};
-    if (!CryptStringToBinaryA(base64, base64Length, CRYPT_STRING_BASE64, NULL, &encrypted.cbData, NULL, NULL))
+    b32 isSizeKnown = CryptStringToBinaryA(base64, base64Length, CRYPT_STRING_BASE64, NULL, &encrypted.cbData, NULL, NULL);
+    if (!isSizeKnown)
     {
         return 0;
     }
+
     encrypted.pbData = mmStackPush(stack, encrypted.cbData);
-    if (!encrypted.pbData ||
-        !CryptStringToBinaryA(base64, base64Length, CRYPT_STRING_BASE64, encrypted.pbData, &encrypted.cbData, NULL, NULL))
+    b32 isDecoded = encrypted.pbData &&
+        CryptStringToBinaryA(base64, base64Length, CRYPT_STRING_BASE64, encrypted.pbData, &encrypted.cbData, NULL, NULL);
+    if (!isDecoded)
     {
         return 0;
     }
@@ -295,8 +312,10 @@ b32 sysUnprotectText(MemoryStack* stack, Str8 protectedText, Str8* text)
         .cbData = sizeof(appIdBytes),
         .pbData = appIdBytes,
     };
+
     DATA_BLOB plain = {0};
-    if (!CryptUnprotectData(&encrypted, NULL, &appId, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &plain))
+    b32 isDecrypted = CryptUnprotectData(&encrypted, NULL, &appId, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &plain);
+    if (!isDecrypted)
     {
         LogError("CryptUnprotectData failed: %u", (u32)GetLastError());
         return 0;

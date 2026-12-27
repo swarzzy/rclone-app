@@ -1,21 +1,26 @@
 // Folder transfer tests (FolderTransfer.c), on the rclone stub and the transfer files of TransferTests.c.
 
-#define TEST_TREE_DIR(path, name) "{\"Path\": \"" path "\", \"Name\": \"" name "\", \"Size\": -1, \"ModTime\": \"\", \"IsDir\": true}"
-#define TEST_TREE_FILE(path, name, size) "{\"Path\": \"" path "\", \"Name\": \"" name "\", \"Size\": " #size ", \"ModTime\": \"\", \"IsDir\": false}"
+#define TEST_TREE_DIR(path, name) \
+    "{\"Path\": \"" path "\", \"Name\": \"" name "\", \"Size\": -1, \"ModTime\": \"\", \"IsDir\": true}"
+#define TEST_TREE_FILE(path, name, size) \
+    "{\"Path\": \"" path "\", \"Name\": \"" name "\", \"Size\": " #size ", \"ModTime\": \"\", \"IsDir\": false}"
 
-static FolderTransferResult testUpdateFolder(FolderTransfer* folder, f64 now)
+static FolderTransferResult testUpdateFolder(FolderTransfer* folder, f64 nowSeconds)
 {
     TransferRemote remote =
     {
         .name = Str32Lit("Home"),
-        .connection = {.endpoint = Str32Lit("home-host")},
+        .connection =
+        {
+            .endpoint = Str32Lit("home-host"),
+        },
     };
     Scratch scratch =
     {
         .first = &g_TestTransfers.scratch,
         .second = &g_TestTransfers.secondScratch,
     };
-    return folderUpdate(folder, &g_TestTransfers.db, scratch, &remote, 1, now);
+    return folderUpdate(folder, &g_TestTransfers.db, scratch, &remote, 1, nowSeconds);
 }
 
 // NOTE: The listing and its error stay on it, as on the app's frame stack.
@@ -75,8 +80,10 @@ Test(FolderUpload)
     FolderTransfer folder = testMakeFolder(TransferDirection_Upload);
     g_RcloneStub.unfinishedPollCount = 1;
     // NOTE: In no order. "b" is a folder in S3 and a file here.
-    g_RcloneStub.remoteTree = TEST_TREE_FILE("bucket/up/photos/sub/same.txt", "same.txt", 1) ", " TEST_TREE_DIR("bucket/up/photos/b", "b") ", "
-        TEST_TREE_FILE("bucket/up/photos/sub/changed.txt", "changed.txt", 7) ", " TEST_TREE_FILE("bucket/up/photos/sub/.dir", ".dir", 0) ", "
+    g_RcloneStub.remoteTree = TEST_TREE_FILE("bucket/up/photos/sub/same.txt", "same.txt", 1) ", "
+        TEST_TREE_DIR("bucket/up/photos/b", "b") ", "
+        TEST_TREE_FILE("bucket/up/photos/sub/changed.txt", "changed.txt", 7) ", "
+        TEST_TREE_FILE("bucket/up/photos/sub/.dir", ".dir", 0) ", "
         TEST_TREE_FILE("bucket/up/photos/b/there.txt", "there.txt", 1) ", " TEST_TREE_FILE("bucket/up/photos/sub.txt", "sub.txt", 9);
     g_RcloneStub.tree = TEST_TREE_FILE("photos/a.txt", "a.txt", 3) ", " TEST_TREE_DIR("photos/sub", "sub") ", "
         TEST_TREE_DIR("photos/empty", "empty") ", " TEST_TREE_FILE("photos/empty/.dir", ".dir", 0) ", "
@@ -86,7 +93,7 @@ Test(FolderUpload)
     Expect(strstr(g_RcloneStub.lastRemoteTreeInput, "home-host"));
     Expect(strstr(g_RcloneStub.lastRemoteTreeInput, "\"remote\": \"bucket/up/photos\", \"opt\": {\"recurse\": true"));
 
-    // NOTE: No poll before XFER_POLL_INTERVAL passed.
+    // NOTE: No poll before XFER_POLL_INTERVAL_SECONDS passed.
     testUpdateFolder(&folder, 1.03125);
     ExpectEq(g_RcloneStub.pollsLeft, 1);
 
@@ -95,16 +102,16 @@ Test(FolderUpload)
     Expect(!result.error.size && !result.failedCount);
     Expect(result.isDirMarkerMissing);
     ExpectEq(result.fileCount, 5);
-    const RemoteTreeFile* added = testFindFolderFile(&result, Str32Lit("a.txt"));
-    const RemoteTreeFile* changed = testFindFolderFile(&result, Str32Lit("sub/changed.txt"));
-    const RemoteTreeFile* wasFolder = testFindFolderFile(&result, Str32Lit("b"));
-    const RemoteTreeFile* nested = testFindFolderFile(&result, Str32Lit("sub.txt"));
-    const RemoteTreeFile* empty = testFindFolderFile(&result, Str32Lit("empty"));
-    Expect(added && !added->isInS3 && added->size == 3);
-    Expect(changed && changed->isInS3 && changed->size == 5000000000 && changed->modifiedTime == 17000000001234567);
-    Expect(wasFolder && !wasFolder->isInS3);
-    Expect(nested && nested->isInS3);
-    Expect(empty && empty->isDir);
+    const RemoteTreeFile* addedFile = testFindFolderFile(&result, Str32Lit("a.txt"));
+    const RemoteTreeFile* changedFile = testFindFolderFile(&result, Str32Lit("sub/changed.txt"));
+    const RemoteTreeFile* formerFolder = testFindFolderFile(&result, Str32Lit("b"));
+    const RemoteTreeFile* nestedFile = testFindFolderFile(&result, Str32Lit("sub.txt"));
+    const RemoteTreeFile* emptyFolder = testFindFolderFile(&result, Str32Lit("empty"));
+    Expect(addedFile && !addedFile->isInS3 && addedFile->size == 3);
+    Expect(changedFile && changedFile->isInS3 && changedFile->size == 5000000000 && changedFile->modifiedTime100ns == 17000000001234567);
+    Expect(formerFolder && !formerFolder->isInS3);
+    Expect(nestedFile && nestedFile->isInS3);
+    Expect(emptyFolder && emptyFolder->isDir);
     ExpectEq(g_TestTransfers.db.pending.size, 0);
     ExpectEq(g_RcloneStub.mkdirInputs[0], 0);
 
@@ -115,7 +122,8 @@ Test(FolderUpload)
     Expect(!result.error.size && result.fileCount == 1 && !result.files[0].isInS3 && result.isDirMarkerMissing);
 
     // NOTE: Every ".dir" is there.
-    g_RcloneStub.remoteTree = TEST_TREE_FILE("bucket/up/photos/.dir", ".dir", 0) ", " TEST_TREE_FILE("bucket/up/photos/sub/.dir", ".dir", 0);
+    g_RcloneStub.remoteTree = TEST_TREE_FILE("bucket/up/photos/.dir", ".dir", 0) ", "
+        TEST_TREE_FILE("bucket/up/photos/sub/.dir", ".dir", 0);
     g_RcloneStub.tree = TEST_TREE_DIR("photos/sub", "sub");
     result = testFinishFolder(&folder);
     Expect(!result.error.size && !result.fileCount && !result.isDirMarkerMissing);
@@ -140,7 +148,8 @@ Test(FolderDownload)
     ExpectEq(result.queuedCount, 1);
 
     // NOTE: Also a name Windows doesn't allow: it fails when its turn comes.
-    Expect(testNextQueuedIs(TransferDirection_Download, RemoteExisting_Skip, Str8Lit("bucket/up/photos/dir/a?.txt"), Str8Lit("C:\\my\\photos\\dir\\a?.txt"), 3));
+    Expect(testNextQueuedIs(TransferDirection_Download, RemoteExisting_Skip,
+        Str8Lit("bucket/up/photos/dir/a?.txt"), Str8Lit("C:\\my\\photos\\dir\\a?.txt"), 3));
     Expect(!testReadNext());
     Expect(!strcmp(g_RcloneStub.mkdirInputs,
         "{\"fs\": \":local,encoding=Raw:C:\\\\my\\\\photos\", \"remote\": \"\"}\n"
@@ -182,9 +191,9 @@ Test(FolderQueuesNothing)
     testRewindFolderResult();
 
     // NOTE: A failed listing, with rclone's error.
-    FolderTransfer failed = testMakeFolder(TransferDirection_Download);
+    FolderTransfer failedFolder = testMakeFolder(TransferDirection_Download);
     g_RcloneStub.error = "no such bucket";
-    result = testFinishFolder(&failed);
+    result = testFinishFolder(&failedFolder);
     Expect(str32Equals(result.error, Str32Lit("no such bucket")));
     testRewindFolderResult();
 

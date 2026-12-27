@@ -5,8 +5,8 @@
 //
 //     Test(BaseArrayCount)
 //     {
-//         u32 a[7] = {0};
-//         ExpectEq(ArrayCount(a), 7);
+//         u32 values[7] = {0};
+//         ExpectEq(ArrayCount(values), 7);
 //     }
 //
 // List every test once in g_Tests (TestMain.c). The tests build fails when the
@@ -26,11 +26,11 @@ typedef struct TestCase
 #define Test(name) enum { testCounter##name = __COUNTER__ }; static void testCase##name(void)
 #define TestEntry(name) { #name, testCase##name }
 
-#define Expect(c) testCheck((c) != 0, __FILE__, __LINE__, #c)
+#define Expect(condition) testCheck((condition) != 0, __FILE__, __LINE__, #condition)
 // NOTE: ExpectEq compares as i64: integers, enums, pointer differences. Floats would be truncated.
 #define ExpectEq(a, b) testCheckEq((i64)(a), (i64)(b), __FILE__, __LINE__, #a, #b)
 // NOTE: Require returns from the function it is written in, so it stops the test only in the test body.
-#define Require(c) do { if (!Expect(c)) { return; } } while (0)
+#define Require(condition) do { if (!Expect(condition)) { return; } } while (0)
 
-b32 testCheck(b32 ok, const char* file, i32 line, const char* expr);
-b32 testCheckEq(i64 a, i64 b, const char* file, i32 line, const char* exprA, const char* exprB);
+b32 testCheck(b32 isPassed, const char* file, i32 line, const char* expression);
+b32 testCheckEq(i64 a, i64 b, const char* file, i32 line, const char* expressionA, const char* expressionB);

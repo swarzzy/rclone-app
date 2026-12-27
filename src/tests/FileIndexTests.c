@@ -7,7 +7,8 @@ static TestRemote g_TestFileIndexRemote;
 static void testCreateFileIndex(void)
 {
     memset(&g_TestFileIndex, 0, sizeof(g_TestFileIndex));
-    testCreateRemote(&g_TestFileIndexRemote, mmStackReserve(Megabytes(64)));
+    MemoryStack stack = mmStackReserve(Megabytes(64));
+    testCreateRemote(&g_TestFileIndexRemote, stack);
     fiCreate(&g_TestFileIndex, &g_TestFileIndexRemote.source);
 }
 
@@ -19,8 +20,10 @@ static void testFreeFileIndex(void)
 // NOTE: Updates until the listing finished; the stub finishes it within a few polls.
 static void testUpdateFileIndex(void)
 {
-    for (u32 i = 0; i < 10 && fiUpdate(&g_TestFileIndex); i += 1)
+    b32 isLoading = 1;
+    for (u32 i = 0; i < 10 && isLoading; i += 1)
     {
+        isLoading = fiUpdate(&g_TestFileIndex);
     }
     Expect(!g_TestFileIndex.isLoading);
 }
@@ -33,7 +36,8 @@ static b32 testDoEntryPathsMatch(Str32* paths, u32 pathCount)
     }
     for (u32 i = 0; i < pathCount; i += 1)
     {
-        if (!str32Equals(fiGetEntryPath(&g_TestFileIndex, &g_TestFileIndex.entries[i]), paths[i]))
+        Str32 entryPath = fiGetEntryPath(&g_TestFileIndex, &g_TestFileIndex.entries[i]);
+        if (!str32Equals(entryPath, paths[i]))
         {
             return 0;
         }
@@ -55,7 +59,8 @@ Test(FileIndexLoadsFromRemote)
     Require(testDoEntryPathsMatch(bucketNames, ArrayCount(bucketNames)));
     Expect(index->entries[0].isDir);
 
-    fiOpenDir(index, fiGetEntryPath(index, &index->entries[0]));
+    Str32 bucketPath = fiGetEntryPath(index, &index->entries[0]);
+    fiOpenDir(index, bucketPath);
     Expect(str32Equals(index->dirPath, Str32Lit("fake-bucket")));
     ExpectEq(index->entryCount, 0);
     testUpdateFileIndex();
@@ -71,11 +76,12 @@ Test(FileIndexLoadsFromRemote)
     Expect(testDoEntryPathsMatch(bucketPaths, ArrayCount(bucketPaths)));
     ExpectEq(index->dirEntryCount, 6);
     ExpectEq(index->entries[4].size, 2000);
-    ExpectEq(index->entries[4].modifiedTime, TEST_STUB_MODIFIED_TIME);
+    ExpectEq(index->entries[4].modifiedTimeSeconds, TEST_STUB_MODIFIED_TIME);
 
     // NOTE: The parent path points into dirPath, at the start of pathText, where fiOpenDir moves it.
     fiOpenDir(index, Str32Lit("fake-bucket/sub"));
-    fiOpenDir(index, str32GetParentPath(index->dirPath));
+    Str32 parentPath = str32GetParentPath(index->dirPath);
+    fiOpenDir(index, parentPath);
     Expect(str32Equals(index->dirPath, Str32Lit("fake-bucket")));
     testUpdateFileIndex();
     Expect(testDoEntryPathsMatch(bucketPaths, ArrayCount(bucketPaths)));
@@ -182,8 +188,8 @@ Test(FileIndexSorts)
     };
     Require(testDoEntryPathsMatch(sizeAscendingPaths, ArrayCount(sizeAscendingPaths)));
     // NOTE: Stub times tie. Make B older and empty newer to test the primary sort key.
-    index->entries[5].modifiedTime -= 1;
-    index->entries[3].modifiedTime += 1;
+    index->entries[5].modifiedTimeSeconds -= 1;
+    index->entries[3].modifiedTimeSeconds += 1;
     fiSetSort(index, FileIndexSortKey_Modified, 0);
     Str32 modifiedAscendingPaths[] =
     {
@@ -218,7 +224,8 @@ Test(FileIndexKeepsWhatFits)
     u32 unsortedCount = 0;
     for (u32 i = 0; i + 1 < index->entryCount; i += 1)
     {
-        if (fiCompareEntries(index, &index->entries[i], &index->entries[i + 1]) > 0)
+        i32 order = fiCompareEntries(index, &index->entries[i], &index->entries[i + 1]);
+        if (order > 0)
         {
             unsortedCount += 1;
         }

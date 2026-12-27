@@ -83,17 +83,20 @@ static b32 texFillSlot(TextureStore* store, u32 texture, const char* name, const
         slot.info.allocatedSize += store->blocks->blockSize;
 
         u32 rowCount = texGetBlockRowCount(&slot, firstRow);
+
         uptr blockPixelsSize = rowCount * rowSize;
+        u8* blockRows = texGetBlockRows(block);
         if (source)
         {
-            memcpy(texGetBlockRows(block), source + firstRow * rowSize, blockPixelsSize);
+            memcpy(blockRows, source + firstRow * rowSize, blockPixelsSize);
         }
         else
         {
-            memset(texGetBlockRows(block), 0, blockPixelsSize);
+            memset(blockRows, 0, blockPixelsSize);
         }
         firstRow += rowCount;
     }
+
     store->slots[texture] = slot;
     return 1;
 }
@@ -120,10 +123,12 @@ static u32 texFindFreeSlot(TextureStore* store)
 u32 texCreate(TextureStore* store, const char* name, const void* pixels, u32 width, u32 height, RenderFormat format)
 {
     u32 texture = texFindFreeSlot(store);
-    if (texture == RENDER_MAX_TEXTURES || !texFillSlot(store, texture, name, pixels, width, height, format))
+    b32 isFilled = texture < RENDER_MAX_TEXTURES && texFillSlot(store, texture, name, pixels, width, height, format);
+    if (!isFilled)
     {
         return RENDER_WHITE_TEXTURE;
     }
+
     if (texture == store->slotCount)
     {
         store->slotCount += 1;
@@ -145,8 +150,10 @@ u32 texCreateAtlas(TextureStore* store, const char* name, u32 width, u32 height,
     {
         return RENDER_WHITE_TEXTURE;
     }
+
     uptr pixelsSize = (uptr)width * height;
-    if (!sysCommitPages(pixels, pixelsSize))
+    b32 isCommitted = sysCommitPages(pixels, pixelsSize);
+    if (!isCommitted)
     {
         sysFreePages(pixels);
         return RENDER_WHITE_TEXTURE;
@@ -168,6 +175,7 @@ u32 texCreateAtlas(TextureStore* store, const char* name, u32 width, u32 height,
         .atlasMaxHeight = maxHeight,
     };
     store->slots[texture] = slot;
+
     if (texture == store->slotCount)
     {
         store->slotCount += 1;
@@ -187,10 +195,12 @@ b32 texGrowAtlas(TextureStore* store, u32 texture, u32 height)
 
     // NOTE: Committing the old rows again keeps their pixels.
     uptr pixelsSize = slot->rowSize * height;
-    if (!sysCommitPages(slot->atlasPixels, pixelsSize))
+    b32 isCommitted = sysCommitPages(slot->atlasPixels, pixelsSize);
+    if (!isCommitted)
     {
         return 0;
     }
+
     slot->info.height = height;
     slot->info.allocatedSize = pixelsSize;
     return 1;
@@ -221,11 +231,13 @@ void texDestroy(TextureStore* store, u32 texture)
     {
         return;
     }
+
     if (store->slots[texture].atlasPixels)
     {
         sysFreePages(store->slots[texture].atlasPixels);
     }
     texFreeBlocks(store, store->slots[texture].firstBlock);
+
     TextureSlot empty = {0};
     store->slots[texture] = empty;
 }

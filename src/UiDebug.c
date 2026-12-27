@@ -2,16 +2,16 @@
 
 #include <string.h>
 
-Str32 uidbgPushFrameString(UiContext* ui, Str32 s)
+Str32 uidbgPushFrameString(UiContext* ui, Str32 text)
 {
     UiFrameWidgets* frame = ui->current;
     Str32 copy = {0};
-    if (s.size <= UI_MAX_FRAME_STRING_CHARS - frame->stringCount)
+    if (text.size <= UI_MAX_FRAME_STRING_CHARS - frame->stringCount)
     {
         copy.data = frame->strings + frame->stringCount;
-        copy.size = s.size;
-        memcpy(copy.data, s.data, s.size * sizeof(u32));
-        frame->stringCount += s.size;
+        copy.size = text.size;
+        memcpy(copy.data, text.data, text.size * sizeof(u32));
+        frame->stringCount += text.size;
     }
     return copy;
 }
@@ -39,6 +39,7 @@ const UiWidget* uidbgFindWidget(UiContext* ui, u32 id)
     {
         return 0;
     }
+
     for (u32 i = 0; i < ui->last->count; i += 1)
     {
         if (ui->last->widgets[i].id == id)
@@ -49,9 +50,12 @@ const UiWidget* uidbgFindWidget(UiContext* ui, u32 id)
     return 0;
 }
 
-const char* uidbgWidgetTypeName(UiWidgetType type)
+const char* uidbgGetWidgetTypeName(UiWidgetType type)
 {
-    static const char* names[UiWidgetType_Count] = {"button", "icon", "slider", "dropdown", "item", "scroll", "scrollbar", "text", "field", "listitem",
-        "window", "modal", "tab", "splitter", "tree", "surface", "value", "checkbox", "progress"};
+    static const char* names[UiWidgetType_Count] =
+    {
+        "button", "icon", "slider", "dropdown", "item", "scroll", "scrollbar", "text", "field", "listitem",
+        "window", "modal", "tab", "splitter", "tree", "surface", "value", "checkbox", "progress",
+    };
     return type < UiWidgetType_Count ? names[type] : "?";
 }
