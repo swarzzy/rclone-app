@@ -4,35 +4,6 @@
 #include "Strings.h"
 #include "Utf8.h"
 
-// NOTE: The local path of path (from the folder, "a/b") would mean another place: S3 allows any of these.
-static b32 folderIsPathUsable(Str32 path)
-{
-    uptr partStart = 0;
-    for (uptr i = 0; i <= path.size; i += 1)
-    {
-        if (i < path.size && path.data[i] == '\\')
-        {
-            return 0;
-        }
-        if (i == path.size || path.data[i] == '/')
-        {
-            Str32 part =
-            {
-                .data = path.data + partStart,
-                .size = i - partStart,
-            };
-            b32 isSameFolder = str32Equals(part, Str32Lit("."));
-            b32 isParentFolder = str32Equals(part, Str32Lit(".."));
-            if (!part.size || isSameFolder || isParentFolder)
-            {
-                return 0;
-            }
-            partStart = i + 1;
-        }
-    }
-    return 1;
-}
-
 Str32 folderJoinPath(MemoryStack* stack, Str32 folder, u32 separator, Str32 path, Str32 suffix)
 {
     Str32 result = {0};
@@ -59,32 +30,6 @@ Str32 folderJoinPath(MemoryStack* stack, Str32 folder, u32 separator, Str32 path
     return result;
 }
 
-static void folderCountQueued(FolderTransferResult* result, b32 isQueued)
-{
-    result->queuedCount += isQueued != 0;
-    result->failedCount += !isQueued;
-}
-
-static void folderQueueFile(const FolderTransfer* folder, TransferDb* db, MemoryStack* scratch, Str32 path, uptr size, FolderTransferResult* result)
-{
-    MemoryStackMark mark = mmStackGetMark(scratch);
-    Str32 remotePath = folderJoinPath(scratch, folder->remotePath, '/', path, Str32Lit(""));
-    Str32 localPath = folderJoinPath(scratch, folder->localPath, '\\', path, Str32Lit(""));
-    RemoteVersion noVersion = {0};
-    b32 isQueued = tdbAppendPending(db, scratch, folder->direction, folder->existing, noVersion, folder->remoteName, remotePath, localPath, size, 0);
-    folderCountQueued(result, isQueued);
-    mmStackRewind(scratch, mark);
-}
-
-static void folderLeaveOut(Str32 path, MemoryStack* scratch, FolderTransferResult* result)
-{
-    MemoryStackMark mark = mmStackGetMark(scratch);
-    Str8 pathUtf8 = utf8FromStr32(scratch, path);
-    LogError("left out of the folder transfer: %.*s", (int)pathUtf8.size, (char*)pathUtf8.data);
-    mmStackRewind(scratch, mark);
-    result->badNameCount += 1;
-}
-
 static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, MemoryStack* scratch, FolderTransferResult* result)
 {
     b32 isTargetMade = remoteMakeLocalFolder(scratch, folder->localPath, Str32Lit(""));
@@ -97,37 +42,41 @@ static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, M
     for (u32 i = 0; i < folder->job.fileCount; i += 1)
     {
         const RemoteTreeFile* file = &folder->job.files[i];
-        b32 isPathUsable = folderIsPathUsable(file->path);
-        if (!isPathUsable)
+        MemoryStackMark mark = mmStackGetMark(scratch);
+        Str32 remotePath = folderJoinPath(scratch, folder->remotePath, '/', file->path, Str32Lit(""));
+        Str32 localPath = folderJoinPath(scratch, folder->localPath, '\\', file->path, Str32Lit(""));
+        b32 isAllowed = xferIsDownloadAllowed(remotePath, localPath);
+        if (!file->isDir)
         {
-            folderLeaveOut(file->path, scratch, result);
+            // NOTE: Also one that isn't allowed: it goes to the failed ones when its turn comes.
+            RemoteVersion noVersion = {0};
+            b32 isQueued = tdbAppendPending(db, scratch, folder->direction, folder->existing, noVersion, folder->remoteName, remotePath, localPath, file->size, 0);
+            result->queuedCount += isQueued != 0;
+            result->failedCount += !isQueued;
         }
-        else if (file->isDir)
+        else if (isAllowed)
         {
             b32 isFolderMade = remoteMakeLocalFolder(scratch, folder->localPath, file->path);
             result->failedCount += !isFolderMade;
         }
         else
         {
-            folderQueueFile(folder, db, scratch, file->path, file->size, result);
+            Str8 remotePathUtf8 = utf8FromStr32(scratch, remotePath);
+            LogError("Windows doesn't allow this folder name: %.*s", (int)remotePathUtf8.size, (char*)remotePathUtf8.data);
         }
+        mmStackRewind(scratch, mark);
     }
 }
 
 // NOTE: Moves the files to upload to the front of the job's.
-static void folderKeepUploads(const FolderTransfer* folder, MemoryStack* scratch, FolderTransferResult* result)
+static void folderKeepUploads(const FolderTransfer* folder, FolderTransferResult* result)
 {
     result->isDirMarkerMissing = !folder->job.hasDirMarker;
     result->files = folder->job.files;
     for (u32 i = 0; i < folder->job.fileCount; i += 1)
     {
         RemoteTreeFile file = folder->job.files[i];
-        b32 isPathUsable = folderIsPathUsable(file.path);
-        if (!isPathUsable)
-        {
-            folderLeaveOut(file.path, scratch, result);
-        }
-        else if (!file.isDir || !file.isInS3)
+        if (!file.isDir || !file.isInS3)
         {
             result->files[result->fileCount] = file;
             result->fileCount += 1;
@@ -135,29 +84,16 @@ static void folderKeepUploads(const FolderTransfer* folder, MemoryStack* scratch
     }
 }
 
-// NOTE: The folder's own name is part of its local path, which the caller built from it.
-static b32 folderIsRemoteNameUsable(Str32 remotePath)
-{
-    Str32 parentPath = str32GetParentPath(remotePath);
-    uptr nameStart = parentPath.size ? parentPath.size + 1 : 0;
-    Str32 name =
-    {
-        .data = remotePath.data + nameStart,
-        .size = remotePath.size - nameStart,
-    };
-    return folderIsPathUsable(name);
-}
-
 static void folderStart(FolderTransfer* folder, Scratch scratch, const TransferRemote* remotes, u32 remoteCount)
 {
     RemoteTreeJob* job = &folder->job;
     b32 isUpload = folder->direction == TransferDirection_Upload;
-    b32 isNameUsable = isUpload || folderIsRemoteNameUsable(folder->remotePath);
+    b32 isAllowed = isUpload || xferIsDownloadAllowed(folder->remotePath, folder->localPath);
     const RemoteConnection* connection = xferFindConnection(remotes, remoteCount, folder->remoteName);
-    if (!isNameUsable)
+    if (!isAllowed)
     {
         job->isFinished = 1;
-        job->error = Str32Lit("its name can't be used on this PC");
+        job->error = Str32Lit("Windows doesn't allow this folder name");
     }
     else if (!connection)
     {
@@ -200,7 +136,7 @@ FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratc
     result.error = folder->job.error;
     if (!result.error.size && folder->direction == TransferDirection_Upload)
     {
-        folderKeepUploads(folder, scratch.first, &result);
+        folderKeepUploads(folder, &result);
     }
     else if (!result.error.size)
     {

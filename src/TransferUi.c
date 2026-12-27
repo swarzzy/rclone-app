@@ -344,13 +344,6 @@ static void xferuiShowFolderResult(TransferUi* transferUi, const FolderTransferR
     {
         transferUi->queueError = Str32Lit("Couldn't queue every file.");
     }
-    else if (result->badNameCount)
-    {
-        char text[96];
-        i32 length = stbsp_snprintf(text, sizeof(text), "Left out %u with \\, . or .. in the path: see the log.", result->badNameCount);
-        Str32 error = appConvertAsciiToStr32(transferUi->frame, text, length);
-        xferuiSetQueueError(transferUi, error);
-    }
 }
 
 // NOTE: Shows the overwrite prompt for the next existing target. When none is left, queues the batch.

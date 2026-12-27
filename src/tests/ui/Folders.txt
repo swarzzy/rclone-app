@@ -1,8 +1,8 @@
 # Real app on a fresh s3-fake-server over TransferFixture.txt: start s3-fake-server.exe TransferFixture.txt 8093 300 in a
 # copy of the build folder, and delete the folder "folders" beside the app's exe. Downloads a folder, uploads it back
 # elsewhere, then downloads it again over the first copy: Skip keeps a changed file, Overwrite replaces it. Uploads the
-# changed folder again: only the changed files are asked about. Quits with their uploads waiting: continue with
-# FoldersRestart.txt.
+# changed folder again: only the changed files are asked about. b:c.txt is never downloaded: Windows doesn't allow the
+# name. Quits with their uploads waiting: continue with FoldersRestart.txt.
 click "Add remote"
 wait "Remote setup/Endpoint" present
 click "Remote setup/Name"
@@ -43,7 +43,7 @@ wait old.txt present
 dialog "folders/tree"
 click "Upload folder..."
 wait "Reading folder/Cancel" present
-wait "7 of 128 transfer slots" present
+wait "6 of 128 transfer slots" present
 wait tree present 15
 click tree
 wait empty present
@@ -54,9 +54,8 @@ click ..
 wait sub present
 click sub
 wait remotes-test.ini present
-expect "2 entries" present
-# Uploaded again unchanged: nothing is asked and nothing is queued. Also for b:c.txt, whose local name has another
-# character for the ":", which Windows doesn't allow.
+expect "1 entries" present
+# Uploaded again unchanged: nothing is asked and nothing is queued.
 click ..
 wait empty present
 click ..
@@ -75,13 +74,13 @@ wait "Transfer list/.dir[3]" present
 expect "Transfer list/.dir[4]" absent
 click "Transfers/Close"
 wait "Transfers/Close" absent
-# Onto the folder it came from: a.txt and b:c.txt there have no modified time (another program uploaded them), so both ask.
+# Onto the folder it came from: a.txt there has no modified time (another program uploaded it), so it asks.
 click ..
 wait batch present
 dialog "folders/tree"
 click "Upload folder..."
 wait "File exists/Skip" present 5
-expect "1 more exist" present
+expect "File exists/Apply to remaining" absent
 click "File exists/Cancel all"
 wait "File exists/Skip" absent
 expect "0 of 128 transfer slots" present
@@ -125,6 +124,17 @@ click "Folder exists/Overwrite"
 wait "3 of 128 transfer slots" present
 wait "0 of 128 transfer slots" present 15
 expect-file folders/tree/sub/remotes-test.ini "[Fake]\nendpoint=http://127.0.0.1:8093\nregion=moon\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
+# b:c.txt failed in all three downloads.
+click Transfers...
+wait "Transfers/Failed" present
+click "Transfers/Failed"
+wait "Transfer list/Windows doesn't allow this file name[2]" present
+expect "Transfer list/b:c.txt[2]" present
+expect "Transfer list/Retry[3]" absent
+click "Transfers/Clear"
+wait "Transfer list/b:c.txt" absent
+click "Transfers/Close"
+wait "Transfers/Close" absent
 # Cancel while it is read queues nothing, and a missing folder shows rclone's error.
 dialog "folders"
 click Download...

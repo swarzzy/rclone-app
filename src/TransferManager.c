@@ -62,6 +62,32 @@ static void xferTakeJobReply(TransferManager* manager, TransferDb* db, MemorySta
     manager->bytesPerSecond = job->bytesPerSecond;
 }
 
+b32 xferIsDownloadAllowed(Str32 remotePath, Str32 localPath)
+{
+    // NOTE: In a local path these would only separate folders.
+    for (uptr i = 0; i < remotePath.size; i += 1)
+    {
+        b32 isEmptyPart = i && remotePath.data[i] == '/' && remotePath.data[i - 1] == '/';
+        if (remotePath.data[i] == '\\' || isEmptyPart)
+        {
+            return 0;
+        }
+    }
+
+    // NOTE: From behind the drive, "C:". Windows drops a dot or space at the end of a name, and ".." is the parent folder.
+    for (uptr i = 2; i < localPath.size; i += 1)
+    {
+        u32 c = localPath.data[i];
+        b32 isNameEnd = i + 1 == localPath.size || localPath.data[i + 1] == '\\';
+        b32 isForbidden = c < ' ' || c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*';
+        if (isForbidden || (isNameEnd && (c == '.' || c == ' ')))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scratch, const RemoteConnection* connection)
 {
     MemoryStackMark mark = mmStackGetMarkNamed(scratch.first, "transfer start");
@@ -70,14 +96,20 @@ static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scra
     Str8 localPathUtf8 = tdbGetLocalPath(record);
     Str32 remotePath = utf8ToStr32(scratch.first, remotePathUtf8);
     Str32 localPath = utf8ToStr32(scratch.first, localPathUtf8);
+    b32 isDownloadAllowed = xferIsDownloadAllowed(remotePath, localPath);
     RemoteCopyJob job = {0};
     if (record->direction == TransferDirection_Upload)
     {
         remoteStartUpload(scratch, connection, localPath, remotePath, record->existing, &job);
     }
-    else
+    else if (isDownloadAllowed)
     {
         remoteStartDownload(scratch, connection, remotePath, localPath, record->existing, &job);
+    }
+    else
+    {
+        job.isFinished = 1;
+        job.error = Str32Lit("Windows doesn't allow this file name");
     }
     xferTakeJobReply(manager, db, scratch.first, &job);
     mmStackRewind(scratch.first, mark);

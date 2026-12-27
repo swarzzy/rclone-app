@@ -295,7 +295,7 @@ static void testLocalFile(MemoryStack* stack, MemoryStack* scratch, Str8 exeDire
 {
     static const i64 MODIFIED_TIME = 17000000001234567; // NOTE: Unix time in 100 ns.
     Str32 folder = utf8ToStr32(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names")));
-    Str32 path = utf8ToStr32(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names\\a:b.txt")));
+    Str32 path = utf8ToStr32(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names\\a\xEF\xBC\x9A" "b.txt")));
     wchar_t* wideFolder = win32ToWide(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names")), 0);
     wchar_t* widePath = win32ToWide(stack, str8Concat(stack, exeDirectory, Str8Lit("test-names\\a\xEF\xBC\x9A" "b.txt")), 0);
     CreateDirectoryW(wideFolder, 0);
@@ -320,7 +320,9 @@ static void testLocalFile(MemoryStack* stack, MemoryStack* scratch, Str8 exeDire
         rcListPoll(scratch, stack, &tree);
     }
     Require(tree.fileCount == 1);
-    Expect(str32Equals(tree.files[0].path, Str32Lit("test-names/a:b.txt")));
+    // NOTE: The name as it is on disk: rclone would list its "：" as ":".
+    Str32 listedPath = utf8ToStr32(stack, Str8Lit("test-names/a\xEF\xBC\x9A" "b.txt"));
+    Expect(str32Equals(tree.files[0].path, listedPath));
     ExpectEq(tree.files[0].exactModifiedTime, MODIFIED_TIME);
 
     DeleteFileW(widePath);

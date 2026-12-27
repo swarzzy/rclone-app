@@ -51,6 +51,8 @@ typedef struct TransferUpdateResult
 // The finished job found the local file itself in S3: the same size and modified time. An object without a stored modified time
 // (another program uploaded it) never is.
 b32 xferIsLocalFile(RemoteLocalFile local, const RemoteStatJob* job);
+// Windows allows every name in localPath, an absolute path made from remotePath, and it means no other place than there.
+b32 xferIsDownloadAllowed(Str32 remotePath, Str32 localPath);
 // 0 when no remote has the name.
 const RemoteConnection* xferFindConnection(const TransferRemote* remotes, u32 remoteCount, Str32 name);
 // now is from sysGetSeconds. A transfer whose remote isn't in remotes fails.

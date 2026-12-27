@@ -30,9 +30,8 @@
 //     remoteStartCompareTree(scratch, &connection, localPath, remotePath, &job);
 //     remotePollTree(scratch, &job);                        // every update, while !job.isFinished; then use job.files
 //
-// Local paths are absolute. A name in S3 can have characters the local file system doesn't allow: a download and
-// remoteMakeLocalFolder write similar ones instead, and an upload or comparison turns them back. Local paths here have the
-// S3 characters, so read a local file with remoteGetLocalFile: the platform layer doesn't find such a name.
+// Local paths are absolute. A file has the same name on disk and in S3. S3 allows names Windows doesn't: don't start a
+// download or make a folder with one (xferIsDownloadAllowed).
 
 #include "Base.h"
 #include "Memory.h"
@@ -146,7 +145,8 @@ typedef struct RemoteLocalFile
     i64 modifiedTime; // NOTE: Unix time in 100 ns, as in RemoteStatJob.
 } RemoteLocalFile;
 
-// The local file an upload from localPath would send, right now. scratch is rewound.
+// The local file an upload from localPath would send, right now. Unlike sysGetFileInfo it finds paths of over 260
+// characters. scratch is rewound.
 RemoteLocalFile remoteGetLocalFile(MemoryStack* scratch, Str32 localPath);
 
 // A file or folder at any depth below the one that was read.
@@ -182,6 +182,5 @@ void remotePollTree(Scratch scratch, RemoteTreeJob* job);
 // No result comes after it.
 void remoteCancelTree(MemoryStack* scratch, RemoteTreeJob* job);
 
-// Makes the folder path, "a/b", below the local folder root, and every missing one above it, named as a download names
-// them. Logs why and returns 0 when it can't.
+// Makes the folder path, "a/b", below the local folder root, and every missing one above it. Logs why and returns 0 when it can't.
 b32 remoteMakeLocalFolder(MemoryStack* scratch, Str32 root, Str32 path);

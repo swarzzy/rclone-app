@@ -400,11 +400,12 @@ static const TestCase g_Tests[] =
     TestEntry(TransferManagerExisting),
     TestEntry(TransferManagerChecksUploads),
     TestEntry(TransferManagerChecksLocalFile),
+    TestEntry(TransferManagerRefusesBadNames),
     TestEntry(TransferManagerCheckFails),
     TestEntry(TransferManagerCancelsCheck),
     TestEntry(FolderUpload),
     TestEntry(FolderDownload),
-    TestEntry(FolderLeavesOutBadNames),
+    TestEntry(FolderDownloadBadFolderNames),
     TestEntry(FolderQueuesNothing),
 };
 

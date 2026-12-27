@@ -376,7 +376,7 @@ Test(TransferManagerCopies)
     ExpectEq(g_RcloneStub.copyJobCount, 0);
     testUpdateTransfers(2.125);
     ExpectEq(g_RcloneStub.copyJobCount, 1);
-    Expect(strstr(g_RcloneStub.lastCopyInput, "{\"srcFs\": \"C:\\\\src\\\\\", \"srcRemote\": \"up.txt\", \"dstFs\": {"));
+    Expect(strstr(g_RcloneStub.lastCopyInput, "{\"srcFs\": \":local,encoding=Raw:C:\\\\src\\\\\", \"srcRemote\": \"up.txt\", \"dstFs\": {"));
     Expect(strstr(g_RcloneStub.lastCopyInput, "\"dstRemote\": \"bucket/sub/up.txt\""));
     Expect(strstr(g_RcloneStub.lastCopyInput, "home-host") && strstr(g_RcloneStub.lastCopyInput, "home-region"));
     Expect(strstr(g_RcloneStub.lastCopyInput, "home-id") && strstr(g_RcloneStub.lastCopyInput, "home-key"));
@@ -392,7 +392,7 @@ Test(TransferManagerCopies)
     ExpectEq(manager->usedSlotCount, 1);
     ExpectEq(g_RcloneStub.copyJobCount, 2);
     Expect(strstr(g_RcloneStub.lastCopyInput, "{\"srcFs\": {\"type\": \"s3\""));
-    Expect(strstr(g_RcloneStub.lastCopyInput, "\"srcRemote\": \"bucket/a.txt\", \"dstFs\": \"C:\\\\dl\\\\\", \"dstRemote\": \"b.txt\""));
+    Expect(strstr(g_RcloneStub.lastCopyInput, "\"srcRemote\": \"bucket/a.txt\", \"dstFs\": \":local,encoding=Raw:C:\\\\dl\\\\\", \"dstRemote\": \"b.txt\""));
     Expect(!testUpdateTransfers(2.75).didUploadsFinish);
     TransferUpdateResult result = testUpdateTransfers(3.0);
     Expect(!result.isActive && !result.didUploadsFinish);
@@ -946,11 +946,51 @@ Test(TransferManagerChecksLocalFile)
         // NOTE: While S3 is asked: the last moment before the copy.
         g_RcloneStub.localItem = cases[i].localItem;
         Expect(!testUpdateTransfers(1.25).isActive);
-        // NOTE: The name as it is in S3: rclone finds the local file from it.
-        Expect(strstr(g_RcloneStub.lastLocalStatInput, "{\"fs\": \"C:\\\\src\\\\\", \"remote\": \"u:p.bin\""));
+        Expect(strstr(g_RcloneStub.lastLocalStatInput, "{\"fs\": \":local,encoding=Raw:C:\\\\src\\\\\", \"remote\": \"u:p.bin\""));
         ExpectEq(g_RcloneStub.copyJobCount, 0);
         testExpectFinishedCounts(0, 1);
         Expect(testStr8Is(tdbGetError(&g_TestTransfers.latest[0]), Str8Lit("The local file was changed")));
+        testEndTransfers();
+    }
+}
+
+Test(TransferManagerRefusesBadNames)
+{
+    typedef struct Case
+    {
+        Str32 remotePath;
+        Str32 localPath;
+        b32 isAllowed;
+    } Case;
+    const Case cases[] =
+    {
+        {Str32Lit("bucket/a:b.txt"), Str32Lit("C:\\dl\\a:b.txt"), 0},
+        {Str32Lit("bucket/a?.txt"), Str32Lit("C:\\dl\\a?.txt"), 0},
+        {Str32Lit("bucket/d:r/a.txt"), Str32Lit("C:\\dl\\d:r\\a.txt"), 0},
+        {Str32Lit("bucket/a\n.txt"), Str32Lit("C:\\dl\\a\n.txt"), 0},
+        {Str32Lit("bucket/a."), Str32Lit("C:\\dl\\a."), 0},
+        {Str32Lit("bucket/dir /a.txt"), Str32Lit("C:\\dl\\dir \\a.txt"), 0},
+        {Str32Lit("bucket/../a.txt"), Str32Lit("C:\\dl\\..\\a.txt"), 0},
+        {Str32Lit("bucket/a\\b.txt"), Str32Lit("C:\\dl\\a\\b.txt"), 0},
+        {Str32Lit("bucket/a//b.txt"), Str32Lit("C:\\dl\\a\\\\b.txt"), 0},
+        {Str32Lit("bucket/..a .b"), Str32Lit("C:\\dl\\..a .b"), 1},
+        // NOTE: Saved under another name, and on a network share.
+        {Str32Lit("bucket/a:b.txt"), Str32Lit("\\\\pc\\dl\\ab.txt"), 1},
+    };
+    for (u32 i = 0; i < ArrayCount(cases); i += 1)
+    {
+        testBeginTransfers();
+        Expect(testOpenTransferFiles());
+        Expect(tdbAppendPending(&g_TestTransfers.db, &g_TestTransfers.scratch, TransferDirection_Download, RemoteExisting_Overwrite, g_TestNoVersion,
+            Str32Lit("Home"), cases[i].remotePath, cases[i].localPath, 1, 0));
+        testUpdateTransfers(1.0);
+        ExpectEq(g_RcloneStub.copyJobCount, cases[i].isAllowed ? 1 : 0);
+        Expect(!testUpdateTransfers(1.25).isActive);
+        testExpectFinishedCounts(cases[i].isAllowed, !cases[i].isAllowed);
+        if (!cases[i].isAllowed)
+        {
+            Expect(testStr8Is(tdbGetError(&g_TestTransfers.latest[0]), Str8Lit("Windows doesn't allow this file name")));
+        }
         testEndTransfers();
     }
 }

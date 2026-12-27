@@ -91,8 +91,8 @@ Test(FolderUpload)
     ExpectEq(g_RcloneStub.pollsLeft, 1);
 
     FolderTransferResult result = testFinishFolder(&folder);
-    Expect(strstr(g_RcloneStub.lastListInput, "{\"fs\": \"C:\\\\my\\\\\", \"remote\": \"photos\", \"opt\": {\"recurse\": true"));
-    Expect(!result.error.size && !result.badNameCount && !result.failedCount);
+    Expect(strstr(g_RcloneStub.lastListInput, "{\"fs\": \":local,encoding=Raw:C:\\\\my\\\\\", \"remote\": \"photos\", \"opt\": {\"recurse\": true"));
+    Expect(!result.error.size && !result.failedCount);
     Expect(result.isDirMarkerMissing);
     ExpectEq(result.fileCount, 5);
     const RemoteTreeFile* added = testFindFolderFile(&result, Str32Lit("a.txt"));
@@ -129,9 +129,9 @@ Test(FolderDownload)
     Expect(testOpenTransferFiles());
     FolderTransfer folder = testMakeFolder(TransferDirection_Download);
     folder.existing = RemoteExisting_Skip;
-    g_RcloneStub.tree = TEST_TREE_DIR("bucket/up/photos/empty", "empty") ", " TEST_TREE_DIR("bucket/up/photos/d:r", "d:r") ", "
+    g_RcloneStub.tree = TEST_TREE_DIR("bucket/up/photos/empty", "empty") ", " TEST_TREE_DIR("bucket/up/photos/dir", "dir") ", "
         TEST_TREE_FILE("bucket/up/photos/.dir", ".dir", 0) ", " TEST_TREE_FILE("bucket/up/photos/empty/.dir", ".dir", 0) ", "
-        TEST_TREE_FILE("bucket/up/photos/d:r/a?.txt", "a?.txt", 3);
+        TEST_TREE_FILE("bucket/up/photos/dir/a?.txt", "a?.txt", 3);
     Expect(!testUpdateFolder(&folder, 1.0).isFinished);
     Expect(strstr(g_RcloneStub.lastListInput, "home-host"));
     Expect(strstr(g_RcloneStub.lastListInput, "\"remote\": \"bucket/up/photos\", \"opt\": {\"recurse\": true"));
@@ -139,33 +139,30 @@ Test(FolderDownload)
     Expect(result.isFinished && !result.error.size);
     ExpectEq(result.queuedCount, 1);
 
-    // NOTE: Names keep the characters Windows doesn't allow: rclone replaces them.
-    Expect(testNextQueuedIs(TransferDirection_Download, RemoteExisting_Skip, Str8Lit("bucket/up/photos/d:r/a?.txt"), Str8Lit("C:\\my\\photos\\d:r\\a?.txt"), 3));
+    // NOTE: Also a name Windows doesn't allow: it fails when its turn comes.
+    Expect(testNextQueuedIs(TransferDirection_Download, RemoteExisting_Skip, Str8Lit("bucket/up/photos/dir/a?.txt"), Str8Lit("C:\\my\\photos\\dir\\a?.txt"), 3));
     Expect(!testReadNext());
     Expect(!strcmp(g_RcloneStub.mkdirInputs,
-        "{\"fs\": \"C:\\\\my\\\\photos\", \"remote\": \"\"}\n"
-        "{\"fs\": \"C:\\\\my\\\\photos\", \"remote\": \"empty\"}\n"
-        "{\"fs\": \"C:\\\\my\\\\photos\", \"remote\": \"d:r\"}\n"));
+        "{\"fs\": \":local,encoding=Raw:C:\\\\my\\\\photos\", \"remote\": \"\"}\n"
+        "{\"fs\": \":local,encoding=Raw:C:\\\\my\\\\photos\", \"remote\": \"empty\"}\n"
+        "{\"fs\": \":local,encoding=Raw:C:\\\\my\\\\photos\", \"remote\": \"dir\"}\n"));
     testRewindFolderResult();
     testEndTransfers();
 }
 
-Test(FolderLeavesOutBadNames)
+Test(FolderDownloadBadFolderNames)
 {
     testBeginTransfers();
     Expect(testOpenTransferFiles());
     FolderTransfer folder = testMakeFolder(TransferDirection_Download);
-    g_RcloneStub.tree = TEST_TREE_FILE("bucket/up/photos/..\\\\..\\\\x.txt", "x", 1) ", " TEST_TREE_FILE("bucket/up/photos/../x.txt", "x.txt", 1) ", "
-        TEST_TREE_FILE("bucket/up/photos/a/./x.txt", "x.txt", 1) ", " TEST_TREE_FILE("bucket/up/photos/a//x.txt", "x.txt", 1) ", "
-        TEST_TREE_DIR("bucket/up/photos/..", "..") ", " TEST_TREE_FILE("bucket/up/photos/..x..", "..x..", 7);
+    g_RcloneStub.tree = TEST_TREE_DIR("bucket/up/photos/..", "..") ", " TEST_TREE_DIR("bucket/up/photos/d:r", "d:r") ", "
+        TEST_TREE_DIR("bucket/up/photos/..\\\\x", "x") ", " TEST_TREE_FILE("bucket/up/photos/../x.txt", "x.txt", 1);
     testUpdateFolder(&folder, 1.0);
     FolderTransferResult result = testUpdateFolder(&folder, 1.25);
-    Expect(result.isFinished);
-    ExpectEq(result.badNameCount, 5);
+    Expect(result.isFinished && !result.error.size);
     ExpectEq(result.queuedCount, 1);
-    Expect(testReadNext());
-    ExpectEq(g_TestTransfers.record.size, 7);
-    Expect(!strcmp(g_RcloneStub.mkdirInputs, "{\"fs\": \"C:\\\\my\\\\photos\", \"remote\": \"\"}\n"));
+    ExpectEq(result.failedCount, 0);
+    Expect(!strcmp(g_RcloneStub.mkdirInputs, "{\"fs\": \":local,encoding=Raw:C:\\\\my\\\\photos\", \"remote\": \"\"}\n"));
     testRewindFolderResult();
     testEndTransfers();
 }

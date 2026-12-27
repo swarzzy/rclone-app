@@ -40,3 +40,4 @@
 - 2026-12-26: After a restart PR 139 asked about uploads by their stored `overwrite` flag, without looking at S3. Check the file in S3 right before asking about it or replacing it.
 - 2026-12-27: Asked in the PR 139 thread for a diagram of memory allocations, drew the whole app by size. In a feature thread the question is about that feature: show when and where it allocates and what frees it.
 - 2026-12-27: PR 139 compared a folder's files by MD5, with another way for encrypted remotes. The owner chose size and modified time for everything: one simple rule for all cases beats an exact one that needs a second path.
+- 2026-12-27: PR 139 worked around names Windows doesn't allow (`a:b.txt`) with rclone's replacement characters and its own local file lookup. For an edge case that needs rare circumstances, suggest a simple solution that blocks it with a clear error, not a complex workaround.

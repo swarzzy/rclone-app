@@ -20,6 +20,9 @@ static RcloneLibrary g_Rclone;
 #define RC_S3_FS_REGION "\", \"region\": \""
 #define RC_S3_FS_ACCESS_KEY_ID "\", \"access_key_id\": \""
 #define RC_S3_FS_SECRET_ACCESS_KEY "\", \"secret_access_key\": \""
+// NOTE: A local fs, its folder after it. Raw: rclone replaces characters Windows doesn't allow in names with similar ones, and
+// back, so a file on disk that has one of those would get another name in S3.
+#define RC_LOCAL_FS_START "\":local,encoding=Raw:"
 // NOTE: _config for a job: fewer retries and a shorter connect timeout than rclone's (rcListStart says why).
 #define RC_RETRY_CONFIG "\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\""
 #define RC_TREE_LIST_END "\", \"opt\": {\"recurse\": true, \"noModTime\": true, \"noMimeType\": true}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}"
@@ -576,7 +579,7 @@ void rcListLocalTreeStart(MemoryStack* scratch, MemoryStack* stack, Str32 localP
 {
     static const char* const PARTS[] =
     {
-        "{\"fs\": \"",
+        "{\"fs\": " RC_LOCAL_FS_START,
         "\", \"remote\": \"",
         "\", \"opt\": {\"recurse\": true, \"noMimeType\": true}, \"_async\": true}",
     };
@@ -591,7 +594,7 @@ b32 rcGetLocalFile(MemoryStack* scratch, Str32 localPath, RcloneFile* file)
 {
     static const char* const PARTS[] =
     {
-        "{\"fs\": \"",
+        "{\"fs\": " RC_LOCAL_FS_START,
         "\", \"remote\": \"",
         "\", \"opt\": {\"filesOnly\": true, \"noMimeType\": true}}",
     };
@@ -644,7 +647,7 @@ b32 rcMakeLocalFolder(MemoryStack* scratch, Str32 root, Str32 path)
 {
     static const char* const PARTS[] =
     {
-        "{\"fs\": \"",
+        "{\"fs\": " RC_LOCAL_FS_START,
         "\", \"remote\": \"",
         "\"}",
     };
@@ -719,7 +722,7 @@ void rcDownloadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Rem
         RC_S3_FS_ACCESS_KEY_ID,
         RC_S3_FS_SECRET_ACCESS_KEY,
         "\"}, \"srcRemote\": \"",
-        "\", \"dstFs\": \"",
+        "\", \"dstFs\": " RC_LOCAL_FS_START,
         "\", \"dstRemote\": \"",
         RC_COPY_ENDS[existing],
     };
@@ -735,7 +738,7 @@ void rcUploadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remot
 {
     const char* const parts[] =
     {
-        "{\"srcFs\": \"",
+        "{\"srcFs\": " RC_LOCAL_FS_START,
         "\", \"srcRemote\": \"",
         "\", \"dstFs\": " RC_S3_FS_START,
         RC_S3_FS_REGION,

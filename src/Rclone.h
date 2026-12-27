@@ -75,8 +75,7 @@ void rcListRemoteTreeStart(MemoryStack* scratch, MemoryStack* stack, const Rclon
 void rcListLocalTreeStart(MemoryStack* scratch, MemoryStack* stack, Str32 localPath, RcloneListJob* job);
 // Reads one object, s3 "bucket/path": job's only file, or none when it isn't there.
 void rcStatStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);
-// The local file at localPath, an absolute path, named as rclone lists it: "a:b" is the file Windows shows as "a：b". Answers
-// at once, with only size and times set. Returns 0 when it isn't there. scratch is rewound.
+// The local file at localPath, an absolute path. Answers at once, with only size and times set. Returns 0 when it isn't there. scratch is rewound.
 b32 rcGetLocalFile(MemoryStack* scratch, Str32 localPath, RcloneFile* file);
 // Asks rclone how the job is doing, while !job->finished. Once it finished, its files or error are pushed on stack.
 // rclone forgets a finished job after a minute, so poll more often than that.
@@ -101,9 +100,9 @@ typedef enum RcloneExisting
     RcloneExisting_Count
 } RcloneExisting;
 
-// Copies one file from s3 "bucket/path" to localPath, an absolute path; rclone makes missing folders, and writes
-// characters Windows doesn't allow in names as similar ones. A failed start finishes the job with an error on
-// stack. The reply goes on scratch, which is rewound.
+// Copies one file from s3 "bucket/path" to localPath, an absolute path; rclone makes missing folders. The name
+// must be one Windows allows: rclone writes "a:b" as an empty file "a". A failed start finishes the job with an error on stack.
+// The reply goes on scratch, which is rewound.
 void rcDownloadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remotePath, Str32 localPath,
     RcloneExisting existing, RcloneCopyJob* job);
 // The other way: localPath to s3 "bucket/path".
