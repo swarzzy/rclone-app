@@ -1,5 +1,7 @@
 #define MM_SCOPE_NAME "Platform"
 
+#include "Strings.h"
+
 #include <limits.h>
 // NOTE: WIN32_LEAN_AND_MEAN leaves these out of windows.h.
 #include <wincrypt.h>
@@ -119,6 +121,40 @@ void sysCloseFile(SysFile* file)
     }
     SysFile closed = {0};
     *file = closed;
+}
+
+SysFileInfo sysGetFileInfo(MemoryStack* scratch, Str8 path)
+{
+    static const i64 FILETIME_UNIX_EPOCH = 116444736000000000; // NOTE: 1970 in 100 ns since 1601.
+    SysFileInfo info = {0};
+    MemoryStackMark mark = mmStackGetMark(scratch);
+    // NOTE: Windows takes a path of over 260 characters only behind "\\?\" (a network share's: "\\?\UNC\pc\share"), and there
+    // only with "\".
+    b32 isShare = path.size > 2 && path.data[0] == '\\' && path.data[1] == '\\';
+    if (isShare)
+    {
+        path.data += 1;
+        path.size -= 1;
+    }
+    Str8 prefix = isShare ? Str8Lit("\\\\?\\UNC") : Str8Lit("\\\\?\\");
+    Str8 fullPath = str8Concat(scratch, prefix, path);
+    for (uptr i = 0; i < fullPath.size; i += 1)
+    {
+        fullPath.data[i] = fullPath.data[i] == '/' ? '\\' : fullPath.data[i];
+    }
+    wchar_t* widePath = win32ToWide(scratch, fullPath, 0);
+    WIN32_FILE_ATTRIBUTE_DATA attributes = {0};
+    b32 isFound = widePath ? GetFileAttributesExW(widePath, GetFileExInfoStandard, &attributes) : 0;
+    if (isFound)
+    {
+        info.isFolder = (attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        info.doesExist = !info.isFolder;
+        info.size = info.isFolder ? 0 : ((uptr)attributes.nFileSizeHigh << 32) | attributes.nFileSizeLow;
+        FILETIME time = attributes.ftLastWriteTime;
+        info.modifiedTime = (i64)(((u64)time.dwHighDateTime << 32) | time.dwLowDateTime) - FILETIME_UNIX_EPOCH;
+    }
+    mmStackRewind(scratch, mark);
+    return info;
 }
 
 static b32 win32Seek(SysFile file, uptr offset)

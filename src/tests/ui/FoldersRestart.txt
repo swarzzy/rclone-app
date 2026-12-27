@@ -1,0 +1,37 @@
+# Second launch, same exe and server as Folders.txt, right after it. The uploads it left waiting continue without a question.
+# The first old.txt goes; the second one was to replace the file that was there before, so it fails.
+wait drop present
+expect "0 of 128 transfer slots" absent
+frames 60
+expect "File exists/Skip" absent
+wait "0 of 128 transfer slots" present 20
+click Transfers...
+wait "Transfers/Failed" present
+click "Transfers/Failed"
+wait "Transfer list/The file in S3 was changed by someone else" present
+expect "Transfer list/old.txt" present
+expect "Transfer list/Retry[1]" absent
+click "Transfers/Close"
+wait "Transfers/Close" absent
+wait drop present
+click drop
+wait UiFixture.txt present
+click old.txt
+wait "1 selected (3 B) - 3 entries" present
+click tree
+wait a.txt present
+click a.txt
+wait "1 selected (96 B) - 3 entries" present
+click sub
+wait remotes-test.ini present
+click remotes-test.ini
+dialog "folders/check.ini"
+click Download...
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+expect-file folders/check.ini "[Fake]\nendpoint=http://127.0.0.1:8093\nregion=moon\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "No remotes" present
+expect-file remotes-test.ini ""

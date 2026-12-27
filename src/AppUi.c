@@ -88,29 +88,6 @@ Str32 appFormatSize(MemoryStack* stack, uptr size)
     return appConvertAsciiToStr32(stack, text, length);
 }
 
-Str32 appJoinText(MemoryStack* stack, Str32 first, Str32 last)
-{
-    Str32 text = {0};
-    uptr size = first.size + last.size;
-    if (size)
-    {
-        text.data = mmStackPushAligned(stack, size * sizeof(u32), _Alignof(u32));
-        if (text.data)
-        {
-            if (first.size)
-            {
-                memcpy(text.data, first.data, first.size * sizeof(u32));
-            }
-            if (last.size)
-            {
-                memcpy(text.data + first.size, last.data, last.size * sizeof(u32));
-            }
-            text.size = size;
-        }
-    }
-    return text;
-}
-
 Str32 appGetLastPathPart(Str32 path)
 {
     Str32 name = path;

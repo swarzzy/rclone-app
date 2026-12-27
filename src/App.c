@@ -77,7 +77,7 @@ typedef struct AppState
     // NOTE: permanent lives as long as the app. frame and secondFrame are rewound after every update.
     MemoryStack permanent;
     MemoryStack frame;
-    MemoryStack secondFrame; // NOTE: For results that must outlive a rewind of frame, such as rclone's error text.
+    MemoryStack secondFrame; // NOTE: For results that must outlive a rewind of frame, such as the backend's error text.
     TextContext* text;
     TextFont* font;
     UiContext* ui;
@@ -153,7 +153,7 @@ static Str32 appGetFileType(Str32 name)
         .data = name.data + dotIndex,
         .size = name.size - dotIndex,
     };
-    Str32 type = appJoinText(&g_App.frame, extension, Str32Lit(" File"));
+    Str32 type = str32Concat(&g_App.frame, extension, Str32Lit(" File"));
     for (uptr i = 0; i < extension.size && type.data; i += 1)
     {
         if (type.data[i] >= 'a' && type.data[i] <= 'z')
@@ -173,7 +173,7 @@ static Str32 appGetSortLabel(Str32 label, FileIndexSortKey sortKey)
         return label;
     }
     // NOTE: ASCII: the font has no triangles.
-    return appJoinText(&g_App.frame, label, index->isSortDescending ? Str32Lit(" v") : Str32Lit(" ^"));
+    return str32Concat(&g_App.frame, label, index->isSortDescending ? Str32Lit(" v") : Str32Lit(" ^"));
 }
 
 // NOTE: The name column takes what the fixed columns leave.
@@ -343,7 +343,7 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
         uiDisabledButton(ui, Str32Lit("Download..."), 100.0f);
     }
     uiEndRow(ui);
-    Str32 path = appJoinText(&g_App.frame, Str32Lit("s3:"), index->dirPath);
+    Str32 path = str32Concat(&g_App.frame, Str32Lit("s3:"), index->dirPath);
     appDrawMessage(ui, g_App.font, path, APP_TEXT_COLOR);
     appDrawColumnHeader(ui);
 
@@ -354,7 +354,7 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
     appDrawFileRows(ui, input, targetDirPath, shouldNavigate);
     if (index->error.size)
     {
-        appDrawMessage(ui, g_App.font, appJoinText(&g_App.frame, Str32Lit("Couldn't list "), path), APP_ERROR_COLOR);
+        appDrawMessage(ui, g_App.font, str32Concat(&g_App.frame, Str32Lit("Couldn't list "), path), APP_ERROR_COLOR);
         appDrawMessage(ui, g_App.font, index->error, APP_TEXT_COLOR);
         uiBeginRow(ui);
         if (uiButton(ui, Str32Lit("Retry"), APP_BUTTON_WIDTH))
@@ -397,13 +397,13 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
     {
         i32 length = stbsp_snprintf(text, sizeof(text), "%u selected - ", selectedCount);
         Str32 selected = appConvertAsciiToStr32(&g_App.frame, text, length);
-        status = appJoinText(&g_App.frame, selected, status);
+        status = str32Concat(&g_App.frame, selected, status);
     }
     else if (selectedCount)
     {
         i32 length = stbsp_snprintf(text, sizeof(text), "%u selected (", selectedCount);
-        Str32 selected = appJoinText(&g_App.frame, appConvertAsciiToStr32(&g_App.frame, text, length), appFormatSize(&g_App.frame, selectedSize));
-        status = appJoinText(&g_App.frame, appJoinText(&g_App.frame, selected, Str32Lit(") - ")), status);
+        Str32 selected = str32Concat(&g_App.frame, appConvertAsciiToStr32(&g_App.frame, text, length), appFormatSize(&g_App.frame, selectedSize));
+        status = str32Concat(&g_App.frame, str32Concat(&g_App.frame, selected, Str32Lit(") - ")), status);
     }
     appDrawRowText(ui, g_App.font, status, TextAlign_Left, 0, APP_ROW_HEIGHT, statusColor);
 }
@@ -825,7 +825,7 @@ static void appDrawRemoteSetup(UiContext* ui)
             .capacity = field == AppRemoteField_Name ? TDB_REMOTE_NAME_SIZE : APP_REMOTE_FIELD_CAPACITY,
         };
         uiBeginRow(ui);
-        Str32 caption = appJoinText(&g_App.frame, labels[field], Str32Lit(":"));
+        Str32 caption = str32Concat(&g_App.frame, labels[field], Str32Lit(":"));
         appDrawRowText(ui, g_App.font, caption, TextAlign_Left, 106.0f, APP_ROW_HEIGHT, APP_TEXT_COLOR);
         f32 fieldWidth = isSecret ? fMax(uiGetRemainingLayoutWidth(ui) - 74.0f, 1.0f) : 0.0f;
         u32 flags = isSecret && !g_App.isSecretShown ? UiTextFlag_Password : 0;

@@ -3,6 +3,7 @@
 #include "Rclone.h"
 #include "Json.h"
 #include "Platform.h"
+#include "Strings.h"
 #include "Utf8.h"
 
 #include <string.h>
@@ -19,14 +20,18 @@ static RcloneLibrary g_Rclone;
 #define RC_S3_FS_REGION "\", \"region\": \""
 #define RC_S3_FS_ACCESS_KEY_ID "\", \"access_key_id\": \""
 #define RC_S3_FS_SECRET_ACCESS_KEY "\", \"secret_access_key\": \""
+// NOTE: A local fs, its folder after it. Raw: rclone replaces characters Windows doesn't allow in names with similar ones, and
+// back, so a file on disk that has one of those would get another name in S3.
+#define RC_LOCAL_FS_START "\":local,encoding=Raw:"
 // NOTE: _config for a job: fewer retries and a shorter connect timeout than rclone's (rcListStart says why).
 #define RC_RETRY_CONFIG "\"LowLevelRetries\": 3, \"ConnectTimeout\": \"10s\""
 #define RC_TREE_LIST_END "\", \"opt\": {\"recurse\": true, \"noModTime\": true, \"noMimeType\": true}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}"
 #define RC_COPY_END "\", \"_async\": true, \"_config\": {" RC_RETRY_CONFIG
 
+// NOTE: IgnoreTimes: rclone leaves out a file of the same size and time, and a changed VeraCrypt container has both.
 static const char* const RC_COPY_ENDS[RcloneExisting_Count] =
 {
-    [RcloneExisting_Overwrite] = RC_COPY_END "}}",
+    [RcloneExisting_Overwrite] = RC_COPY_END ", \"IgnoreTimes\": true}}",
     [RcloneExisting_Skip] = RC_COPY_END ", \"IgnoreExisting\": true}}",
     [RcloneExisting_Fail] = RC_COPY_END ", \"Immutable\": true}}",
 };
@@ -184,6 +189,107 @@ static i64 rcParseTime(Str32 text)
     return daysSinceEpoch * SECONDS_PER_DAY + numbers[3] * SECONDS_PER_HOUR + numbers[4] * SECONDS_PER_MINUTE + numbers[5];
 }
 
+// NOTE: As rcParseTime, but in 100 ns, with the fraction and a "+02:00" at the end: "2026-12-01T10:14:05.1234567-08:00".
+static i64 rcParseExactTime(Str32 text)
+{
+    static const i64 TICKS_PER_SECOND = 10000000;
+    static const i64 TICKS_PER_MINUTE = 600000000;
+    static const i64 MINUTES_PER_HOUR = 60;
+    uptr at = sizeof("0000-00-00T00:00:00") - 1;
+    if (text.size < at)
+    {
+        return 0;
+    }
+    i64 ticks = rcParseTime(text) * TICKS_PER_SECOND;
+    if (at < text.size && text.data[at] == '.')
+    {
+        i64 digitTicks = TICKS_PER_SECOND / 10;
+        at += 1;
+        while (at < text.size && text.data[at] >= '0' && text.data[at] <= '9')
+        {
+            ticks += (text.data[at] - '0') * digitTicks;
+            digitTicks /= 10;
+            at += 1;
+        }
+    }
+    if (text.size - at == sizeof("+00:00") - 1)
+    {
+        const u32* timeZoneText = text.data + at;
+        i64 hours = ((i64)timeZoneText[1] - '0') * 10 + ((i64)timeZoneText[2] - '0');
+        i64 minutes = ((i64)timeZoneText[4] - '0') * 10 + ((i64)timeZoneText[5] - '0');
+        i64 minutesFromUtc = hours * MINUTES_PER_HOUR + minutes;
+        ticks += (timeZoneText[0] == '-' ? minutesFromUtc : -minutesFromUtc) * TICKS_PER_MINUTE;
+    }
+    return ticks;
+}
+
+// NOTE: operations/stat's Metadata. mtime is there only when rclone uploaded the object, btime is S3's LastModified.
+static void rcParseFileTimes(MemoryStack* scratch, JsonReader* json, RcloneFile* file)
+{
+    Str8 key = {0};
+    while (jsonNextMember(json, &key))
+    {
+        MemoryStackMark mark = mmStackGetMark(scratch);
+        if (jsonKeyIs(key, "btime"))
+        {
+            Str32 text = jsonString(scratch, json);
+            file->uploadTime = rcParseTime(text);
+        }
+        else if (jsonKeyIs(key, "mtime"))
+        {
+            Str32 text = jsonString(scratch, json);
+            file->storedModifiedTime = rcParseExactTime(text);
+        }
+        else
+        {
+            jsonSkipValue(json);
+        }
+        mmStackRewind(scratch, mark);
+    }
+}
+
+static RcloneFile rcParseFile(MemoryStack* stack, JsonReader* json)
+{
+    RcloneFile file = {0};
+    Str8 key = {0};
+    while (jsonNextMember(json, &key))
+    {
+        if (jsonKeyIs(key, "Path"))
+        {
+            file.path = jsonString(stack, json);
+        }
+        else if (jsonKeyIs(key, "Name"))
+        {
+            file.name = jsonString(stack, json);
+        }
+        else if (jsonKeyIs(key, "IsDir"))
+        {
+            file.isDir = jsonBool(json);
+        }
+        else if (jsonKeyIs(key, "Size"))
+        {
+            file.size = jsonInteger(json);
+        }
+        else if (jsonKeyIs(key, "ModTime"))
+        {
+            MemoryStackMark mark = mmStackGetMark(stack);
+            Str32 text = jsonString(stack, json);
+            file.modifiedTime = rcParseTime(text);
+            file.exactModifiedTime = rcParseExactTime(text);
+            mmStackRewind(stack, mark);
+        }
+        else if (jsonKeyIs(key, "Metadata"))
+        {
+            rcParseFileTimes(stack, json, &file);
+        }
+        else
+        {
+            jsonSkipValue(json);
+        }
+    }
+    return file;
+}
+
 static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
 {
     if (jsonPeek(json) != '[')
@@ -209,37 +315,7 @@ static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob*
     u32 files = count;
     while (jsonNextItem(json))
     {
-        RcloneFile file = {0};
-        Str8 key = {0};
-        while (jsonNextMember(json, &key))
-        {
-            if (jsonKeyIs(key, "Path"))
-            {
-                file.path = jsonString(stack, json);
-            }
-            else if (jsonKeyIs(key, "Name"))
-            {
-                file.name = jsonString(stack, json);
-            }
-            else if (jsonKeyIs(key, "IsDir"))
-            {
-                file.isDir = jsonBool(json);
-            }
-            else if (jsonKeyIs(key, "Size"))
-            {
-                file.size = jsonInteger(json);
-            }
-            else if (jsonKeyIs(key, "ModTime"))
-            {
-                MemoryStackMark mark = mmStackGetMark(stack);
-                file.modifiedTime = rcParseTime(jsonString(stack, json));
-                mmStackRewind(stack, mark);
-            }
-            else
-            {
-                jsonSkipValue(json);
-            }
-        }
+        RcloneFile file = rcParseFile(stack, json);
         if (file.isDir)
         {
             job->files[dirs++] = file;
@@ -259,8 +335,26 @@ static void rcParseFileList(MemoryStack* stack, JsonReader* json, RcloneListJob*
     job->fileCount = count;
 }
 
+// NOTE: operations/stat's item: null when the object isn't there.
+static void rcParseStatItem(MemoryStack* stack, JsonReader* json, RcloneListJob* job)
+{
+    if (jsonPeek(json) != '{')
+    {
+        jsonSkipValue(json);
+        return;
+    }
+    job->files = mmStackPushAligned(stack, sizeof(RcloneFile), _Alignof(RcloneFile));
+    if (!job->files)
+    {
+        jsonFail(json);
+        return;
+    }
+    job->files[0] = rcParseFile(stack, json);
+    job->fileCount = 1;
+}
+
 // NOTE: Reads a job's start reply ({"jobid": N}), a job/status reply, or an rc error ({"error": ...}) into job; a
-// listing's files from output.list. Returns 0 on bad JSON.
+// listing's files from output.list or a single one from output.item. Returns 0 on bad JSON.
 static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b32* success)
 {
     JsonReader json =
@@ -300,6 +394,10 @@ static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b
                 if (jsonKeyIs(outputKey, "list"))
                 {
                     rcParseFileList(stack, &json, job);
+                }
+                else if (jsonKeyIs(outputKey, "item"))
+                {
+                    rcParseStatItem(stack, &json, job);
                 }
                 else
                 {
@@ -380,7 +478,7 @@ static char* rcBuildInput(MemoryStack* scratch, const char* const* parts, const 
     return input;
 }
 
-static void rcListCallStart(MemoryStack* scratch, MemoryStack* stack, const char* const* parts, const Str32* values, u32 valueCount, RcloneListJob* job)
+static void rcListCallStart(MemoryStack* scratch, MemoryStack* stack, const char* method, const char* const* parts, const Str32* values, u32 valueCount, RcloneListJob* job)
 {
     MemoryStackMark mark = mmStackGetMark(scratch);
     RcloneListJob none = {0};
@@ -394,7 +492,7 @@ static void rcListCallStart(MemoryStack* scratch, MemoryStack* stack, const char
         return;
     }
     Str8 reply = {0};
-    i32 status = rcCall(scratch, "operations/list", input, &reply);
+    i32 status = rcCall(scratch, method, input, &reply);
     rcListReply(stack, status, reply, job);
     mmStackRewind(scratch, mark);
 }
@@ -402,20 +500,22 @@ static void rcListCallStart(MemoryStack* scratch, MemoryStack* stack, const char
 void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
 {
     // NOTE: The fs is a JSON object of backend options (rclone.org/rc, "Specifying remotes"): no config file and no
-    // connection string quoting. _config holds for this job only. UseServerModTime takes S3's LastModified from the
-    // listing; rclone's own mtime costs a request per object. With rclone's 10 retries and 1 minute connect timeout, a
-    // wrong or unreachable endpoint shows "Loading..." for minutes (220 s for a refused connection); with these, 7 s.
+    // connection string quoting. UseServerModTime takes S3's LastModified from the listing; rclone's own mtime costs a
+    // request per object. rclone keeps each remote with the _config of its first job and finds it by its options: the
+    // description gives listings their own, else downloads would lose the files' modified times. With rclone's 10 retries
+    // and 1 minute connect timeout, a wrong or unreachable endpoint shows "Loading..." for minutes (220 s for a refused
+    // connection); with these, 7 s.
     static const char* const PARTS[] =
     {
         "{\"fs\": " RC_S3_FS_START,
         RC_S3_FS_REGION,
         RC_S3_FS_ACCESS_KEY_ID,
         RC_S3_FS_SECRET_ACCESS_KEY,
-        "\"}, \"remote\": \"",
+        "\", \"description\": \"listing\"}, \"remote\": \"",
         "\", \"opt\": {\"noMimeType\": true}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG ", \"UseServerModTime\": true}}",
     };
     Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
-    rcListCallStart(scratch, stack, PARTS, values, ArrayCount(values), job);
+    rcListCallStart(scratch, stack, "operations/list", PARTS, values, ArrayCount(values), job);
 }
 
 void rcListRemoteTreeStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
@@ -430,7 +530,23 @@ void rcListRemoteTreeStart(MemoryStack* scratch, MemoryStack* stack, const Rclon
         RC_TREE_LIST_END,
     };
     Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
-    rcListCallStart(scratch, stack, PARTS, values, ArrayCount(values), job);
+    rcListCallStart(scratch, stack, "operations/list", PARTS, values, ArrayCount(values), job);
+}
+
+void rcStatStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
+{
+    // NOTE: metadata has both times. The item's own ModTime is the upload time when no other is stored.
+    static const char* const PARTS[] =
+    {
+        "{\"fs\": " RC_S3_FS_START,
+        RC_S3_FS_REGION,
+        RC_S3_FS_ACCESS_KEY_ID,
+        RC_S3_FS_SECRET_ACCESS_KEY,
+        "\"}, \"remote\": \"",
+        "\", \"opt\": {\"filesOnly\": true, \"metadata\": true, \"noMimeType\": true}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}",
+    };
+    Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
+    rcListCallStart(scratch, stack, "operations/stat", PARTS, values, ArrayCount(values), job);
 }
 
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
@@ -463,22 +579,22 @@ void rcListLocalTreeStart(MemoryStack* scratch, MemoryStack* stack, Str32 localP
 {
     static const char* const PARTS[] =
     {
-        "{\"fs\": \"",
+        ("{\"fs\": " RC_LOCAL_FS_START),
         "\", \"remote\": \"",
-        RC_TREE_LIST_END,
+        "\", \"opt\": {\"recurse\": true, \"noMimeType\": true}, \"_async\": true}",
     };
     Str32 parentFolder = {0};
     Str32 name = {0};
     rcSplitLocalPath(localPath, &parentFolder, &name);
     Str32 values[] = {parentFolder, name};
-    rcListCallStart(scratch, stack, PARTS, values, ArrayCount(values), job);
+    rcListCallStart(scratch, stack, "operations/list", PARTS, values, ArrayCount(values), job);
 }
 
 b32 rcMakeLocalFolder(MemoryStack* scratch, Str32 root, Str32 path)
 {
     static const char* const PARTS[] =
     {
-        "{\"fs\": \"",
+        ("{\"fs\": " RC_LOCAL_FS_START),
         "\", \"remote\": \"",
         "\"}",
     };
@@ -553,7 +669,7 @@ void rcDownloadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Rem
         RC_S3_FS_ACCESS_KEY_ID,
         RC_S3_FS_SECRET_ACCESS_KEY,
         "\"}, \"srcRemote\": \"",
-        "\", \"dstFs\": \"",
+        "\", \"dstFs\": " RC_LOCAL_FS_START,
         "\", \"dstRemote\": \"",
         RC_COPY_ENDS[existing],
     };
@@ -569,7 +685,7 @@ void rcUploadStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remot
 {
     const char* const parts[] =
     {
-        "{\"srcFs\": \"",
+        "{\"srcFs\": " RC_LOCAL_FS_START,
         "\", \"srcRemote\": \"",
         "\", \"dstFs\": " RC_S3_FS_START,
         RC_S3_FS_REGION,

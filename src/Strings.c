@@ -22,6 +22,30 @@ Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b)
     return result;
 }
 
+Str32 str32Concat(MemoryStack* stack, Str32 a, Str32 b)
+{
+    Str32 result = {0};
+    if (!a.size && !b.size)
+    {
+        return result;
+    }
+    result.data = mmStackPushAligned(stack, (a.size + b.size) * sizeof(u32), _Alignof(u32));
+    if (!result.data)
+    {
+        return result;
+    }
+    result.size = a.size + b.size;
+    if (a.size)
+    {
+        memcpy(result.data, a.data, a.size * sizeof(u32));
+    }
+    if (b.size)
+    {
+        memcpy(result.data + a.size, b.data, b.size * sizeof(u32));
+    }
+    return result;
+}
+
 b32 str32StartsWith(Str32 s, Str32 prefix)
 {
     if (s.size < prefix.size)

@@ -1,0 +1,42 @@
+# Use a fresh TransferFixture server on 8395. Beside the exe, create a folder old-files with new.txt and before-1970.txt,
+# the second dated with touch -d '1969-12-31 12:00:00 UTC'. A file dated before 1970 is refused when it is picked, alone
+# or in a folder. The others are uploaded.
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Name"
+type "Fake"
+click "Remote setup/Endpoint"
+type "http://127.0.0.1:8395"
+click "Remote setup/Bucket"
+type "transfer-bucket"
+click "Remote setup/Save"
+wait drop present
+click drop
+wait old.txt present
+# Alone: nothing is queued, not even the folder's .dir.
+dialog "old-files/before-1970.txt"
+click Upload...
+wait "before-1970.txt: files dated before 1970 can't be uploaded." present 5
+expect "Checking files/Cancel" absent
+frames 60
+expect "0 of 128 transfer slots" present
+# A missing file isn't an old one.
+dialog "old-files/before-1970.txt\nold-files/new.txt\nold-files/missing.txt"
+click Upload...
+wait new.txt present 10
+wait "0 of 128 transfer slots" present 5
+expect "before-1970.txt: files dated before 1970 can't be uploaded." present
+expect before-1970.txt absent
+dialog "old-files"
+click "Upload folder..."
+wait old-files present 10
+wait "0 of 128 transfer slots" present 5
+expect "before-1970.txt: files dated before 1970 can't be uploaded." present
+click old-files
+wait new.txt present
+expect before-1970.txt absent
+click Transfers...
+wait "Transfers/Failed" present
+click "Transfers/Failed"
+wait "Transfer list/Retry[0]" present
+expect "Transfer list/Retry[1]" absent

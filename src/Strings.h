@@ -8,6 +8,7 @@
 
 // NOTE: a then b, pushed on stack. Size 0 when the stack is full.
 Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b);
+Str32 str32Concat(MemoryStack* stack, Str32 a, Str32 b);
 
 b32 str32Equals(Str32 a, Str32 b);
 b32 str32StartsWith(Str32 s, Str32 prefix);
