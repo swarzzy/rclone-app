@@ -579,7 +579,7 @@ void rcListLocalTreeStart(MemoryStack* scratch, MemoryStack* stack, Str32 localP
 {
     static const char* const PARTS[] =
     {
-        "{\"fs\": " RC_LOCAL_FS_START,
+        ("{\"fs\": " RC_LOCAL_FS_START),
         "\", \"remote\": \"",
         "\", \"opt\": {\"recurse\": true, \"noMimeType\": true}, \"_async\": true}",
     };
@@ -594,7 +594,7 @@ b32 rcMakeLocalFolder(MemoryStack* scratch, Str32 root, Str32 path)
 {
     static const char* const PARTS[] =
     {
-        "{\"fs\": " RC_LOCAL_FS_START,
+        ("{\"fs\": " RC_LOCAL_FS_START),
         "\", \"remote\": \"",
         "\"}",
     };
