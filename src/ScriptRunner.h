@@ -35,5 +35,7 @@ void srunEndUpdate(ScriptRunner* runner, MemoryStack* scratch);
 // NOTE: Under a script, in place of a native file dialog: the paths of the script's last dialog command, each joined
 // to the exe's folder, UTF-8 on stack. 0 when no answer waits or it was "", a cancel.
 b32 srunTakeDialogPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, u32* pathCount);
+// NOTE: Under a script, in place of sysTakeDroppedPaths: the paths of a drop command, once, made the same way.
+b32 srunTakeDroppedPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, u32* pathCount);
 // NOTE: After rSubmit: writes a shot of the frame just submitted, or makes the GPU drop the script asked for.
 void srunEndRender(ScriptRunner* runner, MemoryStack* scratch);

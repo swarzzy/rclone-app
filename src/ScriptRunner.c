@@ -173,19 +173,18 @@ void srunEndUpdate(ScriptRunner* runner, MemoryStack* scratch)
     }
 }
 
-b32 srunTakeDialogPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, u32* pathCount)
+// NOTE: One path per line of text, each joined to the exe's folder. 0 when there are none.
+static b32 srunSplitPaths(ScriptRunner* runner, MemoryStack* stack, Str32 text, Str8** paths, u32* pathCount)
 {
-    Str32 answer = {0};
-    b32 hasAnswer = runner->script && uiScriptTakeDialogAnswer(runner->script, stack, &answer);
-    if (!hasAnswer || !answer.size)
+    if (!text.size)
     {
         return 0;
     }
 
     u32 lineCount = 1;
-    for (uptr i = 0; i < answer.size; i += 1)
+    for (uptr i = 0; i < text.size; i += 1)
     {
-        lineCount += answer.data[i] == '\n';
+        lineCount += text.data[i] == '\n';
     }
 
     *paths = mmStackPushAligned(stack, lineCount * sizeof(Str8), _Alignof(Str8));
@@ -198,13 +197,13 @@ b32 srunTakeDialogPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, 
     for (u32 lineIndex = 0; lineIndex < lineCount; lineIndex += 1)
     {
         uptr lineEnd = lineStart;
-        while (lineEnd < answer.size && answer.data[lineEnd] != '\n')
+        while (lineEnd < text.size && text.data[lineEnd] != '\n')
         {
             lineEnd += 1;
         }
         Str32 line =
         {
-            .data = answer.data + lineStart,
+            .data = text.data + lineStart,
             .size = lineEnd - lineStart,
         };
 
@@ -218,6 +217,20 @@ b32 srunTakeDialogPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, 
     }
     *pathCount = lineCount;
     return 1;
+}
+
+b32 srunTakeDialogPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, u32* pathCount)
+{
+    Str32 answer = {0};
+    b32 isAnswered = runner->script && uiScriptTakeDialogAnswer(runner->script, stack, &answer);
+    return isAnswered && srunSplitPaths(runner, stack, answer, paths, pathCount);
+}
+
+b32 srunTakeDroppedPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, u32* pathCount)
+{
+    Str32 dropped = {0};
+    b32 isDropped = runner->script && uiScriptTakeDrop(runner->script, stack, &dropped);
+    return isDropped && srunSplitPaths(runner, stack, dropped, paths, pathCount);
 }
 
 // NOTE: Writes the back buffer, which holds the frame just submitted, to a PNG.

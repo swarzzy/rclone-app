@@ -451,9 +451,9 @@ Test(UiScriptParse)
     u32 errorLine = 0;
     Str32 validSource = Str32Lit("# comment\n\nclick \"Add folder\"\r\ndrag Bandwidth 30 -2.5\nscroll #0000abcd -3\nkey escape\nframes 4\n"
                         "dump\nexpect Files/Open[2] present\nexpect S value 25.5\nwait Remote flags open,!hot 2.5 \nwait A absent\n"
-                        "shot \"build/a shot.png\"\n");
+                        "shot \"build/a shot.png\"\ndrop \"a.txt\\nb\"\n");
     Require(uiScriptParse(&script, validSource, &errorLine));
-    ExpectEq(script.commandCount, 11);
+    ExpectEq(script.commandCount, 12);
     ExpectEq(script.commands[0].type, UiCommandType_Click);
     Expect(str32Equals(script.commands[0].target, Str32Lit("Add folder")));
     ExpectEq(script.commands[0].line, 3);
@@ -478,6 +478,8 @@ Test(UiScriptParse)
     Expect(script.commands[9].timeoutSeconds == UI_SCRIPT_WAIT_TIMEOUT);
     ExpectEq(script.commands[10].type, UiCommandType_Shot);
     Expect(uiStrEquals(script.commands[10].target, "build/a shot.png"));
+    ExpectEq(script.commands[11].type, UiCommandType_Drop);
+    Expect(uiStrEquals(script.commands[11].target, "a.txt\\nb"));
 
     Expect(!uiScriptParse(&script, Str32Lit("click A\njump B\n"), &errorLine));
     ExpectEq(errorLine, 2);
