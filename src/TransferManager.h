@@ -15,6 +15,7 @@
 //         TransferRecord* slot = &manager.slots[(manager.firstSlot + i) % XFER_SLOT_COUNT];
 //     }
 //     xferCancel(&manager, &db, scratch, index);
+//     xferPause(&manager, scratch);   // until xferResume(&manager)
 
 #include "RemoteFileSource.h"
 #include "TransferDb.h"
@@ -34,6 +35,8 @@ typedef struct TransferManager
     uptr bytesDone; // NOTE: Of the running one, at most its size.
     uptr bytesPerSecond;
     b32 isCanceling; // NOTE: The running one was told to stop. It keeps its slot until its job finished.
+    b32 isPaused; // NOTE: Nothing starts.
+    b32 isStoppingForPause; // NOTE: The running one was told to stop. Once it did, it waits as the first one again.
     b32 hasUploadSucceeded; // NOTE: Since the last didUploadsFinish.
 } TransferManager;
 
@@ -65,3 +68,6 @@ TransferUpdateResult xferUpdate(TransferManager* manager, TransferDb* db, Scratc
 void xferCancel(TransferManager* manager, TransferDb* db, MemoryStack* scratch, u32 index);
 // Also the pending ones that have no slot yet.
 void xferCancelAll(TransferManager* manager, TransferDb* db, MemoryStack* scratch);
+// Stops the running copy, which starts from zero after xferResume. One that completes before it could stop is done.
+void xferPause(TransferManager* manager, MemoryStack* scratch);
+void xferResume(TransferManager* manager);

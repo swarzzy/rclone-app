@@ -61,6 +61,7 @@ typedef enum TransferTab
 #define XFERUI_CHECKBOX_WIDTH 180.0f
 #define XFERUI_BAR_TEXT_WIDTH 180.0f
 #define XFERUI_BAR_BUTTON_WIDTH 100.0f
+#define XFERUI_PAUSED_WIDTH 60.0f
 // NOTE: Cells of the Transfers window's rows.
 #define XFERUI_DIRECTION_WIDTH 40.0f
 #define XFERUI_NAME_WIDTH 150.0f
@@ -1050,6 +1051,11 @@ void xferuiDrawBar(TransferUi* transferUi, UiContext* ui)
         transferUi->areTransfersShown = 1;
     }
 
+    if (transferUi->manager.isPaused)
+    {
+        appDrawRowText(ui, transferUi->font, Str32Lit("Paused"), TextAlign_Left, XFERUI_PAUSED_WIDTH, APP_BUTTON_HEIGHT, APP_TEXT_COLOR);
+    }
+
     if (transferUi->queueError.size || transferUi->fileError.size)
     {
         Str32 separator = transferUi->queueError.size && transferUi->fileError.size ? Str32Lit(" ") : Str32Lit("");
@@ -1126,7 +1132,18 @@ static void xferuiDrawPendingRows(TransferUi* transferUi, UiContext* ui, UiList 
             Str32 bytesPerSecondText = appFormatSize(frame, manager->bytesPerSecond);
             sizeText = str32Concat(frame, doneText, sizeText);
             speedText = str32Concat(frame, bytesPerSecondText, Str32Lit("/s"));
-            stateName = manager->isCanceling ? Str32Lit("canceling") : Str32Lit("running");
+            if (manager->isCanceling)
+            {
+                stateName = Str32Lit("canceling");
+            }
+            else if (manager->isStoppingForPause)
+            {
+                stateName = Str32Lit("stopping");
+            }
+            else
+            {
+                stateName = Str32Lit("running");
+            }
         }
 
         appDrawCell(ui, font, 3, sizeText, TextAlign_Right, XFERUI_PROGRESS_WIDTH, APP_BUTTON_HEIGHT);
@@ -1258,6 +1275,17 @@ static void xferuiDrawTransfers(TransferUi* transferUi, UiContext* ui)
         if (isCancelAllClicked)
         {
             xferCancelAll(&transferUi->manager, &transferUi->db, transferUi->frame);
+        }
+
+        b32 isPaused = transferUi->manager.isPaused;
+        b32 isPauseClicked = uiButton(ui, isPaused ? Str32Lit("Resume") : Str32Lit("Pause"), XFERUI_BUTTON_WIDTH);
+        if (isPauseClicked && isPaused)
+        {
+            xferResume(&transferUi->manager);
+        }
+        else if (isPauseClicked)
+        {
+            xferPause(&transferUi->manager, transferUi->frame);
         }
     }
     else

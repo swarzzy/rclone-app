@@ -1,0 +1,81 @@
+# Pauses a 300 MB download and a 300 MB upload. Needs a fresh CutOffFixture.txt server on 8397 and no big.bin beside the
+# exe. Ends with no remotes.
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Name"
+type "Fake"
+click "Remote setup/Endpoint"
+type "http://127.0.0.1:8397"
+click "Remote setup/Bucket"
+type "transfer-bucket"
+click "Remote setup/Save"
+wait big present
+click big
+wait big.bin present
+click big.bin
+wait "1 selected (286.1 MB) - 1 entry" present
+expect Paused absent
+dialog "big.bin"
+click Download...
+wait "1 of 128 transfer slots" present
+click Transfers...
+wait "Transfer list/0 B of 286.1 MB" present
+wait "Transfer list/0 B of 286.1 MB" absent
+expect "Transfer list/running" present
+click "Transfers/Pause"
+wait "Transfer list/queued" present
+expect "Transfer list/286.1 MB" present
+expect "Transfers/Resume" present
+expect "Transfers/Pause" absent
+click "Transfers/Close"
+wait "Transfers/Close" absent
+expect Paused present
+# One added now waits too.
+dialog "CutOffFixture.txt"
+click Upload...
+wait "2 of 128 transfer slots" present
+click Transfers...
+wait "Transfer list/queued[1]" present
+frames 60
+expect "Transfer list/queued[1]" present
+expect "Transfer list/running" absent
+click "Transfers/Resume"
+wait "Transfer list/running" present
+click "Transfers/Done"
+wait "Transfer list/big.bin" present 30
+wait "Transfer list/CutOffFixture.txt" present 10
+click "Transfers/Failed"
+wait "Transfers/No transfers." present
+click "Transfers/Close"
+wait "Transfers/Close" absent
+expect Paused absent
+# The same for an upload over the file in S3: a large one goes in parts.
+wait "2 entries" present
+dialog "big.bin"
+click Upload...
+wait "File exists/Overwrite" present
+click "File exists/Overwrite"
+wait "1 of 128 transfer slots" present
+click Transfers...
+wait "Transfers/Pending" present
+click "Transfers/Pending"
+wait "Transfer list/0 B of 286.1 MB" present
+wait "Transfer list/0 B of 286.1 MB" absent
+expect "Transfer list/running" present
+click "Transfers/Pause"
+wait "Transfer list/queued" present
+frames 60
+expect "Transfer list/running" absent
+click "Transfers/Resume"
+wait "Transfer list/running" present
+wait "Transfers/No transfers." present 30
+click "Transfers/Done"
+wait "Transfer list/big.bin[1]" present
+click "Transfers/Failed"
+wait "Transfers/No transfers." present
+click "Transfers/Close"
+wait "Transfers/Close" absent
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "No remotes" present
