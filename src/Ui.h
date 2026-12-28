@@ -7,7 +7,7 @@
 // out, draws into the DrawList and returns what the user did. The app owns all state it cares about (values,
 // selection, UiScroll); UiContext keeps only interaction state (which widget is held, which popup is open) and the
 // widget records of the last two frames. Each record keeps its parent: the innermost widget container around it
-// (ui->container), which the test channel's "Files/Open" paths walk.
+// (ui->containerId), which the test channel's "Files/Open" paths walk.
 //
 //     Ui.h          this API, for app code
 //     UiInternal.h  UiContext and the widget records, only for Ui.c, UiDebug.c, UiScript.c and the tests
@@ -26,7 +26,8 @@
 //
 //     uiBegin(ui, input, &list);                                   // every update
 //     uiBeginRow(ui);
-//     if (uiButton(ui, Str32Lit("Sync"), 0)) { startSync(); }
+//     b32 isSyncClicked = uiButton(ui, Str32Lit("Sync"), 0);
+//     if (isSyncClicked) { startSync(); }
 //     uiSlider(ui, Str32Lit("Bandwidth"), &limit, 0.0f, 100.0f, 200);
 //     uiTextField(ui, Str32Lit("Bucket"), &bucket, 0, 300, 0);      // bucket: UiTextBuffer over the caller's u32s
 //     uiEndRow(ui);
@@ -38,11 +39,11 @@
 //         uiPopId(ui);
 //     }
 //     uiEndScroll(ui);
-//     b32 redraw = uiEnd(ui);
+//     b32 shouldRedraw = uiEnd(ui);
 //
 // IDS
 // A widget's id is its label hashed (FNV-1a) with the id on top of the ID stack. uiPushIndex, every scrollview and
-// every dropdown push one, so a label must be unique only within its scope. Ids are how the UI recognises a widget
+// every dropdown push one, so a label must be unique only within its scope. Ids are how the UI recognizes a widget
 // across frames, so a label that changes between frames is a new widget.
 //
 // LAYOUT
@@ -89,10 +90,10 @@
 // DRAWING
 // Widgets push quads into the caller's DrawList with a clip rect and a texture (slot 0 is plain white, icons are
 // sprites from the UI atlas (UiAtlas.h), glyphs come from the text atlas).
-// uiDrawBox draws a widget's box from a UiBoxStyle: fill, border, corner radius. Any radius comes from one circle sprite cut
-// into nine slices; without the sprite the corners are square. Text fields, dropdowns, their lists and checkboxes have a
-// border; buttons, sliders, progress bars, scrollbar thumbs and a dropdown list's highlight are only rounded; list rows, tabs,
-// splitters, windows and modals are square.
+// uiDrawBox draws a widget's box from a UiBoxStyle: fill, border, corner radius. Any radius comes from one circle sprite
+// cut into nine slices; without the sprite the corners are square. Text fields, dropdowns, their lists and checkboxes
+// have a border; buttons, sliders, progress bars, scrollbar thumbs and a dropdown list's highlight are only rounded; list
+// rows, tabs, splitters, windows and modals are square.
 //
 // TEXT
 // Text.h does fonts, layout and the glyph atlas; the UI passes it the DrawList and the clip. Widgets draw their label
@@ -107,8 +108,8 @@
 // field) and what doesn't fit the capacity. Keys: arrows (Up and Down in multiline), Home/End of the line,
 // Backspace/Delete, Shift to select, a mouse drag to select, Ctrl+A/C/X/V. A shortcut is Ctrl without Alt, since AltGr
 // arrives as Ctrl+Alt and its letters must type. No wrap, no undo, no word jumps. The caret is solid: blinking would
-// need updates while idle. The caret's x is the txtWidth of the line's characters before it; a click binary-searches
-// the line for the nearest caret position. A password field draws, and dumps, one star per character.
+// need updates while idle. The caret's x is the txtMeasureWidth of the line's characters before it; a click
+// binary-searches the line for the nearest caret position. A password field draws, and dumps, one star per character.
 //
 // CLIPBOARD
 // The UI has its own clipboard, so a test never touches the OS one. The app syncs it: before uiBegin, when
@@ -152,12 +153,12 @@ typedef struct UiScroll
     f32 contentHeight; // NOTE: Pixels, measured last frame.
 } UiScroll;
 
-// NOTE: A text field's text, owned by the caller: data holds capacity characters, the first size of them are the UTF-32
+// NOTE: A text field's text, owned by the caller: data holds capacity characters, the first length of them are the UTF-32
 // text.
 typedef struct UiTextBuffer
 {
     u32* data;
-    uptr size;
+    uptr length;
     uptr capacity;
 } UiTextBuffer;
 
@@ -176,7 +177,7 @@ UiContext* uiCreate(MemoryStack* stack, TextContext* text, TextFont* font);
 void uiBegin(UiContext* ui, SysInput* input, DrawList* list);
 // NOTE: Begin a frame with input reserved for the modal. Draw the background, then pair uiBeginModal with uiEndModal.
 void uiBeginModalFrame(UiContext* ui, SysInput* input, DrawList* list);
-// NOTE: Returns ui->changed: run one more update so what the widgets changed gets drawn.
+// NOTE: Returns ui->hasChanged: run one more update so what the widgets changed gets drawn.
 b32 uiEnd(UiContext* ui);
 
 // NOTE: For widgets made in a loop: the index makes their labels unique.
@@ -247,7 +248,7 @@ typedef struct UiWindow
     f32 y;
     f32 width;
     f32 height;
-    b32 maximized;
+    b32 isMaximized;
 } UiWindow;
 
 // NOTE: How a box looks. A border needs an opaque fill: the fill is drawn over a box of the border's color.
@@ -262,8 +263,8 @@ typedef struct UiBoxStyle
 void uiDrawBox(UiContext* ui, UiRect rect, const UiBoxStyle* style);
 
 // NOTE: At the root, open a clipped window body. The caller owns restore bounds in 96-DPI units and calls this
-// while shown is true. Close clears shown. Pair with uiEndWindow even if Close was clicked this frame.
-void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown);
+// while isShown is true. Close clears isShown. Pair with uiEndWindow even if Close was clicked this frame.
+void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* isShown);
 // NOTE: Ends the window body layout and clip and finishes drawing the window.
 void uiEndWindow(UiContext* ui);
 
@@ -297,7 +298,7 @@ void uiLabelValue(UiContext* ui, Str32 label, Str32 value);
 #define UI_TREE_ROW_HEIGHT 18.0f
 // NOTE: Draw one indented row and return its selection click. The first line of description is fitted to the row.
 // Pass a caller-owned expanded state to show a separate toggle, or zero for a leaf.
-b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 selected, b32* expanded);
+b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 isSelected, b32* isExpanded);
 // NOTE: Register a custom-drawn rectangle in window pixels for input and widget dumps. Return its click and write
 // whether it is hot so the caller can draw feedback. This does not reserve layout space or draw anything.
 b32 uiRegisterClickableRect(UiContext* ui, Str32 label, UiRect rect, b32* isHot);

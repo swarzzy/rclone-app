@@ -7,6 +7,7 @@
 #include "Ui.h"
 
 #define APP_SIZE_WIDTH 90.0f
+#define APP_TEXT_SIZE 14.0f
 #define APP_TEXT_COLOR DrawColor(225, 227, 232, 255)
 #define APP_ERROR_COLOR DrawColor(224, 163, 90, 255)
 #define APP_BUTTON_HEIGHT 28.0f // NOTE: The UI's widget height.
@@ -21,6 +22,5 @@ void appDrawCell(UiContext* ui, TextFont* font, u32 column, Str32 text, TextAlig
 Str32 appConvertAsciiToStr32(MemoryStack* stack, const char* text, i32 length);
 // Binary units, as Windows Explorer shows them: 1 KB is 1024 bytes.
 Str32 appFormatSize(MemoryStack* stack, uptr size);
-Str32 appJoinText(MemoryStack* stack, Str32 first, Str32 last);
 // The last part of a path, pointing into it: "b" of "a/b".
 Str32 appGetLastPathPart(Str32 path);

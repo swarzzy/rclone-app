@@ -36,3 +36,9 @@
 - 2026-12-26: PR 137 added a disabled-warnings list to the build program for one warning in nanosvg.h. Silence a vendored header's warning in the pragma block around its include.
 - 2026-12-26: PR 137 used a linear-time distance transform for 64x64 fields. Try the plain nested-loop search first; keep a clever algorithm only when the plain one is measured too slow.
 - 2026-12-26: The #140 plan added a separate draw call for nine-slice sprites next to `rListPushSprite`. When a call for the thing exists, add a parameter to its struct instead of a second call.
+- 2026-12-26: `TransferManager` and `FolderTransfer` called `Rclone.h` directly. Only `RemoteFileSource.c` may: add what the app needs to `RemoteFileSource.h`, in words any S3 backend could implement (STYLE.md, Layers).
+- 2026-12-26: After a restart PR 139 asked about uploads by their stored `overwrite` flag, without looking at S3. Check the file in S3 right before asking about it or replacing it.
+- 2026-12-27: Asked in the PR 139 thread for a diagram of memory allocations, drew the whole app by size. In a feature thread the question is about that feature: show when and where it allocates and what frees it.
+- 2026-12-27: PR 139 compared a folder's files by MD5, with another way for encrypted remotes. The owner chose size and modified time for everything: one simple rule for all cases beats an exact one that needs a second path.
+- 2026-12-27: PR 139 worked around names Windows doesn't allow (`a:b.txt`) with rclone's replacement characters and its own local file lookup. For an edge case that needs rare circumstances, suggest a simple solution that blocks it with a clear error, not a complex workaround.
+- 2026-12-27: PR 139 had `RemoteStatJob` and `xferIsLocalFile`. A name says what it is for in the app's words, not the API's (`stat`), and a comparison names both sides: `RemoteFileLookupJob`, `xferIsLocalFileSameAsRemote`.

@@ -74,7 +74,8 @@ b32 imgDecodePng(MemoryStack* stack, MemoryStack* scratch, Str8 file, Image* ima
     }
 
     MemoryStackMark scratchMark = mmStackGetMarkNamed(scratch, "PNG decoding");
-    b32 ok = 0;
+    b32 isDecoded = 0;
+
     g_ImageScratch = scratch;
     int width = 0;
     int height = 0;
@@ -92,25 +93,28 @@ b32 imgDecodePng(MemoryStack* stack, MemoryStack* scratch, Str8 file, Image* ima
             image->pixels = pixels;
             image->width = (u32)width;
             image->height = (u32)height;
-            ok = 1;
+            isDecoded = 1;
         }
     }
+
     mmStackRewind(scratch, scratchMark);
-    return ok;
+    return isDecoded;
 }
 
 b32 imgLoadPng(MemoryStack* stack, MemoryStack* scratch, Str8 path, Image* image)
 {
     Assert(stack != scratch);
+
     MemoryStackMark scratchMark = mmStackGetMark(scratch);
-    SysReadFileResult read = sysReadFile(scratch, path);
-    b32 ok = read.wasRead && imgDecodePng(stack, scratch, read.data, image);
+    SysReadFileResult file = sysReadFile(scratch, path);
+    b32 isDecoded = file.wasRead && imgDecodePng(stack, scratch, file.data, image);
+
     mmStackRewind(scratch, scratchMark);
-    return ok;
+    return isDecoded;
 }
 
 // NOTE: stb_image_write encodes the whole PNG, hands it over in one call, then frees it, which is a no-op here.
-static void imgPngOut(void* context, void* data, int size)
+static void imgTakePng(void* context, void* data, int size)
 {
     Str8* png = context;
     png->data = data;
@@ -120,14 +124,17 @@ static void imgPngOut(void* context, void* data, int size)
 b32 imgWritePng(MemoryStack* scratch, Str8 path, const Image* image)
 {
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "PNG encoding");
+
     g_ImageScratch = scratch;
+
     Str8 png = {0};
     int stride = (int)(image->width * sizeof(u32));
-    int encoded = stbi_write_png_to_func(imgPngOut, &png, (int)image->width, (int)image->height, 4, image->pixels, stride);
+    int isEncoded = stbi_write_png_to_func(imgTakePng, &png, (int)image->width, (int)image->height, 4, image->pixels, stride);
     g_ImageScratch = 0;
-    b32 ok = encoded && png.size > 0 && sysWriteFile(scratch, path, png);
+
+    b32 isWritten = isEncoded && png.size > 0 && sysWriteFile(scratch, path, png);
     mmStackRewind(scratch, mark);
-    return ok;
+    return isWritten;
 }
 
 #undef MM_SCOPE_NAME

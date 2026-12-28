@@ -1,13 +1,14 @@
 #pragma once
 
-// Folder transfer: lists a whole folder with rclone, then queues one transfer per file in TransferDb. Nothing is queued
-// before the listing is complete. Uploads add a ".dir" to every folder, downloads leave them out and make every folder,
-// so empty ones arrive too.
+// Folder transfer: reads a whole folder through RemoteFileSource.h. A download queues one transfer per file in TransferDb
+// and makes every folder, so empty ones arrive too, except those with a name Windows doesn't allow: they are only logged.
+// An upload queues nothing: it gives every file and whether S3 has one there, so those can be checked and asked about
+// first. A failed or canceled read gives and queues nothing.
 //
 //     FolderTransfer folder = {.direction = ..., .remotePath = Str32Lit("bucket/photos"), ...};
 //     FolderTransferResult result = folderUpdate(&folder, &db, scratch, remotes, remoteCount, sysGetSeconds()); // every update
-//     if (result.isFinished) { show result.error; }
-//     folderCancel(&folder, scratch.first);                       // instead, to stop: queues nothing
+//     if (result.isFinished) { show result.error; uploads: queue result.files; }
+//     folderCancel(&folder, scratch.first);                       // instead, to stop
 
 #include "TransferManager.h"
 
@@ -15,24 +16,29 @@
 typedef struct FolderTransfer
 {
     TransferDirection direction;
-    RcloneExisting existing; // NOTE: For each file. A ".dir" that exists is kept.
+    RemoteExisting existing; // NOTE: Downloads: for each file.
     Str32 remoteName;
     Str32 remotePath; // NOTE: Both folders themselves, "bucket/photos" and "C:\\photos", with no separator at the end.
     Str32 localPath;
-    Str32 dirMarkerPath; // NOTE: Uploads: the zero-byte local file sent as every ".dir".
-    i64 jobId; // NOTE: The listing. 0 before it starts.
-    f64 lastPollTime; // NOTE: Seconds.
+    RemoteTreeJob job; // NOTE: Uploads compare the two folders, downloads list the remote one.
+    f64 lastPollSeconds;
 } FolderTransfer;
 
 typedef struct FolderTransferResult
 {
     b32 isFinished; // NOTE: Once.
-    Str32 error; // NOTE: When the listing failed: rclone's error, on scratch.second. Nothing was queued.
-    u32 queuedCount;
-    u32 badNameCount; // NOTE: Left out: a name with a "\", or a path part "." or "..".
-    u32 failedCount; // NOTE: Transfers that couldn't be queued and folders that couldn't be made.
+    Str32 error; // NOTE: When reading it failed: the backend's error, on scratch.second.
+    // NOTE: Uploads, on scratch.second. path is from the folder. A folder is there only when S3 has no ".dir" for it.
+    RemoteTreeFile* files;
+    u32 fileCount;
+    b32 isDirMarkerMissing; // NOTE: Uploads: S3 has no ".dir" for the folder itself.
+    u32 queuedCount; // NOTE: Downloads.
+    u32 failedCount; // NOTE: Downloads that couldn't be queued and folders that couldn't be made.
 } FolderTransferResult;
 
-// now is from sysGetSeconds.
-FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, f64 now);
+// nowSeconds is from sysGetSeconds.
+FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratch scratch, const TransferRemote* remotes,
+    u32 remoteCount, f64 nowSeconds);
 void folderCancel(FolderTransfer* folder, MemoryStack* scratch);
+// folder, separator, path (its "/" replaced by separator) and suffix, on stack. Size 0 when stack is full.
+Str32 folderJoinPath(MemoryStack* stack, Str32 folder, u32 separator, Str32 path, Str32 suffix);

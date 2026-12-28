@@ -17,6 +17,14 @@
 #define UI_CHECKBOX_SIZE 16.0f
 #define UI_NO_ICON_SIZE 16.0f // NOTE: The placeholder for an icon without a size.
 #define UI_WINDOW_ICON_SIZE 10.0f
+#define UI_DROPDOWN_ARROW_SIZE 8.0f
+#define UI_TAB_UNDERLINE_HEIGHT 3.0f
+#define UI_SPLITTER_HEIGHT 8.0f
+#define UI_SPLITTER_HANDLE_WIDTH 36.0f
+#define UI_SPLITTER_MIN_PANE_HEIGHT 48.0f
+#define UI_TREE_ROW_INSET 8.0f
+#define UI_TREE_ROW_INDENT 18.0f
+#define UI_TREE_ROW_MARKER_WIDTH 16.0f
 #define UI_BOX_RADIUS 4.0f
 
 #define UI_COLOR_WIDGET DrawColor(60, 62, 70, 255)
@@ -37,7 +45,7 @@
 #define UI_COLOR_SELECTION DrawColor(48, 90, 160, 255)
 
 // NOTE: A number as a one-character string, to hash it.
-static Str32 uiCharOf(u32* value)
+static Str32 uiMakeCharText(u32* value)
 {
     Str32 result =
     {
@@ -85,7 +93,7 @@ u32 uiHash(Str32 data, u32 seed)
     return hash ? hash : 1;
 }
 
-static u32 uiParentId(UiContext* ui)
+static u32 uiGetParentId(UiContext* ui)
 {
     if (ui->idCount == 0)
     {
@@ -96,7 +104,7 @@ static u32 uiParentId(UiContext* ui)
 
 static u32 uiMakeId(UiContext* ui, Str32 label)
 {
-    return uiHash(label, uiParentId(ui));
+    return uiHash(label, uiGetParentId(ui));
 }
 
 static void uiPushRawId(UiContext* ui, u32 id)
@@ -111,7 +119,7 @@ static void uiPushRawId(UiContext* ui, u32 id)
 
 void uiPushIndex(UiContext* ui, u32 index)
 {
-    u32 id = uiHash(uiCharOf(&index), uiParentId(ui));
+    u32 id = uiHash(uiMakeCharText(&index), uiGetParentId(ui));
     uiPushRawId(ui, id);
 }
 
@@ -121,33 +129,33 @@ void uiPopId(UiContext* ui)
     ui->idCount -= 1;
 }
 
-static b32 uiRectContains(UiRect r, Vector2 p)
+static b32 uiRectContains(UiRect rect, Vector2 point)
 {
-    return p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
+    return point.x >= rect.x && point.y >= rect.y && point.x < rect.x + rect.w && point.y < rect.y + rect.h;
 }
 
-static DrawRect uiClip(UiContext* ui)
+static DrawRect uiGetClip(UiContext* ui)
 {
     return ui->clips[ui->clipCount - 1];
 }
 
-static UiRect uiIntersectClip(UiRect r, DrawRect clip)
+static UiRect uiIntersectClip(UiRect rect, DrawRect clip)
 {
-    f32 x0 = fMax(r.x, (f32)clip.x0);
-    f32 y0 = fMax(r.y, (f32)clip.y0);
-    f32 x1 = fMin(r.x + r.w, (f32)clip.x1);
-    f32 y1 = fMin(r.y + r.h, (f32)clip.y1);
+    f32 x0 = fMax(rect.x, (f32)clip.x0);
+    f32 y0 = fMax(rect.y, (f32)clip.y0);
+    f32 x1 = fMin(rect.x + rect.w, (f32)clip.x1);
+    f32 y1 = fMin(rect.y + rect.h, (f32)clip.y1);
     return uiMakeRect(x0, y0, fMax(x1 - x0, 0.0f), fMax(y1 - y0, 0.0f));
 }
 
-static void uiPushClip(UiContext* ui, UiRect r)
+static void uiPushClip(UiContext* ui, UiRect rect)
 {
     if (ui->clipCount == UI_MAX_DEPTH)
     {
         InvalidPath;
         return;
     }
-    UiRect cut = uiIntersectClip(r, uiClip(ui));
+    UiRect cut = uiIntersectClip(rect, uiGetClip(ui));
     DrawRect clip =
     {
         .x0 = (i32)cut.x,
@@ -165,52 +173,52 @@ static void uiPopClip(UiContext* ui)
 }
 
 // NOTE: The mouse is over r, inside the clip, and no open popup sits in front of the widget.
-static b32 uiHovered(UiContext* ui, u32 id, UiRect r)
+static b32 uiIsHovered(UiContext* ui, u32 id, UiRect rect)
 {
-    if (ui->popup.owner && ui->popup.owner != id)
+    if (ui->popup.ownerId && ui->popup.ownerId != id)
     {
         return 0;
     }
-    UiRect visible = uiIntersectClip(r, uiClip(ui));
+    UiRect visible = uiIntersectClip(rect, uiGetClip(ui));
     return uiRectContains(visible, ui->input->mouse);
 }
 
 // NOTE: Hot draws the hover look: hovered, and no other widget is held.
-static b32 uiIsHot(UiContext* ui, u32 id, b32 hovered)
+static b32 uiIsHot(UiContext* ui, u32 id, b32 isHovered)
 {
-    return hovered && (ui->active == 0 || ui->active == id);
+    return isHovered && (ui->activeId == 0 || ui->activeId == id);
 }
 
-static u32 uiWidgetColor(UiContext* ui, u32 id, b32 hot)
+static u32 uiGetWidgetColor(UiContext* ui, u32 id, b32 isHot)
 {
-    if (ui->active == id)
+    if (ui->activeId == id)
     {
         return UI_COLOR_ACTIVE;
     }
-    if (hot)
+    if (isHot)
     {
         return UI_COLOR_HOT;
     }
     return UI_COLOR_WIDGET;
 }
 
-static b32 uiPressed(UiContext* ui)
+static b32 uiIsPressed(UiContext* ui)
 {
     return ui->input->mouseButtons[MouseButton_Left].pressCount > 0;
 }
 
-// NOTE: A release that a later press in the same update cancelled doesn't count: the button is down again.
-static b32 uiReleased(UiContext* ui)
+// NOTE: A release that a later press in the same update canceled doesn't count: the button is down again.
+static b32 uiIsReleased(UiContext* ui)
 {
     ButtonState* left = &ui->input->mouseButtons[MouseButton_Left];
-    return left->releaseCount > 0 && !left->down;
+    return left->releaseCount > 0 && !left->isDown;
 }
 
 static void uiSetActive(UiContext* ui, u32 id)
 {
-    ui->active = id;
-    ui->activeSeen = 1;
-    ui->changed = 1;
+    ui->activeId = id;
+    ui->wasActiveSeen = 1;
+    ui->hasChanged = 1;
 }
 
 // NOTE: Adds the widget to this frame's widget list (UiFrameWidgets): its id, type, rect and state as drawn, which the
@@ -222,6 +230,7 @@ static UiWidget* uiAddFrameWidget(UiContext* ui, u32 id, UiWidgetType type, Str3
     for (u32 i = 0; i < frame->count; i += 1)
     {
         // NOTE: Two widgets with one ID share hot/active state. Give one a different label or uiPushIndex around it.
+
         Assert(frame->widgets[i].id != id);
     }
 #endif
@@ -230,18 +239,19 @@ static UiWidget* uiAddFrameWidget(UiContext* ui, u32 id, UiWidgetType type, Str3
         InvalidPath;
         return 0;
     }
-    if (id == ui->active)
+    if (id == ui->activeId)
     {
-        ui->activeSeen = 1;
+        ui->wasActiveSeen = 1;
         flags |= UiWidgetFlag_Active;
     }
 
     UiWidget* widget = &frame->widgets[frame->count++];
     widget->id = id;
-    widget->parent = ui->container;
+
+    widget->parentId = ui->containerId;
     widget->type = type;
     widget->rect = rect;
-    widget->visible = uiIntersectClip(rect, uiClip(ui));
+    widget->visible = uiIntersectClip(rect, uiGetClip(ui));
     if (widget->visible.w <= 0.0f || widget->visible.h <= 0.0f)
     {
         flags |= UiWidgetFlag_Hidden;
@@ -256,46 +266,46 @@ static UiWidget* uiAddFrameWidget(UiContext* ui, u32 id, UiWidgetType type, Str3
 
 // Drawing. Everything goes through these, so the clip and texture state is set in one place.
 
-static void uiDrawRect(UiContext* ui, UiRect r, u32 color)
+static void uiDrawRect(UiContext* ui, UiRect rect, u32 color)
 {
-    rListSetState(ui->list, uiClip(ui), RENDER_WHITE_TEXTURE, DrawShader_Textured);
+    rListSetState(ui->list, uiGetClip(ui), RENDER_WHITE_TEXTURE, DrawShader_Textured);
     DrawVertex vertices[4] =
     {
-        {.position = MakeVector2(r.x, r.y), .uv = MakeVector2(0.0f, 0.0f), .color = color},
-        {.position = MakeVector2(r.x + r.w, r.y), .uv = MakeVector2(1.0f, 0.0f), .color = color},
-        {.position = MakeVector2(r.x + r.w, r.y + r.h), .uv = MakeVector2(1.0f, 1.0f), .color = color},
-        {.position = MakeVector2(r.x, r.y + r.h), .uv = MakeVector2(0.0f, 1.0f), .color = color},
+        {.position = MakeVector2(rect.x, rect.y), .uv = MakeVector2(0.0f, 0.0f), .color = color},
+        {.position = MakeVector2(rect.x + rect.w, rect.y), .uv = MakeVector2(1.0f, 0.0f), .color = color},
+        {.position = MakeVector2(rect.x + rect.w, rect.y + rect.h), .uv = MakeVector2(1.0f, 1.0f), .color = color},
+        {.position = MakeVector2(rect.x, rect.y + rect.h), .uv = MakeVector2(0.0f, 1.0f), .color = color},
     };
     u32 indices[6] = {0, 1, 2, 0, 2, 3};
     rListPush(ui->list, vertices, 4, indices, 6);
 }
 
 // NOTE: A sprite that isn't loaded gets a placeholder square.
-static void uiDrawSprite(UiContext* ui, UiSprite sprite, UiRect r, u32 color)
+static void uiDrawSprite(UiContext* ui, UiSprite sprite, UiRect rect, u32 color)
 {
     const Sprite* loadedSprite = uiGetSprite(sprite);
     if (loadedSprite->texture == RENDER_WHITE_TEXTURE)
     {
-        uiDrawRect(ui, r, UI_COLOR_NO_ICON);
+        uiDrawRect(ui, rect, UI_COLOR_NO_ICON);
         return;
     }
-    rListPushSprite(ui->list, uiClip(ui), loadedSprite, r.x, r.y, r.w, r.h, color);
+    rListPushSprite(ui->list, uiGetClip(ui), loadedSprite, rect.x, rect.y, rect.w, rect.h, color);
 }
 
-static void uiDrawRoundedRect(UiContext* ui, UiRect r, f32 radius, u32 color)
+static void uiDrawRoundedRect(UiContext* ui, UiRect rect, f32 radius, u32 color)
 {
-    if (r.w <= 0.0f || r.h <= 0.0f)
+    if (rect.w <= 0.0f || rect.h <= 0.0f)
     {
         return;
     }
     Sprite circle = *uiGetSprite(UiSprite_Circle);
-    circle.cornerSize = fMin(radius, 0.5f * fMin(r.w, r.h));
+    circle.cornerSize = fMin(radius, 0.5f * fMin(rect.w, rect.h));
     if (circle.cornerSize <= 0.0f || circle.texture == RENDER_WHITE_TEXTURE)
     {
-        uiDrawRect(ui, r, color);
+        uiDrawRect(ui, rect, color);
         return;
     }
-    rListPushSprite(ui->list, uiClip(ui), &circle, r.x, r.y, r.w, r.h, color);
+    rListPushSprite(ui->list, uiGetClip(ui), &circle, rect.x, rect.y, rect.w, rect.h, color);
 }
 
 void uiDrawBox(UiContext* ui, UiRect rect, const UiBoxStyle* style)
@@ -329,28 +339,28 @@ static void uiDrawWidgetBox(UiContext* ui, UiRect rect, u32 fill, u32 border)
 }
 
 // NOTE: Draws the icon at its size, centered vertically in r, and returns its width.
-static f32 uiDrawIcon(UiContext* ui, UiIcon icon, f32 x, UiRect r)
+static f32 uiDrawIcon(UiContext* ui, UiIcon icon, f32 x, UiRect rect)
 {
     f32 size = (icon.size > 0.0f ? icon.size : UI_NO_ICON_SIZE) * ui->scale;
-    f32 y = fFloor(r.y + (r.h - size) * 0.5f);
+    f32 y = fFloor(rect.y + (rect.h - size) * 0.5f);
     uiDrawSprite(ui, icon.sprite, uiMakeRect(fFloor(x), y, size, size), icon.color);
     return size;
 }
 
-static TextBox uiTextBox(UiRect r)
+static TextBox uiMakeTextBox(UiRect rect)
 {
     TextBox box =
     {
-        .x = r.x,
-        .y = r.y,
-        .w = r.w,
-        .h = r.h,
+        .x = rect.x,
+        .y = rect.y,
+        .w = rect.w,
+        .h = rect.h,
     };
     return box;
 }
 
-// NOTE: The label on one line from x, centred vertically in r and cut at maxX.
-static void uiDrawLabel(UiContext* ui, Str32 label, f32 x, f32 maxX, UiRect r)
+// NOTE: The label on one line from x, centered vertically in r and cut at maxX.
+static void uiDrawLabel(UiContext* ui, Str32 label, f32 x, f32 maxX, UiRect rect)
 {
     if (!ui->text || maxX <= x)
     {
@@ -364,20 +374,20 @@ static void uiDrawLabel(UiContext* ui, Str32 label, f32 x, f32 maxX, UiRect r)
         .valign = TextVAlign_Center,
         .scale = ui->scale,
     };
-    UiRect box = uiMakeRect(x, r.y, maxX - x, r.h);
+    UiRect box = uiMakeRect(x, rect.y, maxX - x, rect.h);
     uiPushClip(ui, box);
-    txtDraw(ui->text, ui->list, uiClip(ui), label, &style, uiTextBox(box));
+    txtDraw(ui->text, ui->list, uiGetClip(ui), label, &style, uiMakeTextBox(box));
     uiPopClip(ui);
 }
 
 // Layout.
 
-static UiLayout* uiLayout(UiContext* ui)
+static UiLayout* uiGetLayout(UiContext* ui)
 {
     return &ui->layouts[ui->layoutCount - 1];
 }
 
-static void uiPushLayout(UiContext* ui, UiRect rect, b32 row)
+static void uiPushLayout(UiContext* ui, UiRect rect, b32 isRow)
 {
     if (ui->layoutCount == UI_MAX_DEPTH)
     {
@@ -389,50 +399,50 @@ static void uiPushLayout(UiContext* ui, UiRect rect, b32 row)
         .rect = rect,
         .x = rect.x,
         .y = rect.y,
-        .row = row,
+        .isRow = isRow,
     };
     ui->layouts[ui->layoutCount++] = layout;
 }
 
 // NOTE: Pixels; 0 is what is left of the row or column.
-static f32 uiLayoutWidth(UiContext* ui, f32 width)
+static f32 uiGetLayoutWidth(UiContext* ui, f32 width)
 {
     if (width > 0.0f)
     {
         return width;
     }
-    UiLayout* layout = uiLayout(ui);
+    UiLayout* layout = uiGetLayout(ui);
     return layout->rect.x + layout->rect.w - layout->x;
 }
 
 // NOTE: Takes the next rect from the current row or column. width and height are pixels. Width 0 fills what is
 // left of the row or column; height 0 fills what is left of a column with a height (the window's, not a scrollview's).
-static UiRect uiLayoutNext(UiContext* ui, f32 width, f32 height)
+static UiRect uiTakeLayoutRect(UiContext* ui, f32 width, f32 height)
 {
-    UiLayout* layout = uiLayout(ui);
+    UiLayout* layout = uiGetLayout(ui);
     f32 spacing = UI_SPACING * ui->scale;
-    f32 w = uiLayoutWidth(ui, width);
-    f32 h = height;
-    if (h <= 0.0f && !layout->row)
+    f32 pixelWidth = uiGetLayoutWidth(ui, width);
+    f32 pixelHeight = height;
+    if (pixelHeight <= 0.0f && !layout->isRow)
     {
-        h = layout->rect.y + layout->rect.h - layout->y;
+        pixelHeight = layout->rect.y + layout->rect.h - layout->y;
     }
-    UiRect r = uiMakeRect(fFloor(layout->x), fFloor(layout->y), fFloor(fMax(w, 0.0f)), fFloor(fMax(h, 0.0f)));
-    if (layout->row)
+    UiRect rect = uiMakeRect(fFloor(layout->x), fFloor(layout->y), fFloor(fMax(pixelWidth, 0.0f)), fFloor(fMax(pixelHeight, 0.0f)));
+    if (layout->isRow)
     {
-        layout->x += r.w + spacing;
-        layout->rowHeight = fMax(layout->rowHeight, r.h);
+        layout->x += rect.w + spacing;
+        layout->rowHeight = fMax(layout->rowHeight, rect.h);
     }
     else
     {
-        layout->y += r.h + spacing;
+        layout->y += rect.h + spacing;
     }
-    return r;
+    return rect;
 }
 
 void uiBeginRow(UiContext* ui)
 {
-    UiLayout* parent = uiLayout(ui);
+    UiLayout* parent = uiGetLayout(ui);
     f32 width = parent->rect.x + parent->rect.w - parent->x;
     UiRect rect = uiMakeRect(parent->x, parent->y, width, parent->rect.y + parent->rect.h - parent->y);
     uiPushLayout(ui, rect, 1);
@@ -440,8 +450,8 @@ void uiBeginRow(UiContext* ui)
 
 void uiEndRow(UiContext* ui)
 {
-    Assert(ui->layoutCount > 1 && uiLayout(ui)->row);
-    UiLayout row = *uiLayout(ui);
+    Assert(ui->layoutCount > 1 && uiGetLayout(ui)->isRow);
+    UiLayout row = *uiGetLayout(ui);
     ui->layoutCount -= 1;
     if (row.rowHeight <= 0.0f)
     {
@@ -450,7 +460,7 @@ void uiEndRow(UiContext* ui)
     }
     f32 usedWidth = fMax(row.x - row.rect.x - UI_SPACING * ui->scale, 0.0f);
     // NOTE: A row is one widget to its parent.
-    uiLayoutNext(ui, fMax(usedWidth, 1.0f), row.rowHeight);
+    uiTakeLayoutRect(ui, fMax(usedWidth, 1.0f), row.rowHeight);
 }
 
 static void uiBeginFrame(UiContext* ui, SysInput* input, DrawList* list)
@@ -458,10 +468,10 @@ static void uiBeginFrame(UiContext* ui, SysInput* input, DrawList* list)
     b32 isModalFrame = ui->modalInput != 0;
     if (ui->wasModalFrame != isModalFrame)
     {
-        ui->active = 0;
+        ui->activeId = 0;
         ui->field.id = 0;
-        ui->popup.owner = 0;
-        ui->wheelTarget = 0;
+        ui->popup.ownerId = 0;
+        ui->wheelTargetId = 0;
     }
     ui->wasModalFrame = isModalFrame;
 
@@ -477,17 +487,17 @@ static void uiBeginFrame(UiContext* ui, SysInput* input, DrawList* list)
     {
         ui->scale = input->dpiScale;
     }
-    ui->changed = 0;
-    ui->activeSeen = 0;
-    ui->popup.ownerSeen = 0;
-    ui->field.seen = 0;
-    ui->copied = 0;
-    ui->wheelTargetNext = 0;
+    ui->hasChanged = 0;
+    ui->wasActiveSeen = 0;
+    ui->popup.wasOwnerSeen = 0;
+    ui->field.wasSeen = 0;
+    ui->hasCopied = 0;
+    ui->nextWheelTargetId = 0;
     ui->current->count = 0;
     ui->current->stringCount = 0;
     ui->idCount = 0;
     ui->scrollCount = 0;
-    ui->container = 0;
+    ui->containerId = 0;
     if (ui->text)
     {
         txtBeginFrame(ui->text);
@@ -503,9 +513,9 @@ static void uiBeginFrame(UiContext* ui, SysInput* input, DrawList* list)
     ui->clipCount = 1;
 
     f32 padding = UI_PADDING * ui->scale;
-    f32 areaW = fMax((f32)input->windowWidth - 2.0f * padding, 0.0f);
-    f32 areaH = fMax((f32)input->windowHeight - 2.0f * padding, 0.0f);
-    UiRect area = uiMakeRect(padding, padding, areaW, areaH);
+    f32 areaWidth = fMax((f32)input->windowWidth - 2.0f * padding, 0.0f);
+    f32 areaHeight = fMax((f32)input->windowHeight - 2.0f * padding, 0.0f);
+    UiRect area = uiMakeRect(padding, padding, areaWidth, areaHeight);
     ui->layoutCount = 0;
     uiPushLayout(ui, area, 0);
 }
@@ -531,65 +541,69 @@ static void uiDrawPopup(UiContext* ui)
 {
     UiPopup* popup = &ui->popup;
     f32 itemHeight = UI_WIDGET_HEIGHT * ui->scale;
-    f32 pad = UI_SPACING * ui->scale;
+    f32 paddingPixels = UI_SPACING * ui->scale;
     // NOTE: On top of everything and outside any scrollview's clip.
     ui->clipCount = 1;
     uiDrawWidgetBox(ui, popup->rect, UI_COLOR_POPUP, UI_COLOR_BORDER);
     for (u32 i = 0; i < popup->itemCount; i += 1)
     {
-        UiRect r = uiMakeRect(popup->rect.x, popup->rect.y + (f32)i * itemHeight, popup->rect.w, itemHeight);
+        UiRect rect = uiMakeRect(popup->rect.x, popup->rect.y + (f32)i * itemHeight, popup->rect.w, itemHeight);
         // NOTE: One pixel in, so the list's border stays visible.
-        UiRect highlight = uiMakeRect(r.x + 1.0f, r.y + 1.0f, r.w - 2.0f, r.h - 2.0f);
-        if ((i32)i == popup->hovered)
+        UiRect highlight = uiMakeRect(rect.x + 1.0f, rect.y + 1.0f, rect.w - 2.0f, rect.h - 2.0f);
+        if ((i32)i == popup->hoveredIndex)
         {
             uiDrawWidgetBox(ui, highlight, UI_COLOR_HOT, 0);
         }
-        else if (i == popup->selected)
+        else if (i == popup->selectedIndex)
         {
             uiDrawWidgetBox(ui, highlight, UI_COLOR_WIDGET, 0);
         }
-        f32 x = r.x + pad;
+        f32 x = rect.x + paddingPixels;
         if (popup->items[i].icon.size > 0.0f)
         {
-            x += uiDrawIcon(ui, popup->items[i].icon, x, r) + pad;
+            x += uiDrawIcon(ui, popup->items[i].icon, x, rect) + paddingPixels;
         }
-        uiDrawLabel(ui, popup->items[i].label, x, r.x + r.w - pad, r);
+        uiDrawLabel(ui, popup->items[i].label, x, rect.x + rect.w - paddingPixels, rect);
     }
 }
 
 b32 uiEnd(UiContext* ui)
 {
     Assert(ui->idCount == 0 && ui->layoutCount == 1 && ui->clipCount == 1 && ui->scrollCount == 0);
-    if (ui->popup.owner && !ui->popup.ownerSeen)
+    if (ui->popup.ownerId && !ui->popup.wasOwnerSeen)
     {
-        ui->popup.owner = 0;
-        ui->changed = 1;
+        ui->popup.ownerId = 0;
+        ui->hasChanged = 1;
     }
-    if (ui->popup.owner)
+    if (ui->popup.ownerId)
     {
         uiDrawPopup(ui);
     }
     // NOTE: Glyphs that didn't fit the atlas were skipped; the atlas grows next frame, so draw one more.
-    if (ui->text && txtEndFrame(ui->text))
+    if (ui->text)
     {
-        ui->changed = 1;
+        b32 needsAnotherFrame = txtEndFrame(ui->text);
+        if (needsAnotherFrame)
+        {
+            ui->hasChanged = 1;
+        }
     }
 
-    if (ui->field.id && !ui->field.seen)
+    if (ui->field.id && !ui->field.wasSeen)
     {
         ui->field.id = 0;
-        ui->changed = 1;
+        ui->hasChanged = 1;
     }
     // NOTE: Active ends with the mouse button, or when its widget stopped being drawn.
     SysInput* input = ui->modalInput ? ui->modalInput : ui->input;
-    if (ui->active && (!ui->activeSeen || !input->mouseButtons[MouseButton_Left].down))
+    if (ui->activeId && (!ui->wasActiveSeen || !input->mouseButtons[MouseButton_Left].isDown))
     {
-        ui->active = 0;
-        ui->changed = 1;
+        ui->activeId = 0;
+        ui->hasChanged = 1;
     }
-    if (ui->wheelTarget != ui->wheelTargetNext)
+    if (ui->wheelTargetId != ui->nextWheelTargetId)
     {
-        ui->wheelTarget = ui->wheelTargetNext;
+        ui->wheelTargetId = ui->nextWheelTargetId;
     }
     ui->modalInput = 0;
 
@@ -597,7 +611,7 @@ b32 uiEnd(UiContext* ui)
     ui->current = ui->last;
     ui->last = finished;
     ui->frame += 1;
-    return ui->changed;
+    return ui->hasChanged;
 }
 
 // Widgets.
@@ -606,31 +620,31 @@ b32 uiEnd(UiContext* ui)
 static b32 uiButtonWithIcon(UiContext* ui, Str32 label, const UiIcon* icon, f32 width, b32 isEnabled)
 {
     u32 id = uiMakeId(ui, label);
-    UiRect r = uiLayoutNext(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
-    b32 hovered = isEnabled && uiHovered(ui, id, r);
-    if (hovered && uiPressed(ui) && !ui->active)
+    UiRect rect = uiTakeLayoutRect(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
+    b32 isHovered = isEnabled && uiIsHovered(ui, id, rect);
+    if (isHovered && uiIsPressed(ui) && !ui->activeId)
     {
         uiSetActive(ui, id);
     }
-    b32 clicked = ui->active == id && uiReleased(ui) && hovered;
-    if (clicked)
+    b32 isClicked = ui->activeId == id && uiIsReleased(ui) && isHovered;
+    if (isClicked)
     {
-        ui->changed = 1;
+        ui->hasChanged = 1;
     }
 
-    b32 hot = uiIsHot(ui, id, hovered);
-    u32 color = isEnabled ? uiWidgetColor(ui, id, hot) : UI_COLOR_TRACK;
-    uiDrawWidgetBox(ui, r, color, 0);
-    f32 pad = UI_SPACING * ui->scale;
-    f32 x = r.x + pad;
+    b32 isHot = uiIsHot(ui, id, isHovered);
+    u32 color = isEnabled ? uiGetWidgetColor(ui, id, isHot) : UI_COLOR_TRACK;
+    uiDrawWidgetBox(ui, rect, color, 0);
+    f32 paddingPixels = UI_SPACING * ui->scale;
+    f32 x = rect.x + paddingPixels;
     if (icon)
     {
-        x += uiDrawIcon(ui, *icon, x, r) + pad;
+        x += uiDrawIcon(ui, *icon, x, rect) + paddingPixels;
     }
-    uiDrawLabel(ui, label, x, r.x + r.w - pad, r);
-    u32 flags = hot ? UiWidgetFlag_Hot : 0;
-    uiAddFrameWidget(ui, id, UiWidgetType_Button, label, r, flags, 0.0f);
-    return clicked;
+    uiDrawLabel(ui, label, x, rect.x + rect.w - paddingPixels, rect);
+    u32 flags = isHot ? UiWidgetFlag_Hot : 0;
+    uiAddFrameWidget(ui, id, UiWidgetType_Button, label, rect, flags, 0.0f);
+    return isClicked;
 }
 
 b32 uiButton(UiContext* ui, Str32 label, f32 width)
@@ -652,131 +666,136 @@ void uiIcon(UiContext* ui, Str32 label, UiIcon icon)
 {
     u32 id = uiMakeId(ui, label);
     f32 size = (icon.size > 0.0f ? icon.size : UI_NO_ICON_SIZE) * ui->scale;
-    UiRect r = uiLayoutNext(ui, size, size);
-    uiDrawIcon(ui, icon, r.x, r);
-    u32 flags = uiHovered(ui, id, r) ? UiWidgetFlag_Hot : 0;
-    uiAddFrameWidget(ui, id, UiWidgetType_Icon, label, r, flags, (f32)icon.sprite);
+    UiRect rect = uiTakeLayoutRect(ui, size, size);
+    uiDrawIcon(ui, icon, rect.x, rect);
+    u32 flags = uiIsHovered(ui, id, rect) ? UiWidgetFlag_Hot : 0;
+    uiAddFrameWidget(ui, id, UiWidgetType_Icon, label, rect, flags, (f32)icon.sprite);
 }
 
 b32 uiSlider(UiContext* ui, Str32 label, f32* value, f32 min, f32 max, f32 width)
 {
     Assert(max > min);
     u32 id = uiMakeId(ui, label);
-    UiRect r = uiLayoutNext(ui, width * ui->scale, UI_SLIDER_HEIGHT * ui->scale);
-    f32 handleW = UI_SLIDER_HANDLE * ui->scale;
-    b32 hovered = uiHovered(ui, id, r);
-    if (hovered && uiPressed(ui) && !ui->active)
+    UiRect rect = uiTakeLayoutRect(ui, width * ui->scale, UI_SLIDER_HEIGHT * ui->scale);
+    f32 handleWidth = UI_SLIDER_HANDLE * ui->scale;
+    b32 isHovered = uiIsHovered(ui, id, rect);
+    if (isHovered && uiIsPressed(ui) && !ui->activeId)
     {
         uiSetActive(ui, id);
     }
 
-    f32 old = *value;
-    if (ui->active == id && r.w > handleW)
+    f32 oldValue = *value;
+    if (ui->activeId == id && rect.w > handleWidth)
     {
-        // NOTE: The handle's centre follows the mouse.
-        f32 handleLeft = ui->input->mouse.x - 0.5f * handleW;
-        f32 t = fClamp(0.0f, (handleLeft - r.x) / (r.w - handleW), 1.0f);
-        *value = min + t * (max - min);
+        // NOTE: The handle's center follows the mouse.
+        f32 handleLeft = ui->input->mouse.x - 0.5f * handleWidth;
+        f32 fraction = fClamp(0.0f, (handleLeft - rect.x) / (rect.w - handleWidth), 1.0f);
+        *value = min + fraction * (max - min);
     }
-    b32 changed = *value != old;
-    if (changed)
+    b32 isChanged = *value != oldValue;
+    if (isChanged)
     {
-        ui->changed = 1;
+        ui->hasChanged = 1;
     }
 
-    f32 t = fClamp(0.0f, (*value - min) / (max - min), 1.0f);
-    f32 handleX = fFloor(r.x + t * (r.w - handleW));
-    f32 trackH = fFloor(r.h / 3.0f);
-    UiRect track = uiMakeRect(r.x, r.y + fFloor((r.h - trackH) * 0.5f), r.w, trackH);
-    UiRect fill = uiMakeRect(track.x, track.y, handleX - r.x + 0.5f * handleW, track.h);
-    UiRect handle = uiMakeRect(handleX, r.y, handleW, r.h);
-    b32 hot = uiIsHot(ui, id, hovered);
+    f32 fraction = fClamp(0.0f, (*value - min) / (max - min), 1.0f);
+    f32 handleX = fFloor(rect.x + fraction * (rect.w - handleWidth));
+    f32 trackHeight = fFloor(rect.h / 3.0f);
+    UiRect track = uiMakeRect(rect.x, rect.y + fFloor((rect.h - trackHeight) * 0.5f), rect.w, trackHeight);
+    UiRect fill = uiMakeRect(track.x, track.y, handleX - rect.x + 0.5f * handleWidth, track.h);
+    UiRect handle = uiMakeRect(handleX, rect.y, handleWidth, rect.h);
+    b32 isHot = uiIsHot(ui, id, isHovered);
     u32 handleColor = UI_COLOR_HANDLE;
-    if (ui->active == id)
+    if (ui->activeId == id)
     {
         handleColor = UI_COLOR_ACTIVE;
     }
-    else if (hot)
+    else if (isHot)
     {
         handleColor = UI_COLOR_HANDLE_HOT;
     }
+
     uiDrawWidgetBox(ui, track, UI_COLOR_SLIDER_TRACK, 0);
     uiDrawWidgetBox(ui, fill, UI_COLOR_FILL, 0);
     uiDrawWidgetBox(ui, handle, handleColor, 0);
-    u32 flags = hot ? UiWidgetFlag_Hot : 0;
-    uiAddFrameWidget(ui, id, UiWidgetType_Slider, label, r, flags, *value);
-    return changed;
+    u32 flags = isHot ? UiWidgetFlag_Hot : 0;
+    uiAddFrameWidget(ui, id, UiWidgetType_Slider, label, rect, flags, *value);
+    return isChanged;
 }
 
 b32 uiDropdown(UiContext* ui, Str32 label, const UiItem* items, u32 itemCount, u32* selected, f32 width)
 {
     u32 id = uiMakeId(ui, label);
-    UiRect r = uiLayoutNext(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
+    UiRect rect = uiTakeLayoutRect(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
     UiPopup* popup = &ui->popup;
-    b32 open = popup->owner == id;
-    b32 hovered = uiHovered(ui, id, r);
-    b32 picked = 0;
+    b32 isOpen = popup->ownerId == id;
+    b32 isHovered = uiIsHovered(ui, id, rect);
+    b32 isPicked = 0;
 
-    if (hovered && uiPressed(ui) && !ui->active)
+    if (isHovered && uiIsPressed(ui) && !ui->activeId)
     {
         // NOTE: The press toggles the list. The dropdown is active until the release so nothing else takes it.
         uiSetActive(ui, id);
-        open = !open;
-        popup->owner = open ? id : 0;
+        isOpen = !isOpen;
+        popup->ownerId = isOpen ? id : 0;
     }
 
-    if (open)
+    if (isOpen)
     {
-        popup->ownerSeen = 1;
+        popup->wasOwnerSeen = 1;
         popup->itemCount = itemCount;
         if (popup->itemCount > UI_MAX_POPUP_ITEMS)
         {
             popup->itemCount = UI_MAX_POPUP_ITEMS;
         }
         f32 itemHeight = UI_WIDGET_HEIGHT * ui->scale;
-        f32 listH = (f32)popup->itemCount * itemHeight;
+        f32 listHeight = (f32)popup->itemCount * itemHeight;
         // NOTE: Below the button, or above it when the window is too short.
-        f32 y = r.y + r.h;
-        if (y + listH > (f32)ui->input->windowHeight && r.y - listH >= 0.0f)
+        f32 listY = rect.y + rect.h;
+        if (listY + listHeight > (f32)ui->input->windowHeight && rect.y - listHeight >= 0.0f)
         {
-            y = r.y - listH;
+            listY = rect.y - listHeight;
         }
-        popup->rect = uiMakeRect(r.x, y, r.w, listH);
-        popup->selected = *selected;
-        popup->hovered = -1;
+        popup->rect = uiMakeRect(rect.x, listY, rect.w, listHeight);
+        popup->selectedIndex = *selected;
+        popup->hoveredIndex = -1;
         popup->labelCharCount = 0;
 
         // NOTE: The popup draws over everything, so its items are hit-tested against the window, not the current clip.
         uiPushRawId(ui, id);
         u32 savedClipCount = ui->clipCount;
         ui->clipCount = 1;
-        u32 savedContainer = ui->container;
-        ui->container = id;
+        u32 savedContainerId = ui->containerId;
+        ui->containerId = id;
         Vector2 mouse = ui->input->mouse;
         for (u32 i = 0; i < popup->itemCount; i += 1)
         {
-            UiRect itemRect = uiMakeRect(r.x, y + (f32)i * itemHeight, r.w, itemHeight);
-            u32 itemId = uiHash(uiCharOf(&i), id);
+            UiRect itemRect = uiMakeRect(rect.x, listY + (f32)i * itemHeight, rect.w, itemHeight);
+            u32 itemId = uiHash(uiMakeCharText(&i), id);
             // NOTE: The dropdown itself is active on the update that opened the list; that doesn't block hovering it.
-            b32 heldElsewhere = ui->active != 0 && ui->active != id && ui->active != itemId;
-            b32 itemHovered = uiRectContains(itemRect, mouse) && !heldElsewhere;
-            if (itemHovered)
+            b32 isHeldElsewhere = ui->activeId != 0 && ui->activeId != id && ui->activeId != itemId;
+            b32 isItemHovered = uiRectContains(itemRect, mouse) && !isHeldElsewhere;
+            if (isItemHovered)
             {
-                popup->hovered = (i32)i;
+                popup->hoveredIndex = (i32)i;
             }
-            if (itemHovered && uiPressed(ui) && !ui->active)
+
+            if (isItemHovered && uiIsPressed(ui) && !ui->activeId)
             {
                 uiSetActive(ui, itemId);
             }
-            if (ui->active == itemId && uiReleased(ui) && uiRectContains(itemRect, mouse))
+
+            if (ui->activeId == itemId && uiIsReleased(ui) && uiRectContains(itemRect, mouse))
             {
-                picked = *selected != i;
+                isPicked = *selected != i;
                 *selected = i;
-                popup->owner = 0;
-                ui->changed = 1;
+                popup->ownerId = 0;
+                ui->hasChanged = 1;
             }
-            u32 itemFlags = itemHovered ? UiWidgetFlag_Hot : 0;
+
+            u32 itemFlags = isItemHovered ? UiWidgetFlag_Hot : 0;
             uiAddFrameWidget(ui, itemId, UiWidgetType_DropdownItem, items[i].label, itemRect, itemFlags, (f32)i);
+
             // NOTE: The popup keeps its own copy of the label for uiEnd; a label that doesn't fit is drawn empty.
             Str32 itemLabel = items[i].label;
             Str32 copy = {0};
@@ -791,66 +810,66 @@ b32 uiDropdown(UiContext* ui, Str32 label, const UiItem* items, u32 itemCount, u
             popup->items[i].icon = items[i].icon;
         }
         ui->clipCount = savedClipCount;
-        ui->container = savedContainer;
+        ui->containerId = savedContainerId;
         uiPopId(ui);
 
         // NOTE: A press anywhere else, or Escape, closes the list without picking.
-        b32 pressOutside = uiPressed(ui) && !ui->active && !uiRectContains(popup->rect, mouse);
-        if (pressOutside || sysGetKeyPressCount(ui->input, Key_Escape))
+        b32 isPressedOutside = uiIsPressed(ui) && !ui->activeId && !uiRectContains(popup->rect, mouse);
+        if (isPressedOutside || sysGetKeyPressCount(ui->input, Key_Escape))
         {
-            popup->owner = 0;
-            ui->changed = 1;
-            if (pressOutside)
+            popup->ownerId = 0;
+            ui->hasChanged = 1;
+            if (isPressedOutside)
             {
                 // NOTE: The press only closes; holding active stops the widget under it from taking it this frame.
                 uiSetActive(ui, id);
             }
         }
-        open = popup->owner == id;
+        isOpen = popup->ownerId == id;
     }
 
-    b32 hot = uiIsHot(ui, id, hovered);
-    u32 color = uiWidgetColor(ui, id, hot);
-    if (open)
+    b32 isHot = uiIsHot(ui, id, isHovered);
+    u32 color = uiGetWidgetColor(ui, id, isHot);
+    if (isOpen)
     {
         color = UI_COLOR_ACTIVE;
     }
-    uiDrawWidgetBox(ui, r, color, UI_COLOR_BORDER);
-    f32 pad = UI_SPACING * ui->scale;
-    f32 arrow = 8.0f * ui->scale;
-    f32 x = r.x + pad;
+    uiDrawWidgetBox(ui, rect, color, UI_COLOR_BORDER);
+    f32 paddingPixels = UI_SPACING * ui->scale;
+    f32 arrowSize = UI_DROPDOWN_ARROW_SIZE * ui->scale;
+    f32 x = rect.x + paddingPixels;
     if (*selected < itemCount)
     {
         if (items[*selected].icon.size > 0.0f)
         {
-            x += uiDrawIcon(ui, items[*selected].icon, x, r) + pad;
+            x += uiDrawIcon(ui, items[*selected].icon, x, rect) + paddingPixels;
         }
-        uiDrawLabel(ui, items[*selected].label, x, r.x + r.w - 2.0f * pad - arrow, r);
+        uiDrawLabel(ui, items[*selected].label, x, rect.x + rect.w - 2.0f * paddingPixels - arrowSize, rect);
     }
     // NOTE: A down-pointing triangle at the right edge.
-    f32 ax = r.x + r.w - pad - arrow;
-    f32 ay = r.y + fFloor((r.h - 0.5f * arrow) * 0.5f);
-    rListSetState(ui->list, uiClip(ui), RENDER_WHITE_TEXTURE, DrawShader_Textured);
+    f32 arrowX = rect.x + rect.w - paddingPixels - arrowSize;
+    f32 arrowY = rect.y + fFloor((rect.h - 0.5f * arrowSize) * 0.5f);
+    rListSetState(ui->list, uiGetClip(ui), RENDER_WHITE_TEXTURE, DrawShader_Textured);
     DrawVertex vertices[3] =
     {
-        {.position = MakeVector2(ax, ay), .color = UI_COLOR_HANDLE},
-        {.position = MakeVector2(ax + arrow, ay), .color = UI_COLOR_HANDLE},
-        {.position = MakeVector2(ax + 0.5f * arrow, ay + 0.5f * arrow), .color = UI_COLOR_HANDLE},
+        {.position = MakeVector2(arrowX, arrowY), .color = UI_COLOR_HANDLE},
+        {.position = MakeVector2(arrowX + arrowSize, arrowY), .color = UI_COLOR_HANDLE},
+        {.position = MakeVector2(arrowX + 0.5f * arrowSize, arrowY + 0.5f * arrowSize), .color = UI_COLOR_HANDLE},
     };
     u32 indices[3] = {0, 1, 2};
     rListPush(ui->list, vertices, 3, indices, 3);
 
     u32 flags = 0;
-    if (hot)
+    if (isHot)
     {
         flags |= UiWidgetFlag_Hot;
     }
-    if (open)
+    if (isOpen)
     {
         flags |= UiWidgetFlag_Open;
     }
-    uiAddFrameWidget(ui, id, UiWidgetType_Dropdown, label, r, flags, (f32)*selected);
-    return picked;
+    uiAddFrameWidget(ui, id, UiWidgetType_Dropdown, label, rect, flags, (f32)*selected);
+    return isPicked;
 }
 
 void uiText(UiContext* ui, Str32 text, const TextStyle* style, f32 width, f32 height)
@@ -858,30 +877,30 @@ void uiText(UiContext* ui, Str32 text, const TextStyle* style, f32 width, f32 he
     u32 id = uiMakeId(ui, text);
     TextStyle scaled = *style;
     scaled.scale = ui->scale;
-    f32 w = fFloor(fMax(uiLayoutWidth(ui, width * ui->scale), 0.0f));
+    f32 pixelWidth = fFloor(fMax(uiGetLayoutWidth(ui, width * ui->scale), 0.0f));
     Vector2 size = {0};
     if (ui->text)
     {
         TextBox measureBox =
         {
-            .w = w,
+            .w = pixelWidth,
         };
-        size = txtDraw(ui->text, 0, uiClip(ui), text, &scaled, measureBox);
+        size = txtDraw(ui->text, 0, uiGetClip(ui), text, &scaled, measureBox);
     }
-    f32 h = height * ui->scale;
-    if (h <= 0.0f)
+    f32 pixelHeight = height * ui->scale;
+    if (pixelHeight <= 0.0f)
     {
         // NOTE: At least a pixel: height 0 would fill the column.
-        h = fMax(fCeil(size.y), 1.0f);
+        pixelHeight = fMax(fCeil(size.y), 1.0f);
     }
-    UiRect r = uiLayoutNext(ui, w, h);
+    UiRect rect = uiTakeLayoutRect(ui, pixelWidth, pixelHeight);
     if (ui->text)
     {
-        uiPushClip(ui, r);
-        txtDraw(ui->text, ui->list, uiClip(ui), text, &scaled, uiTextBox(r));
+        uiPushClip(ui, rect);
+        txtDraw(ui->text, ui->list, uiGetClip(ui), text, &scaled, uiMakeTextBox(rect));
         uiPopClip(ui);
     }
-    uiAddFrameWidget(ui, id, UiWidgetType_Text, text, r, 0, size.x);
+    uiAddFrameWidget(ui, id, UiWidgetType_Text, text, rect, 0, size.x);
 }
 
 void uiBeginScroll(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 height, f32 padding)
@@ -892,84 +911,84 @@ void uiBeginScroll(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 
         return;
     }
     u32 id = uiMakeId(ui, label);
-    UiRect r = uiLayoutNext(ui, width * ui->scale, height * ui->scale);
-    f32 barW = UI_SCROLLBAR_WIDTH * ui->scale;
-    UiRect content = uiMakeRect(r.x, r.y, fMax(r.w - barW, 0.0f), r.h);
-    UiRect bar = uiMakeRect(r.x + content.w, r.y, r.w - content.w, r.h);
+    UiRect rect = uiTakeLayoutRect(ui, width * ui->scale, height * ui->scale);
+    f32 barWidth = UI_SCROLLBAR_WIDTH * ui->scale;
+    UiRect content = uiMakeRect(rect.x, rect.y, fMax(rect.w - barWidth, 0.0f), rect.h);
+    UiRect bar = uiMakeRect(rect.x + content.w, rect.y, rect.w - content.w, rect.h);
 
     // NOTE: The content height is last frame's, so a list that grew this frame scrolls fully only from the next one.
-    f32 maxOffset = fMax(scroll->contentHeight - r.h, 0.0f);
-    if (ui->wheelTarget == id && ui->input->wheel != 0.0f && !ui->popup.owner)
+    f32 maxOffset = fMax(scroll->contentHeight - rect.h, 0.0f);
+    if (ui->wheelTargetId == id && ui->input->wheel != 0.0f && !ui->popup.ownerId)
     {
         scroll->offset -= ui->input->wheel * UI_WHEEL_STEP * ui->scale;
-        ui->changed = 1;
+        ui->hasChanged = 1;
     }
 
     u32 barId = uiHash(Str32Lit("#scrollbar"), id);
     scroll->offset = fClamp(0.0f, scroll->offset, maxOffset);
     // NOTE: The thumb is as tall as the visible share of the content, but never too small to grab.
-    f32 thumbH = r.h;
-    f32 thumbY = r.y;
+    f32 thumbHeight = rect.h;
+    f32 thumbY = rect.y;
     if (maxOffset > 0.0f)
     {
-        thumbH = fMax(r.h * r.h / scroll->contentHeight, UI_SCROLLBAR_MIN_THUMB * ui->scale);
-        thumbH = fMin(thumbH, r.h);
-        thumbY = r.y + scroll->offset / maxOffset * (r.h - thumbH);
+        thumbHeight = fMax(rect.h * rect.h / scroll->contentHeight, UI_SCROLLBAR_MIN_THUMB * ui->scale);
+        thumbHeight = fMin(thumbHeight, rect.h);
+        thumbY = rect.y + scroll->offset / maxOffset * (rect.h - thumbHeight);
     }
-    f32 travel = r.h - thumbH;
-    b32 barHovered = uiHovered(ui, barId, bar);
-    if (barHovered && uiPressed(ui) && !ui->active && maxOffset > 0.0f)
+    f32 travel = rect.h - thumbHeight;
+    b32 isBarHovered = uiIsHovered(ui, barId, bar);
+    if (isBarHovered && uiIsPressed(ui) && !ui->activeId && maxOffset > 0.0f)
     {
-        // NOTE: Grabbing the thumb keeps the grab point under the mouse; a press on the track centres the thumb there first.
+        // NOTE: Grabbing the thumb keeps the grab point under the mouse; a press on the track centers the thumb there first.
         f32 mouseY = ui->input->mouse.y;
-        ui->grab = 0.5f * thumbH;
-        if (mouseY >= thumbY && mouseY < thumbY + thumbH)
+        ui->grabOffset = 0.5f * thumbHeight;
+        if (mouseY >= thumbY && mouseY < thumbY + thumbHeight)
         {
-            ui->grab = mouseY - thumbY;
+            ui->grabOffset = mouseY - thumbY;
         }
         uiSetActive(ui, barId);
     }
-    if (ui->active == barId && travel > 0.0f)
+    if (ui->activeId == barId && travel > 0.0f)
     {
-        f32 old = scroll->offset;
-        f32 t = fClamp(0.0f, (ui->input->mouse.y - ui->grab - r.y) / travel, 1.0f);
-        scroll->offset = t * maxOffset;
-        thumbY = r.y + t * travel;
-        if (scroll->offset != old)
+        f32 oldOffset = scroll->offset;
+        f32 fraction = fClamp(0.0f, (ui->input->mouse.y - ui->grabOffset - rect.y) / travel, 1.0f);
+        scroll->offset = fraction * maxOffset;
+        thumbY = rect.y + fraction * travel;
+        if (scroll->offset != oldOffset)
         {
-            ui->changed = 1;
+            ui->hasChanged = 1;
         }
     }
 
-    uiDrawRect(ui, r, UI_COLOR_TRACK);
+    uiDrawRect(ui, rect, UI_COLOR_TRACK);
     if (maxOffset > 0.0f)
     {
-        b32 hot = uiIsHot(ui, barId, barHovered);
-        UiRect thumb = uiMakeRect(bar.x, fFloor(thumbY), bar.w, fFloor(thumbH));
-        u32 thumbColor = uiWidgetColor(ui, barId, hot);
+        b32 isHot = uiIsHot(ui, barId, isBarHovered);
+        UiRect thumb = uiMakeRect(bar.x, fFloor(thumbY), bar.w, fFloor(thumbHeight));
+        u32 thumbColor = uiGetWidgetColor(ui, barId, isHot);
         uiDrawWidgetBox(ui, thumb, thumbColor, 0);
     }
-    uiAddFrameWidget(ui, id, UiWidgetType_Scroll, label, r, 0, scroll->offset);
+    uiAddFrameWidget(ui, id, UiWidgetType_Scroll, label, rect, 0, scroll->offset);
     uiPushRawId(ui, id);
-    u32 container = ui->container;
-    ui->container = id;
-    u32 barFlags = barHovered ? UiWidgetFlag_Hot : 0;
+    u32 savedContainerId = ui->containerId;
+    ui->containerId = id;
+    u32 barFlags = isBarHovered ? UiWidgetFlag_Hot : 0;
     uiAddFrameWidget(ui, barId, UiWidgetType_Scrollbar, Str32Lit("#scrollbar"), bar, barFlags, scroll->offset);
 
-    f32 pad = padding * ui->scale;
-    f32 contentTop = r.y + pad - fFloor(scroll->offset);
+    f32 paddingPixels = padding * ui->scale;
+    f32 contentTop = rect.y + paddingPixels - fFloor(scroll->offset);
     UiScrollFrame frame =
     {
         .id = id,
         .scroll = scroll,
-        .rect = r,
+        .rect = rect,
         .contentTop = contentTop,
-        .padding = pad,
-        .container = container,
+        .padding = paddingPixels,
+        .savedContainerId = savedContainerId,
     };
     ui->scrolls[ui->scrollCount++] = frame;
     uiPushClip(ui, content);
-    UiRect inner = uiMakeRect(content.x + pad, contentTop, fMax(content.w - 2.0f * pad, 0.0f), 0.0f);
+    UiRect inner = uiMakeRect(content.x + paddingPixels, contentTop, fMax(content.w - 2.0f * paddingPixels, 0.0f), 0.0f);
     uiPushLayout(ui, inner, 0);
 }
 
@@ -977,11 +996,11 @@ void uiEndScroll(UiContext* ui)
 {
     Assert(ui->scrollCount > 0);
     UiScrollFrame frame = ui->scrolls[--ui->scrollCount];
-    UiLayout layout = *uiLayout(ui);
+    UiLayout layout = *uiGetLayout(ui);
     ui->layoutCount -= 1;
     uiPopClip(ui);
     uiPopId(ui);
-    ui->container = frame.container;
+    ui->containerId = frame.savedContainerId;
 
     // NOTE: Padding, the widgets, padding. The layout's y is one spacing past the last widget.
     f32 widgetsHeight = fMax(layout.y - frame.contentTop - UI_SPACING * ui->scale, 0.0f);
@@ -989,24 +1008,24 @@ void uiEndScroll(UiContext* ui)
     if (frame.scroll->contentHeight != contentHeight)
     {
         frame.scroll->contentHeight = contentHeight;
-        ui->changed = 1;
+        ui->hasChanged = 1;
     }
 
     // NOTE: Inner scrollviews end first, so the first one to claim the mouse is the innermost.
-    UiRect visible = uiIntersectClip(frame.rect, uiClip(ui));
-    if (!ui->wheelTargetNext && uiRectContains(visible, ui->input->mouse))
+    UiRect visible = uiIntersectClip(frame.rect, uiGetClip(ui));
+    if (!ui->nextWheelTargetId && uiRectContains(visible, ui->input->mouse))
     {
-        ui->wheelTargetNext = frame.id;
+        ui->nextWheelTargetId = frame.id;
     }
 }
 
 UiList uiBeginList(UiContext* ui, u32 rowCount, f32 rowHeight)
 {
-    Assert(ui->scrollCount > 0 && !uiLayout(ui)->row);
-    UiLayout* layout = uiLayout(ui);
+    Assert(ui->scrollCount > 0 && !uiGetLayout(ui)->isRow);
+    UiLayout* layout = uiGetLayout(ui);
     // NOTE: The clip is the scrollview's content cut by every view around it.
-    DrawRect view = uiClip(ui);
-    // NOTE: A row advances the layout by its floored height plus the spacing, as uiLayoutNext does.
+    DrawRect view = uiGetClip(ui);
+    // NOTE: A row advances the layout by its floored height plus the spacing, as uiTakeLayoutRect does.
     UiList list =
     {
         .rowCount = rowCount,
@@ -1026,79 +1045,79 @@ UiList uiBeginList(UiContext* ui, u32 rowCount, f32 rowHeight)
 
 void uiEndList(UiContext* ui, UiList list)
 {
-    uiLayout(ui)->y = list.top + (f32)list.rowCount * list.rowStep;
+    uiGetLayout(ui)->y = list.top + (f32)list.rowCount * list.rowStep;
 }
 
 // NOTE: Its own id goes on the ID stack, so the widgets inside may reuse its label.
 b32 uiBeginItem(UiContext* ui, Str32 label, f32 height, b32 isSelected)
 {
     u32 id = uiMakeId(ui, label);
-    UiRect r = uiLayoutNext(ui, 0.0f, height * ui->scale);
-    b32 hovered = uiHovered(ui, id, r);
-    if (hovered && uiPressed(ui) && !ui->active)
+    UiRect rect = uiTakeLayoutRect(ui, 0.0f, height * ui->scale);
+    b32 isHovered = uiIsHovered(ui, id, rect);
+    if (isHovered && uiIsPressed(ui) && !ui->activeId)
     {
         uiSetActive(ui, id);
     }
-    b32 clicked = ui->active == id && uiReleased(ui) && hovered;
-    if (clicked)
+    b32 isClicked = ui->activeId == id && uiIsReleased(ui) && isHovered;
+    if (isClicked)
     {
-        ui->changed = 1;
+        ui->hasChanged = 1;
     }
 
-    b32 hot = uiIsHot(ui, id, hovered);
+    b32 isHot = uiIsHot(ui, id, isHovered);
     if (isSelected)
     {
-        uiDrawRect(ui, r, UI_COLOR_SELECTION);
+        uiDrawRect(ui, rect, UI_COLOR_SELECTION);
     }
-    else if (hot || ui->active == id)
+    else if (isHot || ui->activeId == id)
     {
-        uiDrawRect(ui, r, uiWidgetColor(ui, id, hot));
+        uiDrawRect(ui, rect, uiGetWidgetColor(ui, id, isHot));
     }
-    u32 flags = hot ? UiWidgetFlag_Hot : 0;
-    uiAddFrameWidget(ui, id, UiWidgetType_Item, label, r, flags, isSelected ? 1.0f : 0.0f);
+
+    u32 flags = isHot ? UiWidgetFlag_Hot : 0;
+    uiAddFrameWidget(ui, id, UiWidgetType_Item, label, rect, flags, isSelected ? 1.0f : 0.0f);
     uiPushRawId(ui, id);
-    uiPushLayout(ui, r, 1);
-    uiLayout(ui)->savedContainer = ui->container;
-    ui->container = id;
-    return clicked;
+    uiPushLayout(ui, rect, 1);
+    uiGetLayout(ui)->savedContainerId = ui->containerId;
+    ui->containerId = id;
+    return isClicked;
 }
 
 void uiEndItem(UiContext* ui)
 {
-    Assert(ui->layoutCount > 1 && uiLayout(ui)->row);
-    ui->container = uiLayout(ui)->savedContainer;
+    Assert(ui->layoutCount > 1 && uiGetLayout(ui)->isRow);
+    ui->containerId = uiGetLayout(ui)->savedContainerId;
     // NOTE: uiBeginItem already moved the parent layout past the item.
     ui->layoutCount -= 1;
     uiPopId(ui);
 }
 
-
-static b32 uiClickRect(UiContext* ui, u32 id, b32 hovered)
+static b32 uiClickRect(UiContext* ui, u32 id, b32 isHovered)
 {
-    if (hovered && uiPressed(ui) && !ui->active)
+    if (isHovered && uiIsPressed(ui) && !ui->activeId)
     {
         uiSetActive(ui, id);
     }
-    b32 clicked = ui->active == id && uiReleased(ui) && hovered;
-    ui->changed |= clicked;
-    return clicked;
+    b32 isClicked = ui->activeId == id && uiIsReleased(ui) && isHovered;
+    ui->hasChanged |= isClicked;
+    return isClicked;
 }
 
 static Vector2 uiDragRect(UiContext* ui, u32 id, UiRect rect)
 {
     Vector2 mouse = ui->input->mouse;
     Vector2 delta = {0};
-    if (uiHovered(ui, id, rect) && uiPressed(ui) && !ui->active)
+    if (uiIsHovered(ui, id, rect) && uiIsPressed(ui) && !ui->activeId)
     {
         ui->dragOffset = mouse;
         uiSetActive(ui, id);
     }
-    if (ui->active == id)
+    if (ui->activeId == id)
     {
         delta.x = mouse.x - ui->dragOffset.x;
         delta.y = mouse.y - ui->dragOffset.y;
         ui->dragOffset = mouse;
-        ui->changed |= delta.x != 0.0f || delta.y != 0.0f;
+        ui->hasChanged |= delta.x != 0.0f || delta.y != 0.0f;
     }
     return delta;
 }
@@ -1106,36 +1125,37 @@ static Vector2 uiDragRect(UiContext* ui, u32 id, UiRect rect)
 static void uiOpenRegion(UiContext* ui, UiRect rect, f32 padding)
 {
     uiPushClip(ui, rect);
-    f32 pad = padding * ui->scale;
-    UiRect inner = uiMakeRect(rect.x + pad, rect.y + pad, fMax(rect.w - 2.0f * pad, 0.0f),
-        fMax(rect.h - 2.0f * pad, 0.0f));
+    f32 paddingPixels = padding * ui->scale;
+    UiRect inner = uiMakeRect(rect.x + paddingPixels, rect.y + paddingPixels, fMax(rect.w - 2.0f * paddingPixels, 0.0f),
+        fMax(rect.h - 2.0f * paddingPixels, 0.0f));
     uiPushLayout(ui, inner, 0);
 }
 
 UiRect uiReserveLayoutRect(UiContext* ui, f32 width, f32 height)
 {
-    UiLayout* layout = uiLayout(ui);
-    f32 availableWidth = fMax(uiLayoutWidth(ui, 0.0f), 0.0f);
+    UiLayout* layout = uiGetLayout(ui);
+    f32 availableWidth = fMax(uiGetLayoutWidth(ui, 0.0f), 0.0f);
     f32 availableHeight = fMax(layout->rect.y + layout->rect.h - layout->y, 0.0f);
     f32 pixelsWide = width > 0.0f ? fMin(width * ui->scale, availableWidth) : availableWidth;
     f32 pixelsHigh = height > 0.0f ? fMin(height * ui->scale, availableHeight) : availableHeight;
-    return uiLayoutNext(ui, pixelsWide, pixelsHigh);
+    return uiTakeLayoutRect(ui, pixelsWide, pixelsHigh);
 }
 
 f32 uiGetRemainingLayoutWidth(UiContext* ui)
 {
-    return fMax(uiLayoutWidth(ui, 0.0f), 0.0f) / ui->scale;
+    return fMax(uiGetLayoutWidth(ui, 0.0f), 0.0f) / ui->scale;
 }
 
 f32 uiGetRemainingLayoutHeight(UiContext* ui)
 {
-    UiLayout* layout = uiLayout(ui);
+    UiLayout* layout = uiGetLayout(ui);
     return fMax(layout->rect.y + layout->rect.h - layout->y, 0.0f) / ui->scale;
 }
 
 void uiBeginRegion(UiContext* ui, f32 width, f32 height, f32 padding)
 {
-    uiOpenRegion(ui, uiReserveLayoutRect(ui, width, height), padding);
+    UiRect rect = uiReserveLayoutRect(ui, width, height);
+    uiOpenRegion(ui, rect, padding);
 }
 
 void uiEndRegion(UiContext* ui)
@@ -1152,11 +1172,11 @@ void uiEndRegion(UiContext* ui)
 #define UI_WINDOW_MIN_HEIGHT 220.0f
 #define UI_WINDOW_GRIP_SIZE 14.0f
 
-static UiRect uiWindowRect(UiContext* ui, const UiWindow* window)
+static UiRect uiGetWindowRect(UiContext* ui, const UiWindow* window)
 {
     f32 width = (f32)ui->input->windowWidth;
     f32 height = (f32)ui->input->windowHeight;
-    if (window->maximized)
+    if (window->isMaximized)
     {
         return uiMakeRect(0.0f, 0.0f, width, height);
     }
@@ -1170,10 +1190,10 @@ static UiRect uiWindowRect(UiContext* ui, const UiWindow* window)
 static b32 uiDrawWindowButton(UiContext* ui, Str32 label, UiRect rect, UiSprite sprite)
 {
     u32 id = uiMakeId(ui, label);
-    b32 hovered = uiHovered(ui, id, rect);
-    b32 clicked = uiClickRect(ui, id, hovered);
-    b32 hot = uiIsHot(ui, id, hovered);
-    uiDrawRect(ui, rect, uiWidgetColor(ui, id, hot));
+    b32 isHovered = uiIsHovered(ui, id, rect);
+    b32 isClicked = uiClickRect(ui, id, isHovered);
+    b32 isHot = uiIsHot(ui, id, isHovered);
+    uiDrawRect(ui, rect, uiGetWidgetColor(ui, id, isHot));
 
     f32 iconSize = fFloor(fMin(UI_WINDOW_ICON_SIZE * ui->scale, fMin(rect.w, rect.h)));
     if (iconSize >= 2.0f)
@@ -1183,15 +1203,15 @@ static b32 uiDrawWindowButton(UiContext* ui, Str32 label, UiRect rect, UiSprite 
         uiDrawSprite(ui, sprite, uiMakeRect(iconX, iconY, iconSize, iconSize), UI_COLOR_TEXT);
     }
 
-    uiAddFrameWidget(ui, id, UiWidgetType_Button, label, rect, hot ? UiWidgetFlag_Hot : 0, 0.0f);
-    return clicked;
+    uiAddFrameWidget(ui, id, UiWidgetType_Button, label, rect, isHot ? UiWidgetFlag_Hot : 0, 0.0f);
+    return isClicked;
 }
 
 static UiRect uiDrawPanel(UiContext* ui, u32 id, UiWidgetType type, Str32 title, UiRect rect, f32 value)
 {
     uiAddFrameWidget(ui, id, type, title, rect, 0, value);
     uiPushRawId(ui, id);
-    ui->container = id;
+    ui->containerId = id;
     uiDrawRect(ui, rect, UI_COLOR_POPUP);
     f32 titleHeight = fMin(UI_WINDOW_TITLE_BAR_HEIGHT * ui->scale, rect.h);
     UiRect bar = uiMakeRect(rect.x, rect.y, rect.w, titleHeight);
@@ -1199,17 +1219,17 @@ static UiRect uiDrawPanel(UiContext* ui, u32 id, UiWidgetType type, Str32 title,
     return bar;
 }
 
-void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
+void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* isShown)
 {
     u32 id = uiMakeId(ui, title);
     u32 gripId = uiHash(Str32Lit("Resize"), id);
     u32 dragId = uiHash(Str32Lit("Title bar"), id);
-    UiRect rect = uiWindowRect(ui, window);
+    UiRect rect = uiGetWindowRect(ui, window);
     f32 buttonSize = UI_WIDGET_HEIGHT * ui->scale;
     f32 titleHeight = fMin(UI_WINDOW_TITLE_BAR_HEIGHT * ui->scale, rect.h);
     f32 gripSize = fMin(UI_WINDOW_GRIP_SIZE * ui->scale, fMin(rect.w, rect.h));
 
-    if (!window->maximized)
+    if (!window->isMaximized)
     {
         UiRect drag = uiMakeRect(rect.x, rect.y, fMax(rect.w - 2.0f * buttonSize, 0.0f), titleHeight);
         UiRect grip = uiMakeRect(rect.x + rect.w - gripSize, rect.y + rect.h - gripSize, gripSize, gripSize);
@@ -1231,14 +1251,14 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
             window->height = fClamp(fMin(UI_WINDOW_MIN_HEIGHT, maxHeight), (rect.h + resize.y) / ui->scale, maxHeight);
         }
 
-        rect = uiWindowRect(ui, window);
+        rect = uiGetWindowRect(ui, window);
     }
 
-    UiRect bar = uiDrawPanel(ui, id, UiWidgetType_Window, title, rect, window->maximized ? 1.0f : 0.0f);
+    UiRect bar = uiDrawPanel(ui, id, UiWidgetType_Window, title, rect, window->isMaximized ? 1.0f : 0.0f);
     titleHeight = bar.h;
     buttonSize = fMin(buttonSize, rect.w * 0.5f);
     f32 controls = rect.x + rect.w - 2.0f * buttonSize;
-    if (!window->maximized)
+    if (!window->isMaximized)
     {
         UiRect drag = uiMakeRect(rect.x, rect.y, controls - rect.x, titleHeight);
         uiAddFrameWidget(ui, dragId, UiWidgetType_Button, Str32Lit("Title bar"), drag, 0, 0.0f);
@@ -1250,26 +1270,28 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
     UiRect maximizeButtonRect = uiMakeRect(controls, buttonY, buttonSize, buttonHeight);
     UiRect closeButtonRect = uiMakeRect(controls + buttonSize, buttonY, buttonSize, buttonHeight);
 
-    b32 wasMaximized = window->maximized;
-    if (uiDrawWindowButton(ui, Str32Lit("Maximize"), maximizeButtonRect, UiSprite_Maximize))
+    b32 wasMaximized = window->isMaximized;
+    b32 isMaximizeClicked = uiDrawWindowButton(ui, Str32Lit("Maximize"), maximizeButtonRect, UiSprite_Maximize);
+    if (isMaximizeClicked)
     {
-        window->maximized = !window->maximized;
+        window->isMaximized = !window->isMaximized;
     }
 
-    if (uiDrawWindowButton(ui, Str32Lit("Close"), closeButtonRect, UiSprite_Close))
+    b32 isCloseClicked = uiDrawWindowButton(ui, Str32Lit("Close"), closeButtonRect, UiSprite_Close);
+    if (isCloseClicked)
     {
-        *shown = 0;
+        *isShown = 0;
     }
 
-    ui->windowGrip = uiMakeRect(rect.x + rect.w - gripSize, rect.y + rect.h - gripSize, 0.0f, 0.0f);
+    ui->windowGripRect = uiMakeRect(rect.x + rect.w - gripSize, rect.y + rect.h - gripSize, 0.0f, 0.0f);
     if (!wasMaximized)
     {
-        ui->windowGrip.w = gripSize;
-        ui->windowGrip.h = gripSize;
-        uiAddFrameWidget(ui, gripId, UiWidgetType_Button, Str32Lit("Resize"), ui->windowGrip, 0, 0.0f);
+        ui->windowGripRect.w = gripSize;
+        ui->windowGripRect.h = gripSize;
+        uiAddFrameWidget(ui, gripId, UiWidgetType_Button, Str32Lit("Resize"), ui->windowGripRect, 0, 0.0f);
     }
 
-    f32 bodyHeight = fMax(rect.h - titleHeight - ui->windowGrip.h, 0.0f);
+    f32 bodyHeight = fMax(rect.h - titleHeight - ui->windowGripRect.h, 0.0f);
     UiRect body = uiMakeRect(rect.x, rect.y + titleHeight, rect.w, bodyHeight);
     uiOpenRegion(ui, body, 0.0f);
 }
@@ -1277,13 +1299,13 @@ void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* shown)
 void uiEndWindow(UiContext* ui)
 {
     uiEndRegion(ui);
-    UiRect grip = ui->windowGrip;
+    UiRect grip = ui->windowGripRect;
     if (grip.w > 0.0f)
     {
         uiDrawRect(ui, grip, UI_COLOR_WIDGET);
         uiDrawLabel(ui, Str32Lit("/"), grip.x + grip.w / 3.0f, grip.x + grip.w, grip);
     }
-    ui->container = 0;
+    ui->containerId = 0;
     uiPopId(ui);
 }
 
@@ -1312,7 +1334,7 @@ void uiBeginModal(UiContext* ui, Str32 title, f32 width, f32 height)
 void uiEndModal(UiContext* ui)
 {
     uiEndRegion(ui);
-    ui->container = 0;
+    ui->containerId = 0;
     uiPopId(ui);
     ui->input = &ui->backgroundInput;
 }
@@ -1322,30 +1344,34 @@ void uiTabs(UiContext* ui, const Str32* labels, u32 count, u32* selected)
     Assert(count > 0);
     UiRect bar = uiReserveLayoutRect(ui, 0.0f, UI_TAB_BAR_HEIGHT);
     uiPushClip(ui, bar);
-    uiPushRawId(ui, uiMakeId(ui, Str32Lit("#tabs")));
+    u32 tabsId = uiMakeId(ui, Str32Lit("#tabs"));
+    uiPushRawId(ui, tabsId);
     f32 width = bar.w / (f32)count;
     for (u32 index = 0; index < count; index += 1)
     {
         Str32 label = labels[index];
         u32 id = uiMakeId(ui, label);
         UiRect rect = uiMakeRect(bar.x + width * (f32)index, bar.y, width, bar.h);
-        b32 hovered = uiHovered(ui, id, rect);
-        if (uiClickRect(ui, id, hovered))
+        b32 isHovered = uiIsHovered(ui, id, rect);
+        b32 isClicked = uiClickRect(ui, id, isHovered);
+        if (isClicked)
         {
             *selected = index;
         }
-        b32 hot = uiIsHot(ui, id, hovered);
-        uiDrawRect(ui, rect, uiWidgetColor(ui, id, hot));
-        b32 current = index == *selected;
-        if (current)
+
+        b32 isHot = uiIsHot(ui, id, isHovered);
+        uiDrawRect(ui, rect, uiGetWidgetColor(ui, id, isHot));
+        b32 isCurrent = index == *selected;
+        if (isCurrent)
         {
-            f32 thickness = 3.0f * ui->scale;
+            f32 thickness = UI_TAB_UNDERLINE_HEIGHT * ui->scale;
             UiRect line = uiMakeRect(rect.x, rect.y + fMax(rect.h - thickness, 0.0f), rect.w, fMin(rect.h, thickness));
             uiDrawRect(ui, line, UI_COLOR_ACTIVE);
         }
-        f32 pad = UI_PADDING * ui->scale;
-        uiDrawLabel(ui, label, rect.x + pad, rect.x + rect.w - pad, rect);
-        uiAddFrameWidget(ui, id, UiWidgetType_Tab, label, rect, hot ? UiWidgetFlag_Hot : 0, current ? 1.0f : 0.0f);
+
+        f32 paddingPixels = UI_PADDING * ui->scale;
+        uiDrawLabel(ui, label, rect.x + paddingPixels, rect.x + rect.w - paddingPixels, rect);
+        uiAddFrameWidget(ui, id, UiWidgetType_Tab, label, rect, isHot ? UiWidgetFlag_Hot : 0, isCurrent ? 1.0f : 0.0f);
     }
     uiPopId(ui);
     uiPopClip(ui);
@@ -1354,10 +1380,11 @@ void uiTabs(UiContext* ui, const Str32* labels, u32 count, u32* selected)
 void uiBeginSplit(UiContext* ui, Str32 label, f32* topPaneFraction)
 {
     UiRect area = uiReserveLayoutRect(ui, 0.0f, 0.0f);
-    f32 thickness = fMin(8.0f * ui->scale, area.h);
+    f32 thickness = fMin(UI_SPLITTER_HEIGHT * ui->scale, area.h);
     f32 range = area.h - thickness;
-    f32 minimum = fMin(48.0f * ui->scale, range * 0.5f);
+    f32 minimum = fMin(UI_SPLITTER_MIN_PANE_HEIGHT * ui->scale, range * 0.5f);
     f32 height = fFloor(fClamp(minimum, range * *topPaneFraction, range - minimum));
+
     UiRect bar = uiMakeRect(area.x, area.y + height, area.w, thickness);
     u32 id = uiMakeId(ui, label);
     Vector2 delta = uiDragRect(ui, id, bar);
@@ -1368,37 +1395,40 @@ void uiBeginSplit(UiContext* ui, Str32 label, f32* topPaneFraction)
         height = fFloor(position);
         bar.y = area.y + height;
     }
-    b32 hot = uiIsHot(ui, id, uiHovered(ui, id, bar));
-    uiDrawRect(ui, bar, uiWidgetColor(ui, id, hot));
-    f32 handleWidth = fMin(36.0f * ui->scale, bar.w);
+
+    b32 isHot = uiIsHot(ui, id, uiIsHovered(ui, id, bar));
+    uiDrawRect(ui, bar, uiGetWidgetColor(ui, id, isHot));
+    f32 handleWidth = fMin(UI_SPLITTER_HANDLE_WIDTH * ui->scale, bar.w);
     UiRect handle = uiMakeRect(bar.x + (bar.w - handleWidth) * 0.5f, bar.y + thickness * 0.375f,
         handleWidth, thickness * 0.25f);
     uiDrawRect(ui, handle, UI_COLOR_HANDLE);
-    uiAddFrameWidget(ui, id, UiWidgetType_Splitter, label, bar, hot ? UiWidgetFlag_Hot : 0, *topPaneFraction);
-    ui->splitBottom = uiMakeRect(area.x, bar.y + thickness, area.w, range - height);
+    uiAddFrameWidget(ui, id, UiWidgetType_Splitter, label, bar, isHot ? UiWidgetFlag_Hot : 0, *topPaneFraction);
+
+    ui->splitBottomRect = uiMakeRect(area.x, bar.y + thickness, area.w, range - height);
     uiOpenRegion(ui, uiMakeRect(area.x, area.y, area.w, height), 0.0f);
 }
 
 void uiBeginSplitBottomPane(UiContext* ui)
 {
     uiEndRegion(ui);
-    uiOpenRegion(ui, ui->splitBottom, 0.0f);
+    uiOpenRegion(ui, ui->splitBottomRect, 0.0f);
 }
 
 b32 uiCheckbox(UiContext* ui, Str32 label, b32* isChecked, f32 width)
 {
     u32 id = uiMakeId(ui, label);
-    UiRect r = uiLayoutNext(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
-    b32 hovered = uiHovered(ui, id, r);
-    b32 clicked = uiClickRect(ui, id, hovered);
-    if (clicked)
+    UiRect rect = uiTakeLayoutRect(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
+    b32 isHovered = uiIsHovered(ui, id, rect);
+    b32 isClicked = uiClickRect(ui, id, isHovered);
+    if (isClicked)
     {
         *isChecked = !*isChecked;
     }
-    b32 hot = uiIsHot(ui, id, hovered);
+
+    b32 isHot = uiIsHot(ui, id, isHovered);
     f32 boxSize = fFloor(UI_CHECKBOX_SIZE * ui->scale);
-    UiRect box = uiMakeRect(r.x, fFloor(r.y + (r.h - boxSize) * 0.5f), boxSize, boxSize);
-    u32 boxColor = uiWidgetColor(ui, id, hot);
+    UiRect box = uiMakeRect(rect.x, fFloor(rect.y + (rect.h - boxSize) * 0.5f), boxSize, boxSize);
+    u32 boxColor = uiGetWidgetColor(ui, id, isHot);
     uiDrawWidgetBox(ui, box, boxColor, UI_COLOR_BORDER);
     if (*isChecked)
     {
@@ -1411,30 +1441,31 @@ b32 uiCheckbox(UiContext* ui, Str32 label, b32* isChecked, f32 width)
         };
         uiDrawBox(ui, mark, &markStyle);
     }
-    uiDrawLabel(ui, label, box.x + box.w + UI_SPACING * ui->scale, r.x + r.w, r);
-    uiAddFrameWidget(ui, id, UiWidgetType_Checkbox, label, r, hot ? UiWidgetFlag_Hot : 0, *isChecked ? 1.0f : 0.0f);
-    return clicked;
+
+    uiDrawLabel(ui, label, box.x + box.w + UI_SPACING * ui->scale, rect.x + rect.w, rect);
+    uiAddFrameWidget(ui, id, UiWidgetType_Checkbox, label, rect, isHot ? UiWidgetFlag_Hot : 0, *isChecked ? 1.0f : 0.0f);
+    return isClicked;
 }
 
 void uiProgressBar(UiContext* ui, Str32 label, f32 fraction, f32 width)
 {
     u32 id = uiMakeId(ui, label);
-    UiRect r = uiLayoutNext(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
+    UiRect rect = uiTakeLayoutRect(ui, width * ui->scale, UI_WIDGET_HEIGHT * ui->scale);
     fraction = fClamp(0.0f, fraction, 1.0f);
     f32 barHeight = fFloor(UI_PROGRESS_BAR_HEIGHT * ui->scale);
-    UiRect bar = uiMakeRect(r.x, r.y + fFloor((r.h - barHeight) * 0.5f), r.w, barHeight);
+    UiRect bar = uiMakeRect(rect.x, rect.y + fFloor((rect.h - barHeight) * 0.5f), rect.w, barHeight);
     uiDrawWidgetBox(ui, bar, UI_COLOR_SLIDER_TRACK, 0);
     // NOTE: The whole bar cut at the fraction: a box as narrow as a small fraction would stick out of the rounded end.
     UiRect done = uiMakeRect(bar.x, bar.y, fFloor(bar.w * fraction), bar.h);
     uiPushClip(ui, done);
     uiDrawWidgetBox(ui, bar, UI_COLOR_FILL, 0);
     uiPopClip(ui);
-    uiAddFrameWidget(ui, id, UiWidgetType_ProgressBar, label, r, 0, fraction);
+    uiAddFrameWidget(ui, id, UiWidgetType_ProgressBar, label, rect, 0, fraction);
 }
 
 void uiLabelValue(UiContext* ui, Str32 label, Str32 value)
 {
-    UiRect rect = uiLayoutNext(ui, 0.0f, UI_TREE_ROW_HEIGHT * ui->scale);
+    UiRect rect = uiTakeLayoutRect(ui, 0.0f, UI_TREE_ROW_HEIGHT * ui->scale);
     f32 width = 0.0f;
     if (ui->text)
     {
@@ -1444,12 +1475,15 @@ void uiLabelValue(UiContext* ui, Str32 label, Str32 value)
             .size = UI_FONT_SIZE,
             .scale = ui->scale,
         };
-        width = fCeil(txtWidth(ui->text, value, &style));
+        f32 textWidth = txtMeasureWidth(ui->text, value, &style);
+        width = fCeil(textWidth);
     }
+
     f32 right = rect.x + rect.w;
     f32 valueX = fMax(right - width, rect.x);
     uiDrawLabel(ui, label, rect.x, valueX - UI_SPACING * ui->scale, rect);
     uiDrawLabel(ui, value, valueX, right, rect);
+
     u32 id = uiMakeId(ui, label);
     UiWidget* widget = uiAddFrameWidget(ui, id, UiWidgetType_Value, label, rect, 0, 0.0f);
     if (widget)
@@ -1458,36 +1492,40 @@ void uiLabelValue(UiContext* ui, Str32 label, Str32 value)
     }
 }
 
-b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 selected, b32* expanded)
+b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 isSelected, b32* isExpanded)
 {
-    UiRect rect = uiLayoutNext(ui, 0.0f, UI_TREE_ROW_HEIGHT * ui->scale);
+    UiRect rect = uiTakeLayoutRect(ui, 0.0f, UI_TREE_ROW_HEIGHT * ui->scale);
     u32 id = uiMakeId(ui, label);
-    f32 inset = (8.0f + 18.0f * (f32)depth) * ui->scale;
-    f32 markerWidth = 16.0f * ui->scale;
+    f32 inset = (UI_TREE_ROW_INSET + UI_TREE_ROW_INDENT * (f32)depth) * ui->scale;
+    f32 markerWidth = UI_TREE_ROW_MARKER_WIDTH * ui->scale;
     f32 right = rect.x + rect.w;
     f32 markerX = rect.x + inset;
     UiRect markerRect = uiMakeRect(markerX, rect.y, fMax(fMin(markerWidth, right - markerX), 0.0f), rect.h);
-    b32 hovered = uiHovered(ui, id, rect);
-    b32 overMarker = expanded && uiRectContains(markerRect, ui->input->mouse);
-    b32 clicked = uiClickRect(ui, id, hovered && !overMarker);
-    b32 hot = uiIsHot(ui, id, hovered);
-    if (hot || selected || ui->active == id)
+
+    b32 isHovered = uiIsHovered(ui, id, rect);
+    b32 isOverMarker = isExpanded && uiRectContains(markerRect, ui->input->mouse);
+    b32 isClicked = uiClickRect(ui, id, isHovered && !isOverMarker);
+    b32 isHot = uiIsHot(ui, id, isHovered);
+    if (isHot || isSelected || ui->activeId == id)
     {
-        uiDrawRect(ui, rect, selected ? UI_COLOR_SELECTION : uiWidgetColor(ui, id, hot));
+        uiDrawRect(ui, rect, isSelected ? UI_COLOR_SELECTION : uiGetWidgetColor(ui, id, isHot));
     }
+
     u32 toggleId = uiHash(Str32Lit("Expand"), id);
-    b32 toggleHot = 0;
-    if (expanded)
+    b32 isToggleHot = 0;
+    if (isExpanded)
     {
-        b32 toggleHovered = uiHovered(ui, toggleId, markerRect);
-        if (uiClickRect(ui, toggleId, toggleHovered))
+        b32 isToggleHovered = uiIsHovered(ui, toggleId, markerRect);
+        b32 isToggleClicked = uiClickRect(ui, toggleId, isToggleHovered);
+        if (isToggleClicked)
         {
-            *expanded = !*expanded;
+            *isExpanded = !*isExpanded;
         }
-        toggleHot = uiIsHot(ui, toggleId, toggleHovered);
-        Str32 marker = *expanded ? Str32Lit("v") : Str32Lit(">");
+        isToggleHot = uiIsHot(ui, toggleId, isToggleHovered);
+        Str32 marker = *isExpanded ? Str32Lit("v") : Str32Lit(">");
         uiDrawLabel(ui, marker, markerX, fMin(markerX + markerWidth, right), rect);
     }
+
     f32 textX = markerX + markerWidth;
     if (ui->text && textX < right)
     {
@@ -1500,56 +1538,57 @@ b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 sele
             .scale = ui->scale,
         };
         UiRect descriptionRect = uiMakeRect(textX, rect.y, right - textX, rect.h);
-        TextBox descriptionBox = uiTextBox(descriptionRect);
+        TextBox descriptionBox = uiMakeTextBox(descriptionRect);
         descriptionBox.maxLineCount = 1;
         descriptionBox.shouldTruncateToFit = 1;
 
         uiPushClip(ui, descriptionRect);
-        txtDraw(ui->text, ui->list, uiClip(ui), description, &style, descriptionBox);
+        txtDraw(ui->text, ui->list, uiGetClip(ui), description, &style, descriptionBox);
         uiPopClip(ui);
     }
-    u32 flags = hot ? UiWidgetFlag_Hot : 0;
-    if (expanded && *expanded)
+
+    u32 flags = isHot ? UiWidgetFlag_Hot : 0;
+    if (isExpanded && *isExpanded)
     {
         flags |= UiWidgetFlag_Open;
     }
-    uiAddFrameWidget(ui, id, UiWidgetType_TreeRow, label, rect, flags, selected ? 1.0f : 0.0f);
-    if (expanded)
+    uiAddFrameWidget(ui, id, UiWidgetType_TreeRow, label, rect, flags, isSelected ? 1.0f : 0.0f);
+    if (isExpanded)
     {
-        u32 parent = ui->container;
-        ui->container = id;
+        u32 savedContainerId = ui->containerId;
+        ui->containerId = id;
         uiAddFrameWidget(ui, toggleId, UiWidgetType_Button, Str32Lit("Expand"), markerRect,
-            toggleHot ? UiWidgetFlag_Hot : 0, *expanded ? 1.0f : 0.0f);
-        ui->container = parent;
+            isToggleHot ? UiWidgetFlag_Hot : 0, *isExpanded ? 1.0f : 0.0f);
+        ui->containerId = savedContainerId;
     }
-    return clicked;
+    return isClicked;
 }
 
 b32 uiRegisterClickableRect(UiContext* ui, Str32 label, UiRect rect, b32* isHot)
 {
     u32 id = uiMakeId(ui, label);
-    b32 hovered = uiHovered(ui, id, rect);
-    b32 clicked = uiClickRect(ui, id, hovered);
-    u32 flags = uiIsHot(ui, id, hovered) ? UiWidgetFlag_Hot : 0;
+    b32 isHovered = uiIsHovered(ui, id, rect);
+    b32 isClicked = uiClickRect(ui, id, isHovered);
+    u32 flags = uiIsHot(ui, id, isHovered) ? UiWidgetFlag_Hot : 0;
     *isHot = flags != 0;
     uiAddFrameWidget(ui, id, UiWidgetType_Surface, label, rect, flags, 0.0f);
-    return clicked;
+    return isClicked;
 }
 
 // Text fields. The caller's text is UTF-32 (UiTextBuffer), so every position is a character index and the field edits
 // it in place.
 
-static uptr uiFieldSelectionStart(UiFocusedField* field)
+static uptr uiFieldGetSelectionStart(UiFocusedField* field)
 {
     return field->caret < field->anchor ? field->caret : field->anchor;
 }
 
-static uptr uiFieldSelectionEnd(UiFocusedField* field)
+static uptr uiFieldGetSelectionEnd(UiFocusedField* field)
 {
     return field->caret > field->anchor ? field->caret : field->anchor;
 }
 
-static uptr uiFieldLineStart(UiTextBuffer* text, uptr at)
+static uptr uiFieldFindLineStart(UiTextBuffer* text, uptr at)
 {
     while (at > 0 && text->data[at - 1] != '\n')
     {
@@ -1558,9 +1597,9 @@ static uptr uiFieldLineStart(UiTextBuffer* text, uptr at)
     return at;
 }
 
-static uptr uiFieldLineEnd(UiTextBuffer* text, uptr at)
+static uptr uiFieldFindLineEnd(UiTextBuffer* text, uptr at)
 {
-    while (at < text->size && text->data[at] != '\n')
+    while (at < text->length && text->data[at] != '\n')
     {
         at += 1;
     }
@@ -1568,10 +1607,10 @@ static uptr uiFieldLineEnd(UiTextBuffer* text, uptr at)
 }
 
 // NOTE: Moves the caret; without shift the selection collapses onto it.
-static void uiFieldMoveCaret(UiFocusedField* field, uptr at, b32 shift)
+static void uiFieldMoveCaret(UiFocusedField* field, uptr at, b32 isShiftDown)
 {
     field->caret = at;
-    if (!shift)
+    if (!isShiftDown)
     {
         field->anchor = at;
     }
@@ -1580,96 +1619,97 @@ static void uiFieldMoveCaret(UiFocusedField* field, uptr at, b32 shift)
 // NOTE: Returns 1 when there was a selection to delete.
 static b32 uiFieldDeleteSelection(UiFocusedField* field, UiTextBuffer* text)
 {
-    uptr start = uiFieldSelectionStart(field);
-    uptr end = uiFieldSelectionEnd(field);
+    uptr start = uiFieldGetSelectionStart(field);
+    uptr end = uiFieldGetSelectionEnd(field);
     if (start == end)
     {
         return 0;
     }
-    memmove(text->data + start, text->data + end, (text->size - end) * sizeof(u32));
-    text->size -= end - start;
+    memmove(text->data + start, text->data + end, (text->length - end) * sizeof(u32));
+    text->length -= end - start;
     field->caret = start;
     field->anchor = start;
     return 1;
 }
 
-static b32 uiFieldKeeps(u32 c, b32 multiline)
+static b32 uiFieldIsCharAllowed(u32 character, b32 isMultiline)
 {
-    if (c == '\n')
+    if (character == '\n')
     {
-        return multiline;
+        return isMultiline;
     }
-    return c >= 0x20 && c != 0x7F;
+    return character >= 0x20 && character != 0x7F;
 }
 
 // NOTE: Replaces the selection with src, minus control characters ('\n' stays in a multiline field) and what doesn't
 // fit the capacity. The caret ends after the inserted text. Returns 1 when the text changed.
-static b32 uiFieldInsert(UiFocusedField* field, UiTextBuffer* text, Str32 src, b32 multiline)
+static b32 uiFieldInsert(UiFocusedField* field, UiTextBuffer* text, Str32 src, b32 isMultiline)
 {
-    b32 deleted = uiFieldDeleteSelection(field, text);
-    uptr room = text->capacity - text->size;
+    b32 wasSelectionDeleted = uiFieldDeleteSelection(field, text);
+    uptr roomLength = text->capacity - text->length;
     uptr count = 0;
-    for (uptr i = 0; i < src.size && count < room; i += 1)
+    for (uptr i = 0; i < src.size && count < roomLength; i += 1)
     {
-        if (uiFieldKeeps(src.data[i], multiline))
+        if (uiFieldIsCharAllowed(src.data[i], isMultiline))
         {
             count += 1;
         }
     }
+
     uptr at = field->caret;
-    memmove(text->data + at + count, text->data + at, (text->size - at) * sizeof(u32));
-    uptr written = 0;
-    for (uptr i = 0; written < count; i += 1)
+    memmove(text->data + at + count, text->data + at, (text->length - at) * sizeof(u32));
+    uptr writtenCount = 0;
+    for (uptr i = 0; writtenCount < count; i += 1)
     {
-        if (uiFieldKeeps(src.data[i], multiline))
+        if (uiFieldIsCharAllowed(src.data[i], isMultiline))
         {
-            text->data[at + written] = src.data[i];
-            written += 1;
+            text->data[at + writtenCount] = src.data[i];
+            writtenCount += 1;
         }
     }
-    text->size += count;
+    text->length += count;
     field->caret = at + count;
     field->anchor = field->caret;
-    return deleted || count > 0;
+    return wasSelectionDeleted || count > 0;
 }
 
 void uiSetClipboard(UiContext* ui, Str32 text)
 {
-    uptr size = text.size;
-    if (size > UI_MAX_CLIPBOARD)
+    uptr length = text.size;
+    if (length > UI_MAX_CLIPBOARD)
     {
-        size = UI_MAX_CLIPBOARD;
+        length = UI_MAX_CLIPBOARD;
     }
-    if (size > 0)
+    if (length > 0)
     {
-        memcpy(ui->clipboard, text.data, size * sizeof(u32));
+        memcpy(ui->clipboard, text.data, length * sizeof(u32));
     }
-    ui->clipboardSize = size;
+    ui->clipboardLength = length;
 }
 
 Str32 uiGetCopiedText(UiContext* ui)
 {
     Str32 copied = {0};
-    if (ui->copied)
+    if (ui->hasCopied)
     {
         copied.data = ui->clipboard;
-        copied.size = ui->clipboardSize;
+        copied.size = ui->clipboardLength;
     }
     return copied;
 }
 
 // NOTE: AltGr arrives as Ctrl+Alt, so a shortcut is Ctrl without Alt, and AltGr letters still type.
-static b32 uiCtrlDown(SysInput* input)
+static b32 uiIsShortcutKeyDown(SysInput* input)
 {
     return sysGetKeyDown(input, Key_Ctrl) && !sysGetKeyDown(input, Key_Alt);
 }
 
 b32 uiWantsPaste(UiContext* ui, SysInput* input)
 {
-    return ui->field.id && uiCtrlDown(input) && sysGetKeyPressCount(input, Key_V);
+    return ui->field.id && uiIsShortcutKeyDown(input) && sysGetKeyPressCount(input, Key_V);
 }
 
-static TextStyle uiFieldStyle(UiContext* ui)
+static TextStyle uiFieldMakeStyle(UiContext* ui)
 {
     TextStyle style =
     {
@@ -1681,14 +1721,15 @@ static TextStyle uiFieldStyle(UiContext* ui)
     return style;
 }
 
-static f32 uiFieldLineHeight(UiContext* ui)
+static f32 uiFieldGetLineHeight(UiContext* ui)
 {
     f32 height = 0.0f;
     if (ui->text)
     {
-        TextStyle style = uiFieldStyle(ui);
+        TextStyle style = uiFieldMakeStyle(ui);
         TextBox box = {0};
-        height = txtDraw(ui->text, 0, uiClip(ui), Str32Lit(" "), &style, box).y;
+        Vector2 size = txtDraw(ui->text, 0, uiGetClip(ui), Str32Lit(" "), &style, box);
+        height = size.y;
     }
     if (height <= 0.0f)
     {
@@ -1697,166 +1738,175 @@ static f32 uiFieldLineHeight(UiContext* ui)
     return height;
 }
 
-static f32 uiFieldStarWidth(UiContext* ui)
+static f32 uiFieldGetStarWidth(UiContext* ui)
 {
-    TextStyle style = uiFieldStyle(ui);
+    TextStyle style = uiFieldMakeStyle(ui);
     u32 star = '*';
     Str32 stars =
     {
         .data = &star,
         .size = 1,
     };
-    return txtWidth(ui->text, stars, &style);
+    return txtMeasureWidth(ui->text, stars, &style);
 }
 
 // NOTE: Pixels from the start of the line at lineStart to the caret before character at. A password is one star per
 // character.
-static f32 uiFieldCaretX(UiContext* ui, UiTextBuffer* text, uptr lineStart, uptr at, b32 password)
+static f32 uiFieldGetCaretX(UiContext* ui, UiTextBuffer* text, uptr lineStart, uptr at, b32 isPassword)
 {
     if (!ui->text)
     {
         return 0.0f;
     }
-    if (password)
+    if (isPassword)
     {
-        return (f32)(at - lineStart) * uiFieldStarWidth(ui);
+        return (f32)(at - lineStart) * uiFieldGetStarWidth(ui);
     }
-    TextStyle style = uiFieldStyle(ui);
+    TextStyle style = uiFieldMakeStyle(ui);
     Str32 before =
     {
         .data = text->data + lineStart,
         .size = at - lineStart,
     };
-    return txtWidth(ui->text, before, &style);
+    return txtMeasureWidth(ui->text, before, &style);
 }
 
 // NOTE: The caret position on the line at lineStart nearest x. Caret x grows with the index, so a binary search keeps
-// x(lo) <= x < x(hi) until they are neighbours, then takes the nearer one.
-static uptr uiFieldHitLine(UiContext* ui, UiTextBuffer* text, uptr lineStart, f32 x, b32 password)
+// x(lo) <= x < x(hi) until they are neighbors, then takes the nearer one.
+static uptr uiFieldHitLine(UiContext* ui, UiTextBuffer* text, uptr lineStart, f32 x, b32 isPassword)
 {
-    uptr lo = lineStart;
-    uptr hi = uiFieldLineEnd(text, lineStart);
-    if (uiFieldCaretX(ui, text, lineStart, hi, password) <= x)
+    uptr low = lineStart;
+    uptr high = uiFieldFindLineEnd(text, lineStart);
+    f32 lineWidth = uiFieldGetCaretX(ui, text, lineStart, high, isPassword);
+    if (lineWidth <= x)
     {
-        return hi;
+        return high;
     }
-    while (hi - lo > 1)
+    while (high - low > 1)
     {
-        uptr mid = lo + (hi - lo) / 2;
-        if (uiFieldCaretX(ui, text, lineStart, mid, password) <= x)
+        uptr middle = low + (high - low) / 2;
+        f32 middleX = uiFieldGetCaretX(ui, text, lineStart, middle, isPassword);
+        if (middleX <= x)
         {
-            lo = mid;
+            low = middle;
         }
         else
         {
-            hi = mid;
+            high = middle;
         }
     }
-    f32 left = x - uiFieldCaretX(ui, text, lineStart, lo, password);
-    f32 right = uiFieldCaretX(ui, text, lineStart, hi, password) - x;
-    return left <= right ? lo : hi;
+    f32 distanceToLow = x - uiFieldGetCaretX(ui, text, lineStart, low, isPassword);
+    f32 distanceToHigh = uiFieldGetCaretX(ui, text, lineStart, high, isPassword) - x;
+    return distanceToLow <= distanceToHigh ? low : high;
 }
 
 // NOTE: The caret position under a point given from the text's top-left.
-static uptr uiFieldHit(UiContext* ui, UiTextBuffer* text, f32 x, f32 y, f32 lineHeight, b32 password)
+static uptr uiFieldHit(UiContext* ui, UiTextBuffer* text, f32 x, f32 y, f32 lineHeight, b32 isPassword)
 {
     uptr lineStart = 0;
     while (y >= lineHeight)
     {
-        uptr lineEnd = uiFieldLineEnd(text, lineStart);
-        if (lineEnd == text->size)
+        uptr lineEnd = uiFieldFindLineEnd(text, lineStart);
+        if (lineEnd == text->length)
         {
             break;
         }
         lineStart = lineEnd + 1;
         y -= lineHeight;
     }
-    return uiFieldHitLine(ui, text, lineStart, x, password);
+    return uiFieldHitLine(ui, text, lineStart, x, isPassword);
 }
 
 // NOTE: The caret position on the line above the caret, nearest the caret's x; the text's start on the first line.
-static uptr uiFieldLineAbove(UiContext* ui, UiTextBuffer* text)
+static uptr uiFieldFindCaretAbove(UiContext* ui, UiTextBuffer* text)
 {
     uptr caret = ui->field.caret;
-    uptr lineStart = uiFieldLineStart(text, caret);
+    uptr lineStart = uiFieldFindLineStart(text, caret);
     if (lineStart == 0)
     {
         return 0;
     }
-    f32 x = uiFieldCaretX(ui, text, lineStart, caret, 0);
-    return uiFieldHitLine(ui, text, uiFieldLineStart(text, lineStart - 1), x, 0);
+    f32 x = uiFieldGetCaretX(ui, text, lineStart, caret, 0);
+    uptr lineAboveStart = uiFieldFindLineStart(text, lineStart - 1);
+    return uiFieldHitLine(ui, text, lineAboveStart, x, 0);
 }
 
 // NOTE: The caret position on the line below the caret, nearest the caret's x; the text's end on the last line.
-static uptr uiFieldLineBelow(UiContext* ui, UiTextBuffer* text)
+static uptr uiFieldFindCaretBelow(UiContext* ui, UiTextBuffer* text)
 {
     uptr caret = ui->field.caret;
-    uptr lineEnd = uiFieldLineEnd(text, caret);
-    if (lineEnd == text->size)
+    uptr lineEnd = uiFieldFindLineEnd(text, caret);
+    if (lineEnd == text->length)
     {
-        return text->size;
+        return text->length;
     }
-    f32 x = uiFieldCaretX(ui, text, uiFieldLineStart(text, caret), caret, 0);
+    uptr lineStart = uiFieldFindLineStart(text, caret);
+    f32 x = uiFieldGetCaretX(ui, text, lineStart, caret, 0);
     return uiFieldHitLine(ui, text, lineEnd + 1, x, 0);
 }
 
 // NOTE: The focused field's keyboard: typing, shortcuts, editing and caret keys. Returns 1 when the text changed.
-static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b32 password)
+static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 isMultiline, b32 isPassword)
 {
     UiFocusedField* field = &ui->field;
     SysInput* input = ui->input;
-    b32 shift = sysGetKeyDown(input, Key_Shift);
-    b32 ctrl = uiCtrlDown(input);
-    b32 edited = 0;
+    b32 isShiftDown = sysGetKeyDown(input, Key_Shift);
+    b32 isCtrlDown = uiIsShortcutKeyDown(input);
+    b32 isEdited = 0;
     if (sysGetKeyPressCount(ui->input, Key_Escape))
     {
         field->id = 0;
         return 0;
     }
+
     Str32 typed =
     {
         .data = input->text,
-        .size = input->textSize,
+        .size = input->textLength,
     };
     if (typed.size > 0)
     {
-        edited |= uiFieldInsert(field, text, typed, multiline);
+        isEdited |= uiFieldInsert(field, text, typed, isMultiline);
     }
-    if (ctrl && sysGetKeyPressCount(ui->input, Key_A))
+
+    if (isCtrlDown && sysGetKeyPressCount(ui->input, Key_A))
     {
         field->anchor = 0;
-        field->caret = text->size;
+        field->caret = text->length;
     }
-    uptr selectionSize = uiFieldSelectionEnd(field) - uiFieldSelectionStart(field);
+
+    uptr selectionLength = uiFieldGetSelectionEnd(field) - uiFieldGetSelectionStart(field);
     // NOTE: Nothing is copied or cut that the clipboard can't hold whole, so a cut never loses text.
-    b32 canCopy = selectionSize > 0 && selectionSize <= UI_MAX_CLIPBOARD && !password;
-    b32 cut = ctrl && sysGetKeyPressCount(ui->input, Key_X);
-    b32 copy = ctrl && sysGetKeyPressCount(ui->input, Key_C);
-    if ((copy || cut) && canCopy)
+    b32 canCopy = selectionLength > 0 && selectionLength <= UI_MAX_CLIPBOARD && !isPassword;
+    b32 isCut = isCtrlDown && sysGetKeyPressCount(ui->input, Key_X);
+    b32 isCopy = isCtrlDown && sysGetKeyPressCount(ui->input, Key_C);
+    if ((isCopy || isCut) && canCopy)
     {
-        uptr start = uiFieldSelectionStart(field);
+        uptr start = uiFieldGetSelectionStart(field);
         Str32 selection =
         {
             .data = text->data + start,
-            .size = uiFieldSelectionEnd(field) - start,
+            .size = uiFieldGetSelectionEnd(field) - start,
         };
         uiSetClipboard(ui, selection);
-        ui->copied = 1;
-        if (cut)
+        ui->hasCopied = 1;
+        if (isCut)
         {
-            edited |= uiFieldDeleteSelection(field, text);
+            isEdited |= uiFieldDeleteSelection(field, text);
         }
     }
-    if (ctrl && sysGetKeyPressCount(ui->input, Key_V))
+
+    if (isCtrlDown && sysGetKeyPressCount(ui->input, Key_V))
     {
         Str32 clipboard =
         {
             .data = ui->clipboard,
-            .size = ui->clipboardSize,
+            .size = ui->clipboardLength,
         };
-        edited |= uiFieldInsert(field, text, clipboard, multiline);
+        isEdited |= uiFieldInsert(field, text, clipboard, isMultiline);
     }
-    if (multiline)
+
+    if (isMultiline)
     {
         u32 newline = '\n';
         Str32 enter =
@@ -1866,9 +1916,10 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
         };
         for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Enter); i += 1)
         {
-            edited |= uiFieldInsert(field, text, enter, multiline);
+            isEdited |= uiFieldInsert(field, text, enter, isMultiline);
         }
     }
+
     for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Backspace); i += 1)
     {
         // NOTE: Without a selection, select the character before the caret, then delete the selection.
@@ -1876,96 +1927,105 @@ static b32 uiFieldHandleKeys(UiContext* ui, UiTextBuffer* text, b32 multiline, b
         {
             field->anchor = field->caret - 1;
         }
-        edited |= uiFieldDeleteSelection(field, text);
+        isEdited |= uiFieldDeleteSelection(field, text);
     }
+
     for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Delete); i += 1)
     {
-        if (field->caret == field->anchor && field->caret < text->size)
+        if (field->caret == field->anchor && field->caret < text->length)
         {
             field->anchor = field->caret + 1;
         }
-        edited |= uiFieldDeleteSelection(field, text);
+        isEdited |= uiFieldDeleteSelection(field, text);
     }
 
     for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Left); i += 1)
     {
         // NOTE: Without shift, a selection collapses to its end on that side first.
-        if (!shift && field->caret != field->anchor)
+        if (!isShiftDown && field->caret != field->anchor)
         {
-            uiFieldMoveCaret(field, uiFieldSelectionStart(field), 0);
+            uiFieldMoveCaret(field, uiFieldGetSelectionStart(field), 0);
         }
         else if (field->caret > 0)
         {
-            uiFieldMoveCaret(field, field->caret - 1, shift);
+            uiFieldMoveCaret(field, field->caret - 1, isShiftDown);
         }
     }
     for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Right); i += 1)
     {
-        if (!shift && field->caret != field->anchor)
+        if (!isShiftDown && field->caret != field->anchor)
         {
-            uiFieldMoveCaret(field, uiFieldSelectionEnd(field), 0);
+            uiFieldMoveCaret(field, uiFieldGetSelectionEnd(field), 0);
         }
-        else if (field->caret < text->size)
+        else if (field->caret < text->length)
         {
-            uiFieldMoveCaret(field, field->caret + 1, shift);
+            uiFieldMoveCaret(field, field->caret + 1, isShiftDown);
         }
     }
+
     if (sysGetKeyPressCount(ui->input, Key_Home))
     {
-        uiFieldMoveCaret(field, uiFieldLineStart(text, field->caret), shift);
+        uptr lineStart = uiFieldFindLineStart(text, field->caret);
+        uiFieldMoveCaret(field, lineStart, isShiftDown);
     }
     if (sysGetKeyPressCount(ui->input, Key_End))
     {
-        uiFieldMoveCaret(field, uiFieldLineEnd(text, field->caret), shift);
+        uptr lineEnd = uiFieldFindLineEnd(text, field->caret);
+        uiFieldMoveCaret(field, lineEnd, isShiftDown);
     }
-    if (multiline)
+
+    if (isMultiline)
     {
         for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Up); i += 1)
         {
-            uiFieldMoveCaret(field, uiFieldLineAbove(ui, text), shift);
+            uptr caretAbove = uiFieldFindCaretAbove(ui, text);
+            uiFieldMoveCaret(field, caretAbove, isShiftDown);
         }
         for (u32 i = 0; i < sysGetKeyPressCount(ui->input, Key_Down); i += 1)
         {
-            uiFieldMoveCaret(field, uiFieldLineBelow(ui, text), shift);
+            uptr caretBelow = uiFieldFindCaretBelow(ui, text);
+            uiFieldMoveCaret(field, caretBelow, isShiftDown);
         }
     }
-    return edited;
+    return isEdited;
 }
 
 b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 width, f32 height)
 {
-    b32 multiline = (flags & UiTextFlag_Multiline) != 0;
-    b32 password = (flags & UiTextFlag_Password) != 0;
-    Assert(!(multiline && password));
-    Assert(text->size <= text->capacity);
+    b32 isMultiline = (flags & UiTextFlag_Multiline) != 0;
+    b32 isPassword = (flags & UiTextFlag_Password) != 0;
+    Assert(!(isMultiline && isPassword));
+    Assert(text->length <= text->capacity);
     UiFocusedField* field = &ui->field;
     u32 id = uiMakeId(ui, label);
-    f32 h = UI_WIDGET_HEIGHT * ui->scale;
+    f32 fieldHeight = UI_WIDGET_HEIGHT * ui->scale;
     if (height > 0.0f)
     {
-        h = height * ui->scale;
+        fieldHeight = height * ui->scale;
     }
-    UiRect r = uiLayoutNext(ui, width * ui->scale, h);
-    f32 pad = UI_SPACING * ui->scale;
-    f32 lineHeight = uiFieldLineHeight(ui);
-    // NOTE: The view is where text shows: inside the paddings, and for one line the whole height, centred.
-    UiRect view = uiMakeRect(r.x + pad, r.y, fMax(r.w - 2.0f * pad, 0.0f), r.h);
-    f32 top = r.y + fFloor((r.h - lineHeight) * 0.5f);
-    if (multiline)
+    UiRect rect = uiTakeLayoutRect(ui, width * ui->scale, fieldHeight);
+
+    f32 paddingPixels = UI_SPACING * ui->scale;
+    f32 lineHeight = uiFieldGetLineHeight(ui);
+    // NOTE: The view is where text shows: inside the paddings, and for one line the whole height, centered.
+    UiRect view = uiMakeRect(rect.x + paddingPixels, rect.y, fMax(rect.w - 2.0f * paddingPixels, 0.0f), rect.h);
+    f32 textTop = rect.y + fFloor((rect.h - lineHeight) * 0.5f);
+    if (isMultiline)
     {
-        view.y += pad;
-        view.h = fMax(r.h - 2.0f * pad, 0.0f);
-        top = view.y;
+        view.y += paddingPixels;
+        view.h = fMax(rect.h - 2.0f * paddingPixels, 0.0f);
+        textTop = view.y;
     }
+
     SysInput* input = ui->input;
-    b32 hovered = uiHovered(ui, id, r);
-    u32 oldFocus = field->id;
+    b32 isHovered = uiIsHovered(ui, id, rect);
+    u32 oldFocusedId = field->id;
     uptr oldCaret = field->caret;
     uptr oldAnchor = field->anchor;
 
     // NOTE: A press on the field focuses it; a press anywhere else unfocuses it.
-    b32 shift = sysGetKeyDown(input, Key_Shift);
-    if (hovered && uiPressed(ui) && !ui->active)
+    b32 isShiftDown = sysGetKeyDown(input, Key_Shift);
+    if (isHovered && uiIsPressed(ui) && !ui->activeId)
     {
         uiSetActive(ui, id);
         if (field->id != id)
@@ -1974,52 +2034,53 @@ b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 w
             field->caret = 0;
             field->anchor = 0;
             field->scroll = MakeVector2(0.0f, 0.0f);
-            shift = 0;
+            isShiftDown = 0;
         }
     }
-    else if (field->id == id && uiPressed(ui) && !hovered)
+    else if (field->id == id && uiIsPressed(ui) && !isHovered)
     {
         field->id = 0;
     }
 
-    b32 edited = 0;
+    b32 isEdited = 0;
     if (field->id == id)
     {
-        field->seen = 1;
+        field->wasSeen = 1;
         // NOTE: The caller may have shortened the text since last frame.
-        if (field->caret > text->size)
+        if (field->caret > text->length)
         {
-            field->caret = text->size;
+            field->caret = text->length;
         }
-        if (field->anchor > text->size)
+        if (field->anchor > text->length)
         {
-            field->anchor = text->size;
+            field->anchor = text->length;
         }
-        if (ui->active == id)
+        if (ui->activeId == id)
         {
             // NOTE: The press puts the caret under the mouse and, without shift, the anchor too; dragging moves only the
             // caret, which selects.
             f32 x = input->mouse.x - view.x + field->scroll.x;
-            f32 y = input->mouse.y - top + field->scroll.y;
-            field->caret = uiFieldHit(ui, text, x, y, lineHeight, password);
-            if (uiPressed(ui) && !shift)
+            f32 y = input->mouse.y - textTop + field->scroll.y;
+            field->caret = uiFieldHit(ui, text, x, y, lineHeight, isPassword);
+            if (uiIsPressed(ui) && !isShiftDown)
             {
                 field->anchor = field->caret;
             }
         }
-        edited = uiFieldHandleKeys(ui, text, multiline, password);
+        isEdited = uiFieldHandleKeys(ui, text, isMultiline, isPassword);
     }
 
-    b32 focused = field->id == id;
-    f32 caretW = fMax(fFloor(ui->scale), 1.0f);
+    b32 isFocused = field->id == id;
+    f32 caretWidth = fMax(fFloor(ui->scale), 1.0f);
     f32 caretX = 0.0f;
     f32 caretY = 0.0f;
     Vector2 scroll = {0};
-    if (focused)
+
+    if (isFocused)
     {
         // NOTE: Scroll just enough to keep the caret in view.
-        uptr lineStart = uiFieldLineStart(text, field->caret);
-        caretX = uiFieldCaretX(ui, text, lineStart, field->caret, password);
+        uptr lineStart = uiFieldFindLineStart(text, field->caret);
+        caretX = uiFieldGetCaretX(ui, text, lineStart, field->caret, isPassword);
         for (uptr i = 0; i < lineStart; i += 1)
         {
             if (text->data[i] == '\n')
@@ -2032,9 +2093,9 @@ b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 w
         {
             scroll.x = caretX;
         }
-        if (caretX + caretW > scroll.x + view.w)
+        if (caretX + caretWidth > scroll.x + view.w)
         {
-            scroll.x = caretX + caretW - view.w;
+            scroll.x = caretX + caretWidth - view.w;
         }
         if (caretY < scroll.y)
         {
@@ -2046,47 +2107,47 @@ b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 w
         }
         scroll.x = fMax(scroll.x, 0.0f);
         scroll.y = fMax(scroll.y, 0.0f);
-        if (!multiline)
+        if (!isMultiline)
         {
             scroll.y = 0.0f;
         }
         field->scroll = scroll;
     }
 
-    b32 hot = uiIsHot(ui, id, hovered);
+    b32 isHot = uiIsHot(ui, id, isHovered);
     u32 frameColor = UI_COLOR_BORDER;
-    if (hot)
+    if (isHot)
     {
         frameColor = UI_COLOR_BORDER_HOT;
     }
-    if (focused)
+    if (isFocused)
     {
         frameColor = UI_COLOR_ACTIVE;
     }
-    uiDrawWidgetBox(ui, r, UI_COLOR_FIELD, frameColor);
+    uiDrawWidgetBox(ui, rect, UI_COLOR_FIELD, frameColor);
 
     f32 originX = view.x - scroll.x;
-    f32 originY = top - scroll.y;
+    f32 originY = textTop - scroll.y;
     uiPushClip(ui, view);
-    if (focused && field->caret != field->anchor)
+    if (isFocused && field->caret != field->anchor)
     {
         // NOTE: One rect per line the selection touches.
-        uptr start = uiFieldSelectionStart(field);
-        uptr end = uiFieldSelectionEnd(field);
+        uptr start = uiFieldGetSelectionStart(field);
+        uptr end = uiFieldGetSelectionEnd(field);
         uptr lineStart = 0;
         f32 y = originY;
         for (;;)
         {
-            uptr lineEnd = uiFieldLineEnd(text, lineStart);
+            uptr lineEnd = uiFieldFindLineEnd(text, lineStart);
             if (start <= lineEnd && end >= lineStart)
             {
                 uptr from = start > lineStart ? start : lineStart;
                 uptr to = end < lineEnd ? end : lineEnd;
-                f32 x0 = uiFieldCaretX(ui, text, lineStart, from, password);
-                f32 x1 = uiFieldCaretX(ui, text, lineStart, to, password);
+                f32 x0 = uiFieldGetCaretX(ui, text, lineStart, from, isPassword);
+                f32 x1 = uiFieldGetCaretX(ui, text, lineStart, to, isPassword);
                 uiDrawRect(ui, uiMakeRect(originX + x0, y, x1 - x0, lineHeight), UI_COLOR_SELECTION);
             }
-            if (lineEnd >= end || lineEnd >= text->size)
+            if (lineEnd >= end || lineEnd >= text->length)
             {
                 break;
             }
@@ -2096,7 +2157,7 @@ b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 w
     }
     if (ui->text)
     {
-        TextStyle style = uiFieldStyle(ui);
+        TextStyle style = uiFieldMakeStyle(ui);
         TextBox box =
         {
             .x = originX,
@@ -2104,22 +2165,22 @@ b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 w
             .w = view.w,
             .h = view.h,
         };
-        if (password)
+        if (isPassword)
         {
             // NOTE: Stars in chunks from a fixed string, so a long secret needs no buffer.
             Str32 stars = Str32Lit("****************************************************************");
-            f32 starW = uiFieldStarWidth(ui);
-            uptr left = text->size;
-            while (left > 0)
+            f32 starWidth = uiFieldGetStarWidth(ui);
+            uptr remainingLength = text->length;
+            while (remainingLength > 0)
             {
                 Str32 chunk = stars;
-                if (chunk.size > left)
+                if (chunk.size > remainingLength)
                 {
-                    chunk.size = left;
+                    chunk.size = remainingLength;
                 }
-                txtDraw(ui->text, ui->list, uiClip(ui), chunk, &style, box);
-                box.x += (f32)chunk.size * starW;
-                left -= chunk.size;
+                txtDraw(ui->text, ui->list, uiGetClip(ui), chunk, &style, box);
+                box.x += (f32)chunk.size * starWidth;
+                remainingLength -= chunk.size;
             }
         }
         else
@@ -2127,50 +2188,50 @@ b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 w
             Str32 shown =
             {
                 .data = text->data,
-                .size = text->size,
+                .size = text->length,
             };
-            txtDraw(ui->text, ui->list, uiClip(ui), shown, &style, box);
+            txtDraw(ui->text, ui->list, uiGetClip(ui), shown, &style, box);
         }
     }
-    if (focused)
+    if (isFocused)
     {
-        uiDrawRect(ui, uiMakeRect(fFloor(originX + caretX), originY + caretY, caretW, lineHeight), UI_COLOR_TEXT);
+        uiDrawRect(ui, uiMakeRect(fFloor(originX + caretX), originY + caretY, caretWidth, lineHeight), UI_COLOR_TEXT);
     }
     uiPopClip(ui);
 
     u32 widgetFlags = 0;
-    if (hot)
+    if (isHot)
     {
         widgetFlags |= UiWidgetFlag_Hot;
     }
-    if (focused)
+    if (isFocused)
     {
         widgetFlags |= UiWidgetFlag_Focused;
     }
-    UiWidget* widget = uiAddFrameWidget(ui, id, UiWidgetType_TextField, label, r, widgetFlags, 0.0f);
+    UiWidget* widget = uiAddFrameWidget(ui, id, UiWidgetType_TextField, label, rect, widgetFlags, 0.0f);
     if (widget)
     {
         // NOTE: Only the frame's widget list uses the string buffer, so a full buffer empties the dump's text, not the
         // field.
-        if (password)
+        if (isPassword)
         {
-            widget->text = uidbgPushFrameStars(ui, text->size);
+            widget->text = uidbgPushFrameStars(ui, text->length);
         }
         else
         {
             Str32 dumped =
             {
                 .data = text->data,
-                .size = text->size,
+                .size = text->length,
             };
             widget->text = uidbgPushFrameString(ui, dumped);
         }
     }
-    if (edited || field->id != oldFocus || field->caret != oldCaret || field->anchor != oldAnchor)
+    if (isEdited || field->id != oldFocusedId || field->caret != oldCaret || field->anchor != oldAnchor)
     {
-        ui->changed = 1;
+        ui->hasChanged = 1;
     }
-    return edited;
+    return isEdited;
 }
 
 #undef MM_SCOPE_NAME

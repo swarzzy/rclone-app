@@ -49,14 +49,15 @@ typedef enum UiWidgetFlag
 typedef struct UiWidget
 {
     u32 id;
-    u32 parent; // NOTE: Id of the innermost widget container, 0 at the top level.
+    u32 parentId; // NOTE: Id of the innermost widget container, 0 at the top level.
     UiWidgetType type;
     u32 flags;
     Str32 label; // NOTE: Points into the frame's string buffer, so it outlives the caller's string.
     UiRect rect;
     UiRect visible; // NOTE: rect cut by the clip rects around it.
-    f32 value; // NOTE: Slider value, scroll offset in pixels, selected dropdown index, an icon's UiSprite, text width, 1 for a
+    // NOTE: Slider value, scroll offset in pixels, selected dropdown index, an icon's UiSprite, text width, 1 for a
     // checked checkbox or selected item, or a progress bar's fraction.
+    f32 value;
     Str32 text; // NOTE: A field's text or a label/value row's value, copied into the frame.
 } UiWidget;
 
@@ -65,9 +66,9 @@ typedef struct UiLayout
     UiRect rect;
     f32 x; // NOTE: Where the next widget goes.
     f32 y;
-    b32 row;
+    b32 isRow;
     f32 rowHeight;
-    u32 savedContainer;
+    u32 savedContainerId;
 } UiLayout;
 
 typedef struct UiScrollFrame
@@ -77,7 +78,7 @@ typedef struct UiScrollFrame
     UiRect rect;
     f32 contentTop;
     f32 padding;
-    u32 container; // NOTE: ui->container before this scrollview began, restored at its end.
+    u32 savedContainerId; // NOTE: ui->containerId before this scrollview began, restored at its end.
 } UiScrollFrame;
 
 // NOTE: The open list of a dropdown. Only one can be open. It is drawn in uiEnd, after everything else, so it sits on
@@ -85,15 +86,15 @@ typedef struct UiScrollFrame
 // closes it.
 typedef struct UiPopup
 {
-    u32 owner; // NOTE: The dropdown whose list is open, 0 when none is.
-    b32 ownerSeen; // NOTE: The owner ran this frame; if not, the popup closes.
+    u32 ownerId; // NOTE: The dropdown whose list is open, 0 when none is.
+    b32 wasOwnerSeen; // NOTE: The owner ran this frame; if not, the popup closes.
     UiRect rect;
     UiItem items[UI_MAX_POPUP_ITEMS]; // NOTE: Copies, labels in labelChars: the caller's array may be gone by uiEnd.
     u32 itemCount;
     u32 labelChars[UI_MAX_POPUP_LABEL_CHARS];
     uptr labelCharCount;
-    u32 selected;
-    i32 hovered;
+    u32 selectedIndex;
+    i32 hoveredIndex;
 } UiPopup;
 
 typedef struct UiFrameWidgets
@@ -108,7 +109,7 @@ typedef struct UiFrameWidgets
 typedef struct UiFocusedField
 {
     u32 id; // NOTE: 0 when no field has the focus.
-    b32 seen; // NOTE: It ran this frame; if not, it loses the focus.
+    b32 wasSeen; // NOTE: It ran this frame; if not, it loses the focus.
     uptr caret; // NOTE: Character indices. The selection is between the anchor (where it started) and the caret.
     uptr anchor;
     Vector2 scroll; // NOTE: Pixels the text is scrolled by, to keep the caret in view.
@@ -126,28 +127,28 @@ struct UiContext
     TextFont* font; // NOTE: For widget labels; 0 draws none.
     f32 scale;
     u32 frame;
-    b32 changed; // NOTE: Some widget changed state this frame, so the caller should run another update to show it.
+    b32 hasChanged; // NOTE: Some widget changed state this frame, so the caller should run another update to show it.
 
-    u32 active;
-    b32 activeSeen;
+    u32 activeId;
+    b32 wasActiveSeen;
     Vector2 dragOffset;
-    f32 grab; // NOTE: Where in the scrollbar thumb the drag started.
-    u32 wheelTarget; // NOTE: The innermost scrollview under the mouse last frame; it takes the wheel.
-    u32 wheelTargetNext;
+    f32 grabOffset; // NOTE: Where in the scrollbar thumb the drag started.
+    u32 wheelTargetId; // NOTE: The innermost scrollview under the mouse last frame; it takes the wheel.
+    u32 nextWheelTargetId;
     UiPopup popup;
 
     UiFocusedField field;
     u32 clipboard[UI_MAX_CLIPBOARD]; // NOTE: UTF-32.
-    uptr clipboardSize;
-    b32 copied; // NOTE: A field copied into the clipboard this frame, so the app puts it on the OS clipboard.
+    uptr clipboardLength;
+    b32 hasCopied; // NOTE: A field copied into the clipboard this frame, so the app puts it on the OS clipboard.
 
     u32 ids[UI_MAX_DEPTH];
     u32 idCount;
-    u32 container; // NOTE: The parent of new widget records.
+    u32 containerId; // NOTE: The parent of new widget records.
     UiLayout layouts[UI_MAX_DEPTH];
     u32 layoutCount;
-    UiRect splitBottom;
-    UiRect windowGrip;
+    UiRect splitBottomRect;
+    UiRect windowGripRect;
     DrawRect clips[UI_MAX_DEPTH];
     u32 clipCount;
     UiScrollFrame scrolls[UI_MAX_DEPTH];
@@ -164,10 +165,10 @@ u32 uiHash(Str32 data, u32 seed);
 // The test channel (UiDebug.c): the frame's widget list keeps copies of the widgets' strings, and scripts look widgets
 // up in the last finished frame.
 
-// NOTE: Copies s into the current frame's string buffer, so it outlives the caller's. Empty when the buffer is full.
-Str32 uidbgPushFrameString(UiContext* ui, Str32 s);
+// NOTE: Copies text into the current frame's string buffer, so it outlives the caller's. Empty when the buffer is full.
+Str32 uidbgPushFrameString(UiContext* ui, Str32 text);
 // NOTE: count stars in the current frame's string buffer: what a password field shows. Empty when the buffer is full.
 Str32 uidbgPushFrameStars(UiContext* ui, uptr count);
 // NOTE: The last finished frame's widget with this id. 0 when none.
 const UiWidget* uidbgFindWidget(UiContext* ui, u32 id);
-const char* uidbgWidgetTypeName(UiWidgetType type);
+const char* uidbgGetWidgetTypeName(UiWidgetType type);

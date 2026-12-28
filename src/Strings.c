@@ -10,6 +10,7 @@ Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b)
     {
         return result;
     }
+
     result.size = a.size + b.size;
     if (a.size)
     {
@@ -22,15 +23,40 @@ Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b)
     return result;
 }
 
-b32 str32StartsWith(Str32 s, Str32 prefix)
+Str32 str32Concat(MemoryStack* stack, Str32 a, Str32 b)
 {
-    if (s.size < prefix.size)
+    Str32 result = {0};
+    if (!a.size && !b.size)
+    {
+        return result;
+    }
+    result.data = mmStackPushAligned(stack, (a.size + b.size) * sizeof(u32), _Alignof(u32));
+    if (!result.data)
+    {
+        return result;
+    }
+
+    result.size = a.size + b.size;
+    if (a.size)
+    {
+        memcpy(result.data, a.data, a.size * sizeof(u32));
+    }
+    if (b.size)
+    {
+        memcpy(result.data + a.size, b.data, b.size * sizeof(u32));
+    }
+    return result;
+}
+
+b32 str32StartsWith(Str32 text, Str32 prefix)
+{
+    if (text.size < prefix.size)
     {
         return 0;
     }
     for (uptr i = 0; i < prefix.size; i += 1)
     {
-        if (s.data[i] != prefix.data[i])
+        if (text.data[i] != prefix.data[i])
         {
             return 0;
         }
@@ -57,19 +83,19 @@ Str32 str32GetParentPath(Str32 path)
     return parentPath;
 }
 
-i32 str32HexDigit(u32 c)
+i32 str32GetHexDigitValue(u32 character)
 {
-    if (c >= '0' && c <= '9')
+    if (character >= '0' && character <= '9')
     {
-        return (i32)(c - '0');
+        return (i32)(character - '0');
     }
-    if (c >= 'a' && c <= 'f')
+    if (character >= 'a' && character <= 'f')
     {
-        return (i32)(c - 'a' + 10);
+        return (i32)(character - 'a' + 10);
     }
-    if (c >= 'A' && c <= 'F')
+    if (character >= 'A' && character <= 'F')
     {
-        return (i32)(c - 'A' + 10);
+        return (i32)(character - 'A' + 10);
     }
     return -1;
 }

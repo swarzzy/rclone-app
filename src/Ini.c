@@ -19,6 +19,7 @@ b32 iniReadNext(IniReader* reader, IniEntry* entry)
             reader->remaining.size -= 3;
         }
     }
+
     while (reader->remaining.size)
     {
         Str8 line = reader->remaining;
@@ -29,6 +30,7 @@ b32 iniReadNext(IniReader* reader, IniEntry* entry)
             line.size = (uptr)(newline - line.data);
             consumedSize = line.size + 1;
         }
+
         reader->remaining.data += consumedSize;
         reader->remaining.size -= consumedSize;
         if (line.size && line.data[line.size - 1] == '\r')
@@ -72,6 +74,7 @@ b32 iniReadNext(IniReader* reader, IniEntry* entry)
             result.value.data = equals + 1;
             result.value.size = line.size - result.key.size - 1;
         }
+
         *entry = result;
         return 1;
     }
@@ -105,6 +108,7 @@ b32 iniWriteSection(IniWriter* writer, Str8 name)
     {
         return 0;
     }
+
     iniAppend(writer, Str8Lit("["));
     iniAppend(writer, name);
     iniAppend(writer, Str8Lit("]\n"));
@@ -121,6 +125,7 @@ b32 iniWriteValue(IniWriter* writer, Str8 key, Str8 value)
     {
         return 0;
     }
+
     iniAppend(writer, key);
     iniAppend(writer, Str8Lit("="));
     iniAppend(writer, value);

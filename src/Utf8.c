@@ -1,50 +1,50 @@
 #include "Utf8.h"
 
-u32 utf8Decode(Str8 s, uptr* at)
+u32 utf8Decode(Str8 text, uptr* offset)
 {
-    Assert(*at < s.size);
-    u8 first = s.data[*at];
-    *at += 1;
-    if (first < 0x80)
+    Assert(*offset < text.size);
+    u8 firstByte = text.data[*offset];
+    *offset += 1;
+    if (firstByte < 0x80)
     {
-        return first;
+        return firstByte;
     }
 
     // NOTE: The lead byte gives the length and the range of the second byte (Unicode table 3-7). The narrowed ranges
     // after E0, ED, F0 and F4 are what rule out overlong forms, surrogates and values past U+10FFFF.
     u32 length = 0;
     u32 codepoint = 0;
-    u8 low = 0x80;
-    u8 high = 0xBF;
-    if (first >= 0xC2 && first <= 0xDF)
+    u8 minNextByte = 0x80;
+    u8 maxNextByte = 0xBF;
+    if (firstByte >= 0xC2 && firstByte <= 0xDF)
     {
         length = 2;
-        codepoint = first & 0x1F;
+        codepoint = firstByte & 0x1F;
     }
-    else if (first >= 0xE0 && first <= 0xEF)
+    else if (firstByte >= 0xE0 && firstByte <= 0xEF)
     {
         length = 3;
-        codepoint = first & 0x0F;
-        if (first == 0xE0)
+        codepoint = firstByte & 0x0F;
+        if (firstByte == 0xE0)
         {
-            low = 0xA0;
+            minNextByte = 0xA0;
         }
-        else if (first == 0xED)
+        else if (firstByte == 0xED)
         {
-            high = 0x9F;
+            maxNextByte = 0x9F;
         }
     }
-    else if (first >= 0xF0 && first <= 0xF4)
+    else if (firstByte >= 0xF0 && firstByte <= 0xF4)
     {
         length = 4;
-        codepoint = first & 0x07;
-        if (first == 0xF0)
+        codepoint = firstByte & 0x07;
+        if (firstByte == 0xF0)
         {
-            low = 0x90;
+            minNextByte = 0x90;
         }
-        else if (first == 0xF4)
+        else if (firstByte == 0xF4)
         {
-            high = 0x8F;
+            maxNextByte = 0x8F;
         }
     }
     else
@@ -55,31 +55,32 @@ u32 utf8Decode(Str8 s, uptr* at)
 
     for (u32 i = 1; i < length; i += 1)
     {
-        if (*at == s.size)
+        if (*offset == text.size)
         {
             return UTF8_REPLACEMENT;
         }
-        u8 next = s.data[*at];
-        if (next < low || next > high)
+        u8 nextByte = text.data[*offset];
+        if (nextByte < minNextByte || nextByte > maxNextByte)
         {
             // NOTE: The bytes so far are one U+FFFD; this one starts the next character.
             return UTF8_REPLACEMENT;
         }
-        codepoint = (codepoint << 6) | (next & 0x3F);
-        *at += 1;
-        low = 0x80;
-        high = 0xBF;
+        codepoint = (codepoint << 6) | (nextByte & 0x3F);
+        *offset += 1;
+        minNextByte = 0x80;
+        maxNextByte = 0xBF;
     }
     return codepoint;
 }
 
 u32 utf8Encode(u32 codepoint, u8 out[UTF8_MAX_BYTES])
 {
-    b32 surrogate = codepoint >= 0xD800 && codepoint <= 0xDFFF;
-    if (surrogate || codepoint > 0x10FFFF)
+    b32 isSurrogate = codepoint >= 0xD800 && codepoint <= 0xDFFF;
+    if (isSurrogate || codepoint > 0x10FFFF)
     {
         codepoint = UTF8_REPLACEMENT;
     }
+
     if (codepoint < 0x80)
     {
         out[0] = (u8)codepoint;
@@ -105,59 +106,63 @@ u32 utf8Encode(u32 codepoint, u8 out[UTF8_MAX_BYTES])
     return 4;
 }
 
-Str32 utf8ToStr32(MemoryStack* stack, Str8 s)
+Str32 utf8ToStr32(MemoryStack* stack, Str8 text)
 {
     Str32 result = {0};
     uptr count = 0;
-    uptr at = 0;
-    while (at < s.size)
+    uptr offset = 0;
+    while (offset < text.size)
     {
-        utf8Decode(s, &at);
+        utf8Decode(text, &offset);
         count += 1;
     }
+
     result.data = mmStackPushAligned(stack, count * sizeof(u32), _Alignof(u32));
     if (!result.data)
     {
         return result;
     }
-    at = 0;
-    while (at < s.size)
+
+    offset = 0;
+    while (offset < text.size)
     {
-        result.data[result.size] = utf8Decode(s, &at);
+        result.data[result.size] = utf8Decode(text, &offset);
         result.size += 1;
     }
     return result;
 }
 
-Str8 utf8FromStr32(MemoryStack* stack, Str32 s)
+Str8 utf8FromStr32(MemoryStack* stack, Str32 text)
 {
     Str8 result = {0};
     uptr size = 0;
-    for (uptr i = 0; i < s.size; i += 1)
+    for (uptr i = 0; i < text.size; i += 1)
     {
         u8 bytes[UTF8_MAX_BYTES];
-        size += utf8Encode(s.data[i], bytes);
+        size += utf8Encode(text.data[i], bytes);
     }
+
     result.data = mmStackPushAligned(stack, size, 1);
     if (!result.data)
     {
         return result;
     }
-    for (uptr i = 0; i < s.size; i += 1)
+
+    for (uptr i = 0; i < text.size; i += 1)
     {
-        result.size += utf8Encode(s.data[i], result.data + result.size);
+        result.size += utf8Encode(text.data[i], result.data + result.size);
     }
     return result;
 }
 
-Utf8Text utf8Text(Str32 s)
+Utf8Text utf8Text(Str32 text)
 {
     Utf8Text result = {0};
     uptr size = 0;
-    for (uptr i = 0; i < s.size; i += 1)
+    for (uptr i = 0; i < text.size; i += 1)
     {
         u8 bytes[UTF8_MAX_BYTES];
-        u32 count = utf8Encode(s.data[i], bytes);
+        u32 count = utf8Encode(text.data[i], bytes);
         // NOTE: The last byte stays 0.
         if (size + count >= UTF8_TEXT_MAX)
         {

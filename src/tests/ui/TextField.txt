@@ -30,7 +30,7 @@ wait Name text ""
 key ctrl+v
 wait Name text "my-foe \"eu\"my-foe \"eu\""
 
-# A drag from the field's centre (past the end of a short text) to its left edge selects all of it; typing replaces the
+# A drag from the field's center (past the end of a short text) to its left edge selects all of it; typing replaces the
 # selection.
 key ctrl+a
 type "abc"

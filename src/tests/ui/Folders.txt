@@ -1,6 +1,8 @@
 # Real app on a fresh s3-fake-server over TransferFixture.txt: start s3-fake-server.exe TransferFixture.txt 8093 300 in a
 # copy of the build folder, and delete the folder "folders" beside the app's exe. Downloads a folder, uploads it back
-# elsewhere, then downloads it again over the first copy: Skip keeps a changed file, Overwrite replaces it.
+# elsewhere, then downloads it again over the first copy: Skip keeps a changed file, Overwrite replaces it. Uploads the
+# changed folder again: only the changed files are asked about. b:c.txt is never downloaded: Windows doesn't allow the
+# name. Quits with their uploads waiting: continue with FoldersRestart.txt.
 click "Add remote"
 wait "Remote setup/Endpoint" present
 click "Remote setup/Name"
@@ -15,7 +17,7 @@ wait tree present
 click tree
 wait sub present
 click sub
-wait b.txt present
+wait b:c.txt present
 dialog "remotes-test.ini"
 click Upload...
 wait "1 of 128 transfer slots" present
@@ -41,7 +43,7 @@ wait old.txt present
 dialog "folders/tree"
 click "Upload folder..."
 wait "Reading folder/Cancel" present
-wait "7 of 128 transfer slots" present
+wait "6 of 128 transfer slots" present
 wait tree present 15
 click tree
 wait empty present
@@ -52,14 +54,37 @@ click ..
 wait sub present
 click sub
 wait remotes-test.ini present
-expect "2 entries" present
-# Change the file in S3: the local copy differs now.
+expect "1 entry" present
+# Uploaded again unchanged: nothing is asked and nothing is queued.
 click ..
 wait empty present
 click ..
 wait old.txt present
+dialog "folders/tree"
+click "Upload folder..."
+wait "Reading folder/Cancel" present
+wait "Checking files/Cancel" present 5
+wait "Checking files/Cancel" absent 5
+expect "File exists/Skip" absent
+expect "0 of 128 transfer slots" present
+click Transfers...
+wait "Transfers/Done" present
+click "Transfers/Done"
+wait "Transfer list/.dir[3]" present
+expect "Transfer list/.dir[4]" absent
+click "Transfers/Close"
+wait "Transfers/Close" absent
+# Onto the folder it came from: a.txt there has no modified time (another program uploaded it), so it asks.
 click ..
 wait batch present
+dialog "folders/tree"
+click "Upload folder..."
+wait "File exists/Skip" present 5
+expect "File exists/Apply to remaining" absent
+click "File exists/Cancel all"
+wait "File exists/Skip" absent
+expect "0 of 128 transfer slots" present
+# Change the file in S3: the local copy differs now.
 click "Edit remote"
 wait "Remote setup/Region" present
 click "Remote setup/Region"
@@ -71,7 +96,7 @@ wait tree present
 click tree
 wait sub present
 click sub
-wait b.txt present
+wait b:c.txt present
 dialog "remotes-test.ini"
 click Upload...
 wait "File exists/Overwrite" present
@@ -99,6 +124,17 @@ click "Folder exists/Overwrite"
 wait "3 of 128 transfer slots" present
 wait "0 of 128 transfer slots" present 15
 expect-file folders/tree/sub/remotes-test.ini "[Fake]\nendpoint=http://127.0.0.1:8093\nregion=moon\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
+# b:c.txt failed in all three downloads.
+click Transfers...
+wait "Transfers/Failed" present
+click "Transfers/Failed"
+wait "Transfer list/Windows doesn't allow this file name[2]" present
+expect "Transfer list/b:c.txt[2]" present
+expect "Transfer list/Retry[3]" absent
+click "Transfers/Clear"
+wait "Transfer list/b:c.txt" absent
+click "Transfers/Close"
+wait "Transfers/Close" absent
 # Cancel while it is read queues nothing, and a missing folder shows rclone's error.
 dialog "folders"
 click Download...
@@ -115,8 +151,73 @@ dialog "folders/missing"
 click "Upload folder..."
 wait "Couldn't read missing: error in ListJSON: directory not found" present
 expect "0 of 128 transfer slots" present
-click "Edit remote"
-wait "Remote setup/Delete remote" present
-click "Remote setup/Delete remote"
-wait "No remotes" present
-expect-file remotes-test.ini ""
+# folders/tree/sub/remotes-test.ini differs from its copy in drop since the Overwrite above. Skip keeps the one in S3.
+dialog "folders/tree"
+click "Upload folder..."
+wait "File exists/Skip" present 5
+expect "File exists/Apply to remaining" absent
+click "File exists/Skip"
+wait "File exists/Skip" absent
+expect "0 of 128 transfer slots" present
+# Two different files to upload as old.txt, below.
+click old.txt
+wait "1 selected (5 B) - 2 entries" present
+dialog "folders/one/old.txt"
+click Download...
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+click ..
+wait batch present
+click batch
+wait file1.txt present
+click file1.txt
+dialog "folders/two/old.txt"
+click Download...
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+click ..
+wait drop present
+click drop
+wait old.txt present
+# Change a.txt too: put the other file over it.
+click ..
+wait batch present
+click tree
+wait sub present
+click sub
+wait remotes-test.ini present
+click remotes-test.ini
+dialog "folders/tree/a.txt"
+click Download...
+wait "File exists/Overwrite" present
+click "File exists/Overwrite"
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+click ..
+wait empty present
+click ..
+wait drop present
+click drop
+wait old.txt present
+dialog "folders/tree"
+click "Upload folder..."
+wait "File exists/1 more exist" present 5
+click "File exists/Apply to remaining"
+click "File exists/Overwrite"
+wait "2 of 128 transfer slots" present
+# Behind them wait a new file and two for the same old.txt, both chosen while it is unchanged in S3.
+dialog "UiFixture.txt"
+click Upload...
+wait "Checking files/Cancel" present
+wait "Checking files/Cancel" absent
+dialog "folders/two/old.txt"
+click Upload...
+wait "File exists/Overwrite" present
+click "File exists/Overwrite"
+wait "File exists/Overwrite" absent
+dialog "folders/one/old.txt"
+click Upload...
+wait "File exists/Overwrite" present
+click "File exists/Overwrite"
+wait "File exists/Overwrite" absent
+expect "0 of 128 transfer slots" absent

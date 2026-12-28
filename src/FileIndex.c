@@ -19,10 +19,12 @@ static i32 fiCompareNames(Str32 leftName, Str32 rightName)
             return leftFoldedCharacter < rightFoldedCharacter ? -1 : 1;
         }
     }
+
     if (leftName.size != rightName.size)
     {
         return leftName.size < rightName.size ? -1 : 1;
     }
+
     for (uptr i = 0; i < commonLength; i += 1)
     {
         if (leftName.data[i] != rightName.data[i])
@@ -40,19 +42,24 @@ static i32 fiCompareEntries(FileIndex* index, FileIndexEntry* leftEntry, FileInd
     {
         return leftEntry->isDir ? -1 : 1;
     }
+
     i32 order = 0;
     if (index->sortKey == FileIndexSortKey_Size && leftEntry->size != rightEntry->size)
     {
         order = leftEntry->size < rightEntry->size ? -1 : 1;
     }
-    else if (index->sortKey == FileIndexSortKey_Modified && leftEntry->modifiedTime != rightEntry->modifiedTime)
+    else if (index->sortKey == FileIndexSortKey_Modified && leftEntry->modifiedTimeSeconds != rightEntry->modifiedTimeSeconds)
     {
-        order = leftEntry->modifiedTime < rightEntry->modifiedTime ? -1 : 1;
+        order = leftEntry->modifiedTimeSeconds < rightEntry->modifiedTimeSeconds ? -1 : 1;
     }
+
     if (!order)
     {
-        order = fiCompareNames(fiGetEntryPath(index, leftEntry), fiGetEntryPath(index, rightEntry));
+        Str32 leftPath = fiGetEntryPath(index, leftEntry);
+        Str32 rightPath = fiGetEntryPath(index, rightEntry);
+        order = fiCompareNames(leftPath, rightPath);
     }
+
     return index->isSortDescending ? -order : order;
 }
 
@@ -70,6 +77,7 @@ static void fiSortEntries(FileIndex* index)
             u32 rightRunEnd = runStart + 2 * runLength < entryCount ? runStart + 2 * runLength : entryCount;
             u32 leftIndex = runStart;
             u32 rightIndex = rightRunStart;
+
             for (u32 targetIndex = runStart; targetIndex < rightRunEnd; targetIndex += 1)
             {
                 b32 hasLeftRunEntries = leftIndex < rightRunStart;
@@ -88,10 +96,12 @@ static void fiSortEntries(FileIndex* index)
                 }
             }
         }
+
         FileIndexEntry* mergedEntries = targetEntries;
         targetEntries = sourceEntries;
         sourceEntries = mergedEntries;
     }
+
     if (sourceEntries != index->entries)
     {
         memcpy(index->entries, sourceEntries, entryCount * sizeof(FileIndexEntry));
@@ -99,23 +109,26 @@ static void fiSortEntries(FileIndex* index)
 }
 
 // NOTE: Returns 0 when the array or pathText is full.
-static b32 fiAddEntry(FileIndex* index, Str32 path, uptr size, i64 modifiedTime, b32 isDir)
+static b32 fiAddEntry(FileIndex* index, Str32 path, uptr size, i64 modifiedTimeSeconds, b32 isDir)
 {
     b32 hasPathTextRoom = path.size <= ArrayCount(index->pathText) - index->pathTextUsedLength;
     if (index->entryCount == FILE_INDEX_MAX_ENTRY_COUNT || !hasPathTextRoom)
     {
         return 0;
     }
+
     FileIndexEntry* entry = &index->entries[index->entryCount];
     entry->pathOffset = index->pathTextUsedLength * sizeof(u32);
     entry->pathLength = (u32)path.size;
+
     if (path.size)
     {
         memcpy(index->pathText + index->pathTextUsedLength, path.data, path.size * sizeof(u32));
     }
+
     index->pathTextUsedLength += entry->pathLength;
     entry->size = size;
-    entry->modifiedTime = modifiedTime;
+    entry->modifiedTimeSeconds = modifiedTimeSeconds;
     entry->isDir = isDir;
     entry->isSelected = 0;
     index->entryCount += 1;
@@ -161,15 +174,19 @@ void fiOpenDir(FileIndex* index, Str32 dirPath)
         LogError("can't open a directory: its path doesn't fit in the file index");
         return;
     }
+
     // NOTE: memmove: dirPath may lie in pathText, where it goes.
     if (dirPath.size)
     {
         memmove(index->pathText, dirPath.data, dirPath.size * sizeof(u32));
     }
+
     index->dirPath.data = index->pathText;
     index->dirPath.size = dirPath.size;
     index->pathTextUsedLength = (u32)dirPath.size;
+
     remoteStartListDir(index->remote, index->dirPath);
+
     index->entryCount = 0;
     index->dirEntryCount = 0;
     index->hasDirMarker = 0;
@@ -189,6 +206,7 @@ b32 fiUpdate(FileIndex* index)
     {
         return 1;
     }
+
     index->isLoading = 0;
     if (result.error.size)
     {
@@ -196,9 +214,11 @@ b32 fiUpdate(FileIndex* index)
         LogError("can't list %s: %s", utf8Text(index->dirPath).data, utf8Text(result.error).data);
         return 0;
     }
+
     RemoteListing* listing = &result.listing;
     index->hasDirMarker = listing->hasDirMarker;
     index->dirEntryCount = listing->childDirCount + listing->fileCount;
+
     b32 hasRoom = 1;
     for (u32 i = 0; hasRoom && i < listing->childDirCount; i += 1)
     {
@@ -207,8 +227,9 @@ b32 fiUpdate(FileIndex* index)
     for (u32 i = 0; hasRoom && i < listing->fileCount; i += 1)
     {
         RemoteFile* file = &listing->files[i];
-        hasRoom = fiAddEntry(index, file->key, file->size, file->modifiedTime, 0);
+        hasRoom = fiAddEntry(index, file->key, file->size, file->modifiedTimeSeconds, 0);
     }
+
     fiSortEntries(index);
     return 0;
 }

@@ -17,15 +17,15 @@
 #include <windows.h>
 
 // NOTE: Copies of the Win32Platform.c page functions, which Memory.c calls; the tests leave that file out.
-static uptr g_TestFailPageReserveCall;
-static b32 g_TestFailPageCommit;
-static uptr g_TestPageReserveCalls;
+static uptr g_TestFailingPageReserveCall;
+static b32 g_TestShouldFailPageCommit;
+static uptr g_TestPageReserveCallCount;
 static void* g_TestLastPageReserve;
 
 void* sysReservePages(uptr size)
 {
-    g_TestPageReserveCalls += 1;
-    if (g_TestPageReserveCalls == g_TestFailPageReserveCall)
+    g_TestPageReserveCallCount += 1;
+    if (g_TestPageReserveCallCount == g_TestFailingPageReserveCall)
     {
         return 0;
     }
@@ -35,7 +35,7 @@ void* sysReservePages(uptr size)
 
 b32 sysCommitPages(void* memory, uptr size)
 {
-    return !g_TestFailPageCommit && VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
+    return !g_TestShouldFailPageCommit && VirtualAlloc(memory, size, MEM_COMMIT, PAGE_READWRITE) != 0;
 }
 
 void sysDecommitPages(void* memory, uptr size)
@@ -161,11 +161,11 @@ void rSubmit(const DrawList* list)
     (void)list;
 }
 
-static b32 g_TestImprovedDistanceFields = 1;
+static b32 g_TestHasImprovedDistanceFields = 1;
 
 void rSetImprovedDistanceFields(b32 isEnabled)
 {
-    g_TestImprovedDistanceFields = isEnabled;
+    g_TestHasImprovedDistanceFields = isEnabled;
 }
 
 // Tests.
@@ -249,6 +249,7 @@ static const TestCase g_Tests[] =
     TestEntry(Utf8Str32Conversions),
     TestEntry(Utf8TextForLog),
     TestEntry(Str32Compare),
+    TestEntry(Str32Concatenate),
     TestEntry(Str32ParentPath),
     TestEntry(TextParseTag),
     TestEntry(TextMarkup),
@@ -320,6 +321,7 @@ static const TestCase g_Tests[] =
     TestEntry(ProtectTextAppIdNeverChanges),
     TestEntry(ProtectTextRoundTrip),
     TestEntry(ProtectTextRejectsBadInput),
+    TestEntry(FileInfo),
     TestEntry(JsonPeekAcceptExpect),
     TestEntry(JsonFailureStopsIteration),
     TestEntry(JsonEmptyContainers),
@@ -349,6 +351,7 @@ static const TestCase g_Tests[] =
     TestEntry(JsonJunk),
     TestEntry(JsonTruncatedReply),
     TestEntry(RcloneParsesTime),
+    TestEntry(RcloneParsesExactTime),
     TestEntry(RcloneParseListReply),
     TestEntry(S3FixtureBadLines),
     TestEntry(RcloneInit),
@@ -391,16 +394,23 @@ static const TestCase g_Tests[] =
     TestEntry(TransferManagerCancelAllTooLate),
     TestEntry(TransferDbErrorText),
     TestEntry(TransferDbRetry),
-    TestEntry(TransferDbRetryAllBeyondShown),
-    TestEntry(TransferDbRetryKeepsUnsaved),
     TestEntry(TransferManagerRetry),
     TestEntry(TransferDbClear),
     TestEntry(TransferManagerWraps),
     TestEntry(TransferManagerRestart),
     TestEntry(TransferManagerExisting),
+    TestEntry(TransferManagerChecksUploads),
+    TestEntry(TransferManagerChecksLocalFile),
+    TestEntry(TransferManagerRefusesBadNames),
+    TestEntry(TransferManagerCheckFails),
+    TestEntry(TransferManagerCancelsCheck),
+    TestEntry(TransferManagerPauses),
+    TestEntry(TransferManagerPausesTooLate),
+    TestEntry(TransferManagerCancelsPaused),
+    TestEntry(TransferManagerPausesCheck),
     TestEntry(FolderUpload),
     TestEntry(FolderDownload),
-    TestEntry(FolderLeavesOutBadNames),
+    TestEntry(FolderDownloadBadFolderNames),
     TestEntry(FolderQueuesNothing),
 };
 
@@ -410,30 +420,31 @@ _Static_assert(ArrayCount(g_Tests) == __COUNTER__ - TESTS_COUNTER_START - 1, "g_
 static struct
 {
     const char* testName;
-    i32 failedChecks;
+    i32 failedCheckCount;
 } g_Run;
 
-b32 testCheck(b32 ok, const char* file, i32 line, const char* expr)
+b32 testCheck(b32 isPassed, const char* file, i32 line, const char* expression)
 {
-    if (!ok)
+    if (!isPassed)
     {
-        g_Run.failedChecks += 1;
-        printf("FAIL %s %s(%d): %s\n", g_Run.testName, file, line, expr);
+        g_Run.failedCheckCount += 1;
+        printf("FAIL %s %s(%d): %s\n", g_Run.testName, file, line, expression);
     }
-    return ok;
+    return isPassed;
 }
 
-b32 testCheckEq(i64 a, i64 b, const char* file, i32 line, const char* exprA, const char* exprB)
+b32 testCheckEq(i64 a, i64 b, const char* file, i32 line, const char* expressionA, const char* expressionB)
 {
     if (a != b)
     {
-        g_Run.failedChecks += 1;
-        printf("FAIL %s %s(%d): %s == %s, got %lld != %lld\n", g_Run.testName, file, line, exprA, exprB, (long long)a, (long long)b);
+        g_Run.failedCheckCount += 1;
+        printf("FAIL %s %s(%d): %s == %s, got %lld != %lld\n",
+            g_Run.testName, file, line, expressionA, expressionB, (long long)a, (long long)b);
     }
     return a == b;
 }
 
-int main(int argc, char** argv)
+int main(int argumentCount, char** arguments)
 {
     // NOTE: Unbuffered, so the output up to a crash is not lost when stdout is a pipe.
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -455,17 +466,17 @@ int main(int argc, char** argv)
     SYSTEM_INFO systemInfo = {0};
     GetSystemInfo(&systemInfo);
     g_TestTextureBlocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, Megabytes(128), systemInfo.dwPageSize);
-    if (!texInit(&g_TestTextureStore, &g_TestTextureBlocks))
+    b32 isTextureStoreReady = texInit(&g_TestTextureStore, &g_TestTextureBlocks);
+    if (!isTextureStoreReady)
     {
         printf("FAIL can't create the white texture\n");
         return 1;
     }
 
     UiAtlas emptyUiAtlas = {0};
-    const char* filter = argc > 1 ? argv[1] : "";
-    i32 passed = 0;
-    i32 failed = 0;
-
+    const char* filter = argumentCount > 1 ? arguments[1] : "";
+    i32 passedCount = 0;
+    i32 failedCount = 0;
     for (u32 i = 0; i < ArrayCount(g_Tests); i += 1)
     {
         const TestCase* test = &g_Tests[i];
@@ -475,29 +486,29 @@ int main(int argc, char** argv)
         }
 
         g_Run.testName = test->name;
-        g_Run.failedChecks = 0;
+        g_Run.failedCheckCount = 0;
         testDestroyTextures();
         g_UiAtlas = emptyUiAtlas;
         test->proc();
 
-        if (g_Run.failedChecks)
+        if (g_Run.failedCheckCount)
         {
-            failed += 1;
+            failedCount += 1;
         }
         else
         {
-            passed += 1;
+            passedCount += 1;
             printf("PASS %s\n", test->name);
         }
     }
 
     mmReleaseBlockAllocator(&g_TestTextureBlocks);
-    if (passed + failed == 0)
+    if (passedCount + failedCount == 0)
     {
         printf("No test matches \"%s\"\n", filter);
         return 1;
     }
 
-    printf("%d passed, %d failed\n", passed, failed);
-    return failed ? 1 : 0;
+    printf("%d passed, %d failed\n", passedCount, failedCount);
+    return failedCount ? 1 : 0;
 }

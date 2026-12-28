@@ -8,9 +8,9 @@ typedef struct JsonReader
 {
     const u8* at;
     const u8* end;
-    b32 failed;
+    b32 hasFailed;
     b32 hasAllocationError;
-    b32 afterValue;
+    b32 isAfterValue;
     u32 depth;
 } JsonReader;
 
@@ -28,16 +28,16 @@ b32 jsonNextItem(JsonReader* json);
 void jsonSkipValue(JsonReader* json);
 
 // Read the flags and signed counts in replies.
-b32 jsonBool(JsonReader* json);
-i64 jsonInteger(JsonReader* json);
+b32 jsonReadBool(JsonReader* json);
+i64 jsonReadInteger(JsonReader* json);
 // Any number, a fraction or exponent included.
-f64 jsonNumber(JsonReader* json);
+f64 jsonReadNumber(JsonReader* json);
 // Decode text into the caller's stack so it can outlive the reply bytes.
-Str32 jsonString(MemoryStack* stack, JsonReader* json);
+Str32 jsonReadString(MemoryStack* stack, JsonReader* json);
 
 #define JSON_ESCAPED_MAX 6
 // Reserve JSON_ESCAPED_MAX bytes per input byte. Returns the end, without quotes or terminator.
-char* jsonEscape(char* at, const u8* s, uptr size);
+char* jsonEscape(char* at, const u8* text, uptr size);
 
 // One JSONL object with UTF-8 field names and UTF-32 text or unsigned integer values.
 typedef struct JsonField
@@ -53,5 +53,5 @@ JsonField jsonMakeNumberField(const char* name, u64 value);
 // Includes the newline. Empty on allocation failure.
 Str8 jsonWriteObjectLine(MemoryStack* stack, const JsonField* fields, uptr count);
 // Reads such an object back: fills the value of each field from the member with its name, text on stack. Skips other
-// members. 0 when the JSON is invalid, a field is missing or its value has the wrong type.
+// members. 0 when the JSON is invalid, a field that isn't optional is missing or a value has the wrong type.
 b32 jsonReadObjectLine(MemoryStack* stack, Str8 line, JsonField* fields, uptr count);

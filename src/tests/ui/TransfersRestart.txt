@@ -32,8 +32,23 @@ click "Transfers/Failed"
 wait "Transfer list/old.txt" present 5
 expect "Transfer list/.dir" absent
 expect "Transfer list/object not found" present
-# The local file is still missing: Retry fails again. Once it's there, Retry all ends in Done.
+# The local file is still missing: Retry asks again and fails again. Once it's there, Retry all ends in Done. Skip and
+# Cancel leave it in Failed.
 click "Transfer list/Retry"
+wait "Checking files/Cancel" present
+click "Checking files/Cancel"
+wait "Checking files/Cancel" absent
+frames 60
+expect "File exists/Skip" absent
+expect "Transfer list/old.txt" present
+click "Transfer list/Retry"
+wait "File exists/Skip" present
+click "File exists/Skip"
+wait "Transfer list/old.txt" present
+expect "0 of 128 transfer slots" present
+click "Transfer list/Retry"
+wait "File exists/Overwrite" present
+click "File exists/Overwrite"
 wait "Transfer list/old.txt" absent
 wait "Transfer list/old.txt" present 5
 click "Transfers/Close"
@@ -54,6 +69,8 @@ wait "Transfers/No transfers." present
 click "Transfers/Failed"
 wait "Transfer list/old.txt" present
 click "Transfers/Retry all"
+wait "File exists/Overwrite" present
+click "File exists/Overwrite"
 wait "Transfers/No transfers." present
 expect-file failed-test.jsonl ""
 click "Transfers/Done"
@@ -68,6 +85,45 @@ click Upload...
 wait "1 of 128 transfer slots" present
 wait "0 of 128 transfer slots" present 5
 wait "0 of 128 transfer slots" present 5
+# And one whose remote is gone, here renamed: Retry all leaves it in Failed, says why, and retries the other.
+click "Edit remote"
+wait "Remote setup/Name" present
+click "Remote setup/Name"
+key ctrl+a
+type "Gone"
+click "Remote setup/Save"
+wait "Remote setup/Name" absent
+wait drop present
+click drop
+wait old.txt present
+dialog "lost.txt"
+click Upload...
+wait "1 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 5
+click "Edit remote"
+wait "Remote setup/Name" present
+click "Remote setup/Name"
+key ctrl+a
+type "Fake"
+click "Remote setup/Save"
+wait "Remote setup/Name" absent
+wait drop present
+click Transfers...
+wait "Transfers/Failed" present
+click "Transfers/Failed"
+wait "Transfer list/lost.txt" present
+expect "Transfer list/missing.txt" present
+click "Transfers/Retry all"
+wait "1 of 128 transfer slots" present 5
+expect "Transfer list/missing.txt" absent
+expect "Transfer list/lost.txt" present
+wait "Transfer list/missing.txt" present 5
+click "Transfers/Close"
+wait "Transfers/Close" absent
+expect "Couldn't check lost.txt: its remote was removed or renamed" present
+expect "0 of 128 transfer slots" present
+click drop
+wait old.txt present
 # Three existing names: skip them all with one answer, then cancel all, then overwrite one and skip the rest.
 click ..
 wait batch present

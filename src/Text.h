@@ -14,10 +14,10 @@
 // memory grow with the glyph count squared. A font with more than 4096 glyphs draws without kerning.
 //
 // GLYPH CACHE
-// A glyph is baked the first time it is drawn, as a signed distance field at TEXT_BAKE_SIZE, into one
-// R8 texture; any size draws from that one bake (the pixel shader turns distance into coverage). Glyphs are cached per
-// font and codepoint, until the app exits. txtPrewarm bakes a range of codepoints ahead of time, so their first draw
-// doesn't pay for the bake.
+// A glyph is baked the first time it is drawn, as a signed distance field at TEXT_BAKE_SIZE, into one R8 texture; any
+// size draws from that one bake (the pixel shader turns distance into coverage). Glyphs are cached per font and
+// codepoint, until the app exits. txtPrewarm bakes a range of codepoints ahead of time, so their first draw doesn't pay
+// for the bake.
 //
 // The atlas is TEXT_ATLAS_WIDTH wide and starts TEXT_ATLAS_HEIGHT high. When a glyph doesn't fit, it and every later new
 // glyph are skipped for that frame and txtEndFrame returns 1, so the caller draws once more; the next txtBeginFrame
@@ -33,10 +33,10 @@
 // extra split evenly above and below.
 //
 // MARKUP
-// With style.markup set, tags change the style until their closing tag; they nest. Anything else, including a tag
+// With style.hasMarkup set, tags change the style until their closing tag; they nest. Anything else, including a tag
 // that can't apply (bad value, nothing to close, nested too deep), is drawn as text.
 //
-//     <size=20>big</size>          size in 96-DPI units, 1..400
+//     <size=20>big</size>           size in 96-DPI units, 1..400
 //     <color=#ff8040>orange</color> also #rrggbbaa
 
 #include "Base.h"
@@ -78,8 +78,8 @@ typedef struct TextStyle
     f32 letterSpacing; // NOTE: Added after every character.
     TextAlign align;
     TextVAlign valign;
-    b32 wrap;
-    b32 markup;
+    b32 shouldWrap;
+    b32 hasMarkup;
     f32 scale;
 } TextStyle;
 
@@ -126,4 +126,4 @@ TextCacheInfo txtGetCacheInfo(const TextContext* text);
 Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box);
 // NOTE: The width of string drawn as one line, trailing spaces included (txtDraw drops them), for carets. No markup;
 // box, alignment and wrap don't matter.
-f32 txtWidth(TextContext* text, Str32 string, const TextStyle* style);
+f32 txtMeasureWidth(TextContext* text, Str32 string, const TextStyle* style);

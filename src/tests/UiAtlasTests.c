@@ -35,7 +35,7 @@ static void testExpectSpriteInAtlas(UiSprite id, Image image, u8* isTaken)
 
     const u8* atlasPixels = g_TestTextureStore.slots[atlas->texture].atlasPixels;
     b32 hasInside = 0;
-    i32 steepest = 0;
+    i32 steepestStep = 0;
     for (i32 i = 0; i < TEST_SPRITE_IMAGE_BYTE_COUNT; i += 1)
     {
         i32 x = i % UI_SPRITE_IMAGE_SIZE;
@@ -52,12 +52,12 @@ static void testExpectSpriteInAtlas(UiSprite id, Image image, u8* isTaken)
         if (x > 0)
         {
             i32 step = atlasPixels[atlasIndex] - atlasPixels[atlasIndex - 1];
-            steepest = step > steepest ? step : steepest;
+            steepestStep = step > steepestStep ? step : steepestStep;
         }
     }
     Expect(hasInside);
     // NOTE: The shader relies on the slope. Averaging and rounding in the PNGs put the steepest step a little off.
-    Expect(steepest >= RENDER_DISTANCE_PER_TEXEL - 3 && steepest <= RENDER_DISTANCE_PER_TEXEL + 3);
+    Expect(steepestStep >= RENDER_DISTANCE_PER_TEXEL - 3 && steepestStep <= RENDER_DISTANCE_PER_TEXEL + 3);
 }
 
 static void testExpectFileSpriteInAtlas(UiSprite id, Str8 path, u8* isTaken)
@@ -166,18 +166,18 @@ Test(SpritePushNineSlices)
     rListPushSprite(&g_TestDrawList, clip, &sprite, 100.0f, 200.0f, 60.0f, 30.0f, color);
 
     // NOTE: 16 texels are 4 pixels in a corner, so the 8 texels of padding are 2.
-    static const f32 xs[] = {98.0f, 104.0f, 156.0f, 162.0f};
-    static const f32 ys[] = {198.0f, 204.0f, 226.0f, 232.0f};
-    static const f32 us[] = {8.0f / 128.0f, 32.0f / 128.0f, 32.0f / 128.0f, 56.0f / 128.0f};
-    static const f32 vs[] = {56.0f / 256.0f, 80.0f / 256.0f, 80.0f / 256.0f, 104.0f / 256.0f};
+    static const f32 vertexXs[] = {98.0f, 104.0f, 156.0f, 162.0f};
+    static const f32 vertexYs[] = {198.0f, 204.0f, 226.0f, 232.0f};
+    static const f32 vertexUs[] = {8.0f / 128.0f, 32.0f / 128.0f, 32.0f / 128.0f, 56.0f / 128.0f};
+    static const f32 vertexVs[] = {56.0f / 256.0f, 80.0f / 256.0f, 80.0f / 256.0f, 104.0f / 256.0f};
     ExpectEq(g_TestDrawList.commandCount, 1);
     ExpectEq(g_TestDrawList.commands[0].shader, DrawShader_DistanceField);
     Require(g_TestDrawList.vertexCount == 16);
     for (u32 i = 0; i < 16; i += 1)
     {
         DrawVertex vertex = g_TestDrawList.vertices[i];
-        Expect(vertex.position.x == xs[i % 4] && vertex.position.y == ys[i / 4]);
-        Expect(vertex.uv.x == us[i % 4] && vertex.uv.y == vs[i / 4]);
+        Expect(vertex.position.x == vertexXs[i % 4] && vertex.position.y == vertexYs[i / 4]);
+        Expect(vertex.uv.x == vertexUs[i % 4] && vertex.uv.y == vertexVs[i / 4]);
         ExpectEq(vertex.color, color);
     }
 
@@ -221,8 +221,8 @@ Test(UiBox)
     static const f32 scales[] = {1.0f, 1.25f, 1.5f};
     for (u32 i = 0; i < ArrayCount(scales); i += 1)
     {
-        UiContext* ui = testUiReset();
-        SysInput input = testUiInput(scales[i]);
+        UiContext* ui = testResetUi();
+        SysInput input = testMakeUiInput(scales[i]);
         uiBegin(ui, &input, &g_TestDrawList);
         // NOTE: Edges at 10.5, 20.25, 111.0 and 50.75 go to the nearest whole pixels.
         uiDrawBox(ui, uiMakeRect(10.5f, 20.25f, 100.5f, 30.5f), &style);
@@ -238,8 +238,8 @@ Test(UiBox)
 Test(UiBoxLimits)
 {
     testLoadSprites(512, 512, Str8Lit(""));
-    UiContext* ui = testUiReset();
-    SysInput input = testUiInput(1.0f);
+    UiContext* ui = testResetUi();
+    SysInput input = testMakeUiInput(1.0f);
     UiBoxStyle style =
     {
         .fill = DrawColor(1, 2, 3, 255),
@@ -302,8 +302,8 @@ Test(UiAtlasFullOrMissingGivesPlaceholder)
     // NOTE: The debug overlay's icons need no files.
     Expect(uiGetSprite(UiSprite_Maximize)->texture != RENDER_WHITE_TEXTURE);
     Expect(uiGetSprite(UiSprite_Close)->texture != RENDER_WHITE_TEXTURE);
-    UiContext* ui = testUiReset();
-    SysInput input = testUiInput(1.0f);
+    UiContext* ui = testResetUi();
+    SysInput input = testMakeUiInput(1.0f);
     UiIcon icon =
     {
         .sprite = UiSprite_Folder,

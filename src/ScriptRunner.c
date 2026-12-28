@@ -11,9 +11,12 @@
 
 #include <stb/stb_sprintf.h>
 
+// NOTE: The exit code of a run that can't start, and of a bad script.
+#define SRUN_BAD_SCRIPT_EXIT_CODE 2
 // NOTE: The window's client size under --ui-script, so rects match on any machine.
 #define SRUN_WINDOW_WIDTH 1280
 #define SRUN_WINDOW_HEIGHT 720
+#define SRUN_DEFAULT_TIMEOUT_SECONDS 60.0
 #define SRUN_MESSAGE_SIZE 1024
 
 // NOTE: For a script run that can't start: the reason goes into the dump file, so an automated run sees why, and the
@@ -34,10 +37,10 @@ static void srunFail(ScriptRunner* runner, MemoryStack* scratch, const char* for
         sysWriteFile(scratch, runner->dumpPath, dump);
     }
     mmStackRewind(scratch, mark);
-    sysQuit(2);
+    sysQuit(SRUN_BAD_SCRIPT_EXIT_CODE);
 }
 
-static b32 srunArgIs(Str8 arg, const char* name)
+static b32 srunIsArg(Str8 arg, const char* name)
 {
     uptr size = strlen(name);
     return arg.size == size && memcmp(arg.data, name, size) == 0;
@@ -47,6 +50,7 @@ void srunStart(ScriptRunner* runner, MemoryStack* permanent, MemoryStack* scratc
 {
     Str8 scriptPath = {0};
     Str8 timeoutArg = {0};
+
     runner->dumpPath = Str8Lit("ui-dump.txt");
     for (u32 i = 0; i < argCount; i += 1)
     {
@@ -55,19 +59,20 @@ void srunStart(ScriptRunner* runner, MemoryStack* permanent, MemoryStack* scratc
         {
             value = args[i + 1];
         }
-        if (srunArgIs(args[i], "--ui-script"))
+
+        if (srunIsArg(args[i], "--ui-script"))
         {
             runner->isScriptRequested = 1;
             scriptPath = value;
         }
-        else if (value.size && srunArgIs(args[i], "--ui-dump"))
+        else if (value.size && srunIsArg(args[i], "--ui-dump"))
         {
             // NOTE: args die after appInit, so keep a copy.
             Str8 none = {0};
             Str8 copy = str8Concat(permanent, value, none);
             runner->dumpPath = copy.data ? copy : runner->dumpPath;
         }
-        else if (srunArgIs(args[i], "--ui-timeout"))
+        else if (srunIsArg(args[i], "--ui-timeout"))
         {
             timeoutArg = value;
         }
@@ -82,7 +87,7 @@ void srunStart(ScriptRunner* runner, MemoryStack* permanent, MemoryStack* scratc
         return;
     }
 
-    f64 timeout = 60.0;
+    f64 timeoutSeconds = SRUN_DEFAULT_TIMEOUT_SECONDS;
     if (timeoutArg.size)
     {
         char number[32] = {0};
@@ -90,23 +95,26 @@ void srunStart(ScriptRunner* runner, MemoryStack* permanent, MemoryStack* scratc
         if (timeoutArg.size < sizeof(number))
         {
             memcpy(number, timeoutArg.data, timeoutArg.size);
-            timeout = strtod(number, &end);
+            timeoutSeconds = strtod(number, &end);
         }
-        if (end != number + timeoutArg.size || timeout <= 0.0)
+        if (end != number + timeoutArg.size || timeoutSeconds <= 0.0)
         {
             srunFail(runner, scratch, "error: bad --ui-timeout \"%.*s\"\nend fail\n", timeoutArg);
             return;
         }
     }
+
     SysReadFileResult scriptFile = sysReadFile(permanent, scriptPath);
     if (!scriptFile.wasRead)
     {
         srunFail(runner, scratch, "error: can't read the script \"%.*s\"\nend fail\n", scriptPath);
         return;
     }
+
     Str8 empty = {0};
     runner->exeDirectory = str8Concat(permanent, exeDirectory, empty);
-    runner->script = uiScriptCreate(permanent, scriptFile.data, timeout);
+    runner->script = uiScriptCreate(permanent, scriptFile.data, timeoutSeconds);
+
     if (!runner->exeDirectory.data || !runner->script)
     {
         srunFail(runner, scratch, "error: can't initialize the script \"%.*s\"\nend fail\n", scriptPath);
@@ -124,7 +132,8 @@ b32 srunBeginUpdate(ScriptRunner* runner, UiContext* ui, SysInput* input)
         return 0;
     }
     input->dpiScale = 1.0f; // NOTE: Scale 1, so a script's rects and values match on any monitor.
-    return uiScriptStep(runner->script, ui, input, sysGetSeconds());
+    f64 nowSeconds = sysGetSeconds();
+    return uiScriptStep(runner->script, ui, input, nowSeconds);
 }
 
 void srunEndUpdate(ScriptRunner* runner, MemoryStack* scratch)
@@ -133,6 +142,7 @@ void srunEndUpdate(ScriptRunner* runner, MemoryStack* scratch)
     {
         return;
     }
+
     Str32 fileCheckPath = uiScriptTakeFileCheck(runner->script);
     if (fileCheckPath.size)
     {
@@ -145,51 +155,58 @@ void srunEndUpdate(ScriptRunner* runner, MemoryStack* scratch)
             file = sysReadFile(scratch, filePath);
         }
         Str32 contents = utf8ToStr32(scratch, file.data);
-        uiScriptFileChecked(runner->script, file.wasRead && (!file.data.size || contents.data), contents);
+        b32 wasRead = file.wasRead && (!file.data.size || contents.data);
+        uiScriptFinishFileCheck(runner->script, wasRead, contents);
         mmStackRewind(scratch, mark);
     }
+
     Str8 dump = uiScriptTakeDump(runner->script);
     if (dump.size)
     {
         sysWriteFile(scratch, runner->dumpPath, dump);
     }
-    i32 exitCode = uiScriptExitCode(runner->script);
+
+    i32 exitCode = uiScriptGetExitCode(runner->script);
     if (exitCode >= 0)
     {
         sysQuit(exitCode);
     }
 }
 
-b32 srunTakeDialogPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, u32* pathCount)
+// NOTE: One path per line of text, each joined to the exe's folder. 0 when there are none.
+static b32 srunSplitPaths(ScriptRunner* runner, MemoryStack* stack, Str32 text, Str8** paths, u32* pathCount)
 {
-    Str32 answer = {0};
-    if (!runner->script || !uiScriptTakeDialogAnswer(runner->script, stack, &answer) || !answer.size)
+    if (!text.size)
     {
         return 0;
     }
+
     u32 lineCount = 1;
-    for (uptr i = 0; i < answer.size; i += 1)
+    for (uptr i = 0; i < text.size; i += 1)
     {
-        lineCount += answer.data[i] == '\n';
+        lineCount += text.data[i] == '\n';
     }
+
     *paths = mmStackPushAligned(stack, lineCount * sizeof(Str8), _Alignof(Str8));
     if (!*paths)
     {
         return 0;
     }
+
     uptr lineStart = 0;
     for (u32 lineIndex = 0; lineIndex < lineCount; lineIndex += 1)
     {
         uptr lineEnd = lineStart;
-        while (lineEnd < answer.size && answer.data[lineEnd] != '\n')
+        while (lineEnd < text.size && text.data[lineEnd] != '\n')
         {
             lineEnd += 1;
         }
         Str32 line =
         {
-            .data = answer.data + lineStart,
+            .data = text.data + lineStart,
             .size = lineEnd - lineStart,
         };
+
         Str8 name = utf8FromStr32(stack, line);
         (*paths)[lineIndex] = str8Concat(stack, runner->exeDirectory, name);
         if ((line.size && !name.data) || !(*paths)[lineIndex].data)
@@ -202,19 +219,34 @@ b32 srunTakeDialogPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, 
     return 1;
 }
 
+b32 srunTakeDialogPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, u32* pathCount)
+{
+    Str32 answer = {0};
+    b32 isAnswered = runner->script && uiScriptTakeDialogAnswer(runner->script, stack, &answer);
+    return isAnswered && srunSplitPaths(runner, stack, answer, paths, pathCount);
+}
+
+b32 srunTakeDroppedPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, u32* pathCount)
+{
+    Str32 dropped = {0};
+    b32 isDropped = runner->script && uiScriptTakeDrop(runner->script, stack, &dropped);
+    return isDropped && srunSplitPaths(runner, stack, dropped, paths, pathCount);
+}
+
 // NOTE: Writes the back buffer, which holds the frame just submitted, to a PNG.
 static b32 srunWriteShot(ScriptRunner* runner, MemoryStack* scratch, Str8 path)
 {
     uptr size = (uptr)runner->windowWidth * runner->windowHeight * sizeof(u32);
     mmStackGetMarkNamed(scratch, "screenshot pixels");
+    u32* pixels = mmStackPushAligned(scratch, size, _Alignof(u32));
     Image shot =
     {
-        .pixels = mmStackPushAligned(scratch, size, _Alignof(u32)),
+        .pixels = pixels,
         .width = runner->windowWidth,
         .height = runner->windowHeight,
     };
-    b32 ok = shot.pixels && rReadPixels(shot.pixels, shot.width, shot.height);
-    return ok && imgWritePng(scratch, path, &shot);
+    b32 wasRead = shot.pixels && rReadPixels(shot.pixels, shot.width, shot.height);
+    return wasRead && imgWritePng(scratch, path, &shot);
 }
 
 void srunEndRender(ScriptRunner* runner, MemoryStack* scratch)
@@ -223,14 +255,19 @@ void srunEndRender(ScriptRunner* runner, MemoryStack* scratch)
     {
         return;
     }
+
     MemoryStackMark mark = mmStackGetMark(scratch);
     Str32 path = uiScriptTakeShot(runner->script);
     if (path.size)
     {
-        uiScriptShotDone(runner->script, srunWriteShot(runner, scratch, utf8FromStr32(scratch, path)));
+        Str8 fileName = utf8FromStr32(scratch, path);
+        b32 isWritten = srunWriteShot(runner, scratch, fileName);
+        uiScriptFinishShot(runner->script, isWritten);
     }
+
     mmStackRewind(scratch, mark);
-    if (uiScriptTakeDeviceLoss(runner->script))
+    b32 shouldLoseDevice = uiScriptTakeDeviceLoss(runner->script);
+    if (shouldLoseDevice)
     {
         rLoseDevice();
     }
