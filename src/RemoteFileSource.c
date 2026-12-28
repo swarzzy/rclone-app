@@ -289,6 +289,46 @@ void remotePollFileLookup(Scratch scratch, RemoteFileLookupJob* job)
     remoteTakeFileLookupReply(&rcloneJob, job);
 }
 
+static void remoteTakeDeleteReply(const RcloneListJob* rcloneJob, RemoteDeleteJob* job)
+{
+    job->id = rcloneJob->id;
+    job->isFinished = rcloneJob->isFinished;
+    job->error = rcloneJob->error;
+
+    // NOTE: Somebody else deleted the file first.
+    if (str32Equals(job->error, Str32Lit("object not found")))
+    {
+        Str32 noError = {0};
+        job->error = noError;
+    }
+}
+
+void remoteStartDeleteFile(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteDeleteJob* job)
+{
+    RcloneS3Remote s3 = remoteGetRcloneRemote(connection);
+    RcloneListJob rcloneJob = {0};
+    rcDeleteFileStart(scratch.first, scratch.second, &s3, remotePath, &rcloneJob);
+    remoteTakeDeleteReply(&rcloneJob, job);
+}
+
+void remoteStartDeleteFolder(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteDeleteJob* job)
+{
+    RcloneS3Remote s3 = remoteGetRcloneRemote(connection);
+    RcloneListJob rcloneJob = {0};
+    rcDeleteFolderStart(scratch.first, scratch.second, &s3, remotePath, &rcloneJob);
+    remoteTakeDeleteReply(&rcloneJob, job);
+}
+
+void remotePollDelete(Scratch scratch, RemoteDeleteJob* job)
+{
+    RcloneListJob rcloneJob =
+    {
+        .id = job->id,
+    };
+    rcListPoll(scratch.first, scratch.second, &rcloneJob);
+    remoteTakeDeleteReply(&rcloneJob, job);
+}
+
 static int remoteComparePaths(const void* left, const void* right)
 {
     Str32 leftPath = ((const RcloneFile*)left)->path;

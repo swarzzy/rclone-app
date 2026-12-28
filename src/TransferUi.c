@@ -844,6 +844,17 @@ void xferuiStartDroppedUploads(TransferUi* transferUi, FileIndex* index, Str32 r
     xferuiReadNextUploadFolder(transferUi, transferUi->firstPendingTransfer);
 }
 
+Str32 xferuiMakeDirMarkerFile(TransferUi* transferUi)
+{
+    Str32 path = {0};
+    b32 isWritten = xferuiWriteDirMarker(transferUi);
+    if (isWritten)
+    {
+        path = utf8ToStr32(transferUi->frame, transferUi->dirMarkerPath);
+    }
+    return path;
+}
+
 // NOTE: Adds a failed transfer to the batch. Uploads are checked and asked about as when they were chosen: the answer was
 // about another version of the file.
 static void xferuiAddRetry(TransferUi* transferUi, const TransferRecord* record)

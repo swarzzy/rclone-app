@@ -463,7 +463,7 @@ static void rcTakeListReply(MemoryStack* stack, i32 status, Str8 reply, RcloneLi
         }
         else if (!error.size)
         {
-            error = Str32Lit("rclone: the listing failed with no error message");
+            error = Str32Lit("rclone: the call failed with no error message");
         }
         job->isFinished = 1;
         job->error = error;
@@ -581,6 +581,39 @@ void rcStatStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote*
     };
     Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
     rcListCallStart(scratch, stack, "operations/stat", PARTS, values, ArrayCount(values), job);
+}
+
+void rcDeleteFileStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
+{
+    static const char* const PARTS[] =
+    {
+        "{\"fs\": " RC_S3_FS_START,
+        RC_S3_FS_REGION,
+        RC_S3_FS_ACCESS_KEY_ID,
+        RC_S3_FS_SECRET_ACCESS_KEY,
+        "\"}, \"remote\": \"",
+        "\", \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}",
+    };
+    Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
+    rcListCallStart(scratch, stack, "operations/deletefile", PARTS, values, ArrayCount(values), job);
+}
+
+void rcDeleteFolderStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
+{
+    // NOTE: operations/delete takes no path, only a fs: the folder is its root. The "/" at the end: S3 can hold a file "a"
+    // and a folder "a/" together, and without it rclone takes the file and refuses. Not operations/purge: on a versioned
+    // bucket that erases the old versions too.
+    static const char* const PARTS[] =
+    {
+        "{\"fs\": " RC_S3_FS_START,
+        RC_S3_FS_REGION,
+        RC_S3_FS_ACCESS_KEY_ID,
+        RC_S3_FS_SECRET_ACCESS_KEY,
+        "\", \"_root\": \"",
+        "/\"}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}",
+    };
+    Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
+    rcListCallStart(scratch, stack, "operations/delete", PARTS, values, ArrayCount(values), job);
 }
 
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
