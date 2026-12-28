@@ -57,7 +57,6 @@ static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, M
             RemoteVersion noVersion = {0};
             b32 isQueued = tdbAppendPending(db, scratch, folder->direction, folder->existing, noVersion, folder->remoteName,
                 remotePath, localPath, file->size, 0);
-            result->queuedCount += isQueued != 0;
             result->failedCount += !isQueued;
         }
         else if (isAllowed)

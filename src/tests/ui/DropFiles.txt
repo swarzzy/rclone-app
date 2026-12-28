@@ -81,6 +81,13 @@ frames 60
 expect "Checking files/Cancel" absent
 expect "0 of 128 transfer slots" present
 expect file1.txt absent
+# An empty folder by itself: only its .dir goes.
+drop "dropped/tree/empty"
+wait "1 of 128 transfer slots" present 5
+wait empty present 10
+expect "4 entries" present
+click empty
+wait "0 entries" present
 click "Edit remote"
 wait "Remote setup/Delete remote" present
 click "Remote setup/Delete remote"

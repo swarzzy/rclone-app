@@ -162,7 +162,6 @@ Test(FolderDownload)
     Expect(strstr(g_RcloneStub.lastListInput, "\"remote\": \"bucket/up/photos\", \"opt\": {\"recurse\": true"));
     FolderTransferResult result = testUpdateFolder(&folder, 1.25);
     Expect(result.isFinished && !result.error.size);
-    ExpectEq(result.queuedCount, 1);
 
     // NOTE: Also a name Windows doesn't allow: it fails when its turn comes.
     Expect(testNextQueuedIs(TransferDirection_Download, RemoteExisting_Skip,
@@ -186,8 +185,9 @@ Test(FolderDownloadBadFolderNames)
     testUpdateFolder(&folder, 1.0);
     FolderTransferResult result = testUpdateFolder(&folder, 1.25);
     Expect(result.isFinished && !result.error.size);
-    ExpectEq(result.queuedCount, 1);
     ExpectEq(result.failedCount, 0);
+    Expect(testReadNext());
+    Expect(!testReadNext());
     Expect(!strcmp(g_RcloneStub.mkdirInputs, "{\"fs\": \":local,encoding=Raw:C:\\\\my\\\\photos\", \"remote\": \"\"}\n"));
     testRewindFolderResult();
     testEndTransfers();

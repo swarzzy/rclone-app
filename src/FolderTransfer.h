@@ -32,7 +32,6 @@ typedef struct FolderTransferResult
     RemoteTreeFile* files;
     u32 fileCount;
     b32 needsDirMarker; // NOTE: Uploads: the folder itself needs a ".dir".
-    u32 queuedCount; // NOTE: Downloads.
     u32 failedCount; // NOTE: Downloads that couldn't be queued and folders that couldn't be made.
 } FolderTransferResult;
 

@@ -27,7 +27,7 @@ click Download...
 wait "1 of 128 transfer slots" present
 expect "Couldn't update the transfer files." present
 wait "0 of 128 transfer slots" present 5
-# A folder needs the .dir.
+# The file for a .dir is written before a folder is read.
 dialog "downloads"
 click "Upload folder..."
 wait "Couldn't write the .dir file to upload. Couldn't update the transfer files." present
