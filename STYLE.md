@@ -23,7 +23,7 @@ A reader must understand a name without reading the code around it. Never shorte
 
 - Full words that say what the thing is or holds: `dirFirstBlock`, not `found`; `fileListScroll`, not `files`.
 - A function name has a verb after the prefix: `fiGetFileEntrySize`, `fiAllocDirBlock`; not `fiEntrySize`, `fiNewBlock`, `fiBlockDir`.
-- Units in the name: `Size` is bytes, `Length` is characters, `Count` is items, `Offset` is bytes from a start: `keyLength`, `nextEntryOffset`. (`Str8.size` and `Str32.size` are the old exception: bytes and characters.)
+- Units in the name: `Size` is bytes, `Length` is characters, `Count` is items, `Offset` is bytes from a start: `keyLength`, `nextEntryOffset`. (`Str8.size` and `Str32.size` are the old exception: bytes and characters.) Time values say theirs too: `startSeconds`, `delayMs`, `modifiedTime100ns`.
 - A link says where it leads: `nextThisDirBlock`, `nextAnotherDirBlock`; not `next`, `nextDir`.
 - Booleans read as a question: `isDirRow`, `hasParentRow`, `shouldNavigate`.
 - A comment says what a name can't: the unit or the invariant, never a restatement of the name.
@@ -69,7 +69,7 @@ b32 rcJobStart(RcloneJob* job, Str8 src, Str8 dst)
 - Every `if`, `for`, `while`, `switch` case and function body is in braces on its own lines, even one statement.
 - Separate logical steps inside a function with blank lines.
 - No heavy one-liners; split a long expression into named locals.
-- No function call inside another call's arguments, nor in an `if` or `while` condition: put its result in a named local first. Exceptions: small utility functions such as `str32Equals`, and macros such as `Str32Lit` and `ArrayCount`. When the second call may run only if the first succeeded, nest it in an `if`:
+- No function call inside another call's arguments, nor in an `if` or `while` condition: put its result in a named local first. Exceptions: small utility functions such as `str32Equals`, JSON reader calls such as `jsonNextMember`, and macros such as `Str32Lit` and `ArrayCount`. When the second call may run only if the first succeeded, nest it in an `if`:
 
 ```c
 b32 isQueued = tdbAppendPending(db, scratch, ...);
