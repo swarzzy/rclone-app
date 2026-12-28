@@ -8,9 +8,9 @@ typedef struct JsonReader
 {
     const u8* at;
     const u8* end;
-    b32 failed;
+    b32 hasFailed;
     b32 hasAllocationError;
-    b32 afterValue;
+    b32 isAfterValue;
     u32 depth;
 } JsonReader;
 
@@ -28,16 +28,16 @@ b32 jsonNextItem(JsonReader* json);
 void jsonSkipValue(JsonReader* json);
 
 // Read the flags and signed counts in replies.
-b32 jsonBool(JsonReader* json);
-i64 jsonInteger(JsonReader* json);
+b32 jsonReadBool(JsonReader* json);
+i64 jsonReadInteger(JsonReader* json);
 // Any number, a fraction or exponent included.
-f64 jsonNumber(JsonReader* json);
+f64 jsonReadNumber(JsonReader* json);
 // Decode text into the caller's stack so it can outlive the reply bytes.
-Str32 jsonString(MemoryStack* stack, JsonReader* json);
+Str32 jsonReadString(MemoryStack* stack, JsonReader* json);
 
 #define JSON_ESCAPED_MAX 6
 // Reserve JSON_ESCAPED_MAX bytes per input byte. Returns the end, without quotes or terminator.
-char* jsonEscape(char* at, const u8* s, uptr size);
+char* jsonEscape(char* at, const u8* text, uptr size);
 
 // One JSONL object with UTF-8 field names and UTF-32 text or unsigned integer values.
 typedef struct JsonField

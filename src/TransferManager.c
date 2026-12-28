@@ -41,9 +41,11 @@ static void xferRetireFirst(TransferManager* manager, TransferDb* db, MemoryStac
         mmStackRewind(scratch, mark);
         tdbAppendFailed(db, scratch, record, error);
     }
+
     manager->jobId = 0;
     manager->isChecking = 0;
     manager->isCanceling = 0;
+
     manager->firstSlot = (manager->firstSlot + 1) % XFER_SLOT_COUNT;
     manager->usedSlotCount -= 1;
 }
@@ -56,6 +58,7 @@ static void xferTakeJobReply(TransferManager* manager, TransferDb* db, MemorySta
         xferRetireFirst(manager, db, scratch, job->error);
         return;
     }
+
     TransferRecord* record = xferGetSlot(manager, 0);
     manager->jobId = job->id;
     manager->bytesDone = job->bytesDone < record->size ? job->bytesDone : record->size;
@@ -77,10 +80,12 @@ b32 xferIsDownloadAllowed(Str32 remotePath, Str32 localPath)
     // NOTE: From behind the drive, "C:". Windows drops a dot or space at the end of a name, and ".." is the parent folder.
     for (uptr i = 2; i < localPath.size; i += 1)
     {
-        u32 c = localPath.data[i];
+        u32 character = localPath.data[i];
         b32 isNameEnd = i + 1 == localPath.size || localPath.data[i + 1] == '\\';
-        b32 isForbidden = c < ' ' || c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*';
-        if (isForbidden || (isNameEnd && (c == '.' || c == ' ')))
+
+        b32 isForbidden = character < ' ' || character == '<' || character == '>' || character == ':' || character == '"' ||
+            character == '|' || character == '?' || character == '*';
+        if (isForbidden || (isNameEnd && (character == '.' || character == ' ')))
         {
             return 0;
         }
@@ -111,6 +116,7 @@ static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scra
         job.isFinished = 1;
         job.error = Str32Lit("Windows doesn't allow this file name");
     }
+
     xferTakeJobReply(manager, db, scratch.first, &job);
     mmStackRewind(scratch.first, mark);
 }
@@ -118,17 +124,19 @@ static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scra
 // NOTE: The file in S3 is the local one: an upload that was done just as the app closed, for one.
 b32 xferIsLocalFileSameAsRemote(SysFileInfo localFile, const RemoteFileLookupJob* remoteLookup)
 {
-    return localFile.doesExist && remoteLookup->modifiedTime && remoteLookup->modifiedTime == localFile.modifiedTime &&
+    return localFile.doesExist && remoteLookup->modifiedTime100ns && remoteLookup->modifiedTime100ns == localFile.modifiedTime100ns &&
         remoteLookup->version.size == localFile.size;
 }
 
 // NOTE: Not the file the user chose, or gone.
 static b32 xferWasLocalFileChanged(SysFileInfo local, const TransferRecord* record)
 {
-    return record->localModifiedTime && (!local.doesExist || local.modifiedTime != record->localModifiedTime || local.size != record->size);
+    b32 isUnchanged = local.doesExist && local.modifiedTime100ns == record->localModifiedTime100ns && local.size == record->size;
+    return record->localModifiedTime100ns && !isUnchanged;
 }
 
-static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch scratch, const RemoteConnection* connection, const RemoteFileLookupJob* job)
+static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch scratch, const RemoteConnection* connection,
+    const RemoteFileLookupJob* job)
 {
     if (!job->isFinished)
     {
@@ -138,13 +146,15 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     }
 
     manager->isChecking = 0;
+
     const TransferRecord* record = xferGetSlot(manager, 0);
     RemoteVersion replaced = record->replacedVersion;
     Str8 localPath = tdbGetLocalPath(record);
     SysFileInfo local = sysGetFileInfo(scratch.first, localPath);
-    b32 isUnchanged = job->version.uploadTime == replaced.uploadTime && job->version.size == replaced.size;
+    b32 isUnchanged = job->version.uploadTimeSeconds == replaced.uploadTimeSeconds && job->version.size == replaced.size;
     b32 wasLocalFileChanged = xferWasLocalFileChanged(local, record);
     b32 isSameFile = xferIsLocalFileSameAsRemote(local, job);
+
     Str32 noError = {0};
     if (manager->isCanceling)
     {
@@ -158,7 +168,7 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     {
         xferRetireFirst(manager, db, scratch.first, Str32Lit("The local file was changed"));
     }
-    else if (isUnchanged || !job->version.uploadTime)
+    else if (isUnchanged || !job->version.uploadTimeSeconds)
     {
         xferStartCopy(manager, db, scratch, connection);
     }
@@ -183,6 +193,7 @@ static void xferUpdateFirst(TransferManager* manager, TransferDb* db, Scratch sc
     Str32 remoteName = utf8ToStr32(scratch.first, remoteNameUtf8);
     Str32 remotePath = utf8ToStr32(scratch.first, remotePathUtf8);
     const RemoteConnection* connection = xferFindConnection(remotes, remoteCount, remoteName);
+
     b32 needsCheck = record->direction == TransferDirection_Upload && record->existing != RemoteExisting_Skip;
     b32 isCopying = manager->jobId && !manager->isChecking;
     if (isCopying)
@@ -220,6 +231,7 @@ static void xferUpdateFirst(TransferManager* manager, TransferDb* db, Scratch sc
     {
         xferStartCopy(manager, db, scratch, connection);
     }
+
     mmStackRewind(scratch.second, errorMark);
     mmStackRewind(scratch.first, mark);
 }
@@ -228,7 +240,8 @@ static b32 xferHasUpload(TransferManager* manager)
 {
     for (u32 i = 0; i < manager->usedSlotCount; i += 1)
     {
-        if (xferGetSlot(manager, i)->direction == TransferDirection_Upload)
+        const TransferRecord* record = xferGetSlot(manager, i);
+        if (record->direction == TransferDirection_Upload)
         {
             return 1;
         }
@@ -236,29 +249,34 @@ static b32 xferHasUpload(TransferManager* manager)
     return 0;
 }
 
-TransferUpdateResult xferUpdate(TransferManager* manager, TransferDb* db, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, f64 now)
+TransferUpdateResult xferUpdate(TransferManager* manager, TransferDb* db, Scratch scratch, const TransferRemote* remotes,
+    u32 remoteCount, f64 nowSeconds)
 {
-    if (manager->jobId && now - manager->lastPollTime >= XFER_POLL_INTERVAL)
+    if (manager->jobId && nowSeconds - manager->lastPollSeconds >= XFER_POLL_INTERVAL_SECONDS)
     {
-        manager->lastPollTime = now;
+        manager->lastPollSeconds = nowSeconds;
         xferUpdateFirst(manager, db, scratch, remotes, remoteCount);
     }
 
-    while (manager->usedSlotCount < XFER_SLOT_COUNT && tdbReadNextPending(db, scratch.first, xferGetSlot(manager, manager->usedSlotCount)))
+    b32 hasPending = 1;
+    while (hasPending && manager->usedSlotCount < XFER_SLOT_COUNT)
     {
-        manager->usedSlotCount += 1;
+        TransferRecord* freeSlot = xferGetSlot(manager, manager->usedSlotCount);
+        hasPending = tdbReadNextPending(db, scratch.first, freeSlot);
+        manager->usedSlotCount += hasPending != 0;
     }
 
     if (manager->usedSlotCount && !manager->jobId)
     {
-        manager->lastPollTime = now;
+        manager->lastPollSeconds = nowSeconds;
         xferUpdateFirst(manager, db, scratch, remotes, remoteCount);
     }
 
+    b32 hasUpload = xferHasUpload(manager);
     TransferUpdateResult result =
     {
         .isActive = manager->usedSlotCount != 0,
-        .didUploadsFinish = manager->hasUploadSucceeded && !xferHasUpload(manager),
+        .didUploadsFinish = manager->hasUploadSucceeded && !hasUpload,
     };
     manager->hasUploadSucceeded &= !result.didUploadsFinish;
     return result;
@@ -270,7 +288,8 @@ static void xferCancelRunning(TransferManager* manager, TransferDb* db, MemorySt
     if (!manager->isCanceling)
     {
         manager->isCanceling = 1;
-        tdbCancelPending(db, xferGetSlot(manager, 0));
+        TransferRecord* running = xferGetSlot(manager, 0);
+        tdbCancelPending(db, running);
         remoteStopJob(scratch, manager->jobId);
     }
 }
@@ -284,10 +303,14 @@ void xferCancel(TransferManager* manager, TransferDb* db, MemoryStack* scratch, 
         return;
     }
 
-    tdbCancelPending(db, xferGetSlot(manager, index));
+    TransferRecord* canceled = xferGetSlot(manager, index);
+    tdbCancelPending(db, canceled);
+
     for (u32 i = index; i + 1 < manager->usedSlotCount; i += 1)
     {
-        *xferGetSlot(manager, i) = *xferGetSlot(manager, i + 1);
+        TransferRecord* slot = xferGetSlot(manager, i);
+        const TransferRecord* nextSlot = xferGetSlot(manager, i + 1);
+        *slot = *nextSlot;
     }
     manager->usedSlotCount -= 1;
 }
@@ -300,6 +323,7 @@ void xferCancelAll(TransferManager* manager, TransferDb* db, MemoryStack* scratc
         xferCancelRunning(manager, db, scratch);
         runningCount = 1;
     }
+
     tdbClearPending(db);
     manager->usedSlotCount = runningCount;
 }

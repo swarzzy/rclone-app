@@ -8,8 +8,7 @@
 // A recursive one gives the test's own items (tree), or of S3 when it has some of its own (remoteTree), also after
 // the next listing started.
 // operations/copyfile jobs (transfers) say "not finished" copyUnfinishedPollCount times, with TEST_STUB_COPY_STEP more
-// bytes in core/stats each time, then succeed, or fail with
-// copyError. A stopped one says it once more, then fails.
+// bytes in core/stats each time, then succeed, or fail with copyError. A stopped one says it once more, then fails.
 
 #define TEST_STUB_MODIFIED_TIME 1765000000 // NOTE: 2025-12-06 05:46:40 UTC.
 #define TEST_STUB_HUGE_COUNT 10050
@@ -78,18 +77,18 @@ static void testStubFreeString(char* text)
     (void)text;
 }
 
-static char* testStubPrintf(const char* format, ...)
+static char* testStubPrintReply(const char* format, ...)
 {
     MemoryStack* stack = &g_RcloneStub.replyStack;
     va_list args;
     va_start(args, format);
-    uptr room = stack->size - stack->used;
-    char* at = (char*)stack->memory + stack->used;
-    i32 length = stbsp_vsnprintf(at, (int)room, format, args);
+    uptr availableSize = stack->size - stack->used;
+    char* reply = (char*)stack->memory + stack->used;
+    i32 length = stbsp_vsnprintf(reply, (int)availableSize, format, args);
     va_end(args);
-    Assert(length >= 0 && (uptr)length + 1 < room);
+    Assert(length >= 0 && (uptr)length + 1 < availableSize);
     stack->used += (uptr)length;
-    return at;
+    return reply;
 }
 
 // NOTE: One listing entry, for a key in the remote's directory, or deeper: then its first directory, once in a row.
@@ -119,15 +118,15 @@ static void testStubPrintEntry(const char* key, i64 size, b32 isDirPass, b32* is
         *lastDirSize = pathSize;
     }
     uptr nameSize = slash ? (uptr)(slash - name) : strlen(name);
-    testStubPrintf("%s{\"Path\": \"%.*s\", \"Name\": \"%.*s\", \"Size\": %lld, \"ModTime\": \"%s\", \"IsDir\": %s}",
+    testStubPrintReply("%s{\"Path\": \"%.*s\", \"Name\": \"%.*s\", \"Size\": %lld, \"ModTime\": \"%s\", \"IsDir\": %s}",
         *isFirst ? "" : ", ", (int)pathSize, key, (int)nameSize, name, slash ? -1LL : (long long)size,
         slash ? "2000-01-01T00:00:00Z" : "2025-12-06T05:46:40.123000000Z", slash ? "true" : "false");
     *isFirst = 0;
 }
 
-static char* testStubListing(void)
+static char* testStubPrintListing(void)
 {
-    char* reply = testStubPrintf("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"list\": [");
+    char* reply = testStubPrintReply("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"list\": [");
     b32 isFirst = 1;
     const char* lastDir = 0;
     uptr lastDirSize = 0;
@@ -137,7 +136,8 @@ static char* testStubListing(void)
         b32 isDirPass = pass == 0;
         for (u32 i = 0; i < ArrayCount(g_TestStubObjects); i += 1)
         {
-            testStubPrintEntry(g_TestStubObjects[i].key, g_TestStubObjects[i].size, isDirPass, &isFirst, &lastDir, &lastDirSize);
+            const TestStubObject* object = &g_TestStubObjects[i];
+            testStubPrintEntry(object->key, object->size, isDirPass, &isFirst, &lastDir, &lastDirSize);
         }
         if (isDirPass && !strcmp(g_RcloneStub.remote, "fake-bucket"))
         {
@@ -154,7 +154,7 @@ static char* testStubListing(void)
             testStubPrintEntry(key, 3 + i * 7919 % 100000, 0, &isFirst, &lastDir, &lastDirSize);
         }
     }
-    testStubPrintf("]}}");
+    testStubPrintReply("]}}");
     return reply;
 }
 
@@ -171,7 +171,7 @@ static i64 testStubReadJobId(char* input)
     {
         if (jsonKeyIs(key, "jobid"))
         {
-            jobId = jsonInteger(&json);
+            jobId = jsonReadInteger(&json);
         }
         else
         {
@@ -195,16 +195,27 @@ static u32 testStubFindCopyJob(i64 jobId)
 static RcloneRpcResult testStubRpc(char* method, char* input)
 {
     g_RcloneStub.replyStack.used = 0;
-    RcloneRpcResult result = {.status = 200};
+    RcloneRpcResult result =
+    {
+        .status = RC_STATUS_OK,
+    };
     MemoryStack* stack = &g_RcloneStub.replyStack;
     JsonReader json =
     {
         .at = (u8*)input,
         .end = (u8*)input + strlen(input),
     };
+    b32 isJobCall = !strcmp(method, "job/status") || !strcmp(method, "job/stop");
+    i64 jobId = 0;
+    if (isJobCall)
+    {
+        jobId = testStubReadJobId(input);
+    }
+    u32 copyIndex = testStubFindCopyJob(jobId);
+
     if (!strcmp(method, "config/setpath") || !strcmp(method, "options/set"))
     {
-        result.output = testStubPrintf("{}");
+        result.output = testStubPrintReply("{}");
     }
     else if (!strcmp(method, "operations/list"))
     {
@@ -215,7 +226,7 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
             if (jsonKeyIs(key, "remote"))
             {
                 MemoryStackMark mark = mmStackGetMark(stack);
-                Str8 remote = utf8FromStr32(stack, jsonString(stack, &json));
+                Str8 remote = utf8FromStr32(stack, jsonReadString(stack, &json));
                 stbsp_snprintf(g_RcloneStub.remote, sizeof(g_RcloneStub.remote), "%.*s", (int)remote.size, (char*)remote.data);
                 mmStackRewind(stack, mark);
             }
@@ -233,7 +244,7 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
             g_RcloneStub.remoteTreeJobId = g_RcloneStub.lastJobId;
             stbsp_snprintf(g_RcloneStub.lastRemoteTreeInput, sizeof(g_RcloneStub.lastRemoteTreeInput), "%s", input);
         }
-        result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
+        result.output = testStubPrintReply("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
     }
     else if (!strcmp(method, "operations/stat"))
     {
@@ -242,14 +253,14 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         g_RcloneStub.runningJobId = g_RcloneStub.lastJobId;
         g_RcloneStub.statJobId = g_RcloneStub.lastJobId;
         g_RcloneStub.pollsLeft = g_RcloneStub.unfinishedPollCount;
-        result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
+        result.output = testStubPrintReply("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
     }
     else if (!strcmp(method, "operations/mkdir"))
     {
         uptr usedSize = strlen(g_RcloneStub.mkdirInputs);
         stbsp_snprintf(g_RcloneStub.mkdirInputs + usedSize, (int)(sizeof(g_RcloneStub.mkdirInputs) - usedSize), "%s\n", input);
-        result.status = g_RcloneStub.mkdirError ? 500 : 200;
-        result.output = testStubPrintf("{\"error\": \"%s\"}", g_RcloneStub.mkdirError ? g_RcloneStub.mkdirError : "");
+        result.status = g_RcloneStub.mkdirError ? 500 : RC_STATUS_OK;
+        result.output = testStubPrintReply("{\"error\": \"%s\"}", g_RcloneStub.mkdirError ? g_RcloneStub.mkdirError : "");
     }
     else if (!strcmp(method, "operations/copyfile"))
     {
@@ -260,55 +271,52 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         g_RcloneStub.copyPollsLeft[g_RcloneStub.copyJobCount] = g_RcloneStub.copyUnfinishedPollCount;
         g_RcloneStub.copyJobCount += 1;
         g_RcloneStub.runningCopyCount += 1;
-        result.output = testStubPrintf("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
+        result.output = testStubPrintReply("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
     }
     else if (!strcmp(method, "core/stats") || !strcmp(method, "core/stats-delete"))
     {
-        i64 jobId = 0;
         Str8 key = {0};
         while (jsonNextMember(&json, &key))
         {
             MemoryStackMark mark = mmStackGetMark(stack);
-            Str8 group = utf8FromStr32(stack, jsonString(stack, &json));
+            Str8 group = utf8FromStr32(stack, jsonReadString(stack, &json));
             if (jsonKeyIs(key, "group") && group.size > 4 && !memcmp(group.data, "job/", 4))
             {
                 jobId = strtoll((char*)group.data + 4, 0, 10);
             }
             mmStackRewind(stack, mark);
         }
-        u32 copyIndex = testStubFindCopyJob(jobId);
+        copyIndex = testStubFindCopyJob(jobId);
         if (copyIndex == g_RcloneStub.copyJobCount)
         {
             result.status = 500;
-            result.output = testStubPrintf("{\"error\": \"no such group\"}");
+            result.output = testStubPrintReply("{\"error\": \"no such group\"}");
         }
         else if (!strcmp(method, "core/stats-delete"))
         {
             g_RcloneStub.deletedStatsCount += 1;
-            result.output = testStubPrintf("{}");
+            result.output = testStubPrintReply("{}");
         }
         else
         {
             u32 pollsDone = g_RcloneStub.copyUnfinishedPollCount - g_RcloneStub.copyPollsLeft[copyIndex];
-            result.output = testStubPrintf("{\"bytes\": %u, \"speed\": 1536.75, \"transfers\": 0}", pollsDone * TEST_STUB_COPY_STEP);
+            result.output = testStubPrintReply("{\"bytes\": %u, \"speed\": 1536.75, \"transfers\": 0}", pollsDone * TEST_STUB_COPY_STEP);
         }
     }
-    else if ((!strcmp(method, "job/status") || !strcmp(method, "job/stop")) && testStubFindCopyJob(testStubReadJobId(input)) < g_RcloneStub.copyJobCount)
+    else if (isJobCall && copyIndex < g_RcloneStub.copyJobCount)
     {
-        u32 copyIndex = testStubFindCopyJob(testStubReadJobId(input));
-        i64 jobId = g_RcloneStub.copyJobIds[copyIndex];
         if (!strcmp(method, "job/stop"))
         {
             g_RcloneStub.stoppedJobId = jobId;
             // NOTE: Like rclone: it answers at once and the job finishes with an error a little later.
             g_RcloneStub.isCopyStopped[copyIndex] = 1;
             g_RcloneStub.copyPollsLeft[copyIndex] = 1;
-            result.output = testStubPrintf("{}");
+            result.output = testStubPrintReply("{}");
         }
         else if (g_RcloneStub.copyPollsLeft[copyIndex])
         {
             g_RcloneStub.copyPollsLeft[copyIndex] -= 1;
-            result.output = testStubPrintf("{\"finished\": false, \"id\": %lld}", (long long)jobId);
+            result.output = testStubPrintReply("{\"finished\": false, \"id\": %lld}", (long long)jobId);
         }
         else
         {
@@ -320,65 +328,53 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
             }
             b32 didStop = g_RcloneStub.isCopyStopped[copyIndex] && !g_RcloneStub.isStopTooLate;
             const char* error = didStop ? "context canceled" : g_RcloneStub.copyError;
-            result.output = testStubPrintf("{\"finished\": true, \"success\": %s, \"error\": \"%s\", \"output\": {}}",
+            result.output = testStubPrintReply("{\"finished\": true, \"success\": %s, \"error\": \"%s\", \"output\": {}}",
                 error ? "false" : "true", error ? error : "");
         }
     }
-    else if (!strcmp(method, "job/status") || !strcmp(method, "job/stop"))
+    else if (isJobCall)
     {
-        i64 jobId = 0;
-        Str8 key = {0};
-        while (jsonNextMember(&json, &key))
-        {
-            if (jsonKeyIs(key, "jobid"))
-            {
-                jobId = jsonInteger(&json);
-            }
-            else
-            {
-                jsonSkipValue(&json);
-            }
-        }
         if (jobId != g_RcloneStub.runningJobId && jobId != g_RcloneStub.remoteTreeJobId)
         {
             result.status = 500;
-            result.output = testStubPrintf("{\"error\": \"job not found\"}");
+            result.output = testStubPrintReply("{\"error\": \"job not found\"}");
         }
         else if (!strcmp(method, "job/stop"))
         {
             g_RcloneStub.stoppedJobId = jobId;
             g_RcloneStub.runningJobId = 0;
-            result.output = testStubPrintf("{}");
+            result.output = testStubPrintReply("{}");
         }
         else if (g_RcloneStub.pollsLeft)
         {
             g_RcloneStub.pollsLeft -= 1;
-            result.output = testStubPrintf("{\"finished\": false, \"id\": %lld}", (long long)jobId);
+            result.output = testStubPrintReply("{\"finished\": false, \"id\": %lld}", (long long)jobId);
         }
         else if (g_RcloneStub.error)
         {
-            result.output = testStubPrintf("{\"finished\": true, \"success\": false, \"error\": \"%s\", \"output\": {}}",
+            result.output = testStubPrintReply("{\"finished\": true, \"success\": false, \"error\": \"%s\", \"output\": {}}",
                 g_RcloneStub.error);
         }
         else if (jobId == g_RcloneStub.statJobId)
         {
-            result.output = testStubPrintf("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"item\": %s}}",
+            result.output = testStubPrintReply("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"item\": %s}}",
                 g_RcloneStub.statItem ? g_RcloneStub.statItem : "null");
         }
         else if (g_RcloneStub.isTreeListing)
         {
-            const char* tree = jobId == g_RcloneStub.remoteTreeJobId && g_RcloneStub.remoteTree ? g_RcloneStub.remoteTree : g_RcloneStub.tree;
-            result.output = testStubPrintf("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"list\": [%s]}}", tree);
+            b32 isRemoteTree = jobId == g_RcloneStub.remoteTreeJobId && g_RcloneStub.remoteTree;
+            const char* tree = isRemoteTree ? g_RcloneStub.remoteTree : g_RcloneStub.tree;
+            result.output = testStubPrintReply("{\"finished\": true, \"success\": true, \"error\": \"\", \"output\": {\"list\": [%s]}}", tree);
         }
         else
         {
-            result.output = testStubListing();
+            result.output = testStubPrintListing();
         }
     }
     else
     {
         result.status = 404;
-        result.output = testStubPrintf("{\"error\": \"couldn't find method\"}");
+        result.output = testStubPrintReply("{\"error\": \"couldn't find method\"}");
     }
     return result;
 }
@@ -388,7 +384,7 @@ static void testUseRcloneStub(void)
     MemoryStack replyStack = g_RcloneStub.replyStack;
     memset(&g_RcloneStub, 0, sizeof(g_RcloneStub));
     g_RcloneStub.replyStack = replyStack.memory ? replyStack : mmStackReserve(Megabytes(8));
-    // NOTE: Commit it all, so testStubPrintf can write past used.
+    // NOTE: Commit it all, so testStubPrintReply can write past used.
     mmStackPush(&g_RcloneStub.replyStack, g_RcloneStub.replyStack.size);
     g_RcloneStub.replyStack.used = 0;
     static const RcloneLibrary stub =
@@ -444,7 +440,8 @@ static RemoteListDirResult testFinishListing(RemoteFileSource* source)
 Test(RemoteFileSourceLists)
 {
     TestRemote remote = {0};
-    testCreateRemote(&remote, mmStackReserve(Megabytes(16)));
+    MemoryStack stack = mmStackReserve(Megabytes(16));
+    testCreateRemote(&remote, stack);
     g_RcloneStub.unfinishedPollCount = 2;
     remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
     // NOTE: The fs is the connection's settings, JSON-escaped; the path goes as the remote.
@@ -466,7 +463,7 @@ Test(RemoteFileSourceLists)
     Expect(str32Equals(listing->childDirNames[2], Str32Lit("fake-bucket/huge")));
     Expect(str32Equals(listing->files[0].key, Str32Lit("fake-bucket/a&b.txt")));
     ExpectEq(listing->files[0].size, 5);
-    ExpectEq(listing->files[0].modifiedTime, TEST_STUB_MODIFIED_TIME);
+    ExpectEq(listing->files[0].modifiedTimeSeconds, TEST_STUB_MODIFIED_TIME);
     Expect(str32Equals(listing->files[1].key, Str32Lit("fake-bucket/B.txt")));
     ExpectEq(listing->files[1].size, 2000);
     Expect(str32Equals(listing->files[2].key, Str32Lit("fake-bucket/empty.txt")));
@@ -485,7 +482,8 @@ Test(RemoteFileSourceLists)
 Test(RemoteFileSourceListsBuckets)
 {
     TestRemote remote = {0};
-    testCreateRemote(&remote, mmStackReserve(Megabytes(16)));
+    MemoryStack stack = mmStackReserve(Megabytes(16));
+    testCreateRemote(&remote, stack);
     remoteStartListDir(&remote.source, Str32Lit(""));
     RemoteListDirResult result = testFinishListing(&remote.source);
     Require(result.listing.childDirCount == 2);
@@ -498,7 +496,8 @@ Test(RemoteFileSourceListsBuckets)
 Test(RemoteFileSourceListError)
 {
     TestRemote remote = {0};
-    testCreateRemote(&remote, mmStackReserve(Megabytes(16)));
+    MemoryStack stack = mmStackReserve(Megabytes(16));
+    testCreateRemote(&remote, stack);
     g_RcloneStub.error = "AccessDenied: Access Denied";
     remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
     RemoteListDirResult result = testFinishListing(&remote.source);
@@ -520,7 +519,8 @@ Test(RemoteFileSourceListError)
 Test(RemoteFileSourceCancel)
 {
     TestRemote remote = {0};
-    testCreateRemote(&remote, mmStackReserve(Megabytes(16)));
+    MemoryStack stack = mmStackReserve(Megabytes(16));
+    testCreateRemote(&remote, stack);
     g_RcloneStub.unfinishedPollCount = 1;
     remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
     i64 firstJobId = g_RcloneStub.runningJobId;
@@ -541,4 +541,5 @@ Test(RemoteFileSourceCancel)
     ExpectEq(g_RcloneStub.stoppedJobId, secondJobId);
     testFreeRemote(&remote);
 }
+
 #undef MM_SCOPE_NAME

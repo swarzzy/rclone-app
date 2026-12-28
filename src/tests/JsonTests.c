@@ -1,6 +1,6 @@
 // The JSON reader (Json.c).
 
-static JsonReader testJson(const char* text)
+static JsonReader testMakeJson(const char* text)
 {
     JsonReader json =
     {
@@ -12,76 +12,76 @@ static JsonReader testJson(const char* text)
 
 Test(JsonPeekAcceptExpect)
 {
-    JsonReader json = testJson(" \t\r\n[ \t] \r\n");
+    JsonReader json = testMakeJson(" \t\r\n[ \t] \r\n");
     const u8* start = json.at;
     ExpectEq(jsonPeek(&json), '[');
     ExpectEq(json.at - start, 4);
     Expect(!jsonAccept(&json, '{'));
-    Expect(!json.failed);
+    Expect(!json.hasFailed);
     ExpectEq(jsonPeek(&json), '[');
     Expect(jsonAccept(&json, '['));
     jsonExpect(&json, ']');
     ExpectEq(jsonPeek(&json), 0);
     Expect(!jsonAccept(&json, ','));
-    Expect(!json.failed && json.at == json.end);
+    Expect(!json.hasFailed && json.at == json.end);
 }
 
 Test(JsonFailureStopsIteration)
 {
-    JsonReader json = testJson(", \"more\": [1, 2]}");
+    JsonReader json = testMakeJson(", \"more\": [1, 2]}");
     jsonExpect(&json, ':');
-    Expect(json.failed && json.at == json.end);
+    Expect(json.hasFailed && json.at == json.end);
     Str8 key = {0};
     Expect(!jsonNextMember(&json, &key));
     Expect(!jsonNextItem(&json));
     ExpectEq(jsonPeek(&json), 0);
-    Expect(json.failed && json.at == json.end);
+    Expect(json.hasFailed && json.at == json.end);
 }
 
 Test(JsonEmptyContainers)
 {
-    JsonReader json = testJson("[ { \t}, [\n] ]");
+    JsonReader json = testMakeJson("[ { \t}, [\n] ]");
     Str8 key = {0};
     Require(jsonNextItem(&json));
     Expect(!jsonNextMember(&json, &key));
     Require(jsonNextItem(&json));
     Expect(!jsonNextItem(&json));
     Expect(!jsonNextItem(&json));
-    Expect(!json.failed && json.at == json.end);
+    Expect(!json.hasFailed && json.at == json.end);
 }
 
 Test(JsonMemberOrder)
 {
-    JsonReader json = testJson("[{\"a\":1, \"ab\":2}, { \"ab\" : 2, \"a\" : 1 }]");
+    JsonReader json = testMakeJson("[{\"a\":1, \"ab\":2}, { \"ab\" : 2, \"a\" : 1 }]");
     for (u32 i = 0; i < 2; i += 1)
     {
         Require(jsonNextItem(&json));
         Str8 key = {0};
-        i64 a = 0;
-        i64 ab = 0;
+        i64 valueOfA = 0;
+        i64 valueOfAb = 0;
         while (jsonNextMember(&json, &key))
         {
             if (jsonKeyIs(key, "a"))
             {
-                a = jsonInteger(&json);
+                valueOfA = jsonReadInteger(&json);
             }
             else
             {
                 Expect(jsonKeyIs(key, "ab"));
-                ab = jsonInteger(&json);
+                valueOfAb = jsonReadInteger(&json);
             }
         }
-        ExpectEq(a, 1);
-        ExpectEq(ab, 2);
+        ExpectEq(valueOfA, 1);
+        ExpectEq(valueOfAb, 2);
     }
     Expect(!jsonNextItem(&json));
-    Expect(!json.failed && json.at == json.end);
+    Expect(!json.hasFailed && json.at == json.end);
 }
 
 Test(JsonRawKeys)
 {
     // NOTE: Field names are compared in place, with escapes still in the reply.
-    JsonReader json = testJson("{\"A\\\"\\u0062\":0, \"\":1}");
+    JsonReader json = testMakeJson("{\"A\\\"\\u0062\":0, \"\":1}");
     Str8 key = {0};
     Require(jsonNextMember(&json, &key));
     Expect(jsonKeyIs(key, "A\\\"\\u0062"));
@@ -92,7 +92,7 @@ Test(JsonRawKeys)
     Expect(jsonKeyIs(key, ""));
     jsonSkipValue(&json);
     Expect(!jsonNextMember(&json, &key));
-    Expect(!json.failed && json.at == json.end);
+    Expect(!json.hasFailed && json.at == json.end);
 }
 
 Test(JsonSkipValues)
@@ -106,9 +106,9 @@ Test(JsonSkipValues)
     };
     for (uptr i = 0; i < ArrayCount(values); i += 1)
     {
-        JsonReader json = testJson(values[i]);
+        JsonReader json = testMakeJson(values[i]);
         jsonSkipValue(&json);
-        Expect(!json.failed);
+        Expect(!json.hasFailed);
         ExpectEq(jsonPeek(&json), ',');
     }
 }
@@ -116,7 +116,7 @@ Test(JsonSkipValues)
 Test(JsonSkipNested)
 {
     // NOTE: The unmatched brackets inside the string must not end any of the arrays.
-    JsonReader json = testJson("{\"skip\":[[[[[[[[{\"more\":[[[[[[[["
+    JsonReader json = testMakeJson("{\"skip\":[[[[[[[[{\"more\":[[[[[[[["
                                "\"a\\\" ]]}\", null"
                                "]]]]]]]]}]]]]]]]], \"keep\":7}");
     Str8 key = {0};
@@ -124,110 +124,110 @@ Test(JsonSkipNested)
     jsonSkipValue(&json);
     Require(jsonNextMember(&json, &key));
     Expect(jsonKeyIs(key, "keep"));
-    ExpectEq(jsonInteger(&json), 7);
+    ExpectEq(jsonReadInteger(&json), 7);
     Expect(!jsonNextMember(&json, &key));
-    Expect(!json.failed && json.at == json.end);
+    Expect(!json.hasFailed && json.at == json.end);
 }
 
 Test(JsonBool)
 {
-    JsonReader json = testJson("[ \ntrue, false ]");
+    JsonReader json = testMakeJson("[ \ntrue, false ]");
     Require(jsonNextItem(&json));
-    Expect(jsonBool(&json));
+    Expect(jsonReadBool(&json));
     Require(jsonNextItem(&json));
-    Expect(!jsonBool(&json));
+    Expect(!jsonReadBool(&json));
     Expect(!jsonNextItem(&json));
-    Expect(!json.failed && json.at == json.end);
+    Expect(!json.hasFailed && json.at == json.end);
 }
 
 Test(JsonBadBool)
 {
-    JsonReader json = testJson("trueish, false");
-    Expect(!jsonBool(&json));
-    Expect(json.failed && json.at == json.end);
+    JsonReader json = testMakeJson("trueish, false");
+    Expect(!jsonReadBool(&json));
+    Expect(json.hasFailed && json.at == json.end);
 
-    json = testJson("fals");
-    Expect(!jsonBool(&json));
-    Expect(json.failed && json.at == json.end);
+    json = testMakeJson("fals");
+    Expect(!jsonReadBool(&json));
+    Expect(json.hasFailed && json.at == json.end);
 }
 
 Test(JsonInteger)
 {
-    JsonReader json = testJson(" 0, -17, 5368709120, 9223372036854775807, -9223372036854775808");
-    ExpectEq(jsonInteger(&json), 0);
+    JsonReader json = testMakeJson(" 0, -17, 5368709120, 9223372036854775807, -9223372036854775808");
+    ExpectEq(jsonReadInteger(&json), 0);
     jsonExpect(&json, ',');
-    ExpectEq(jsonInteger(&json), -17);
+    ExpectEq(jsonReadInteger(&json), -17);
     jsonExpect(&json, ',');
-    ExpectEq(jsonInteger(&json), 5368709120ll);
+    ExpectEq(jsonReadInteger(&json), 5368709120ll);
     jsonExpect(&json, ',');
-    ExpectEq(jsonInteger(&json), INT64_MAX);
+    ExpectEq(jsonReadInteger(&json), INT64_MAX);
     jsonExpect(&json, ',');
-    ExpectEq(jsonInteger(&json), INT64_MIN);
-    Expect(!json.failed && json.at == json.end);
+    ExpectEq(jsonReadInteger(&json), INT64_MIN);
+    Expect(!json.hasFailed && json.at == json.end);
 }
 
 Test(JsonNumber)
 {
-    JsonReader json = testJson(" 0, -2.5, 1048576.25, 1.5e3");
-    Expect(jsonNumber(&json) == 0.0);
+    JsonReader json = testMakeJson(" 0, -2.5, 1048576.25, 1.5e3");
+    Expect(jsonReadNumber(&json) == 0.0);
     jsonExpect(&json, ',');
-    Expect(jsonNumber(&json) == -2.5);
+    Expect(jsonReadNumber(&json) == -2.5);
     jsonExpect(&json, ',');
-    Expect(jsonNumber(&json) == 1048576.25);
+    Expect(jsonReadNumber(&json) == 1048576.25);
     jsonExpect(&json, ',');
-    Expect(jsonNumber(&json) == 1500.0);
-    Expect(!json.failed && json.at == json.end);
+    Expect(jsonReadNumber(&json) == 1500.0);
+    Expect(!json.hasFailed && json.at == json.end);
 
-    static const char* const bad[] = {"", "x", "1.", "null", "1111111111111111111111111111111111111111111111111111111111111111"};
-    for (u32 i = 0; i < ArrayCount(bad); i += 1)
+    static const char* const invalidTexts[] = {"", "x", "1.", "null", "1111111111111111111111111111111111111111111111111111111111111111"};
+    for (u32 i = 0; i < ArrayCount(invalidTexts); i += 1)
     {
-        json = testJson(bad[i]);
-        jsonNumber(&json);
-        Expect(json.failed);
+        json = testMakeJson(invalidTexts[i]);
+        jsonReadNumber(&json);
+        Expect(json.hasFailed);
     }
 }
 
 Test(JsonBadInteger)
 {
-    const char* bad[] =
+    const char* invalidTexts[] =
     {
         "01", "-01", "1.5", "1e2", "-, 1", "- 1", "+1", "null",
         "9223372036854775808, 1", "-9223372036854775809", "18446744073709551616",
     };
-    for (uptr i = 0; i < ArrayCount(bad); i += 1)
+    for (uptr i = 0; i < ArrayCount(invalidTexts); i += 1)
     {
-        JsonReader json = testJson(bad[i]);
-        jsonInteger(&json);
-        Expect(json.failed && json.at == json.end);
+        JsonReader json = testMakeJson(invalidTexts[i]);
+        jsonReadInteger(&json);
+        Expect(json.hasFailed && json.at == json.end);
     }
 }
 
-static b32 testJsonString(const char* text, Str32 expected)
+static b32 testDoesJsonStringMatch(const char* text, Str32 expected)
 {
     u32 memory[64];
     MemoryStack stack = mmStackCreate(memory, sizeof(memory));
-    JsonReader json = testJson(text);
-    Str32 value = jsonString(&stack, &json);
-    return !json.failed && json.at == json.end && str32Equals(value, expected);
+    JsonReader json = testMakeJson(text);
+    Str32 value = jsonReadString(&stack, &json);
+    return !json.hasFailed && json.at == json.end && str32Equals(value, expected);
 }
 
 Test(JsonStringUtf8)
 {
-    Expect(testJsonString(" \"plain text\"", Str32Lit("plain text")));
-    Expect(testJsonString("\"a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z\"", Str32Lit("a\u00e9\u20ac\U0001f600z")));
+    Expect(testDoesJsonStringMatch(" \"plain text\"", Str32Lit("plain text")));
+    Expect(testDoesJsonStringMatch("\"a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z\"", Str32Lit("a\u00e9\u20ac\U0001f600z")));
 }
 
 Test(JsonStringEscapes)
 {
-    Expect(testJsonString("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"", Str32Lit("\"\\/\b\f\n\r\t")));
+    Expect(testDoesJsonStringMatch("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"", Str32Lit("\"\\/\b\f\n\r\t")));
     // NOTE: A decoded NUL must not cut the string short.
-    Expect(testJsonString("\"\\u0026\\u0000\\u00Fc\\u20ac\"", Str32Lit("&\0\u00fc\u20ac")));
+    Expect(testDoesJsonStringMatch("\"\\u0026\\u0000\\u00Fc\\u20ac\"", Str32Lit("&\0\u00fc\u20ac")));
 }
 
 Test(JsonStringSurrogates)
 {
-    Expect(testJsonString("\"\\uD800\\uDC00\\ud83d\\ude00\\uDBFF\\uDFFF\"", Str32Lit("\U00010000\U0001f600\U0010ffff")));
-    Expect(testJsonString("\"\xef\xbf\xbd\"", Str32Lit("\ufffd")));
+    Expect(testDoesJsonStringMatch("\"\\uD800\\uDC00\\ud83d\\ude00\\uDBFF\\uDFFF\"", Str32Lit("\U00010000\U0001f600\U0010ffff")));
+    Expect(testDoesJsonStringMatch("\"\xef\xbf\xbd\"", Str32Lit("\ufffd")));
 }
 
 Test(JsonEscape)
@@ -238,26 +238,26 @@ Test(JsonEscape)
     char* end = jsonEscape(buffer + 1, input.data, input.size);
     *end = '"';
     end[1] = 0;
-    Expect(testJsonString(buffer, Str32Lit("\0\n\t\x1f\\\"/\u00e9")));
+    Expect(testDoesJsonStringMatch(buffer, Str32Lit("\0\n\t\x1f\\\"/\u00e9")));
 }
 
 Test(JsonStringStackFull)
 {
     // NOTE: An empty string needs no space. The next one must fail even though it also returns size 0.
     MemoryStack stack = {0};
-    JsonReader json = testJson("[\"\", \"x\", 1]");
+    JsonReader json = testMakeJson("[\"\", \"x\", 1]");
     Require(jsonNextItem(&json));
-    ExpectEq(jsonString(&stack, &json).size, 0);
-    Expect(!json.failed);
+    ExpectEq(jsonReadString(&stack, &json).size, 0);
+    Expect(!json.hasFailed);
     Require(jsonNextItem(&json));
-    ExpectEq(jsonString(&stack, &json).size, 0);
-    Expect(json.failed && json.hasAllocationError && json.at == json.end);
+    ExpectEq(jsonReadString(&stack, &json).size, 0);
+    Expect(json.hasFailed && json.hasAllocationError && json.at == json.end);
     Expect(!jsonNextItem(&json));
 }
 
 Test(JsonBadEscapes)
 {
-    const char* bad[] =
+    const char* invalidTexts[] =
     {
         "\"a\\x\", 1", "\"\\u00g0\"", "\"\\u123\"", "\"\\ud800\\uZZZZ\"",
         // NOTE: Valid low-surrogate digits with each byte of the required \u prefix wrong in turn.
@@ -266,48 +266,48 @@ Test(JsonBadEscapes)
         "\"\\udbff\\udbff\"", "\"\\ud800\\ue000\"", "\"\\ud800\\uffff\"",
         "\"\\udc00\\ud800\"", "\"\\udfff\"", "\"\\U00000041\"",
     };
-    for (uptr i = 0; i < ArrayCount(bad); i += 1)
+    for (uptr i = 0; i < ArrayCount(invalidTexts); i += 1)
     {
         u32 memory[32];
         MemoryStack stack = mmStackCreate(memory, sizeof(memory));
-        JsonReader json = testJson(bad[i]);
+        JsonReader json = testMakeJson(invalidTexts[i]);
         JsonReader skipped = json;
         jsonSkipValue(&skipped);
-        Expect(skipped.failed && skipped.at == skipped.end);
+        Expect(skipped.hasFailed && skipped.at == skipped.end);
 
-        ExpectEq(jsonString(&stack, &json).size, 0);
-        Expect(json.failed && json.at == json.end);
+        ExpectEq(jsonReadString(&stack, &json).size, 0);
+        Expect(json.hasFailed && json.at == json.end);
     }
 }
 
 Test(JsonBadContainers)
 {
-    const char* bad[] =
+    const char* invalidTexts[] =
     {
         "{\"a\" 1}", "{\"a\":1 \"b\":2}", "{\"a\":1,}", "{\"a\":}", "{a:1}",
         "[1 2]", "[1,]", "[,1]", "[1,,2]", "[1}", "[{\"a\":2]",
     };
-    for (uptr i = 0; i < ArrayCount(bad); i += 1)
+    for (uptr i = 0; i < ArrayCount(invalidTexts); i += 1)
     {
-        JsonReader json = testJson(bad[i]);
+        JsonReader json = testMakeJson(invalidTexts[i]);
         jsonSkipValue(&json);
-        Expect(json.failed && json.at == json.end);
+        Expect(json.hasFailed && json.at == json.end);
     }
 }
 
 Test(JsonJunk)
 {
     // NOTE: The caller checks for leftover bytes after the reply.
-    JsonReader json = testJson("{} \n junk");
+    JsonReader json = testMakeJson("{} \n junk");
     jsonSkipValue(&json);
-    Expect(!json.failed);
+    Expect(!json.hasFailed);
     ExpectEq(jsonPeek(&json), 'j');
     jsonSkipValue(&json);
-    Expect(json.failed && json.at == json.end);
+    Expect(json.hasFailed && json.at == json.end);
 
-    json = testJson("[1junk, false]");
+    json = testMakeJson("[1junk, false]");
     jsonSkipValue(&json);
-    Expect(json.failed && json.at == json.end);
+    Expect(json.hasFailed && json.at == json.end);
 }
 
 Test(JsonTruncatedReply)
@@ -330,21 +330,21 @@ Test(JsonTruncatedReply)
         };
         JsonReader skipped = json;
         jsonSkipValue(&skipped);
-        ExpectEq(skipped.failed != 0, size < reply.size);
+        ExpectEq(skipped.hasFailed != 0, size < reply.size);
         Expect(skipped.at == end);
 
         u32 memory[32];
         MemoryStack stack = mmStackCreate(memory, sizeof(memory));
         jsonExpect(&json, '[');
-        jsonBool(&json);
+        jsonReadBool(&json);
         jsonExpect(&json, ',');
-        jsonInteger(&json);
+        jsonReadInteger(&json);
         jsonExpect(&json, ',');
-        jsonString(&stack, &json);
+        jsonReadString(&stack, &json);
         jsonExpect(&json, ',');
         jsonSkipValue(&json);
         jsonExpect(&json, ']');
-        ExpectEq(json.failed != 0, size < reply.size);
+        ExpectEq(json.hasFailed != 0, size < reply.size);
         Expect(json.at == end);
     }
     sysFreePages(input.memory);
@@ -352,7 +352,7 @@ Test(JsonTruncatedReply)
 
 Test(JsonInvalidValues)
 {
-    const char* bad[] =
+    const char* invalidTexts[] =
     {
         "", " \r\n\t", "\v0", "\f1", "TRUE", "truE", "falsE", "nulL", "nullx", "false0",
         "--1", "0x1", "0.e0", "1.2.3", "1e++2", "1e+-1", "1e 2", "1e2e3", "1e2.0",
@@ -362,16 +362,16 @@ Test(JsonInvalidValues)
         "{\"\xed\xa0\x80\":1}", "\"\xe2\x82\\n\"", "\"\xf0\x90\x80\"",
         "\"\x80\"", "\"\\ud800\"", "\"\\udc00\"", "truefalse", "nul", "NaN", "Infinity",
     };
-    for (uptr i = 0; i < ArrayCount(bad); i += 1)
+    for (uptr i = 0; i < ArrayCount(invalidTexts); i += 1)
     {
-        JsonReader json = testJson(bad[i]);
+        JsonReader json = testMakeJson(invalidTexts[i]);
         jsonSkipValue(&json);
-        Expect(json.failed && json.at == json.end);
+        Expect(json.hasFailed && json.at == json.end);
     }
 
-    JsonReader json = testJson("null");
-    jsonBool(&json);
-    Expect(json.failed);
+    JsonReader json = testMakeJson("null");
+    jsonReadBool(&json);
+    Expect(json.hasFailed);
 }
 
 Test(JsonDepthLimit)
@@ -400,11 +400,11 @@ Test(JsonDepthLimit)
         }
         *at = 0;
 
-        JsonReader json = testJson(nested);
+        JsonReader json = testMakeJson(nested);
         jsonSkipValue(&json);
-        ExpectEq(json.failed != 0, depth > JSON_MAX_DEPTH);
+        ExpectEq(json.hasFailed != 0, depth > JSON_MAX_DEPTH);
         Expect(json.at == json.end);
-        if (!json.failed)
+        if (!json.hasFailed)
         {
             ExpectEq(json.depth, 0);
         }
@@ -414,21 +414,21 @@ Test(JsonDepthLimit)
 Test(JsonEmbeddedNul)
 {
     // NOTE: strlen would silently cut these inputs before the offending byte.
-    Str8 bad[] =
+    Str8 invalidTexts[] =
     {
         Str8Lit("0\0"), Str8Lit("true\0,"), Str8Lit("nu\0l"), Str8Lit("\"\0\""),
         Str8Lit("\"\\\0\""), Str8Lit("\"\\u00\0a\""), Str8Lit("{\"a\0b\":1}"),
         Str8Lit("[1,\0]"), Str8Lit("{\"x\":null\0}"),
     };
-    for (uptr i = 0; i < ArrayCount(bad); i += 1)
+    for (uptr i = 0; i < ArrayCount(invalidTexts); i += 1)
     {
         JsonReader json =
         {
-            .at = bad[i].data,
-            .end = bad[i].data + bad[i].size,
+            .at = invalidTexts[i].data,
+            .end = invalidTexts[i].data + invalidTexts[i].size,
         };
         jsonSkipValue(&json);
-        Expect(json.failed && json.at == json.end);
+        Expect(json.hasFailed && json.at == json.end);
     }
 }
 
@@ -445,7 +445,7 @@ Test(JsonControlBytes)
             .end = raw + sizeof(raw),
         };
         jsonSkipValue(&json);
-        Expect(json.failed && json.at == json.end);
+        Expect(json.hasFailed && json.at == json.end);
     }
 
     char buffer[sizeof(controls) * JSON_ESCAPED_MAX + 2];
@@ -460,8 +460,8 @@ Test(JsonControlBytes)
     };
     u32 memory[sizeof(buffer)];
     MemoryStack stack = mmStackCreate(memory, sizeof(memory));
-    Str32 value = jsonString(&stack, &json);
-    Require(!json.failed && json.at == json.end && value.size == ArrayCount(controls));
+    Str32 value = jsonReadString(&stack, &json);
+    Require(!json.hasFailed && json.at == json.end && value.size == ArrayCount(controls));
     for (u32 i = 0; i < value.size; i += 1)
     {
         ExpectEq(value.data[i], i);
@@ -476,18 +476,18 @@ Test(JsonUtf8Boundaries)
         .data = codepoints,
         .size = ArrayCount(codepoints),
     };
-    Expect(testJsonString("\"\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\"", expected));
-    Expect(testJsonString("\"\xee\x80\x80\xef\xbf\xbf\"", Str32Lit("\ue000\uffff")));
-    Expect(testJsonString("\"\xf0\x90\x80\x80\xf4\x8f\xbf\xbf\"", Str32Lit("\U00010000\U0010ffff")));
-    Expect(testJsonString("\"\\ud7ff\\ue000\\uffff\"", Str32Lit("\ud7ff\ue000\uffff")));
+    Expect(testDoesJsonStringMatch("\"\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\"", expected));
+    Expect(testDoesJsonStringMatch("\"\xee\x80\x80\xef\xbf\xbf\"", Str32Lit("\ue000\uffff")));
+    Expect(testDoesJsonStringMatch("\"\xf0\x90\x80\x80\xf4\x8f\xbf\xbf\"", Str32Lit("\U00010000\U0010ffff")));
+    Expect(testDoesJsonStringMatch("\"\\ud7ff\\ue000\\uffff\"", Str32Lit("\ud7ff\ue000\uffff")));
 
     // NOTE: A non-ASCII byte on its own is either illegal or a truncated sequence.
     for (u32 byte = 0x80; byte <= 0xFF; byte += 1)
     {
         char text[] = {'"', (char)byte, '"', 0};
-        JsonReader json = testJson(text);
+        JsonReader json = testMakeJson(text);
         jsonSkipValue(&json);
-        Expect(json.failed && json.at == json.end);
+        Expect(json.hasFailed && json.at == json.end);
     }
 
     // NOTE: Unicode table 3-7. Vary every continuation byte, including the restricted second bytes
@@ -508,11 +508,11 @@ Test(JsonUtf8Boundaries)
         uptr size = lead < 0xE0 ? 2 : (lead < 0xF0 ? 3 : 4);
         for (uptr position = 1; position < size; position += 1)
         {
-            u32 low = sequences[i][position];
-            u32 high = 0xBF;
+            u32 lowestByte = sequences[i][position];
+            u32 highestByte = 0xBF;
             if (position == 1 && (lead == 0xED || lead == 0xF4))
             {
-                high = lead == 0xED ? 0x9F : 0x8F;
+                highestByte = lead == 0xED ? 0x9F : 0x8F;
             }
 
             u8 text[UTF8_MAX_BYTES + 2];
@@ -529,15 +529,15 @@ Test(JsonUtf8Boundaries)
                 };
                 JsonReader skipped = json;
                 jsonSkipValue(&skipped);
-                b32 invalid = byte < low || byte > high;
-                ExpectEq(skipped.failed != 0, invalid);
+                b32 isInvalid = byte < lowestByte || byte > highestByte;
+                ExpectEq(skipped.hasFailed != 0, isInvalid);
                 Expect(skipped.at == skipped.end);
 
                 u32 memory[UTF8_MAX_BYTES];
                 MemoryStack stack = mmStackCreate(memory, sizeof(memory));
-                Str32 value = jsonString(&stack, &json);
-                ExpectEq(json.failed != 0, invalid);
-                ExpectEq(value.size, !invalid);
+                Str32 value = jsonReadString(&stack, &json);
+                ExpectEq(json.hasFailed != 0, isInvalid);
+                ExpectEq(value.size, !isInvalid);
                 Expect(json.at == json.end);
             }
         }

@@ -1,51 +1,51 @@
 #include "Input.h"
 
-void inpButton(ButtonState* button, b32 down)
+void inpSetButton(ButtonState* button, b32 isDown)
 {
-    if (down)
+    if (isDown)
     {
         button->pressCount += 1;
-        if (button->down)
+        if (button->isDown)
         {
             button->repeatCount += 1;
         }
     }
-    else if (button->down)
+    else if (button->isDown)
     {
         // NOTE: An up without a down (the key went down before we had focus) is not a release.
         button->releaseCount += 1;
     }
-    button->down = down;
+    button->isDown = isDown;
 }
 
 void inpReleaseAll(SysInput* input)
 {
     for (u32 i = 0; i < ArrayCount(input->keys); i += 1)
     {
-        inpButton(&input->keys[i], 0);
+        inpSetButton(&input->keys[i], 0);
     }
     for (u32 i = 0; i < ArrayCount(input->mouseButtons); i += 1)
     {
-        inpButton(&input->mouseButtons[i], 0);
+        inpSetButton(&input->mouseButtons[i], 0);
     }
 }
 
-void inpChar16(SysInput* input, u16* pendingHigh, u32 c)
+void inpAddChar16(SysInput* input, u16* pendingHigh, u32 unit)
 {
-    if (c >= 0xD800 && c <= 0xDBFF)
+    if (unit >= 0xD800 && unit <= 0xDBFF)
     {
-        *pendingHigh = (u16)c;
+        *pendingHigh = (u16)unit;
         return;
     }
 
-    u32 codepoint = c;
-    if (c >= 0xDC00 && c <= 0xDFFF)
+    u32 codepoint = unit;
+    if (unit >= 0xDC00 && unit <= 0xDFFF)
     {
         if (!*pendingHigh)
         {
             return; // NOTE: A low half without a high half is garbage; drop it.
         }
-        codepoint = 0x10000 + (((u32)*pendingHigh - 0xD800) << 10) + (c - 0xDC00);
+        codepoint = 0x10000 + (((u32)*pendingHigh - 0xD800) << 10) + (unit - 0xDC00);
     }
     // NOTE: A high half followed by anything but a low half is dropped too.
     *pendingHigh = 0;
@@ -55,12 +55,12 @@ void inpChar16(SysInput* input, u16* pendingHigh, u32 c)
         return;
     }
 
-    if (input->textSize == ArrayCount(input->text))
+    if (input->textLength == ArrayCount(input->text))
     {
         return;
     }
-    input->text[input->textSize] = codepoint;
-    input->textSize += 1;
+    input->text[input->textLength] = codepoint;
+    input->textLength += 1;
 }
 
 void inpEndUpdate(SysInput* input)
@@ -79,12 +79,12 @@ void inpEndUpdate(SysInput* input)
     }
     input->wheel = 0.0f;
     input->wheelX = 0.0f;
-    input->textSize = 0;
+    input->textLength = 0;
 }
 
 b32 sysGetKeyDown(const SysInput* input, Key key)
 {
-    return input->keys[key].down;
+    return input->keys[key].isDown;
 }
 
 b32 sysGetKeyPressed(const SysInput* input, Key key)

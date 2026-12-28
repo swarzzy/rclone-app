@@ -86,7 +86,7 @@ typedef struct SysFileInfo
     b32 doesExist; // NOTE: A file is there; a folder isn't one.
     b32 isFolder; // NOTE: A folder is there.
     uptr size; // NOTE: Bytes.
-    i64 modifiedTime; // NOTE: Unix time in 100 ns, as fine as NTFS keeps it.
+    i64 modifiedTime100ns; // NOTE: Unix time in 100 ns, as fine as NTFS keeps it.
 } SysFileInfo;
 
 // path is absolute, of any length. Zeroed when nothing is there. scratch is rewound.
@@ -146,10 +146,10 @@ typedef enum MouseButton
 } MouseButton;
 
 // The counts are the edges since the last update, so a press and release that both land between
-// two updates still show up: down = 0, pressCount = 1, releaseCount = 1.
+// two updates still show up: isDown = 0, pressCount = 1, releaseCount = 1.
 typedef struct ButtonState
 {
-    b32 down;
+    b32 isDown;
     u32 pressCount; // NOTE: Includes keyboard auto-repeat.
     u32 repeatCount; // NOTE: The auto-repeat presses among pressCount.
     u32 releaseCount;
@@ -170,12 +170,12 @@ typedef struct SysInput
     u32 windowWidth; // NOTE: Client-area size in pixels.
     u32 windowHeight;
     Vector2 mouse; // NOTE: Client-area pixels. Can be outside the window while a mouse button is held.
-    b32 mouseInWindow;
+    b32 isMouseInWindow;
     f32 wheel; // NOTE: In notches. Positive is away from the user.
     f32 wheelX; // NOTE: Positive is to the right.
     f32 dpiScale; // NOTE: 1.0 at 96 DPI. Sizes are physical pixels; the app scales its layout by this.
     u32 text[SYS_INPUT_TEXT_CHARS]; // NOTE: Typed text, UTF-32, control characters removed (they arrive as keys).
-    u32 textSize;
+    u32 textLength;
 } SysInput;
 
 // NOTE: Keys for app code (Input.c). Down: held now. Pressed: went down this update, auto-repeat not counted, for
@@ -183,7 +183,6 @@ typedef struct SysInput
 b32 sysGetKeyDown(const SysInput* input, Key key);
 b32 sysGetKeyPressed(const SysInput* input, Key key);
 u32 sysGetKeyPressCount(const SysInput* input, Key key);
-
 
 // A single writer, shared with readers. Open creates a missing file.
 typedef struct SysFile

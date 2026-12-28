@@ -16,6 +16,9 @@
 
 // NOTE: ResizeBuffers must get the same flags the swap chain was created with.
 #define SWAP_CHAIN_FLAGS DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+// NOTE: A guard against a hang if a wait ever goes unpaired with a Present; it never runs out normally.
+#define D3D11_FRAME_WAIT_TIMEOUT_MS 1000
+#define D3D11_CONSTANT_BUFFER_SIZE 16
 
 typedef struct D3D11State
 {
@@ -40,9 +43,9 @@ typedef struct D3D11State
     u32 width;
     u32 height;
     // NOTE: Set when a call fails because the device was removed (driver update, GPU reset, TDR, adapter unplugged).
-    b32 lost;
+    b32 isLost;
     // NOTE: Set by rLoseDevice: Present fails as if the GPU dropped, until the rebuild clears the whole state.
-    b32 presentFails;
+    b32 shouldPresentFail;
 } D3D11State;
 
 static D3D11State g_D3D11;
@@ -70,7 +73,8 @@ static b32 d3d11TryCreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverTyp
 #if BUILD_DEBUG
             // NOTE: Break on API misuse right where it happens; the debug layer prints the reason to the debugger output.
             ID3D11InfoQueue* infoQueue = NULL;
-            if (SUCCEEDED(ID3D11Device_QueryInterface(g_D3D11.device, &IID_ID3D11InfoQueue, (void**)&infoQueue)))
+            HRESULT queryResult = ID3D11Device_QueryInterface(g_D3D11.device, &IID_ID3D11InfoQueue, (void**)&infoQueue);
+            if (SUCCEEDED(queryResult))
             {
                 ID3D11InfoQueue_SetBreakOnSeverity(infoQueue, D3D11_MESSAGE_SEVERITY_CORRUPTION, TRUE);
                 ID3D11InfoQueue_SetBreakOnSeverity(infoQueue, D3D11_MESSAGE_SEVERITY_ERROR, TRUE);
@@ -95,28 +99,32 @@ static b32 d3d11CreateDevice(void)
     // NOTE: By default prefer the lowest-power GPU (integrated before discrete): a file sync UI gains nothing from a discrete GPU
     // but wakes it up and costs battery. A fresh factory each time also sees adapters that changed after a device loss.
     IDXGIFactory6* factory = NULL;
-    if (SUCCEEDED(CreateDXGIFactory1(&IID_IDXGIFactory6, (void**)&factory)))
+    HRESULT factoryResult = CreateDXGIFactory1(&IID_IDXGIFactory6, (void**)&factory);
+    if (SUCCEEDED(factoryResult))
     {
-        b32 created = 0;
+        b32 isCreated = 0;
         IDXGIAdapter1* adapter = NULL;
-        for (u32 i = 0; !created; i += 1)
+        for (u32 i = 0; !isCreated; i += 1)
         {
             // NOTE: Fails with DXGI_ERROR_NOT_FOUND past the last adapter.
-            if (FAILED(IDXGIFactory6_EnumAdapterByGpuPreference(factory, i, gpuPreference, &IID_IDXGIAdapter1, (void**)&adapter)))
+            HRESULT enumResult = IDXGIFactory6_EnumAdapterByGpuPreference(factory, i, gpuPreference, &IID_IDXGIAdapter1, (void**)&adapter);
+            if (FAILED(enumResult))
             {
                 break;
             }
+
             DXGI_ADAPTER_DESC1 desc = {0};
             IDXGIAdapter1_GetDesc1(adapter, &desc);
             if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
             {
                 // NOTE: With an explicit adapter the driver type must be UNKNOWN.
-                created = d3d11TryCreateDevice((IDXGIAdapter*)adapter, D3D_DRIVER_TYPE_UNKNOWN);
+                isCreated = d3d11TryCreateDevice((IDXGIAdapter*)adapter, D3D_DRIVER_TYPE_UNKNOWN);
             }
             IDXGIAdapter1_Release(adapter);
         }
+
         IDXGIFactory6_Release(factory);
-        if (created)
+        if (isCreated)
         {
             return 1;
         }
@@ -135,6 +143,7 @@ static b32 d3d11CreateSwapChain(HWND window)
     IDXGIFactory2* factory = NULL;
     Win32Call(ID3D11Device_QueryInterface(g_D3D11.device, &IID_IDXGIDevice, (void**)&dxgiDevice));
     Win32Call(IDXGIDevice_GetAdapter(dxgiDevice, &adapter));
+
     HRESULT result = IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory2, (void**)&factory);
     if (SUCCEEDED(result))
     {
@@ -173,11 +182,14 @@ static b32 d3d11CreateSwapChain(HWND window)
 static b32 d3d11CreatePipeline(void)
 {
     ID3D11Device* device = g_D3D11.device;
-    b32 ok = 1;
-    ok &= SUCCEEDED(ID3D11Device_CreateVertexShader(device, g_BasicVS, sizeof(g_BasicVS), NULL, &g_D3D11.vertexShader));
-    ok &= SUCCEEDED(ID3D11Device_CreatePixelShader(device, g_BasicPS, sizeof(g_BasicPS), NULL, &g_D3D11.pixelShader));
-    ok &= SUCCEEDED(ID3D11Device_CreatePixelShader(device, g_DistanceFieldPS, sizeof(g_DistanceFieldPS), NULL, &g_D3D11.distanceFieldPixelShader));
-    ok &= SUCCEEDED(ID3D11Device_CreatePixelShader(device, g_DistanceFieldOldPS, sizeof(g_DistanceFieldOldPS), NULL, &g_D3D11.oldDistanceFieldPixelShader));
+
+    b32 isCreated = 1;
+    isCreated &= SUCCEEDED(ID3D11Device_CreateVertexShader(device, g_BasicVS, sizeof(g_BasicVS), NULL, &g_D3D11.vertexShader));
+    isCreated &= SUCCEEDED(ID3D11Device_CreatePixelShader(device, g_BasicPS, sizeof(g_BasicPS), NULL, &g_D3D11.pixelShader));
+    isCreated &= SUCCEEDED(ID3D11Device_CreatePixelShader(device, g_DistanceFieldPS, sizeof(g_DistanceFieldPS), NULL,
+        &g_D3D11.distanceFieldPixelShader));
+    isCreated &= SUCCEEDED(ID3D11Device_CreatePixelShader(device, g_DistanceFieldOldPS, sizeof(g_DistanceFieldOldPS), NULL,
+        &g_D3D11.oldDistanceFieldPixelShader));
 
     D3D11_INPUT_ELEMENT_DESC layout[] =
     {
@@ -185,7 +197,8 @@ static b32 d3d11CreatePipeline(void)
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, (UINT)offsetof(DrawVertex, uv), D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, (UINT)offsetof(DrawVertex, color), D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
-    ok &= SUCCEEDED(ID3D11Device_CreateInputLayout(device, layout, (UINT)ArrayCount(layout), g_BasicVS, sizeof(g_BasicVS), &g_D3D11.inputLayout));
+    isCreated &= SUCCEEDED(ID3D11Device_CreateInputLayout(device, layout, (UINT)ArrayCount(layout), g_BasicVS,
+        sizeof(g_BasicVS), &g_D3D11.inputLayout));
 
     // NOTE: Sized for a full DrawList, so rSubmit never has to grow them.
     D3D11_BUFFER_DESC desc = {0};
@@ -194,22 +207,22 @@ static b32 d3d11CreatePipeline(void)
 
     desc.ByteWidth = (UINT)(sizeof(DrawVertex) * DRAW_MAX_VERTICES);
     desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-    ok &= SUCCEEDED(ID3D11Device_CreateBuffer(device, &desc, NULL, &g_D3D11.vertexBuffer));
+    isCreated &= SUCCEEDED(ID3D11Device_CreateBuffer(device, &desc, NULL, &g_D3D11.vertexBuffer));
 
     desc.ByteWidth = (UINT)(sizeof(u32) * DRAW_MAX_INDICES);
     desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
-    ok &= SUCCEEDED(ID3D11Device_CreateBuffer(device, &desc, NULL, &g_D3D11.indexBuffer));
+    isCreated &= SUCCEEDED(ID3D11Device_CreateBuffer(device, &desc, NULL, &g_D3D11.indexBuffer));
 
-    desc.ByteWidth = 16;
+    desc.ByteWidth = D3D11_CONSTANT_BUFFER_SIZE;
     desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    ok &= SUCCEEDED(ID3D11Device_CreateBuffer(device, &desc, NULL, &g_D3D11.constantBuffer));
+    isCreated &= SUCCEEDED(ID3D11Device_CreateBuffer(device, &desc, NULL, &g_D3D11.constantBuffer));
 
     D3D11_RASTERIZER_DESC rasterizer = {0};
     rasterizer.FillMode = D3D11_FILL_SOLID;
     rasterizer.CullMode = D3D11_CULL_NONE;
     rasterizer.DepthClipEnable = TRUE;
     rasterizer.ScissorEnable = TRUE;
-    ok &= SUCCEEDED(ID3D11Device_CreateRasterizerState(device, &rasterizer, &g_D3D11.rasterizerState));
+    isCreated &= SUCCEEDED(ID3D11Device_CreateRasterizerState(device, &rasterizer, &g_D3D11.rasterizerState));
 
     // NOTE: Straight (not premultiplied) alpha, which is what PNG gives.
     D3D11_BLEND_DESC blend = {0};
@@ -221,7 +234,7 @@ static b32 d3d11CreatePipeline(void)
     blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
     blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
     blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    ok &= SUCCEEDED(ID3D11Device_CreateBlendState(device, &blend, &g_D3D11.blendState));
+    isCreated &= SUCCEEDED(ID3D11Device_CreateBlendState(device, &blend, &g_D3D11.blendState));
 
     D3D11_SAMPLER_DESC sampler = {0};
     sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -230,8 +243,9 @@ static b32 d3d11CreatePipeline(void)
     sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
     sampler.MaxLOD = D3D11_FLOAT32_MAX;
-    ok &= SUCCEEDED(ID3D11Device_CreateSamplerState(device, &sampler, &g_D3D11.samplerState));
-    return ok;
+    isCreated &= SUCCEEDED(ID3D11Device_CreateSamplerState(device, &sampler, &g_D3D11.samplerState));
+
+    return isCreated;
 }
 
 // NOTE: Uploads the store's blocks, one copy per block: its rows are one contiguous run.
@@ -240,6 +254,7 @@ static void d3d11UploadTextureBlocks(u32 texture)
     TextureSlot* slot = &g_TextureStore.slots[texture];
     ID3D11Resource* resource = NULL;
     ID3D11ShaderResourceView_GetResource(g_D3D11.textures[texture], &resource);
+
     u32 firstRow = 0;
     for (TextureBlock* block = slot->firstBlock; block; block = block->nextBlock)
     {
@@ -253,7 +268,8 @@ static void d3d11UploadTextureBlocks(u32 texture)
             .bottom = endRow,
             .back = 1,
         };
-        ID3D11DeviceContext_UpdateSubresource(g_D3D11.context, resource, 0, &rows, texGetBlockRows(block), (UINT)slot->rowSize, 0);
+        const void* pixels = texGetBlockRows(block);
+        ID3D11DeviceContext_UpdateSubresource(g_D3D11.context, resource, 0, &rows, pixels, (UINT)slot->rowSize, 0);
         firstRow = endRow;
     }
     ID3D11Resource_Release(resource);
@@ -291,38 +307,49 @@ static b32 d3d11CreateTexture(u32 texture)
     }
 
     ID3D11Texture2D* gpuTexture = NULL;
-    if (FAILED(ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, initialData, &gpuTexture)))
+    HRESULT result = ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, initialData, &gpuTexture);
+    if (FAILED(result))
     {
         return 0;
     }
+
     // NOTE: The view holds the texture, so releasing ours leaves the view as the only owner.
-    HRESULT result = ID3D11Device_CreateShaderResourceView(g_D3D11.device, (ID3D11Resource*)gpuTexture, NULL, &g_D3D11.textures[texture]);
+    result = ID3D11Device_CreateShaderResourceView(g_D3D11.device, (ID3D11Resource*)gpuTexture, NULL, &g_D3D11.textures[texture]);
     ID3D11Texture2D_Release(gpuTexture);
     if (FAILED(result))
     {
         return 0;
     }
+
     d3d11UploadTextureBlocks(texture);
     return 1;
 }
 
 static b32 d3d11Create(void)
 {
-    if (!d3d11CreateDevice())
+    b32 isDeviceCreated = d3d11CreateDevice();
+    if (!isDeviceCreated)
     {
         return 0;
     }
-    if (!d3d11CreateSwapChain(g_D3D11.window))
+
+    b32 isSwapChainCreated = d3d11CreateSwapChain(g_D3D11.window);
+    if (!isSwapChainCreated)
     {
         return 0;
     }
-    if (!d3d11CreatePipeline())
+
+    b32 isPipelineCreated = d3d11CreatePipeline();
+    if (!isPipelineCreated)
     {
         return 0;
     }
+
     for (u32 texture = 0; texture < g_TextureStore.slotCount; texture += 1)
     {
-        if (g_TextureStore.slots[texture].isLive && !d3d11CreateTexture(texture))
+        b32 isLive = g_TextureStore.slots[texture].isLive;
+        b32 isTextureCreated = isLive && d3d11CreateTexture(texture);
+        if (isLive && !isTextureCreated)
         {
             return 0;
         }
@@ -339,6 +366,7 @@ static void d3d11Release(void)
         ID3D11DeviceContext_ClearState(g_D3D11.context);
         ID3D11DeviceContext_Flush(g_D3D11.context);
     }
+
     for (u32 i = 0; i < RENDER_MAX_TEXTURES; i += 1)
     {
         if (g_D3D11.textures[i])
@@ -347,13 +375,24 @@ static void d3d11Release(void)
             Assert(refCount == 0);
         }
     }
+
     IUnknown* objects[] =
     {
-        (IUnknown*)g_D3D11.samplerState, (IUnknown*)g_D3D11.blendState, (IUnknown*)g_D3D11.rasterizerState,
-        (IUnknown*)g_D3D11.constantBuffer, (IUnknown*)g_D3D11.indexBuffer,
-        (IUnknown*)g_D3D11.vertexBuffer, (IUnknown*)g_D3D11.inputLayout, (IUnknown*)g_D3D11.pixelShader,
-        (IUnknown*)g_D3D11.distanceFieldPixelShader, (IUnknown*)g_D3D11.oldDistanceFieldPixelShader, (IUnknown*)g_D3D11.vertexShader, (IUnknown*)g_D3D11.backBufferView, (IUnknown*)g_D3D11.swapChain,
-        (IUnknown*)g_D3D11.context, (IUnknown*)g_D3D11.device,
+        (IUnknown*)g_D3D11.samplerState,
+        (IUnknown*)g_D3D11.blendState,
+        (IUnknown*)g_D3D11.rasterizerState,
+        (IUnknown*)g_D3D11.constantBuffer,
+        (IUnknown*)g_D3D11.indexBuffer,
+        (IUnknown*)g_D3D11.vertexBuffer,
+        (IUnknown*)g_D3D11.inputLayout,
+        (IUnknown*)g_D3D11.pixelShader,
+        (IUnknown*)g_D3D11.distanceFieldPixelShader,
+        (IUnknown*)g_D3D11.oldDistanceFieldPixelShader,
+        (IUnknown*)g_D3D11.vertexShader,
+        (IUnknown*)g_D3D11.backBufferView,
+        (IUnknown*)g_D3D11.swapChain,
+        (IUnknown*)g_D3D11.context,
+        (IUnknown*)g_D3D11.device,
     };
     // NOTE: Each release must free its object: a nonzero count means something still holds it (a leaked
     // reference), and for the device that includes any child object we forgot. The device goes last.
@@ -365,21 +404,26 @@ static void d3d11Release(void)
             Assert(refCount == 0);
         }
     }
+
     if (g_D3D11.frameWait)
     {
         CloseHandle(g_D3D11.frameWait);
     }
+
     HWND window = g_D3D11.window;
-    g_D3D11 = (D3D11State){0};
+    D3D11State emptyState = {0};
+    g_D3D11 = emptyState;
     g_D3D11.window = window;
 }
 
 b32 rInit(void* window, BlockAllocator* textureBlocks)
 {
-    if (!texInit(&g_TextureStore, textureBlocks))
+    b32 isStoreCreated = texInit(&g_TextureStore, textureBlocks);
+    if (!isStoreCreated)
     {
         return 0;
     }
+
     g_D3D11.window = (HWND)window;
     return d3d11Create();
 }
@@ -393,18 +437,22 @@ static b32 d3d11Resize(u32 width, u32 height)
         ID3D11RenderTargetView_Release(g_D3D11.backBufferView);
         g_D3D11.backBufferView = NULL;
     }
+
     // NOTE: These fail only when the device is removed.
-    if (FAILED(IDXGISwapChain1_ResizeBuffers(g_D3D11.swapChain, 0, width, height, DXGI_FORMAT_UNKNOWN, SWAP_CHAIN_FLAGS)))
+    HRESULT result = IDXGISwapChain1_ResizeBuffers(g_D3D11.swapChain, 0, width, height, DXGI_FORMAT_UNKNOWN, SWAP_CHAIN_FLAGS);
+    if (FAILED(result))
     {
         return 0;
     }
 
     ID3D11Texture2D* backBuffer = NULL;
-    if (FAILED(IDXGISwapChain1_GetBuffer(g_D3D11.swapChain, 0, &IID_ID3D11Texture2D, (void**)&backBuffer)))
+    result = IDXGISwapChain1_GetBuffer(g_D3D11.swapChain, 0, &IID_ID3D11Texture2D, (void**)&backBuffer);
+    if (FAILED(result))
     {
         return 0;
     }
-    HRESULT result = ID3D11Device_CreateRenderTargetView(g_D3D11.device, (ID3D11Resource*)backBuffer, NULL, &g_D3D11.backBufferView);
+
+    result = ID3D11Device_CreateRenderTargetView(g_D3D11.device, (ID3D11Resource*)backBuffer, NULL, &g_D3D11.backBufferView);
     ID3D11Texture2D_Release(backBuffer);
     if (FAILED(result))
     {
@@ -412,11 +460,13 @@ static b32 d3d11Resize(u32 width, u32 height)
     }
 
     // NOTE: Dynamic buffer contents stay until the next Map, so this is written only on resize.
-    D3D11_MAPPED_SUBRESOURCE mapped;
-    if (FAILED(ID3D11DeviceContext_Map(g_D3D11.context, (ID3D11Resource*)g_D3D11.constantBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+    D3D11_MAPPED_SUBRESOURCE mapped = {0};
+    result = ID3D11DeviceContext_Map(g_D3D11.context, (ID3D11Resource*)g_D3D11.constantBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+    if (FAILED(result))
     {
         return 0;
     }
+
     f32* pixelToClip = (f32*)mapped.pData;
     pixelToClip[0] = 2.0f / (f32)width;
     pixelToClip[1] = -2.0f / (f32)height;
@@ -432,12 +482,22 @@ static b32 d3d11Resize(u32 width, u32 height)
 b32 rBeginFrame(u32 width, u32 height, u32 clearColor)
 {
     Assert(width > 0 && height > 0);
-    b32 sizeChanged = width != g_D3D11.width || height != g_D3D11.height;
-    if (g_D3D11.lost || (sizeChanged && !d3d11Resize(width, height)))
+    b32 hasSizeChanged = width != g_D3D11.width || height != g_D3D11.height;
+    b32 isReady = !g_D3D11.isLost;
+    if (isReady && hasSizeChanged)
+    {
+        isReady = d3d11Resize(width, height);
+    }
+    if (!isReady)
     {
         // NOTE: One rebuild per loss. If even a fresh device fails, give up and let the caller report it.
         d3d11Release();
-        if (!d3d11Create() || !d3d11Resize(width, height))
+        isReady = d3d11Create();
+        if (isReady)
+        {
+            isReady = d3d11Resize(width, height);
+        }
+        if (!isReady)
         {
             return 0;
         }
@@ -445,16 +505,19 @@ b32 rBeginFrame(u32 width, u32 height, u32 clearColor)
 
     // NOTE: Flip-model swap chains unbind the back buffer on Present, so bind it every frame.
     ID3D11DeviceContext_OMSetRenderTargets(g_D3D11.context, 1, &g_D3D11.backBufferView, NULL);
-    f32 clear[4] =
+    f32 clearComponents[4] =
     {
         (f32)(clearColor & 0xff) / 255.0f,
         (f32)((clearColor >> 8) & 0xff) / 255.0f,
         (f32)((clearColor >> 16) & 0xff) / 255.0f,
         (f32)((clearColor >> 24) & 0xff) / 255.0f,
     };
-    ID3D11DeviceContext_ClearRenderTargetView(g_D3D11.context, g_D3D11.backBufferView, clear);
+    ID3D11DeviceContext_ClearRenderTargetView(g_D3D11.context, g_D3D11.backBufferView, clearComponents);
 
-    D3D11_VIEWPORT viewport = {0.0f, 0.0f, (f32)width, (f32)height, 0.0f, 1.0f};
+    D3D11_VIEWPORT viewport = {0};
+    viewport.Width = (f32)width;
+    viewport.Height = (f32)height;
+    viewport.MaxDepth = 1.0f;
     ID3D11DeviceContext_RSSetViewports(g_D3D11.context, 1, &viewport);
     return 1;
 }
@@ -468,18 +531,20 @@ void rSubmit(const DrawList* list)
 
     ID3D11DeviceContext* context = g_D3D11.context;
     // NOTE: Map fails only when the device is lost; rEndFrame reports it and the next rBeginFrame rebuilds.
-    D3D11_MAPPED_SUBRESOURCE mapped;
-    if (FAILED(ID3D11DeviceContext_Map(context, (ID3D11Resource*)g_D3D11.vertexBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+    D3D11_MAPPED_SUBRESOURCE mapped = {0};
+    HRESULT result = ID3D11DeviceContext_Map(context, (ID3D11Resource*)g_D3D11.vertexBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+    if (FAILED(result))
     {
-        g_D3D11.lost = 1;
+        g_D3D11.isLost = 1;
         return;
     }
     memcpy(mapped.pData, list->vertices, sizeof(DrawVertex) * list->vertexCount);
     ID3D11DeviceContext_Unmap(context, (ID3D11Resource*)g_D3D11.vertexBuffer, 0);
 
-    if (FAILED(ID3D11DeviceContext_Map(context, (ID3D11Resource*)g_D3D11.indexBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+    result = ID3D11DeviceContext_Map(context, (ID3D11Resource*)g_D3D11.indexBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+    if (FAILED(result))
     {
-        g_D3D11.lost = 1;
+        g_D3D11.isLost = 1;
         return;
     }
     memcpy(mapped.pData, list->indices, sizeof(u32) * list->indexCount);
@@ -504,19 +569,29 @@ void rSubmit(const DrawList* list)
         {
             continue;
         }
-        D3D11_RECT scissor = {command->clip.x0, command->clip.y0, command->clip.x1, command->clip.y1};
+
+        D3D11_RECT scissor =
+        {
+            .left = command->clip.x0,
+            .top = command->clip.y0,
+            .right = command->clip.x1,
+            .bottom = command->clip.y1,
+        };
         ID3D11DeviceContext_RSSetScissorRects(context, 1, &scissor);
+
         // NOTE: A destroyed texture draws white.
         u32 texture = command->texture;
         if (texture >= RENDER_MAX_TEXTURES || !g_D3D11.textures[texture])
         {
             texture = RENDER_WHITE_TEXTURE;
         }
+
         ID3D11PixelShader* pixelShader = g_D3D11.pixelShader;
         if (command->shader == DrawShader_DistanceField)
         {
             pixelShader = g_UseImprovedDistanceFields ? g_D3D11.distanceFieldPixelShader : g_D3D11.oldDistanceFieldPixelShader;
         }
+
         ID3D11DeviceContext_PSSetShader(context, pixelShader, NULL, 0);
         ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &g_D3D11.textures[texture]);
         ID3D11DeviceContext_DrawIndexed(context, command->indexCount, command->indexOffset, 0);
@@ -527,16 +602,23 @@ void rSubmit(const DrawList* list)
 // texture when the GPU is out of memory.
 static u32 d3d11CreateStoredTexture(u32 texture)
 {
-    if (texture != RENDER_WHITE_TEXTURE && !g_D3D11.lost && !d3d11CreateTexture(texture))
+    if (texture == RENDER_WHITE_TEXTURE || g_D3D11.isLost)
     {
-        if (ID3D11Device_GetDeviceRemovedReason(g_D3D11.device) == S_OK)
+        return texture;
+    }
+
+    b32 isCreated = d3d11CreateTexture(texture);
+    if (!isCreated)
+    {
+        HRESULT removedReason = ID3D11Device_GetDeviceRemovedReason(g_D3D11.device);
+        if (removedReason == S_OK)
         {
             // NOTE: The device works, so it is out of memory. A rebuild would fail on this texture too.
             texDestroy(&g_TextureStore, texture);
             return RENDER_WHITE_TEXTURE;
         }
         // NOTE: The rebuild in rBeginFrame creates every texture again.
-        g_D3D11.lost = 1;
+        g_D3D11.isLost = 1;
     }
     return texture;
 }
@@ -565,19 +647,21 @@ b32 rGrowAtlas(u32 texture, u32 height)
 {
     Assert(rGetTexture(texture));
     u32 oldHeight = g_TextureStore.slots[texture].info.height;
-    if (!texGrowAtlas(&g_TextureStore, texture, height))
+    b32 hasGrown = texGrowAtlas(&g_TextureStore, texture, height);
+    if (!hasGrown)
     {
         return 0;
     }
     // NOTE: A lost device has no texture to replace; the rebuild creates it at the new height.
-    if (g_D3D11.lost)
+    if (g_D3D11.isLost)
     {
         return 1;
     }
 
     ID3D11ShaderResourceView* oldView = g_D3D11.textures[texture];
     g_D3D11.textures[texture] = NULL;
-    if (d3d11CreateTexture(texture))
+    b32 isCreated = d3d11CreateTexture(texture);
+    if (isCreated)
     {
         ID3D11ShaderResourceView_Release(oldView);
         return 1;
@@ -585,9 +669,11 @@ b32 rGrowAtlas(u32 texture, u32 height)
 
     // NOTE: The old view goes back: the atlas keeps drawing with it, or the rebuild releases it.
     g_D3D11.textures[texture] = oldView;
-    if (ID3D11Device_GetDeviceRemovedReason(g_D3D11.device) != S_OK)
+
+    HRESULT removedReason = ID3D11Device_GetDeviceRemovedReason(g_D3D11.device);
+    if (removedReason != S_OK)
     {
-        g_D3D11.lost = 1;
+        g_D3D11.isLost = 1;
         return 1;
     }
     // NOTE: The new rows stay committed, unused.
@@ -604,6 +690,7 @@ void rDestroyTexture(u32 texture)
         ID3D11ShaderResourceView_Release(g_D3D11.textures[texture]);
         g_D3D11.textures[texture] = NULL;
     }
+
     texDestroy(&g_TextureStore, texture);
 }
 
@@ -619,15 +706,14 @@ void rSetImprovedDistanceFields(b32 isEnabled)
 
 void rLoseDevice(void)
 {
-    g_D3D11.presentFails = 1;
+    g_D3D11.shouldPresentFail = 1;
 }
 
 void rWaitForFrame(void)
 {
-    // NOTE: The timeout is a guard against a hang if a wait ever goes unpaired with a Present; it never fires normally.
-    if (g_D3D11.frameWait && !g_D3D11.lost)
+    if (g_D3D11.frameWait && !g_D3D11.isLost)
     {
-        WaitForSingleObjectEx(g_D3D11.frameWait, 1000, TRUE);
+        WaitForSingleObjectEx(g_D3D11.frameWait, D3D11_FRAME_WAIT_TIMEOUT_MS, TRUE);
     }
 }
 
@@ -636,7 +722,7 @@ void rUpdateAtlas(u32 texture, DrawRect rect, const u8* pixels)
     Assert(rGetTexture(texture));
     texWriteAtlas(&g_TextureStore, texture, rect, pixels);
     // NOTE: A lost device has no texture to update; the rebuild uploads the pixels anyway.
-    if (g_D3D11.lost)
+    if (g_D3D11.isLost)
     {
         return;
     }
@@ -659,29 +745,35 @@ void rUpdateAtlas(u32 texture, DrawRect rect, const u8* pixels)
 
 b32 rReadPixels(u32* pixels, u32 width, u32 height)
 {
-    if (g_D3D11.lost || width != g_D3D11.width || height != g_D3D11.height)
+    if (g_D3D11.isLost || width != g_D3D11.width || height != g_D3D11.height)
     {
         return 0;
     }
+
     ID3D11Texture2D* backBuffer = NULL;
-    if (FAILED(IDXGISwapChain1_GetBuffer(g_D3D11.swapChain, 0, &IID_ID3D11Texture2D, (void**)&backBuffer)))
+    HRESULT result = IDXGISwapChain1_GetBuffer(g_D3D11.swapChain, 0, &IID_ID3D11Texture2D, (void**)&backBuffer);
+    if (FAILED(result))
     {
         return 0;
     }
+
     // NOTE: The CPU can't read the back buffer, so copy it to a staging texture first.
-    D3D11_TEXTURE2D_DESC desc;
+    D3D11_TEXTURE2D_DESC desc = {0};
     ID3D11Texture2D_GetDesc(backBuffer, &desc);
     desc.Usage = D3D11_USAGE_STAGING;
     desc.BindFlags = 0;
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     desc.MiscFlags = 0;
-    b32 ok = 0;
+
+    b32 wasRead = 0;
     ID3D11Texture2D* staging = NULL;
-    if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, NULL, &staging)))
+    result = ID3D11Device_CreateTexture2D(g_D3D11.device, &desc, NULL, &staging);
+    if (SUCCEEDED(result))
     {
         ID3D11DeviceContext_CopyResource(g_D3D11.context, (ID3D11Resource*)staging, (ID3D11Resource*)backBuffer);
-        D3D11_MAPPED_SUBRESOURCE mapped;
-        if (SUCCEEDED(ID3D11DeviceContext_Map(g_D3D11.context, (ID3D11Resource*)staging, 0, D3D11_MAP_READ, 0, &mapped)))
+        D3D11_MAPPED_SUBRESOURCE mapped = {0};
+        result = ID3D11DeviceContext_Map(g_D3D11.context, (ID3D11Resource*)staging, 0, D3D11_MAP_READ, 0, &mapped);
+        if (SUCCEEDED(result))
         {
             for (u32 y = 0; y < height; y += 1)
             {
@@ -693,29 +785,30 @@ b32 rReadPixels(u32* pixels, u32 width, u32 height)
                 }
             }
             ID3D11DeviceContext_Unmap(g_D3D11.context, (ID3D11Resource*)staging, 0);
-            ok = 1;
+            wasRead = 1;
         }
         ID3D11Texture2D_Release(staging);
     }
+
     ID3D11Texture2D_Release(backBuffer);
-    return ok;
+    return wasRead;
 }
 
 b32 rEndFrame(void)
 {
     // NOTE: Sync interval 1 waits for vblank, which paces the main loop while it redraws every tick.
     // DXGI_STATUS_OCCLUDED (minimized, covered) is a success code; failures here are DEVICE_REMOVED/RESET.
-    if (!g_D3D11.lost)
+    if (!g_D3D11.isLost)
     {
         HRESULT result = DXGI_ERROR_DEVICE_REMOVED;
-        if (!g_D3D11.presentFails)
+        if (!g_D3D11.shouldPresentFail)
         {
             result = IDXGISwapChain1_Present(g_D3D11.swapChain, 1, 0);
         }
         if (FAILED(result))
         {
-            g_D3D11.lost = 1;
+            g_D3D11.isLost = 1;
         }
     }
-    return !g_D3D11.lost;
+    return !g_D3D11.isLost;
 }

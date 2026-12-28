@@ -2,9 +2,9 @@
 
 Test(OverlayFont)
 {
-    b32 loaded = ovlInit();
-    Expect(loaded && g_Overlay.font);
-    if (loaded && g_Overlay.font)
+    b32 isLoaded = ovlInit();
+    Expect(isLoaded && g_Overlay.font);
+    if (isLoaded && g_Overlay.font)
     {
         ExpectEq(g_Overlay.font->info.numGlyphs, '~' - ' ' + 2);
         for (u32 codepoint = ' '; codepoint <= '~'; codepoint += 1)
@@ -24,20 +24,20 @@ Test(OverlayF1Toggles)
     MemoryStack stack = mmStackReserve(Megabytes(16));
     g_Overlay.ui = uiCreate(&stack, 0, 0);
     Require(g_Overlay.ui);
-    SysInput in = {0};
-    ExpectEq(ovlUpdate(&in, 0.0f), 0);
-    inpButton(&in.keys[Key_F1], 1);
-    ExpectEq(ovlUpdate(&in, 0.0f), 1);
-    inpEndUpdate(&in);
+    SysInput input = {0};
+    ExpectEq(ovlUpdate(&input, 0.0f), 0);
+    inpSetButton(&input.keys[Key_F1], 1);
+    ExpectEq(ovlUpdate(&input, 0.0f), 1);
+    inpEndUpdate(&input);
     // NOTE: Holding F1 auto-repeats; the overlay stays shown.
-    inpButton(&in.keys[Key_F1], 1);
-    ExpectEq(ovlUpdate(&in, 0.0f), 1);
-    inpEndUpdate(&in);
-    inpButton(&in.keys[Key_F1], 0);
-    inpButton(&in.keys[Key_F1], 1);
-    ExpectEq(ovlUpdate(&in, 0.0f), 0);
+    inpSetButton(&input.keys[Key_F1], 1);
+    ExpectEq(ovlUpdate(&input, 0.0f), 1);
+    inpEndUpdate(&input);
+    inpSetButton(&input.keys[Key_F1], 0);
+    inpSetButton(&input.keys[Key_F1], 1);
+    ExpectEq(ovlUpdate(&input, 0.0f), 0);
     g_Overlay.ui = 0;
-    g_Overlay.shown = 0;
+    g_Overlay.isShown = 0;
     sysFreePages(stack.memory);
 }
 
@@ -65,15 +65,15 @@ Test(OverlayStatsText)
         .ui = ui,
         .list = list,
     };
-    UiContext* panel = testUiReset();
-    SysInput input = testUiInput(1.0f);
+    UiContext* panel = testResetUi();
+    SysInput input = testMakeUiInput(1.0f);
     g_Overlay.frame = stack;
     uiBegin(panel, &input, &g_TestDrawList);
     ovlDrawStats(panel, stats, 60.0);
     uiEnd(panel);
-    const UiWidget* fps = testFind(panel, Str32Lit("FPS"));
-    const UiWidget* frameTime = testFind(panel, Str32Lit("Frame time"));
-    const UiWidget* widgets = testFind(panel, Str32Lit("Widgets"));
+    const UiWidget* fps = testFindWidget(panel, Str32Lit("FPS"));
+    const UiWidget* frameTime = testFindWidget(panel, Str32Lit("Frame time"));
+    const UiWidget* widgets = testFindWidget(panel, Str32Lit("Widgets"));
     const UiWidget* frame = uidbgFindWidget(panel, uiHash(Str32Lit("Frame used / committed"), 0));
     Require(fps && frameTime && widgets && frame);
     Expect(str32Equals(fps->text, Str32Lit("60")));
@@ -103,20 +103,20 @@ Test(OverlayMarks)
     ExpectEq(marks.count, 0);
 
     // NOTE: The hooks keep one list per stack and never record the overlay's own stacks.
-    OverlayState saved = g_Overlay;
+    OverlayState savedOverlay = g_Overlay;
     OverlayState empty = {0};
     g_Overlay = empty;
     ovlTrackMemoryStackMark(&stack, "app.c", 0, 0);
     ovlTrackMemoryStackMark(&g_Overlay.frame, "DebugOverlay.c", 0, 0);
     ovlTrackMemoryStackMark(&g_Overlay.permanent, "DebugOverlay.c", 0, 0);
-    OvlStackMarks* found = ovlFindTrackedStack(&stack);
-    Require(found);
-    ExpectEq(found->count, 1);
+    OvlStackMarks* trackedMarks = ovlFindTrackedStack(&stack);
+    Require(trackedMarks);
+    ExpectEq(trackedMarks->count, 1);
     Expect(!ovlFindTrackedStack(&g_Overlay.frame));
     Expect(!ovlFindTrackedStack(&g_Overlay.permanent));
     ovlTrackMemoryStackRewind(&stack, 0);
-    ExpectEq(found->count, 0);
-    g_Overlay = saved;
+    ExpectEq(trackedMarks->count, 0);
+    g_Overlay = savedOverlay;
 }
 
 Test(OverlayTreemap)
@@ -136,7 +136,7 @@ Test(OverlayTreemap)
         .y1 = 120,
     };
     OvlTile tiles[OVL_MAX_MARKS + 1] = {0};
-    u32 count = ovlLayout(&marks, 100, bounds, tiles);
+    u32 count = ovlLayoutSubsystems(&marks, 100, bounds, tiles);
     Require(count == 3);
     Expect(strcmp(tiles[0].name, "untracked") == 0);
     ExpectEq(tiles[0].bytes, 10);
@@ -149,7 +149,7 @@ Test(OverlayTreemap)
     ExpectEq(tiles[2].rect.x1, 109);
 
     OvlTile children[OVL_MAX_MARKS] = {0};
-    DrawRect body = ovlTileFillRect(&tiles[1]);
+    DrawRect body = ovlGetTileFillRect(&tiles[1]);
     body.y0 += 20;
     u32 childCount = ovlLayoutScopes(&marks, 100, &tiles[1], body, children);
     Require(childCount == 2);
@@ -162,19 +162,19 @@ Test(OverlayTreemap)
         .x = 30,
         .y = 45,
     };
-    Expect(ovlHitTile(children, childCount, mouse) == &children[0]);
+    Expect(ovlFindTileAt(children, childCount, mouse) == &children[0]);
     mouse.x = 88;
-    Expect(!ovlHitTile(tiles, count, mouse));
+    Expect(!ovlFindTileAt(tiles, count, mouse));
 }
 
 Test(OverlayTileLabelsFit)
 {
-    UiContext* ui = testUiReset();
-    ui->text = testText();
+    UiContext* ui = testResetUi();
+    ui->text = testCreateText();
     Require(ui->text);
-    SysInput input = testUiInput(1.0f);
+    SysInput input = testMakeUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
-    TextStyle style = testTextStyle();
+    TextStyle style = testMakeTextStyle();
     DrawRect tile =
     {
         .x1 = 25,
@@ -198,18 +198,18 @@ Test(OverlayTileLabelsFit)
 
 Test(OverlayTreeRowFits)
 {
-    UiContext* ui = testUiReset();
-    ui->text = testText();
+    UiContext* ui = testResetUi();
+    ui->text = testCreateText();
     Require(ui->text);
     ui->font = g_TestRoboto;
-    SysInput input = testUiInput(1.0f);
+    SysInput input = testMakeUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
     uiTreeRow(ui, Str32Lit("Multiline"), Str32Lit("M\nMMMM"), 0, 0, 0);
     ExpectEq(g_TestDrawList.vertexCount, 4);
-    u32 start = g_TestDrawList.vertexCount;
+    u32 firstRowVertexCount = g_TestDrawList.vertexCount;
     uiBeginRegion(ui, 40.0f, 60.0f, 0.0f);
     uiTreeRow(ui, Str32Lit("Wide"), Str32Lit("MMMM"), 0, 0, 0);
-    ExpectEq(g_TestDrawList.vertexCount - start, 4);
+    ExpectEq(g_TestDrawList.vertexCount - firstRowVertexCount, 4);
     uiEndRegion(ui);
     uiEnd(ui);
 }
@@ -217,34 +217,34 @@ Test(OverlayTreeRowFits)
 Test(OverlayWindowButtonIcons)
 {
     testLoadSprites(512, 512, Str8Lit(""));
-    UiContext* ui = testUiReset();
-    SysInput input = testUiInput(1.0f);
+    UiContext* ui = testResetUi();
+    SysInput input = testMakeUiInput(1.0f);
     UiWindow window =
     {
         .width = 400.0f,
         .height = 300.0f,
     };
-    b32 shown = 1;
+    b32 isShown = 1;
     uiBegin(ui, &input, &g_TestDrawList);
-    uiBeginWindow(ui, Str32Lit("Overlay"), &window, &shown);
-    u32 iconCommands = 0;
+    uiBeginWindow(ui, Str32Lit("Overlay"), &window, &isShown);
+    u32 iconCommandCount = 0;
     for (u32 index = 0; index < g_TestDrawList.commandCount; index += 1)
     {
         const DrawCommand* command = &g_TestDrawList.commands[index];
         if (command->texture == g_UiAtlas.atlas.texture && command->shader == DrawShader_DistanceField)
         {
             ExpectEq(command->indexCount, 6);
-            iconCommands += 1;
+            iconCommandCount += 1;
         }
     }
-    ExpectEq(iconCommands, 2);
+    ExpectEq(iconCommandCount, 2);
     uiEndWindow(ui);
     uiEnd(ui);
 }
 
 Test(OverlayStackSlotFreed)
 {
-    OverlayState saved = g_Overlay;
+    OverlayState savedOverlay = g_Overlay;
     OverlayState empty = {0};
     g_Overlay = empty;
     u8 overlayMemory[64] = {0};
@@ -263,21 +263,21 @@ Test(OverlayStackSlotFreed)
         ovlTrackMemoryStackRewind(&stacks[i], 0);
         Expect(!ovlFindTrackedStack(&stacks[i]));
     }
-    g_Overlay = saved;
+    g_Overlay = savedOverlay;
 }
 
 Test(OverlayWindowScript)
 {
-    UiContext* app = testUiReset();
-    SysInput input = testUiInput(1.0f);
+    UiContext* appUi = testResetUi();
+    SysInput input = testMakeUiInput(1.0f);
     input.windowWidth = 1280;
     input.windowHeight = 720;
-    UiScroll files = {0};
-    uiBegin(app, &input, &g_TestDrawList);
-    uiBeginScroll(app, Str32Lit("Files"), &files, 0.0f, 0.0f, 6.0f);
-    uiButton(app, Str32Lit("Open"), 0.0f);
-    uiEndScroll(app);
-    uiEnd(app);
+    UiScroll filesScroll = {0};
+    uiBegin(appUi, &input, &g_TestDrawList);
+    uiBeginScroll(appUi, Str32Lit("Files"), &filesScroll, 0.0f, 0.0f, 6.0f);
+    uiButton(appUi, Str32Lit("Open"), 0.0f);
+    uiEndScroll(appUi);
+    uiEnd(appUi);
 
     Require(ovlInit());
     MemoryStack permanent = {0};
@@ -287,9 +287,9 @@ Test(OverlayWindowScript)
     frame.used = Kilobytes(4);
     frame.committed = Kilobytes(64);
     ovlTrackMemoryStackMark(&permanent, "Text", "atlas", 0);
-    ovlRecordAppStats(&permanent, &frame, app, &g_TestDrawList);
+    ovlRecordAppStats(&permanent, &frame, appUi, &g_TestDrawList);
     UiContext* overlay = ovlOpenForUiScript();
-    UiScript* script = testScriptCreate(
+    UiScript* script = testCreateScript(
         "expect Stats value 1\nexpect \"Improved SDF edges\" value 1\nclick \"Improved SDF edges\"\n"
         "wait \"Improved SDF edges\" value 0\nclick Maximize\nwait \"Debug overlay\" value 1\n"
         "click Maximize\nwait \"Debug overlay\" value 0\n"
@@ -304,27 +304,27 @@ Test(OverlayWindowScript)
         "click Close\nwait \"Debug overlay\" absent\nkey f1\nwait \"Debug overlay\" present\nexpect UI value 1\n",
         5.0);
     Require(script);
-    for (u32 update = 0; update < 300 && uiScriptExitCode(script) < 0; update += 1)
+    for (u32 update = 0; update < 300 && uiScriptGetExitCode(script) < 0; update += 1)
     {
-        SysInput scripted = input;
-        uiScriptStep(script, overlay, &scripted, (f64)update / 120.0);
-        ovlUpdate(&scripted, 0.0f);
+        SysInput scriptedInput = input;
+        uiScriptStep(script, overlay, &scriptedInput, (f64)update / 120.0);
+        ovlUpdate(&scriptedInput, 0.0f);
         ovlBuild();
-        const UiWidget* map = testFind(overlay, Str32Lit("Treemap"));
-        const UiWidget* grip = testFind(overlay, Str32Lit("Resize"));
-        if (map && grip)
+        const UiWidget* treemap = testFindWidget(overlay, Str32Lit("Treemap"));
+        const UiWidget* resizeGrip = testFindWidget(overlay, Str32Lit("Resize"));
+        if (treemap && resizeGrip)
         {
-            Expect(map->rect.y + map->rect.h <= grip->rect.y);
+            Expect(treemap->rect.y + treemap->rect.h <= resizeGrip->rect.y);
         }
     }
-    ExpectEq(uiScriptExitCode(script), 0);
-    if (uiScriptExitCode(script) != 0)
+    ExpectEq(uiScriptGetExitCode(script), 0);
+    if (uiScriptGetExitCode(script) != 0)
     {
         Str8 dump = uiScriptTakeDump(script);
         printf("%.*s", (i32)dump.size, (const char*)dump.data);
     }
-    ExpectEq(g_TestImprovedDistanceFields, 0);
-    g_TestImprovedDistanceFields = 1;
+    ExpectEq(g_TestHasImprovedDistanceFields, 0);
+    g_TestHasImprovedDistanceFields = 1;
     ExpectEq(g_Overlay.window.x, 90);
     ExpectEq(g_Overlay.window.width, 472);
     ExpectEq(g_Overlay.window.height, 678);
@@ -339,7 +339,7 @@ Test(OverlayWindowScript)
 
 static void testDrawTexturesTab(UiContext* panel)
 {
-    SysInput input = testUiInput(1.0f);
+    SysInput input = testMakeUiInput(1.0f);
     uiBegin(panel, &input, &g_TestDrawList);
     ovlDrawTextures(panel);
     uiEnd(panel);
@@ -347,7 +347,7 @@ static void testDrawTexturesTab(UiContext* panel)
 
 Test(OverlayTextures)
 {
-    OverlayState saved = g_Overlay;
+    OverlayState savedOverlay = g_Overlay;
     OverlayState empty = {0};
     g_Overlay = empty;
     g_Overlay.frame = mmStackReserve(Megabytes(1));
@@ -356,28 +356,28 @@ Test(OverlayTextures)
     u32 icon = rCreateTexture("folder.png", 0, 16, 16, RenderFormat_Rgba8);
     Require(atlas != RENDER_WHITE_TEXTURE && icon != RENDER_WHITE_TEXTURE);
 
-    UiContext* panel = testUiReset();
+    UiContext* panel = testResetUi();
     testDrawTexturesTab(panel);
-    const UiWidget* header = testFind(panel, Str32Lit("TEXTURES"));
+    const UiWidget* header = testFindWidget(panel, Str32Lit("TEXTURES"));
     Require(header);
     Expect(str32Equals(header->text, Str32Lit("3 live   4.0 MB in 69 blocks")));
-    Expect(testFind(panel, Str32Lit("Texture list/white")) != 0);
-    Expect(testFind(panel, Str32Lit("Texture list/folder.png")) != 0);
-    Expect(!testFind(panel, Str32Lit("Size")));
+    Expect(testFindWidget(panel, Str32Lit("Texture list/white")) != 0);
+    Expect(testFindWidget(panel, Str32Lit("Texture list/folder.png")) != 0);
+    Expect(!testFindWidget(panel, Str32Lit("Size")));
 
     g_Overlay.selectedTexture = atlas;
     g_Overlay.isTextureSelected = 1;
     testDrawTexturesTab(panel);
-    const UiWidget* row = testFind(panel, Str32Lit("Texture list/font atlas"));
-    const UiWidget* size = testFind(panel, Str32Lit("Size"));
-    const UiWidget* format = testFind(panel, Str32Lit("Format"));
-    const UiWidget* blocks = testFind(panel, Str32Lit("Blocks"));
+    const UiWidget* row = testFindWidget(panel, Str32Lit("Texture list/font atlas"));
+    const UiWidget* size = testFindWidget(panel, Str32Lit("Size"));
+    const UiWidget* format = testFindWidget(panel, Str32Lit("Format"));
+    const UiWidget* blocks = testFindWidget(panel, Str32Lit("Blocks"));
     Require(row && size && format && blocks);
     Expect(row->value == 1.0f);
     Expect(str32Equals(size->text, Str32Lit("2048 x 2048")));
     Expect(str32Equals(format->text, Str32Lit("R8")));
     Expect(str32Equals(blocks->text, Str32Lit("67")));
-    const UiWidget* allocated = testFind(panel, Str32Lit("Allocated"));
+    const UiWidget* allocated = testFindWidget(panel, Str32Lit("Allocated"));
     Require(allocated);
     Expect(str32Equals(allocated->text, Str32Lit("4.2 MB")));
     u32 previewCommandCount = 0;
@@ -392,14 +392,14 @@ Test(OverlayTextures)
 
     rDestroyTexture(atlas);
     testDrawTexturesTab(panel);
-    Expect(!testFind(panel, Str32Lit("Texture list/font atlas")));
-    Expect(!testFind(panel, Str32Lit("Size")));
-    Expect(testFind(panel, Str32Lit("Texture was destroyed")) != 0);
-    header = testFind(panel, Str32Lit("TEXTURES"));
+    Expect(!testFindWidget(panel, Str32Lit("Texture list/font atlas")));
+    Expect(!testFindWidget(panel, Str32Lit("Size")));
+    Expect(testFindWidget(panel, Str32Lit("Texture was destroyed")) != 0);
+    header = testFindWidget(panel, Str32Lit("TEXTURES"));
     Require(header);
     Expect(str32Equals(header->text, Str32Lit("2 live   1.0 KB in 2 blocks")));
 
     rDestroyTexture(icon);
     sysFreePages(g_Overlay.frame.memory);
-    g_Overlay = saved;
+    g_Overlay = savedOverlay;
 }

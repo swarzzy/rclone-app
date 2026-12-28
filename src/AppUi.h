@@ -7,6 +7,7 @@
 #include "Ui.h"
 
 #define APP_SIZE_WIDTH 90.0f
+#define APP_TEXT_SIZE 14.0f
 #define APP_TEXT_COLOR DrawColor(225, 227, 232, 255)
 #define APP_ERROR_COLOR DrawColor(224, 163, 90, 255)
 #define APP_BUTTON_HEIGHT 28.0f // NOTE: The UI's widget height.

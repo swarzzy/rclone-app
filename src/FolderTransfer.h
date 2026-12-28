@@ -1,8 +1,9 @@
 #pragma once
 
-// Folder transfer: reads a whole folder through RemoteFileSource.h. A download queues one transfer per file in TransferDb and makes every
-// folder, so empty ones arrive too, except those with a name Windows doesn't allow: they are only logged. An upload queues nothing: it gives every file and whether S3 has one there, so
-// those can be checked and asked about first. A failed or canceled read gives and queues nothing.
+// Folder transfer: reads a whole folder through RemoteFileSource.h. A download queues one transfer per file in TransferDb
+// and makes every folder, so empty ones arrive too, except those with a name Windows doesn't allow: they are only logged.
+// An upload queues nothing: it gives every file and whether S3 has one there, so those can be checked and asked about
+// first. A failed or canceled read gives and queues nothing.
 //
 //     FolderTransfer folder = {.direction = ..., .remotePath = Str32Lit("bucket/photos"), ...};
 //     FolderTransferResult result = folderUpdate(&folder, &db, scratch, remotes, remoteCount, sysGetSeconds()); // every update
@@ -20,7 +21,7 @@ typedef struct FolderTransfer
     Str32 remotePath; // NOTE: Both folders themselves, "bucket/photos" and "C:\\photos", with no separator at the end.
     Str32 localPath;
     RemoteTreeJob job; // NOTE: Uploads compare the two folders, downloads list the remote one.
-    f64 lastPollTime; // NOTE: Seconds.
+    f64 lastPollSeconds;
 } FolderTransfer;
 
 typedef struct FolderTransferResult
@@ -35,8 +36,9 @@ typedef struct FolderTransferResult
     u32 failedCount; // NOTE: Downloads that couldn't be queued and folders that couldn't be made.
 } FolderTransferResult;
 
-// now is from sysGetSeconds.
-FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, f64 now);
+// nowSeconds is from sysGetSeconds.
+FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratch scratch, const TransferRemote* remotes,
+    u32 remoteCount, f64 nowSeconds);
 void folderCancel(FolderTransfer* folder, MemoryStack* scratch);
 // folder, separator, path (its "/" replaced by separator) and suffix, on stack. Size 0 when stack is full.
 Str32 folderJoinPath(MemoryStack* stack, Str32 folder, u32 separator, Str32 path, Str32 suffix);
