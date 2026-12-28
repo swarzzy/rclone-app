@@ -244,6 +244,8 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
 
 // NOTE: Room for count more transfers. A full array is copied to one at least twice as large and stays below it until
 // xferuiEndPending, so all the old ones together take less than the last.
+// TODO: We might want a linked list of pending transfers instead: each pushed on the permanent stack as it is found. No
+// capacity and no copies.
 static b32 xferuiGrowPending(TransferUi* transferUi, u32 count)
 {
     u32 neededCapacity = transferUi->pendingTransferCount + count;
