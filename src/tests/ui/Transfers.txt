@@ -1,5 +1,5 @@
 # Real app on the delayed s3-fake-server over TransferFixture.txt, which the build copies beside the exe: start
-# s3-fake-server.exe TransferFixture.txt 8092 300 in a copy of the build folder. Uploads a file with the missing ".dir",
+# s3-fake-server.exe TransferFixture.txt 8092 300 in a copy of the build folder. Uploads a file,
 # downloads it back and compares it, then queues 4 downloads and quits after the first one. Continue with
 # TransfersRestart.txt.
 click "Add remote"
@@ -17,17 +17,16 @@ click drop
 wait old.txt present
 dialog "remotes-test.ini"
 click Upload...
-wait "2 of 128 transfer slots" present
+wait "1 of 128 transfer slots" present
 click Transfers...
 wait "Transfer list/remotes-test.ini" present
-expect "Transfer list/Up[1]" present
+expect "Transfer list/Up" present
 expect "Transfer list/running" present
-expect "Transfer list/queued" present
 # Done reads its file again as each transfer finishes.
 click "Transfers/Done"
 wait "Transfer list/remotes-test.ini" present 5
-wait "Transfer list/.dir" present 5
-expect "Transfer list/done[1]" present
+expect "Transfer list/done" present
+expect "Transfer list/.dir" absent
 click "Transfers/Failed"
 wait "Transfers/No transfers." present
 click "Transfers/Pending"

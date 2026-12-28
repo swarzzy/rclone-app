@@ -75,15 +75,15 @@ static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, M
     }
 }
 
-// NOTE: Moves the files to upload to the front of the job's.
+// NOTE: Moves the files to upload, and the folders that need a ".dir", to the front of the job's.
 static void folderKeepUploads(const FolderTransfer* folder, FolderTransferResult* result)
 {
-    result->isDirMarkerMissing = !folder->job.hasDirMarker;
+    result->needsDirMarker = folder->job.needsDirMarker;
     result->files = folder->job.files;
     for (u32 i = 0; i < folder->job.fileCount; i += 1)
     {
         RemoteTreeFile file = folder->job.files[i];
-        if (!file.isDir || !file.isInS3)
+        if (!file.isDir || file.needsDirMarker)
         {
             result->files[result->fileCount] = file;
             result->fileCount += 1;

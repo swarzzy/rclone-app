@@ -13,7 +13,7 @@ click "Remote setup/Save"
 wait drop present
 click drop
 wait old.txt present
-# Alone: nothing is queued, not even the folder's .dir.
+# Alone: nothing is queued.
 dialog "old-files/before-1970.txt"
 click Upload...
 wait "before-1970.txt: files dated before 1970 can't be uploaded." present 5
