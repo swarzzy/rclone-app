@@ -37,7 +37,7 @@ typedef struct PendingTransfer
     RemoteVersion replacedVersion;
     i64 localModifiedTime100ns; // NOTE: Uploads: as in TransferRecord, of the same moment as size.
     b32 isSkipped; // NOTE: Never a folder: skipping one skips only the files that exist in it.
-    uptr failedLineOffset; // NOTE: Retries: in the failed file.
+    u64 failedId; // NOTE: Retries: the failed TransferRecord's id.
 } PendingTransfer;
 
 typedef enum TransferTab
@@ -93,11 +93,11 @@ struct TransferUi
     b32 areTransfersShown;
     u32 tab; // NOTE: A TransferTab.
     UiScroll transferListScroll[TransferTab_Count];
-    // NOTE: The Done or Failed tab's rows, newest first, as read from its file when it had finishedFileSize bytes.
+    // NOTE: The Done or Failed tab's rows, newest first, as read at finishedChangeCount.
     TransferRecord finishedRecords[XFERUI_MAX_FINISHED_COUNT];
     u32 finishedCount;
     u32 finishedTab; // NOTE: A TransferTab, TransferTab_Pending before the first read.
-    uptr finishedFileSize;
+    u32 finishedChangeCount; // NOTE: TransferDb's doneChangeCount or failedChangeCount.
     UiScroll transfersBodyScroll; // NOTE: Only pads the Transfers window; it never scrolls.
     UiScroll promptScroll; // NOTE: Only pads the overwrite prompt.
     MemoryStackMark pendingStart;
@@ -361,7 +361,7 @@ static void xferuiQueuePending(TransferUi* transferUi)
                 transferUi->isAnyQueued = 1;
                 if (transferUi->isRetrying)
                 {
-                    tdbRemoveFailed(&transferUi->db, pending->failedLineOffset);
+                    tdbRemoveFailed(&transferUi->db, pending->failedId);
                 }
             }
             else
@@ -391,7 +391,6 @@ static void xferuiQueuePending(TransferUi* transferUi)
     if (transferUi->isRetrying)
     {
         tdbTrimFailed(&transferUi->db, frame);
-        transferUi->finishedTab = TransferTab_Pending; // NOTE: Read again: the file can keep its size.
     }
     xferuiEndPending(transferUi);
 }
@@ -874,24 +873,59 @@ void xferuiStartDroppedUploads(TransferUi* transferUi, FileIndex* index, Str32 r
     xferuiReadNextUploadFolder(transferUi);
 }
 
-// NOTE: Queues the failed transfer at failedLineOffset again, or all of them. Uploads are checked and asked about as when
-// they were chosen: the answer was about another version of the file.
-static void xferuiStartRetry(TransferUi* transferUi, uptr failedLineOffset, b32 isAll)
+// NOTE: Adds a failed transfer to the batch. Uploads are checked and asked about as when they were chosen: the answer was
+// about another version of the file.
+static void xferuiAddRetry(TransferUi* transferUi, const TransferRecord* record)
+{
+    MemoryStack* frame = transferUi->frame;
+    MemoryStackMark mark = mmStackGetMark(frame);
+    Str8 remoteNameUtf8 = tdbGetRemoteName(record);
+    Str8 remotePathUtf8 = tdbGetRemotePath(record);
+    Str8 localPathUtf8 = tdbGetLocalPath(record);
+    b32 needsCheck = record->direction == TransferDirection_Upload && record->existing != RemoteExisting_Skip;
+
+    PendingTransfer pending =
+    {
+        .direction = record->direction,
+        .remoteName = utf8ToStr32(transferUi->permanent, remoteNameUtf8),
+        .remotePath = utf8ToStr32(frame, remotePathUtf8),
+        .localPath = utf8ToStr32(frame, localPathUtf8),
+        .size = record->size,
+        .existing = record->existing,
+        .needsCheck = needsCheck,
+        .failedId = record->id,
+    };
+
+    xferuiAddPending(transferUi, pending);
+    mmStackRewind(frame, mark);
+}
+
+static void xferuiStartRetry(TransferUi* transferUi, const TransferRecord* record)
+{
+    Str32 noName = {0};
+    b32 isStarted = xferuiBeginPending(transferUi, 1, noName);
+    if (!isStarted)
+    {
+        return;
+    }
+
+    transferUi->isRetrying = 1;
+    xferuiAddRetry(transferUi, record);
+    xferuiStartChecks(transferUi);
+}
+
+static void xferuiStartRetryAll(TransferUi* transferUi)
 {
     TransferDb* db = &transferUi->db;
     MemoryStack* frame = transferUi->frame;
     TransferRecord record = {0};
-    u32 count = 1;
-    if (isAll)
+    u32 count = 0;
+    tdbRestartFailed(db);
+    b32 isCounted = tdbReadNextFailed(db, frame, &record);
+    while (isCounted)
     {
-        uptr offset = 0;
-        count = 0;
-        b32 isCounted = tdbReadNextFailed(db, &offset, frame, &record);
-        while (isCounted)
-        {
-            count += 1;
-            isCounted = tdbReadNextFailed(db, &offset, frame, &record);
-        }
+        count += 1;
+        isCounted = tdbReadNextFailed(db, frame, &record);
     }
 
     Str32 noName = {0};
@@ -902,35 +936,15 @@ static void xferuiStartRetry(TransferUi* transferUi, uptr failedLineOffset, b32 
     }
 
     transferUi->isRetrying = 1;
-    uptr offset = isAll ? 0 : failedLineOffset;
+    tdbRestartFailed(db);
     for (u32 i = 0; i < count; i += 1)
     {
-        b32 isFound = tdbReadNextFailed(db, &offset, frame, &record);
+        b32 isFound = tdbReadNextFailed(db, frame, &record);
         if (!isFound)
         {
             break;
         }
-
-        MemoryStackMark mark = mmStackGetMark(frame);
-        Str8 remoteNameUtf8 = tdbGetRemoteName(&record);
-        Str8 remotePathUtf8 = tdbGetRemotePath(&record);
-        Str8 localPathUtf8 = tdbGetLocalPath(&record);
-        b32 needsCheck = record.direction == TransferDirection_Upload && record.existing != RemoteExisting_Skip;
-
-        PendingTransfer pending =
-        {
-            .direction = record.direction,
-            .remoteName = utf8ToStr32(transferUi->permanent, remoteNameUtf8),
-            .remotePath = utf8ToStr32(frame, remotePathUtf8),
-            .localPath = utf8ToStr32(frame, localPathUtf8),
-            .size = record.size,
-            .existing = record.existing,
-            .needsCheck = needsCheck,
-            .failedLineOffset = record.lineOffset,
-        };
-
-        xferuiAddPending(transferUi, pending);
-        mmStackRewind(frame, mark);
+        xferuiAddRetry(transferUi, &record);
     }
     xferuiStartChecks(transferUi);
 }
@@ -1084,19 +1098,19 @@ static void xferuiDrawPathCells(TransferUi* transferUi, UiContext* ui, TransferR
     appDrawCell(ui, transferUi->font, 2, target, TextAlign_Left, targetWidth, APP_BUTTON_HEIGHT);
 }
 
-// NOTE: Reads the open tab's file again only when the tab changed, or the file grew or was cleared.
+// NOTE: Reads the open tab's transfers again only when the tab or they changed.
 static void xferuiLoadFinished(TransferUi* transferUi)
 {
     TransferDb* db = &transferUi->db;
     b32 isDone = transferUi->tab == TransferTab_Done;
-    uptr fileSize = isDone ? db->done.size : db->failed.size;
-    if (transferUi->finishedTab == transferUi->tab && transferUi->finishedFileSize == fileSize)
+    u32 changeCount = isDone ? db->doneChangeCount : db->failedChangeCount;
+    if (transferUi->finishedTab == transferUi->tab && transferUi->finishedChangeCount == changeCount)
     {
         return;
     }
 
     transferUi->finishedTab = transferUi->tab;
-    transferUi->finishedFileSize = fileSize;
+    transferUi->finishedChangeCount = changeCount;
     if (isDone)
     {
         transferUi->finishedCount = tdbReadLatestDone(db, transferUi->frame, transferUi->finishedRecords, XFERUI_MAX_FINISHED_COUNT);
@@ -1185,7 +1199,7 @@ static void xferuiDrawDoneRows(TransferUi* transferUi, UiContext* ui, UiList lis
 
 static void xferuiDrawFailedRows(TransferUi* transferUi, UiContext* ui, UiList list)
 {
-    TransferRecord* retriedRecord = 0;
+    const TransferRecord* retriedRecord = 0;
     for (u32 i = list.first; i < list.end; i += 1)
     {
         uiPushIndex(ui, i);
@@ -1218,7 +1232,7 @@ static void xferuiDrawFailedRows(TransferUi* transferUi, UiContext* ui, UiList l
 
     if (retriedRecord)
     {
-        xferuiStartRetry(transferUi, retriedRecord->lineOffset, 0);
+        xferuiStartRetry(transferUi, retriedRecord);
     }
 }
 
@@ -1295,7 +1309,7 @@ static void xferuiDrawTransfers(TransferUi* transferUi, UiContext* ui)
             b32 isRetryAllClicked = uiButton(ui, Str32Lit("Retry all"), XFERUI_RETRY_ALL_WIDTH);
             if (isRetryAllClicked)
             {
-                xferuiStartRetry(transferUi, 0, 1);
+                xferuiStartRetryAll(transferUi);
             }
         }
         b32 isClearClicked = uiButton(ui, Str32Lit("Clear"), XFERUI_BUTTON_WIDTH);
@@ -1309,8 +1323,6 @@ static void xferuiDrawTransfers(TransferUi* transferUi, UiContext* ui)
             {
                 tdbClearFailed(&transferUi->db);
             }
-            // NOTE: Read again even if the file is back at its old size by the next update.
-            transferUi->finishedTab = TransferTab_Pending;
         }
     }
 
