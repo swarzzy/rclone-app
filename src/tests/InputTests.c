@@ -2,115 +2,115 @@
 
 Test(InputPressAndReleaseInOneUpdate)
 {
-    ButtonState b = {0};
-    inpButton(&b, 1);
-    inpButton(&b, 0);
+    ButtonState button = {0};
+    inpSetButton(&button, 1);
+    inpSetButton(&button, 0);
     // NOTE: The bug this guards against: a down/up pair between two updates must not vanish.
-    ExpectEq(b.down, 0);
-    ExpectEq(b.pressCount, 1);
-    ExpectEq(b.releaseCount, 1);
+    ExpectEq(button.isDown, 0);
+    ExpectEq(button.pressCount, 1);
+    ExpectEq(button.releaseCount, 1);
 }
 
 Test(InputRepeatAndStrayRelease)
 {
-    ButtonState b = {0};
-    inpButton(&b, 0);
-    ExpectEq(b.releaseCount, 0);
-    inpButton(&b, 1);
-    inpButton(&b, 1);
-    inpButton(&b, 1);
-    ExpectEq(b.down, 1);
-    ExpectEq(b.pressCount, 3);
-    ExpectEq(b.releaseCount, 0);
+    ButtonState button = {0};
+    inpSetButton(&button, 0);
+    ExpectEq(button.releaseCount, 0);
+    inpSetButton(&button, 1);
+    inpSetButton(&button, 1);
+    inpSetButton(&button, 1);
+    ExpectEq(button.isDown, 1);
+    ExpectEq(button.pressCount, 3);
+    ExpectEq(button.releaseCount, 0);
 }
 
 Test(InputEndUpdateKeepsHeldState)
 {
-    SysInput in = {0};
-    u16 high = 0;
-    inpButton(&in.keys[Key_A], 1);
-    inpButton(&in.mouseButtons[MouseButton_Left], 1);
-    in.wheel = 2.0f;
-    inpChar16(&in, &high, 'x');
-    inpEndUpdate(&in);
-    ExpectEq(in.keys[Key_A].down, 1);
-    ExpectEq(in.keys[Key_A].pressCount, 0);
-    ExpectEq(in.mouseButtons[MouseButton_Left].down, 1);
-    ExpectEq(in.mouseButtons[MouseButton_Left].pressCount, 0);
-    Expect(in.wheel == 0.0f);
-    ExpectEq(in.textSize, 0);
+    SysInput input = {0};
+    u16 highSurrogate = 0;
+    inpSetButton(&input.keys[Key_A], 1);
+    inpSetButton(&input.mouseButtons[MouseButton_Left], 1);
+    input.wheel = 2.0f;
+    inpAddChar16(&input, &highSurrogate, 'x');
+    inpEndUpdate(&input);
+    ExpectEq(input.keys[Key_A].isDown, 1);
+    ExpectEq(input.keys[Key_A].pressCount, 0);
+    ExpectEq(input.mouseButtons[MouseButton_Left].isDown, 1);
+    ExpectEq(input.mouseButtons[MouseButton_Left].pressCount, 0);
+    Expect(input.wheel == 0.0f);
+    ExpectEq(input.textLength, 0);
 }
 
 Test(InputReleaseAll)
 {
-    SysInput in = {0};
-    inpButton(&in.keys[Key_Ctrl], 1);
-    inpButton(&in.mouseButtons[MouseButton_Right], 1);
-    inpReleaseAll(&in);
-    ExpectEq(in.keys[Key_Ctrl].down, 0);
-    ExpectEq(in.keys[Key_Ctrl].releaseCount, 1);
-    ExpectEq(in.mouseButtons[MouseButton_Right].releaseCount, 1);
-    ExpectEq(in.keys[Key_Shift].releaseCount, 0);
+    SysInput input = {0};
+    inpSetButton(&input.keys[Key_Ctrl], 1);
+    inpSetButton(&input.mouseButtons[MouseButton_Right], 1);
+    inpReleaseAll(&input);
+    ExpectEq(input.keys[Key_Ctrl].isDown, 0);
+    ExpectEq(input.keys[Key_Ctrl].releaseCount, 1);
+    ExpectEq(input.mouseButtons[MouseButton_Right].releaseCount, 1);
+    ExpectEq(input.keys[Key_Shift].releaseCount, 0);
 }
 
 Test(InputCharCodepoints)
 {
-    SysInput in = {0};
-    u16 high = 0;
-    inpChar16(&in, &high, 'a');
-    inpChar16(&in, &high, 0x00E9); // e acute
-    inpChar16(&in, &high, 0xD83D); // U+1F600 as a UTF-16 pair
-    inpChar16(&in, &high, 0xDE00);
-    Require(in.textSize == 3);
-    ExpectEq(in.text[0], 'a');
-    ExpectEq(in.text[1], 0xE9);
-    ExpectEq(in.text[2], 0x1F600);
+    SysInput input = {0};
+    u16 highSurrogate = 0;
+    inpAddChar16(&input, &highSurrogate, 'a');
+    inpAddChar16(&input, &highSurrogate, 0x00E9); // e acute
+    inpAddChar16(&input, &highSurrogate, 0xD83D); // U+1F600 as a UTF-16 pair
+    inpAddChar16(&input, &highSurrogate, 0xDE00);
+    Require(input.textLength == 3);
+    ExpectEq(input.text[0], 'a');
+    ExpectEq(input.text[1], 0xE9);
+    ExpectEq(input.text[2], 0x1F600);
 }
 
 Test(InputCharDropsControlAndBrokenPairs)
 {
-    SysInput in = {0};
-    u16 high = 0;
-    inpChar16(&in, &high, '\b');
-    inpChar16(&in, &high, '\r');
-    inpChar16(&in, &high, 0x7F);
-    inpChar16(&in, &high, 0xDE00); // NOTE: Low half alone.
-    inpChar16(&in, &high, 0xD83D); // NOTE: High half, then a plain character.
-    inpChar16(&in, &high, 'b');
-    Require(in.textSize == 1);
-    ExpectEq(in.text[0], 'b');
+    SysInput input = {0};
+    u16 highSurrogate = 0;
+    inpAddChar16(&input, &highSurrogate, '\b');
+    inpAddChar16(&input, &highSurrogate, '\r');
+    inpAddChar16(&input, &highSurrogate, 0x7F);
+    inpAddChar16(&input, &highSurrogate, 0xDE00); // NOTE: Low half alone.
+    inpAddChar16(&input, &highSurrogate, 0xD83D); // NOTE: High half, then a plain character.
+    inpAddChar16(&input, &highSurrogate, 'b');
+    Require(input.textLength == 1);
+    ExpectEq(input.text[0], 'b');
 }
 
 Test(InputCharFullBuffer)
 {
-    SysInput in = {0};
-    u16 high = 0;
-    for (u32 i = 0; i < ArrayCount(in.text) + 1; i += 1)
+    SysInput input = {0};
+    u16 highSurrogate = 0;
+    for (u32 i = 0; i < ArrayCount(input.text) + 1; i += 1)
     {
-        inpChar16(&in, &high, 'z');
+        inpAddChar16(&input, &highSurrogate, 'z');
     }
-    ExpectEq(in.textSize, ArrayCount(in.text));
+    ExpectEq(input.textLength, ArrayCount(input.text));
 }
 
 Test(InputKeyHelpers)
 {
-    SysInput in = {0};
-    Expect(!sysGetKeyDown(&in, Key_F1));
-    Expect(!sysGetKeyPressed(&in, Key_F1));
-    inpButton(&in.keys[Key_F1], 1);
-    Expect(sysGetKeyDown(&in, Key_F1));
-    Expect(sysGetKeyPressed(&in, Key_F1));
-    ExpectEq(sysGetKeyPressCount(&in, Key_F1), 1);
-    inpEndUpdate(&in);
+    SysInput input = {0};
+    Expect(!sysGetKeyDown(&input, Key_F1));
+    Expect(!sysGetKeyPressed(&input, Key_F1));
+    inpSetButton(&input.keys[Key_F1], 1);
+    Expect(sysGetKeyDown(&input, Key_F1));
+    Expect(sysGetKeyPressed(&input, Key_F1));
+    ExpectEq(sysGetKeyPressCount(&input, Key_F1), 1);
+    inpEndUpdate(&input);
     // NOTE: Auto-repeat counts as a press for text editing, not as a new press.
-    inpButton(&in.keys[Key_F1], 1);
-    inpButton(&in.keys[Key_F1], 1);
-    Expect(sysGetKeyDown(&in, Key_F1));
-    Expect(!sysGetKeyPressed(&in, Key_F1));
-    ExpectEq(sysGetKeyPressCount(&in, Key_F1), 2);
-    inpEndUpdate(&in);
+    inpSetButton(&input.keys[Key_F1], 1);
+    inpSetButton(&input.keys[Key_F1], 1);
+    Expect(sysGetKeyDown(&input, Key_F1));
+    Expect(!sysGetKeyPressed(&input, Key_F1));
+    ExpectEq(sysGetKeyPressCount(&input, Key_F1), 2);
+    inpEndUpdate(&input);
     // NOTE: Released and pressed again between two updates.
-    inpButton(&in.keys[Key_F1], 0);
-    inpButton(&in.keys[Key_F1], 1);
-    Expect(sysGetKeyPressed(&in, Key_F1));
+    inpSetButton(&input.keys[Key_F1], 0);
+    inpSetButton(&input.keys[Key_F1], 1);
+    Expect(sysGetKeyPressed(&input, Key_F1));
 }

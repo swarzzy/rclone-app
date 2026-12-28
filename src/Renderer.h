@@ -101,14 +101,14 @@ typedef struct DrawList
     DrawCommand commands[DRAW_MAX_COMMANDS];
 } DrawList;
 
-// NOTE: window is the platform's window handle (an HWND on Windows). textureBlocks holds the CPU copy of every texture but the atlases;
-// its blocks are RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE. Returns 0 when no device could be created.
+// NOTE: window is the platform's window handle (an HWND on Windows). textureBlocks holds the CPU copy of every texture
+// but the atlases; its blocks are RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE. Returns 0 when no device could be created.
 b32 rInit(void* window, BlockAllocator* textureBlocks);
-// NOTE: Resizes the back buffer when the size changed, then clears it. Rebuilds the device first if it was lost;
-// returns 0 only when that fails, and then nothing can be drawn.
 // NOTE: Blocks until the display can take a new frame (at most one frame is in flight). Call it once before reading
 // input for a frame that will be drawn, then always draw it: each wait must pair with one rEndFrame.
 void rWaitForFrame(void);
+// NOTE: Resizes the back buffer when the size changed, then clears it. Rebuilds the device first if it was lost;
+// returns 0 only when that fails, and then nothing can be drawn.
 b32 rBeginFrame(u32 width, u32 height, u32 clearColor);
 void rSubmit(const DrawList* list);
 // NOTE: For the debug overlay: 0 draws distance fields with the shader from before the UV edge width and gamma correction. On at
@@ -167,16 +167,19 @@ static inline void rListSetState(DrawList* list, DrawRect clip, u32 texture, Dra
         last->shader = shader;
         return;
     }
-    b32 sameClip = last->clip.x0 == clip.x0 && last->clip.y0 == clip.y0 && last->clip.x1 == clip.x1 && last->clip.y1 == clip.y1;
-    if (sameClip && last->texture == texture && last->shader == shader)
+
+    b32 isSameClip = last->clip.x0 == clip.x0 && last->clip.y0 == clip.y0 && last->clip.x1 == clip.x1 && last->clip.y1 == clip.y1;
+    if (isSameClip && last->texture == texture && last->shader == shader)
     {
         return;
     }
+
     if (list->commandCount == DRAW_MAX_COMMANDS)
     {
         InvalidPath;
         return;
     }
+
     DrawCommand next =
     {
         .clip = clip,
@@ -196,6 +199,7 @@ static inline void rListPush(DrawList* list, const DrawVertex* vertices, u32 ver
         InvalidPath;
         return;
     }
+
     for (u32 i = 0; i < vertexCount; i += 1)
     {
         list->vertices[list->vertexCount + i] = vertices[i];
@@ -266,6 +270,7 @@ static inline void rListPushSprite(DrawList* list, DrawRect clip, const Sprite* 
             vertexCount += 1;
         }
     }
+
     rListSetState(list, clip, sprite->texture, sprite->shader);
     rListPush(list, vertices, vertexCount, indices, indexCount);
 }

@@ -6,26 +6,27 @@
 
 #include "S3Fixture.c"
 
-static u32 s3Put(HINTERNET connection, const char* path, void* data, u32 size)
+static u32 s3PutObject(HINTERNET connection, const char* path, void* data, u32 size)
 {
     // NOTE: Encode UTF-8 bytes as URL escapes before handing the path to WinHTTP.
     wchar_t url[3 * 512 + 2] = L"/";
-    const wchar_t hex[] = L"0123456789ABCDEF";
+    const wchar_t hexDigits[] = L"0123456789ABCDEF";
     uptr urlLength = 1;
     for (const u8* byte = (const u8*)path; *byte; byte += 1)
     {
-        u8 c = *byte;
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-            c == '/' || c == '-' || c == '_' || c == '.' || c == '~')
+        u8 character = *byte;
+        if ((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+            (character >= '0' && character <= '9') || character == '/' || character == '-' || character == '_' ||
+            character == '.' || character == '~')
         {
-            url[urlLength] = c;
+            url[urlLength] = character;
             urlLength += 1;
         }
         else
         {
             url[urlLength] = L'%';
-            url[urlLength + 1] = hex[c >> 4];
-            url[urlLength + 2] = hex[c & 15];
+            url[urlLength + 1] = hexDigits[character >> 4];
+            url[urlLength + 2] = hexDigits[character & 15];
             urlLength += 3;
         }
     }
@@ -35,7 +36,8 @@ static u32 s3Put(HINTERNET connection, const char* path, void* data, u32 size)
     if (request)
     {
         DWORD statusSize = sizeof(status);
-        if (WinHttpSendRequest(request, 0, 0, data, size, size, 0) && WinHttpReceiveResponse(request, 0))
+        b32 isAnswered = WinHttpSendRequest(request, 0, 0, data, size, size, 0) && WinHttpReceiveResponse(request, 0);
+        if (isAnswered)
         {
             WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                 WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
@@ -49,18 +51,20 @@ static u32 s3Put(HINTERNET connection, const char* path, void* data, u32 size)
 // end of the file, or with *error set when a line is bad or an upload fails (object->lineNumber says where).
 static b32 s3SeedNext(FILE* fixture, HINTERNET connection, S3FixtureObject* object, const char** error)
 {
-    if (!s3ReadObject(fixture, object, error))
+    b32 isObjectRead = s3ReadObject(fixture, object, error);
+    if (!isObjectRead)
     {
         return 0;
     }
+
     if (object->done == 1)
     {
         char* slash = strchr(object->name, '/');
         *slash = 0;
-        u32 status = s3Put(connection, object->name, 0, 0);
+        u32 status = s3PutObject(connection, object->name, 0, 0);
         *slash = '/';
         // NOTE: Repeated bucket names are normal in the fixture.
-        if (status != 200 && status != 409)
+        if (status != HTTP_STATUS_OK && status != HTTP_STATUS_CONFLICT)
         {
             *error = "can't create a bucket";
             return 0;
@@ -68,9 +72,10 @@ static b32 s3SeedNext(FILE* fixture, HINTERNET connection, S3FixtureObject* obje
     }
 
     void* bytes = object->size ? calloc(1, object->size) : 0;
-    b32 uploaded = (!object->size || bytes) && s3Put(connection, object->name, bytes, (u32)object->size) == 200;
+    b32 isUploaded = (!object->size || bytes) &&
+        s3PutObject(connection, object->name, bytes, (u32)object->size) == HTTP_STATUS_OK;
     free(bytes);
-    if (!uploaded)
+    if (!isUploaded)
     {
         *error = "can't upload an object";
         return 0;

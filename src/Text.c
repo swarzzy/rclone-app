@@ -8,6 +8,7 @@
 #include <string.h>
 
 #define TEXT_MAX_FONTS 8
+#define TEXT_MIN_FONT_FILE_SIZE 12
 // NOTE: The glyph cache is a hash table of 2^16 = 65536 slots, open addressing. A key's slot is the top 16 bits of
 // its hash, which is why the size is given in bits.
 #define TEXT_CACHE_BITS 16
@@ -22,6 +23,7 @@
 #define TEXT_SCRATCH_SIZE Megabytes(1) // NOTE: stb_truetype's allocations while baking one glyph.
 #define TEXT_MIN_TAG_SIZE 1
 #define TEXT_MAX_TAG_SIZE 400
+#define TEXT_MAX_CODEPOINT 0x10FFFF
 
 // NOTE: stb_truetype allocates from the context's scratch stack (fontinfo.userdata), which is rewound after each glyph.
 #define STBTT_malloc(size, user) mmStackPush((MemoryStack*)(user), (size))
@@ -60,16 +62,16 @@ struct TextFont
 };
 
 // NOTE: A baked glyph. Sizes are pixels at TEXT_BAKE_SIZE, y down; x0, y0 is the SDF's top-left from the pen on the
-// baseline. w and h are 0 for a glyph with no outline (space).
+// baseline. width and height are 0 for a glyph with no outline (space).
 typedef struct TextGlyph
 {
-    u32 key; // NOTE: txtGlyphKey; 0 is an empty slot.
+    u32 key; // NOTE: txtMakeGlyphKey; 0 is an empty slot.
     i32 index; // NOTE: Glyph index in its font, for kerning.
     f32 advance;
     i32 x0;
     i32 y0;
-    i32 w;
-    i32 h;
+    i32 width;
+    i32 height;
     i32 atlasX;
     i32 atlasY;
 } TextGlyph;
@@ -89,9 +91,9 @@ typedef struct TextLine
     u32 first; // NOTE: Characters first..end-1, without the spaces and '\n' that end the line.
     u32 end;
     f32 width;
-    f32 size; // NOTE: The largest text on the line, which sets its height.
-    u32 spaces;
-    b32 stretch; // NOTE: Justified: the spaces grow to fill the box.
+    f32 maxTextSize; // NOTE: The largest text on the line, which sets its height.
+    u32 spaceCount;
+    b32 isStretched; // NOTE: Justified: the spaces grow to fill the box.
 } TextLine;
 
 typedef enum TextTagType
@@ -134,11 +136,14 @@ TextContext* txtCreate(MemoryStack* stack)
     mmStackGetMarkNamed(stack, "glyph scratch");
     void* scratch = mmStackPush(stack, TEXT_SCRATCH_SIZE);
     Atlas atlas = {0};
-    if (!text || !scratch || !atlCreate(&atlas, "font atlas", TEXT_ATLAS_WIDTH, TEXT_ATLAS_HEIGHT, TEXT_MAX_ATLAS_HEIGHT))
+
+    b32 isAtlasCreated = text && scratch && atlCreate(&atlas, "font atlas", TEXT_ATLAS_WIDTH, TEXT_ATLAS_HEIGHT, TEXT_MAX_ATLAS_HEIGHT);
+    if (!isAtlasCreated)
     {
         mmStackRewind(stack, mark);
         return 0;
     }
+
     memset(text, 0, sizeof(TextContext));
     text->atlas = atlas;
     text->scratch = mmStackCreate(scratch, TEXT_SCRATCH_SIZE);
@@ -166,6 +171,7 @@ static u32 txtMergeKernRows(i16* grid, u32 glyphCount, u16* leftClasses)
             memmove(grid + class * glyphCount, glyphRow, rowSize);
             classCount += 1;
         }
+
         leftClasses[glyph] = (u16)class;
     }
     return classCount;
@@ -205,6 +211,7 @@ static u32 txtMergeKernColumns(i16* grid, u32 glyphCount, u32 rowCount, u16* rig
             }
             classCount += 1;
         }
+
         rightClasses[glyph] = (u16)class;
     }
     return classCount;
@@ -240,6 +247,7 @@ static void txtBuildKerning(TextFont* font, MemoryStack* permanent, MemoryStack*
                 grid[left * glyphCount + right] = (i16)stbtt_GetGlyphKernAdvance(&font->info, (int)left, (int)right);
             }
         }
+
         leftClassCount = txtMergeKernRows(grid, glyphCount, leftClasses);
         rightClassCount = txtMergeKernColumns(grid, glyphCount, leftClassCount, rightClasses);
         values = mmStackPush(permanent, (uptr)leftClassCount * rightClassCount * sizeof(i16));
@@ -264,7 +272,7 @@ static void txtBuildKerning(TextFont* font, MemoryStack* permanent, MemoryStack*
     mmStackRewind(temporary, temporaryMark);
 }
 
-// NOTE: Font units to add between two neighbouring glyphs.
+// NOTE: Font units to add between two neighboring glyphs.
 static i32 txtGetKernUnits(const TextFont* font, i32 leftGlyph, i32 rightGlyph)
 {
     if (!font->kernValues)
@@ -279,19 +287,22 @@ static i32 txtGetKernUnits(const TextFont* font, i32 leftGlyph, i32 rightGlyph)
 // NOTE: stb_truetype doesn't check offsets against the file size, so this is for trusted fonts (ones we ship).
 TextFont* txtAddFont(TextContext* text, Str8 file, MemoryStack* permanent, MemoryStack* temporary)
 {
-    if (text->fontCount == TEXT_MAX_FONTS || file.size < 12)
+    if (text->fontCount == TEXT_MAX_FONTS || file.size < TEXT_MIN_FONT_FILE_SIZE)
     {
         return 0;
     }
     TextFont* font = &text->fonts[text->fontCount];
     int offset = stbtt_GetFontOffsetForIndex(file.data, 0);
-    if (offset < 0 || !stbtt_InitFont(&font->info, file.data, offset))
+    b32 isInitialized = offset >= 0 && stbtt_InitFont(&font->info, file.data, offset);
+    if (!isInitialized)
     {
         return 0;
     }
+
     font->info.userdata = &text->scratch;
     font->index = text->fontCount;
     font->bakeScale = stbtt_ScaleForMappingEmToPixels(&font->info, TEXT_BAKE_SIZE);
+
     int ascent = 0;
     int descent = 0;
     int lineGap = 0;
@@ -300,10 +311,12 @@ TextFont* txtAddFont(TextContext* text, Str8 file, MemoryStack* permanent, Memor
     font->ascent = (f32)ascent * em;
     font->descent = -(f32)descent * em;
     font->lineHeight = (f32)(ascent - descent + lineGap) * em;
+
     if (font->info.gpos || font->info.kern)
     {
         txtBuildKerning(font, permanent, temporary);
     }
+
     text->fontCount += 1;
     return font;
 }
@@ -320,7 +333,8 @@ void txtBeginFrame(TextContext* text)
     {
         text->shouldGrow = 0;
         // NOTE: Glyph positions are in pixels, so cached glyphs stay valid.
-        if (!atlGrow(&text->atlas))
+        b32 hasGrown = atlGrow(&text->atlas);
+        if (!hasGrown)
         {
             txtCloseCache(text, "the atlas is full or out of memory");
         }
@@ -363,6 +377,7 @@ static b32 txtParseSize(Str32 digits, f32* size)
     {
         return 0;
     }
+
     *size = (f32)value;
     return 1;
 }
@@ -374,11 +389,12 @@ static b32 txtParseColor(Str32 hex, u32* color)
     {
         return 0;
     }
+
     u8 channels[4] = {0, 0, 0, 255};
     for (uptr i = 0; i < hex.size; i += 2)
     {
-        i32 high = str32HexDigit(hex.data[i]);
-        i32 low = str32HexDigit(hex.data[i + 1]);
+        i32 high = str32GetHexDigitValue(hex.data[i]);
+        i32 low = str32GetHexDigitValue(hex.data[i + 1]);
         if (high < 0 || low < 0)
         {
             return 0;
@@ -390,20 +406,21 @@ static b32 txtParseColor(Str32 hex, u32* color)
 }
 
 // NOTE: Returns the length of the tag that starts at s[at] ('<'), or 0 when it isn't one.
-static uptr txtParseTag(Str32 s, uptr at, TextTag* tag)
+static uptr txtParseTag(Str32 string, uptr at, TextTag* tag)
 {
     uptr end = at + 1;
-    while (end < s.size && s.data[end] != '>' && s.data[end] != '<')
+    while (end < string.size && string.data[end] != '>' && string.data[end] != '<')
     {
         end += 1;
     }
-    if (s.data[at] != '<' || end == s.size || s.data[end] != '>')
+    if (string.data[at] != '<' || end == string.size || string.data[end] != '>')
     {
         return 0;
     }
+
     Str32 body =
     {
-        .data = s.data + at + 1,
+        .data = string.data + at + 1,
         .size = end - at - 1,
     };
     if (str32Equals(body, Str32Lit("/size")))
@@ -421,7 +438,8 @@ static uptr txtParseTag(Str32 s, uptr at, TextTag* tag)
             .data = body.data + 5,
             .size = body.size - 5,
         };
-        if (!txtParseSize(value, &tag->size))
+        b32 isSizeValid = txtParseSize(value, &tag->size);
+        if (!isSizeValid)
         {
             return 0;
         }
@@ -434,7 +452,8 @@ static uptr txtParseTag(Str32 s, uptr at, TextTag* tag)
             .data = body.data + 7,
             .size = body.size - 7,
         };
-        if (!txtParseColor(value, &tag->color))
+        b32 isColorValid = txtParseColor(value, &tag->color);
+        if (!isColorValid)
         {
             return 0;
         }
@@ -459,31 +478,31 @@ static b32 txtBakeGlyph(TextContext* text, TextFont* font, u32 codepoint, TextGl
     glyph->advance = (f32)advance * font->bakeScale;
 
     MemoryStackMark mark = mmStackGetMarkNamed(&text->scratch, "glyph scratch");
-    int w = 0;
-    int h = 0;
+    int width = 0;
+    int height = 0;
     int x0 = 0;
     int y0 = 0;
     f32 distanceScale = (f32)RENDER_DISTANCE_PER_TEXEL;
     u8* sdf = stbtt_GetGlyphSDF(&font->info, font->bakeScale, index, TEXT_SDF_PADDING, TEXT_SDF_ON_EDGE, distanceScale,
-                                &w, &h, &x0, &y0);
-    b32 fits = 1;
+                                &width, &height, &x0, &y0);
+    b32 doesFit = 1;
     if (sdf)
     {
         DrawRect rect = {0};
-        fits = atlAdd(&text->atlas, w, h, sdf, &rect);
+        doesFit = atlAdd(&text->atlas, width, height, sdf, &rect);
         glyph->x0 = x0;
         glyph->y0 = y0;
-        glyph->w = w;
-        glyph->h = h;
+        glyph->width = width;
+        glyph->height = height;
         glyph->atlasX = rect.x0;
         glyph->atlasY = rect.y0;
     }
     mmStackRewind(&text->scratch, mark);
-    return fits;
+    return doesFit;
 }
 
 // NOTE: Codepoints take 21 bits, the font index the bits above. Plus 1, so no key is 0.
-static u32 txtGlyphKey(TextFont* font, u32 codepoint)
+static u32 txtMakeGlyphKey(TextFont* font, u32 codepoint)
 {
     return (codepoint | (font->index << 21)) + 1;
 }
@@ -491,8 +510,8 @@ static u32 txtGlyphKey(TextFont* font, u32 codepoint)
 // NOTE: The cached glyph, baked now if it is new. 0 when it doesn't fit, or an earlier one didn't.
 static const TextGlyph* txtGetGlyph(TextContext* text, TextFont* font, u32 codepoint)
 {
-    u32 key = txtGlyphKey(font, codepoint);
-    // NOTE: Fibonacci hashing: the top bits of the product spread neighbouring keys apart.
+    u32 key = txtMakeGlyphKey(font, codepoint);
+    // NOTE: Fibonacci hashing: the top bits of the product spread neighboring keys apart.
     u32 slot = (key * 2654435761u) >> (32 - TEXT_CACHE_BITS);
     while (text->cache[slot].key != 0)
     {
@@ -502,25 +521,30 @@ static const TextGlyph* txtGetGlyph(TextContext* text, TextFont* font, u32 codep
         }
         slot = (slot + 1) & (TEXT_CACHE_SIZE - 1);
     }
+
     // NOTE: Before the bake: it is the slow part.
     if (text->isClosed || text->shouldGrow)
     {
         return 0;
     }
+
     if (text->cacheCount >= TEXT_CACHE_LIMIT)
     {
         txtCloseCache(text, "its table is full");
         return 0;
     }
+
     TextGlyph glyph =
     {
         .key = key,
     };
-    if (!txtBakeGlyph(text, font, codepoint, &glyph))
+    b32 doesFit = txtBakeGlyph(text, font, codepoint, &glyph);
+    if (!doesFit)
     {
         text->shouldGrow = 1;
         return 0;
     }
+
     text->cache[slot] = glyph;
     text->cacheCount += 1;
     return &text->cache[slot];
@@ -528,7 +552,7 @@ static const TextGlyph* txtGetGlyph(TextContext* text, TextFont* font, u32 codep
 
 void txtPrewarm(TextContext* text, TextFont* font, u32 first, u32 last)
 {
-    Assert(last <= 0x10FFFF); // NOTE: Also keeps codepoint += 1 from wrapping past last.
+    Assert(last <= TEXT_MAX_CODEPOINT); // NOTE: Also keeps codepoint += 1 from wrapping past last.
     for (u32 codepoint = first; codepoint <= last; codepoint += 1)
     {
         txtGetGlyph(text, font, codepoint);
@@ -548,7 +572,8 @@ static void txtAddChar(TextContext* text, u32* count, u32 codepoint, f32 size, u
         // NOTE: '\r' and the other control characters draw nothing.
         return;
     }
-    TextChar ch =
+
+    TextChar character =
     {
         .codepoint = codepoint,
         .size = size,
@@ -556,26 +581,27 @@ static void txtAddChar(TextContext* text, u32* count, u32 codepoint, f32 size, u
     };
     if (codepoint != '\n')
     {
-        ch.glyph = txtGetGlyph(text, style->font, codepoint);
-        if (!ch.glyph)
+        character.glyph = txtGetGlyph(text, style->font, codepoint);
+        if (!character.glyph)
         {
             return;
         }
-        f32 k = ch.size / TEXT_BAKE_SIZE;
-        ch.advance = ch.glyph->advance * k + style->letterSpacing * style->scale;
+        f32 scale = character.size / TEXT_BAKE_SIZE;
+        character.advance = character.glyph->advance * scale + style->letterSpacing * style->scale;
         TextChar* previous = *count > 0 ? &text->chars[*count - 1] : 0;
-        if (previous && previous->glyph && previous->size == ch.size)
+        if (previous && previous->glyph && previous->size == character.size)
         {
             TextFont* font = style->font;
-            i32 units = txtGetKernUnits(font, previous->glyph->index, ch.glyph->index);
-            previous->advance += (f32)units * font->bakeScale * k;
+            i32 units = txtGetKernUnits(font, previous->glyph->index, character.glyph->index);
+            previous->advance += (f32)units * font->bakeScale * scale;
         }
     }
-    text->chars[*count] = ch;
+
+    text->chars[*count] = character;
     *count += 1;
 }
 
-// NOTE: Fills text->chars from the string, applying tags when style->markup. Returns the character count.
+// NOTE: Fills text->chars from the string, applying tags when style->hasMarkup. Returns the character count.
 static u32 txtBuildChars(TextContext* text, Str32 string, const TextStyle* style, u32 maxLineCount)
 {
     f32 sizes[TEXT_MAX_TAG_DEPTH + 1];
@@ -590,34 +616,34 @@ static u32 txtBuildChars(TextContext* text, Str32 string, const TextStyle* style
     u32 sourceLineCount = 0;
     while (at < string.size && count < TEXT_MAX_CHARS)
     {
-        if (style->markup && string.data[at] == '<')
+        if (style->hasMarkup && string.data[at] == '<')
         {
             TextTag tag = {0};
             uptr length = txtParseTag(string, at, &tag);
-            b32 applied = 0;
+            b32 isApplied = 0;
             if (tag.type == TextTagType_Size && sizeDepth < TEXT_MAX_TAG_DEPTH)
             {
                 sizeDepth += 1;
                 sizes[sizeDepth] = tag.size * style->scale;
-                applied = 1;
+                isApplied = 1;
             }
             else if (tag.type == TextTagType_Color && colorDepth < TEXT_MAX_TAG_DEPTH)
             {
                 colorDepth += 1;
                 colors[colorDepth] = tag.color;
-                applied = 1;
+                isApplied = 1;
             }
             else if (tag.type == TextTagType_EndSize && sizeDepth > 0)
             {
                 sizeDepth -= 1;
-                applied = 1;
+                isApplied = 1;
             }
             else if (tag.type == TextTagType_EndColor && colorDepth > 0)
             {
                 colorDepth -= 1;
-                applied = 1;
+                isApplied = 1;
             }
-            if (applied)
+            if (isApplied)
             {
                 at += length;
                 continue;
@@ -658,21 +684,21 @@ static u32 txtBreakLines(TextContext* text, u32 charCount, const TextStyle* styl
         // NOTE: end is one past the line's last character, next the first character of the next line.
         u32 end = first;
         u32 next = charCount;
-        u32 lastSpace = 0;
+        u32 lastSpaceIndex = 0;
         b32 hasSpace = 0;
-        b32 wrapped = 0;
+        b32 hasWrapped = 0;
         b32 wasTruncated = 0;
         f32 x = 0.0f;
         while (end < charCount)
         {
-            TextChar* ch = &chars[end];
-            if (ch->codepoint == '\n')
+            TextChar* character = &chars[end];
+            if (character->codepoint == '\n')
             {
                 next = end + 1;
                 break;
             }
-            b32 exceedsWidth = x + ch->advance - spacing > box.w;
-            if (box.shouldTruncateToFit && exceedsWidth)
+            b32 isTooWide = x + character->advance - spacing > box.w;
+            if (box.shouldTruncateToFit && isTooWide)
             {
                 wasTruncated = 1;
                 // NOTE: The rest of this source line is discarded. Resume after its newline if another line fits.
@@ -688,28 +714,29 @@ static u32 txtBreakLines(TextContext* text, u32 charCount, const TextStyle* styl
                 break;
             }
 
-            b32 space = ch->codepoint == ' ';
+            b32 isSpace = character->codepoint == ' ';
             // NOTE: The first character always goes on the line, however wide, so every line makes progress.
-            if (style->wrap && end > first && exceedsWidth)
+            if (style->shouldWrap && end > first && isTooWide)
             {
-                wrapped = 1;
+                hasWrapped = 1;
                 next = end;
-                if (!space && hasSpace)
+                if (!isSpace && hasSpace)
                 {
-                    end = lastSpace;
-                    next = lastSpace;
+                    end = lastSpaceIndex;
+                    next = lastSpaceIndex;
                 }
                 break;
             }
-            if (space)
+            if (isSpace)
             {
-                lastSpace = end;
+                lastSpaceIndex = end;
                 hasSpace = 1;
             }
-            x += ch->advance;
+            x += character->advance;
             end += 1;
         }
-        if (wrapped)
+
+        if (hasWrapped)
         {
             // NOTE: The spaces at a wrap belong to no line.
             while (next < charCount && chars[next].codepoint == ' ')
@@ -726,26 +753,28 @@ static u32 txtBreakLines(TextContext* text, u32 charCount, const TextStyle* styl
         {
             .first = first,
             .end = end,
-            .stretch = wrapped && style->align == TextAlign_Justify,
+            .isStretched = hasWrapped && style->align == TextAlign_Justify,
         };
         for (u32 i = first; i < end; i += 1)
         {
             line.width += chars[i].advance;
             if (chars[i].codepoint == ' ')
             {
-                line.spaces += 1;
+                line.spaceCount += 1;
             }
         }
         if (end > first)
         {
             line.width -= spacing;
         }
+
         // NOTE: Spaces and newlines count toward line height, except in a suffix discarded by truncation.
         u32 heightEnd = wasTruncated ? end : next;
         for (u32 i = first; i < heightEnd && i < charCount; i += 1)
         {
-            line.size = fMax(line.size, chars[i].size);
+            line.maxTextSize = fMax(line.maxTextSize, chars[i].size);
         }
+
         text->lines[lineCount] = line;
         lineCount += 1;
         first = next;
@@ -754,14 +783,14 @@ static u32 txtBreakLines(TextContext* text, u32 charCount, const TextStyle* styl
 }
 
 // NOTE: Skips a glyph outside the clip: a long text in a narrow cell would fill the draw list.
-static void txtPushGlyph(const TextContext* text, DrawList* list, DrawRect clip, const TextChar* ch, f32 x, f32 baseline)
+static void txtPushGlyph(const TextContext* text, DrawList* list, DrawRect clip, const TextChar* character, f32 x, f32 baseline)
 {
-    const TextGlyph* glyph = ch->glyph;
-    f32 k = ch->size / TEXT_BAKE_SIZE;
-    f32 x0 = x + (f32)glyph->x0 * k;
-    f32 y0 = baseline + (f32)glyph->y0 * k;
-    f32 x1 = x0 + (f32)glyph->w * k;
-    f32 y1 = y0 + (f32)glyph->h * k;
+    const TextGlyph* glyph = character->glyph;
+    f32 scale = character->size / TEXT_BAKE_SIZE;
+    f32 x0 = x + (f32)glyph->x0 * scale;
+    f32 y0 = baseline + (f32)glyph->y0 * scale;
+    f32 x1 = x0 + (f32)glyph->width * scale;
+    f32 y1 = y0 + (f32)glyph->height * scale;
     if (x1 <= (f32)clip.x0 || x0 >= (f32)clip.x1 || y1 <= (f32)clip.y0 || y0 >= (f32)clip.y1)
     {
         return;
@@ -771,30 +800,30 @@ static void txtPushGlyph(const TextContext* text, DrawList* list, DrawRect clip,
     f32 texelHeight = 1.0f / (f32)text->atlas.height;
     f32 u0 = (f32)glyph->atlasX * texelWidth;
     f32 v0 = (f32)glyph->atlasY * texelHeight;
-    f32 u1 = (f32)(glyph->atlasX + glyph->w) * texelWidth;
-    f32 v1 = (f32)(glyph->atlasY + glyph->h) * texelHeight;
+    f32 u1 = (f32)(glyph->atlasX + glyph->width) * texelWidth;
+    f32 v1 = (f32)(glyph->atlasY + glyph->height) * texelHeight;
     DrawVertex vertices[4] =
     {
-        {.position = MakeVector2(x0, y0), .uv = MakeVector2(u0, v0), .color = ch->color},
-        {.position = MakeVector2(x1, y0), .uv = MakeVector2(u1, v0), .color = ch->color},
-        {.position = MakeVector2(x1, y1), .uv = MakeVector2(u1, v1), .color = ch->color},
-        {.position = MakeVector2(x0, y1), .uv = MakeVector2(u0, v1), .color = ch->color},
+        {.position = MakeVector2(x0, y0), .uv = MakeVector2(u0, v0), .color = character->color},
+        {.position = MakeVector2(x1, y0), .uv = MakeVector2(u1, v0), .color = character->color},
+        {.position = MakeVector2(x1, y1), .uv = MakeVector2(u1, v1), .color = character->color},
+        {.position = MakeVector2(x0, y1), .uv = MakeVector2(u0, v1), .color = character->color},
     };
     u32 indices[6] = {0, 1, 2, 0, 2, 3};
-    rListPush(list, vertices, 4, indices, 6);
+    rListPush(list, vertices, ArrayCount(vertices), indices, ArrayCount(indices));
 }
 
 // NOTE: Lays out and draws the charCount characters in text->chars; see txtDraw.
-static Vector2 txtLayout(TextContext* text, DrawList* list, DrawRect clip, u32 charCount, const TextStyle* style, TextBox box)
+static Vector2 txtDrawChars(TextContext* text, DrawList* list, DrawRect clip, u32 charCount, const TextStyle* style, TextBox box)
 {
     Vector2 size = {0};
     TextFont* font = style->font;
     u32 lineCount = txtBreakLines(text, charCount, style, box);
-    f32 lineHeight = style->lineHeight > 0.0f ? style->lineHeight : 1.0f;
+    f32 lineHeightScale = style->lineHeight > 0.0f ? style->lineHeight : 1.0f;
     for (u32 i = 0; i < lineCount; i += 1)
     {
         size.x = fMax(size.x, text->lines[i].width);
-        size.y += text->lines[i].size * font->lineHeight * lineHeight;
+        size.y += text->lines[i].maxTextSize * font->lineHeight * lineHeightScale;
     }
     if (!list)
     {
@@ -815,15 +844,16 @@ static Vector2 txtLayout(TextContext* text, DrawList* list, DrawRect clip, u32 c
     {
         y += box.h - size.y;
     }
+
     rListSetState(list, clip, text->atlas.texture, DrawShader_DistanceField);
     for (u32 i = 0; i < lineCount; i += 1)
     {
         TextLine* line = &text->lines[i];
-        f32 height = line->size * font->lineHeight * lineHeight;
+        f32 height = line->maxTextSize * font->lineHeight * lineHeightScale;
         // NOTE: The line's extra height (line gap and lineHeight) goes half above, half below. The baseline is rounded
         // to a pixel so small text doesn't blur vertically.
-        f32 textHeight = line->size * (font->ascent + font->descent);
-        f32 baseline = fFloor(y + 0.5f * (height - textHeight) + line->size * font->ascent + 0.5f);
+        f32 textHeight = line->maxTextSize * (font->ascent + font->descent);
+        f32 baseline = fFloor(y + 0.5f * (height - textHeight) + line->maxTextSize * font->ascent + 0.5f);
         f32 slack = box.w - line->width;
         f32 x = box.x;
         if (style->align == TextAlign_Center)
@@ -834,24 +864,27 @@ static Vector2 txtLayout(TextContext* text, DrawList* list, DrawRect clip, u32 c
         {
             x += slack;
         }
-        f32 stretch = 0.0f;
-        if (line->stretch && line->spaces > 0)
+
+        f32 spaceStretch = 0.0f;
+        if (line->isStretched && line->spaceCount > 0)
         {
-            stretch = slack / (f32)line->spaces;
+            spaceStretch = slack / (f32)line->spaceCount;
         }
+
         for (u32 j = line->first; j < line->end; j += 1)
         {
-            TextChar* ch = &text->chars[j];
-            if (ch->glyph->w > 0)
+            TextChar* character = &text->chars[j];
+            if (character->glyph->width > 0)
             {
-                txtPushGlyph(text, list, clip, ch, x, baseline);
+                txtPushGlyph(text, list, clip, character, x, baseline);
             }
-            x += ch->advance;
-            if (ch->codepoint == ' ')
+            x += character->advance;
+            if (character->codepoint == ' ')
             {
-                x += stretch;
+                x += spaceStretch;
             }
         }
+
         y += height;
     }
     return size;
@@ -865,18 +898,19 @@ Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str32 string, 
         return size;
     }
     u32 charCount = txtBuildChars(text, string, style, box.maxLineCount);
-    return txtLayout(text, list, clip, charCount, style, box);
+    return txtDrawChars(text, list, clip, charCount, style, box);
 }
 
-f32 txtWidth(TextContext* text, Str32 string, const TextStyle* style)
+f32 txtMeasureWidth(TextContext* text, Str32 string, const TextStyle* style)
 {
     if (!style->font)
     {
         return 0.0f;
     }
     TextStyle plain = *style;
-    plain.markup = 0;
+    plain.hasMarkup = 0;
     u32 charCount = txtBuildChars(text, string, &plain, 0);
+
     f32 width = 0.0f;
     for (u32 i = 0; i < charCount; i += 1)
     {

@@ -1,6 +1,6 @@
 Test(BlockListLayout)
 {
-    BlockAllocator blocks = mmCreateBlockAllocator(Kilobytes(64), Megabytes(1), testPageSize());
+    BlockAllocator blocks = mmCreateBlockAllocator(Kilobytes(64), Megabytes(1), testGetPageSize());
     BlockList list = blCreate(&blocks, 32, 8);
     ExpectEq(list.dataShift, 11);
     ExpectEq(list.dataMask, 2047);
@@ -17,7 +17,7 @@ Test(BlockListLayout)
 
 Test(BlockListAddressBoundary)
 {
-    uptr pageSize = testPageSize();
+    uptr pageSize = testGetPageSize();
     BlockAllocator blocks = mmCreateBlockAllocator(pageSize, Megabytes(8), pageSize);
     BlockList list = blCreate(&blocks, pageSize / 2 - 1, 64);
     ExpectEq(list.dataShift, 1);
@@ -56,7 +56,7 @@ Test(BlockListAddressBoundary)
 
 Test(BlockListEdits)
 {
-    uptr pageSize = testPageSize();
+    uptr pageSize = testGetPageSize();
     BlockAllocator blocks = mmCreateBlockAllocator(pageSize, Megabytes(1), pageSize);
     BlockList list = blCreate(&blocks, pageSize / 4, 8);
     for (u64 index = 0; index <= 12; index += 1)
@@ -98,7 +98,7 @@ Test(BlockListEdits)
 
 Test(BlockListGrowth)
 {
-    uptr pageSize = testPageSize();
+    uptr pageSize = testGetPageSize();
     BlockAllocator blocks = mmCreateBlockAllocator(pageSize, pageSize, pageSize);
     BlockList list = blCreate(&blocks, pageSize, 8);
     Expect(!blAppend(&list));

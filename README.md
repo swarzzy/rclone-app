@@ -48,7 +48,7 @@ Rebuild, on Windows or Linux: `dotnet run --file librclone/BuildRclone.cs`. Need
 `build.bat tests` builds `rclone-app-tests.exe` next to the app and runs it; a failing test fails the script. One line per test and per failed check, in VS's jumpable `file(line)` form:
 
 ```
-FAIL BaseArrayCount C:\code\rclone-app\src\tests/BaseTests.c(6): ArrayCount(a) == 8, got 7 != 8
+FAIL BaseArrayCount C:\code\rclone-app\src\tests/BaseTests.c(6): ArrayCount(values) == 8, got 7 != 8
 2 passed, 1 failed
 ```
 

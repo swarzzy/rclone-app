@@ -9,16 +9,16 @@ Test(MemoryPushAlignment)
     _Alignas(64) u8 buffer[1024];
     MemoryStack stack = mmStackCreate(buffer, sizeof(buffer));
 
-    u8* a = mmStackPushAligned(&stack, 1, 1);
-    u8* b = mmStackPush(&stack, 3);
-    u8* c = mmStackPushAligned(&stack, 8, 64);
-    u8* d = mmStackPushAligned(&stack, 1, 1);
-    Require(a && b && c && d);
+    u8* first = mmStackPushAligned(&stack, 1, 1);
+    u8* second = mmStackPush(&stack, 3);
+    u8* third = mmStackPushAligned(&stack, 8, 64);
+    u8* fourth = mmStackPushAligned(&stack, 1, 1);
+    Require(first && second && third && fourth);
 
-    Expect(a == buffer);
-    ExpectEq(b - buffer, MM_DEFAULT_ALIGNMENT);
-    ExpectEq(c - buffer, 64);
-    ExpectEq(d - buffer, 72);
+    Expect(first == buffer);
+    ExpectEq(second - buffer, MM_DEFAULT_ALIGNMENT);
+    ExpectEq(third - buffer, 64);
+    ExpectEq(fourth - buffer, 72);
     ExpectEq(stack.used, 73);
 }
 
@@ -110,13 +110,13 @@ Test(MemoryUnalignedBase)
     MemoryStack stack = mmStackCreate(raw + 1, sizeof(raw) - 1);
 
     // NOTE: Alignment is of the address, not of the offset into the block.
-    u8* a = mmStackPush(&stack, 4);
-    Require(a);
-    Expect(a == raw + 16);
+    u8* first = mmStackPush(&stack, 4);
+    Require(first);
+    Expect(first == raw + 16);
     ExpectEq(stack.used, 15 + 4);
 
-    u8* b = mmStackPushAligned(&stack, 1, 64);
-    Expect(b == raw + 64);
+    u8* second = mmStackPushAligned(&stack, 1, 64);
+    Expect(second == raw + 64);
 }
 
 // NOTE: Asks the OS, so a commit the stack only thinks it made shows up.
@@ -134,22 +134,23 @@ Test(MemoryReserveCommitsOnPush)
     ExpectEq(stack.committed, 0);
     Expect(!testIsCommitted(stack.memory));
 
-    u8* a = mmStackPush(&stack, 1);
-    Require(a);
-    a[0] = 1;
+    u8* first = mmStackPush(&stack, 1);
+    Require(first);
+    first[0] = 1;
     ExpectEq(stack.committed, MM_COMMIT_STEP);
     Expect(testIsCommitted(stack.memory + MM_COMMIT_STEP - 1));
     Expect(!testIsCommitted(stack.memory + MM_COMMIT_STEP));
 
     // NOTE: A push across the committed end commits up to the next step past it.
-    u8* b = mmStackPush(&stack, MM_COMMIT_STEP);
-    Require(b);
-    b[MM_COMMIT_STEP - 1] = 1;
+    u8* second = mmStackPush(&stack, MM_COMMIT_STEP);
+    Require(second);
+    second[MM_COMMIT_STEP - 1] = 1;
     ExpectEq(stack.committed, 2 * MM_COMMIT_STEP);
     Expect(!testIsCommitted(stack.memory + 2 * MM_COMMIT_STEP));
 
     // NOTE: Rewind keeps the pages, and the whole reserve is usable, nothing past it.
-    mmStackRewind(&stack, (MemoryStackMark){0});
+    MemoryStackMark empty = {0};
+    mmStackRewind(&stack, empty);
     ExpectEq(stack.committed, 2 * MM_COMMIT_STEP);
     u8* all = mmStackPush(&stack, Megabytes(1));
     Require(all);
@@ -166,9 +167,9 @@ Test(MemoryReserveOddSize)
     uptr size = MM_COMMIT_STEP + 100;
     MemoryStack stack = mmStackReserve(size);
     Require(stack.memory);
-    u8* a = mmStackPush(&stack, size);
-    Require(a);
-    a[size - 1] = 1;
+    u8* bytes = mmStackPush(&stack, size);
+    Require(bytes);
+    bytes[size - 1] = 1;
     ExpectEq(stack.committed, size);
     Expect(mmStackPush(&stack, 1) == 0);
     sysFreePages(stack.memory);
@@ -184,8 +185,8 @@ Test(MemoryReserveFails)
 
 typedef struct MemoryHookCalls
 {
-    u32 marks;
-    u32 rewinds;
+    u32 markCount;
+    u32 rewindCount;
     const char* subsystem;
     const char* name;
     uptr used;
@@ -193,19 +194,19 @@ typedef struct MemoryHookCalls
 
 static MemoryHookCalls g_MemoryHookCalls;
 
-static void memoryTestOnMark(const MemoryStack* stack, const char* subsystem, const char* name, uptr used)
+static void testCountMemoryMark(const MemoryStack* stack, const char* subsystem, const char* name, uptr used)
 {
     (void)stack;
-    g_MemoryHookCalls.marks += 1;
+    g_MemoryHookCalls.markCount += 1;
     g_MemoryHookCalls.subsystem = subsystem;
     g_MemoryHookCalls.name = name;
     g_MemoryHookCalls.used = used;
 }
 
-static void memoryTestOnRewind(const MemoryStack* stack, uptr used)
+static void testCountMemoryRewind(const MemoryStack* stack, uptr used)
 {
     (void)stack;
-    g_MemoryHookCalls.rewinds += 1;
+    g_MemoryHookCalls.rewindCount += 1;
     g_MemoryHookCalls.used = used;
 }
 
@@ -218,18 +219,18 @@ Test(MemoryScopeHooks)
     // NOTE: No hooks: marks and rewinds work as before.
     MemoryStackMark mark = mmStackGetMark(&stack);
     mmStackRewind(&stack, mark);
-    ExpectEq(g_MemoryHookCalls.marks, 0);
+    ExpectEq(g_MemoryHookCalls.markCount, 0);
 
-    g_MemoryScopeHooks.onMark = memoryTestOnMark;
-    g_MemoryScopeHooks.onRewind = memoryTestOnRewind;
+    g_MemoryScopeHooks.onMark = testCountMemoryMark;
+    g_MemoryScopeHooks.onRewind = testCountMemoryRewind;
     mmStackPush(&stack, 32);
     mark = mmStackGetMarkNamed(&stack, "scope");
-    ExpectEq(g_MemoryHookCalls.marks, 1);
+    ExpectEq(g_MemoryHookCalls.markCount, 1);
     Expect(g_MemoryHookCalls.name && strcmp(g_MemoryHookCalls.name, "scope") == 0);
     ExpectEq(g_MemoryHookCalls.used, 32);
     mmStackPush(&stack, 16);
     mmStackRewind(&stack, mark);
-    ExpectEq(g_MemoryHookCalls.rewinds, 1);
+    ExpectEq(g_MemoryHookCalls.rewindCount, 1);
     ExpectEq(g_MemoryHookCalls.used, 32);
     mmStackGetMark(&stack);
     Expect(strcmp(g_MemoryHookCalls.subsystem, "Memory") == 0);
@@ -238,14 +239,14 @@ Test(MemoryScopeHooks)
     g_MemoryScopeHooks.onRewind = 0;
 }
 
-static uptr testPageSize(void)
+static uptr testGetPageSize(void)
 {
     SYSTEM_INFO info = {0};
     GetSystemInfo(&info);
     return info.dwPageSize;
 }
 
-static b32 testPageIsFree(void* address)
+static b32 testIsPageFree(void* address)
 {
     MEMORY_BASIC_INFORMATION info = {0};
     VirtualQuery(address, &info, sizeof(info));
@@ -254,10 +255,10 @@ static b32 testPageIsFree(void* address)
 
 Test(MemoryBlockCreateIsLazy)
 {
-    uptr reserveCalls = g_TestPageReserveCalls;
-    uptr pageSize = testPageSize();
+    uptr reserveCallCount = g_TestPageReserveCallCount;
+    uptr pageSize = testGetPageSize();
     BlockAllocator blocks = mmCreateBlockAllocator(pageSize, Megabytes(4), pageSize);
-    ExpectEq(g_TestPageReserveCalls, reserveCalls + 2);
+    ExpectEq(g_TestPageReserveCallCount, reserveCallCount + 2);
     ExpectEq(blocks.blockSize, pageSize);
     ExpectEq(blocks.blockCount, 0);
     Require(blocks.base && blocks.headers.memory);
@@ -266,25 +267,25 @@ Test(MemoryBlockCreateIsLazy)
     u8* base = blocks.base;
     u8* headers = blocks.headers.memory;
     mmReleaseBlockAllocator(&blocks);
-    Expect(testPageIsFree(base));
-    Expect(testPageIsFree(headers));
+    Expect(testIsPageFree(base));
+    Expect(testIsPageFree(headers));
     Expect(!mmBlockAlloc(&blocks));
 }
 
 Test(MemoryBlockZeroIsEmpty)
 {
-    uptr reserveCalls = g_TestPageReserveCalls;
+    uptr reserveCallCount = g_TestPageReserveCallCount;
     BlockAllocator blocks = {0};
     Expect(!mmBlockAlloc(&blocks));
     mmBlocksPurge(&blocks);
-    ExpectEq(g_TestPageReserveCalls, reserveCalls);
+    ExpectEq(g_TestPageReserveCallCount, reserveCallCount);
     ExpectEq(blocks.blockCount, 0);
     Expect(!blocks.freeList);
 }
 
 Test(MemoryBlockPageLayout)
 {
-    uptr pageSize = testPageSize();
+    uptr pageSize = testGetPageSize();
     BlockAllocator blocks = mmCreateBlockAllocator(pageSize, Megabytes(4), pageSize);
     u8* block = mmBlockAlloc(&blocks);
     Require(block);
@@ -309,7 +310,7 @@ Test(MemoryBlockPageLayout)
 
 Test(MemoryBlockReuseOrder)
 {
-    BlockAllocator blocks = mmCreateBlockAllocator(testPageSize(), Megabytes(4), testPageSize());
+    BlockAllocator blocks = mmCreateBlockAllocator(testGetPageSize(), Megabytes(4), testGetPageSize());
     u8* first = mmBlockAlloc(&blocks);
     u8* second = mmBlockAlloc(&blocks);
     Require(first && second && first != second);
@@ -318,12 +319,12 @@ Test(MemoryBlockReuseOrder)
 
     mmBlockFree(&blocks, first);
     mmBlockFree(&blocks, second);
-    uptr reserveCalls = g_TestPageReserveCalls;
+    uptr reserveCallCount = g_TestPageReserveCallCount;
     Require(mmBlockAlloc(&blocks) == second);
     Require(mmBlockAlloc(&blocks) == first);
     ExpectEq(first[0], 17);
     ExpectEq(second[0], 42);
-    ExpectEq(g_TestPageReserveCalls, reserveCalls);
+    ExpectEq(g_TestPageReserveCallCount, reserveCallCount);
     ExpectEq(blocks.blockCount, 2);
     Expect(!blocks.freeList);
 
@@ -334,16 +335,16 @@ Test(MemoryBlockReuseOrder)
 
 Test(MemoryBlockInUseFlag)
 {
-    BlockAllocator blocks = mmCreateBlockAllocator(testPageSize(), Megabytes(4), testPageSize());
+    BlockAllocator blocks = mmCreateBlockAllocator(testGetPageSize(), Megabytes(4), testGetPageSize());
     u8* block = mmBlockAlloc(&blocks);
     Require(block);
     BlockHeader* header = (BlockHeader*)blocks.headers.memory;
-    Expect(header->inUse);
+    Expect(header->isInUse);
 
     mmBlockFree(&blocks, block);
-    Expect(!header->inUse);
+    Expect(!header->isInUse);
     Require(mmBlockAlloc(&blocks) == block);
-    Expect(header->inUse);
+    Expect(header->isInUse);
 
     mmBlockFree(&blocks, block);
     mmReleaseBlockAllocator(&blocks);
@@ -361,9 +362,9 @@ static LONG CALLBACK testCatchBadFree(EXCEPTION_POINTERS* exception)
 }
 
 // Frees and reports whether an Assert fired. Debug asserts; release has no asserts.
-static b32 testBlockFreeAsserts(BlockAllocator* blocks, void* block)
+static b32 testDoesBlockFreeAssert(BlockAllocator* blocks, void* block)
 {
-    b32 asserted = 0;
+    b32 hasAsserted = 0;
     void* handler = AddVectoredExceptionHandler(1, testCatchBadFree);
     if (setjmp(g_TestBadFreeJump) == 0)
     {
@@ -371,49 +372,49 @@ static b32 testBlockFreeAsserts(BlockAllocator* blocks, void* block)
     }
     else
     {
-        asserted = 1;
+        hasAsserted = 1;
     }
     RemoveVectoredExceptionHandler(handler);
-    return asserted;
+    return hasAsserted;
 }
 
 Test(MemoryBlockBadFreeIgnored)
 {
-    BlockAllocator a = mmCreateBlockAllocator(testPageSize(), Megabytes(4), testPageSize());
-    BlockAllocator b = mmCreateBlockAllocator(testPageSize(), Megabytes(4), testPageSize());
-    u8* blockA = mmBlockAlloc(&a);
-    u8* blockB = mmBlockAlloc(&b);
+    BlockAllocator allocatorA = mmCreateBlockAllocator(testGetPageSize(), Megabytes(4), testGetPageSize());
+    BlockAllocator allocatorB = mmCreateBlockAllocator(testGetPageSize(), Megabytes(4), testGetPageSize());
+    u8* blockA = mmBlockAlloc(&allocatorA);
+    u8* blockB = mmBlockAlloc(&allocatorB);
     Require(blockA && blockB);
-    BlockHeader* headerA = (BlockHeader*)a.headers.memory;
-    BlockHeader* headerB = (BlockHeader*)b.headers.memory;
-    ExpectEq(testBlockFreeAsserts(&a, blockA + 1), BUILD_DEBUG);
-    ExpectEq(testBlockFreeAsserts(&a, blockA + a.blockSize), BUILD_DEBUG);
-    mmBlockFree(&a, blockA);
+    BlockHeader* headerA = (BlockHeader*)allocatorA.headers.memory;
+    BlockHeader* headerB = (BlockHeader*)allocatorB.headers.memory;
+    ExpectEq(testDoesBlockFreeAssert(&allocatorA, blockA + 1), BUILD_DEBUG);
+    ExpectEq(testDoesBlockFreeAssert(&allocatorA, blockA + allocatorA.blockSize), BUILD_DEBUG);
+    mmBlockFree(&allocatorA, blockA);
 
     // NOTE: Double free.
-    ExpectEq(testBlockFreeAsserts(&a, blockA), BUILD_DEBUG);
-    Expect(a.freeList == headerA);
+    ExpectEq(testDoesBlockFreeAssert(&allocatorA, blockA), BUILD_DEBUG);
+    Expect(allocatorA.freeList == headerA);
     Expect(!headerA->nextFreeBlock);
-    Expect(!headerA->inUse);
+    Expect(!headerA->isInUse);
 
     // NOTE: A block of another allocator.
-    ExpectEq(testBlockFreeAsserts(&a, blockB), BUILD_DEBUG);
-    Expect(a.freeList == headerA);
+    ExpectEq(testDoesBlockFreeAssert(&allocatorA, blockB), BUILD_DEBUG);
+    Expect(allocatorA.freeList == headerA);
     Expect(!headerA->nextFreeBlock);
-    Expect(headerB->inUse);
-    ExpectEq(a.blockCount, 1);
+    Expect(headerB->isInUse);
+    ExpectEq(allocatorA.blockCount, 1);
 
-    mmBlockFree(&b, blockB);
-    Expect(b.freeList == headerB);
-    mmReleaseBlockAllocator(&a);
-    mmReleaseBlockAllocator(&b);
-    ExpectEq(a.blockCount, 0);
-    ExpectEq(b.blockCount, 0);
+    mmBlockFree(&allocatorB, blockB);
+    Expect(allocatorB.freeList == headerB);
+    mmReleaseBlockAllocator(&allocatorA);
+    mmReleaseBlockAllocator(&allocatorB);
+    ExpectEq(allocatorA.blockCount, 0);
+    ExpectEq(allocatorB.blockCount, 0);
 }
 
 Test(MemoryBlockCountAndPurge)
 {
-    BlockAllocator blocks = mmCreateBlockAllocator(testPageSize(), Megabytes(4), testPageSize());
+    BlockAllocator blocks = mmCreateBlockAllocator(testGetPageSize(), Megabytes(4), testGetPageSize());
     void* freed = mmBlockAlloc(&blocks);
     ExpectEq(blocks.blockCount, 1);
     u8* live = mmBlockAlloc(&blocks);
@@ -444,7 +445,7 @@ Test(MemoryBlockCountAndPurge)
 
 Test(MemoryBlockManyIndependentPages)
 {
-    uptr pageSize = testPageSize();
+    uptr pageSize = testGetPageSize();
     BlockAllocator blocks = mmCreateBlockAllocator(pageSize, Megabytes(4), pageSize);
     u8* pages[512] = {0};
     for (uptr i = 0; i < ArrayCount(pages); i += 1)
@@ -468,47 +469,47 @@ Test(MemoryBlockManyIndependentPages)
     mmReleaseBlockAllocator(&blocks);
     for (uptr i = 0; i < ArrayCount(pages); i += 1)
     {
-        Expect(testPageIsFree(pages[i]));
+        Expect(testIsPageFree(pages[i]));
     }
 }
 
 Test(MemoryBlockReserveFails)
 {
-    g_TestFailPageReserveCall = g_TestPageReserveCalls + 1;
-    BlockAllocator blocks = mmCreateBlockAllocator(testPageSize(), Megabytes(4), testPageSize());
+    g_TestFailingPageReserveCall = g_TestPageReserveCallCount + 1;
+    BlockAllocator blocks = mmCreateBlockAllocator(testGetPageSize(), Megabytes(4), testGetPageSize());
     Expect(!blocks.base && !blocks.headers.memory);
     Expect(!mmBlockAlloc(&blocks));
 
-    g_TestFailPageReserveCall = g_TestPageReserveCalls + 2;
-    blocks = mmCreateBlockAllocator(testPageSize(), Megabytes(4), testPageSize());
-    g_TestFailPageReserveCall = 0;
-    Expect(testPageIsFree(g_TestLastPageReserve));
+    g_TestFailingPageReserveCall = g_TestPageReserveCallCount + 2;
+    blocks = mmCreateBlockAllocator(testGetPageSize(), Megabytes(4), testGetPageSize());
+    g_TestFailingPageReserveCall = 0;
+    Expect(testIsPageFree(g_TestLastPageReserve));
     Expect(!blocks.base && !blocks.headers.memory);
     Expect(!mmBlockAlloc(&blocks));
 }
 
 Test(MemoryBlockCommitFails)
 {
-    BlockAllocator blocks = mmCreateBlockAllocator(testPageSize(), Megabytes(4), testPageSize());
-    g_TestFailPageCommit = 1;
+    BlockAllocator blocks = mmCreateBlockAllocator(testGetPageSize(), Megabytes(4), testGetPageSize());
+    g_TestShouldFailPageCommit = 1;
     void* first = mmBlockAlloc(&blocks);
-    g_TestFailPageCommit = 0;
+    g_TestShouldFailPageCommit = 0;
     Expect(!first);
     ExpectEq(blocks.blockCount, 0);
     void* live = mmBlockAlloc(&blocks);
     Require(live);
 
-    g_TestFailPageCommit = 1;
+    g_TestShouldFailPageCommit = 1;
     void* failed = mmBlockAlloc(&blocks);
-    g_TestFailPageCommit = 0;
+    g_TestShouldFailPageCommit = 0;
     Expect(!failed);
     ExpectEq(blocks.blockCount, 1);
     Expect(!testIsCommitted(blocks.base + blocks.blockSize));
 
     mmBlockFree(&blocks, live);
-    g_TestFailPageCommit = 1;
+    g_TestShouldFailPageCommit = 1;
     void* reused = mmBlockAlloc(&blocks);
-    g_TestFailPageCommit = 0;
+    g_TestShouldFailPageCommit = 0;
     Require(reused == live);
     ExpectEq(blocks.blockCount, 1);
 
@@ -522,7 +523,7 @@ Test(MemoryBlockCommitFails)
 
 Test(MemoryBlockLimit)
 {
-    uptr pageSize = testPageSize();
+    uptr pageSize = testGetPageSize();
     BlockAllocator blocks = mmCreateBlockAllocator(pageSize, 2 * pageSize, pageSize);
     Require(mmBlockAlloc(&blocks) == blocks.base);
     Require(mmBlockAlloc(&blocks) == blocks.base + pageSize);
@@ -533,9 +534,9 @@ Test(MemoryBlockLimit)
 }
 
 // Creates an allocator and reports whether an Assert fired. Debug asserts; release has no asserts.
-static b32 testBlockCreateAsserts(uptr allocationSize, uptr maxSize, uptr systemPageSize)
+static b32 testDoesBlockCreateAssert(uptr allocationSize, uptr maxSize, uptr systemPageSize)
 {
-    b32 asserted = 0;
+    b32 hasAsserted = 0;
     void* handler = AddVectoredExceptionHandler(1, testCatchBadFree);
     if (setjmp(g_TestBadFreeJump) == 0)
     {
@@ -544,19 +545,19 @@ static b32 testBlockCreateAsserts(uptr allocationSize, uptr maxSize, uptr system
     }
     else
     {
-        asserted = 1;
+        hasAsserted = 1;
     }
     RemoveVectoredExceptionHandler(handler);
-    return asserted;
+    return hasAsserted;
 }
 
 Test(MemoryBlockSizeIsPageMultiple)
 {
-    uptr pageSize = testPageSize();
-    ExpectEq(testBlockCreateAsserts(pageSize / 2, pageSize, pageSize), BUILD_DEBUG);
-    ExpectEq(testBlockCreateAsserts(3 * pageSize, 6 * pageSize, pageSize), BUILD_DEBUG);
-    ExpectEq(testBlockCreateAsserts(2 * pageSize, 3 * pageSize, pageSize), BUILD_DEBUG);
-    ExpectEq(testBlockCreateAsserts(Kilobytes(64), Megabytes(4), pageSize), 0);
+    uptr pageSize = testGetPageSize();
+    ExpectEq(testDoesBlockCreateAssert(pageSize / 2, pageSize, pageSize), BUILD_DEBUG);
+    ExpectEq(testDoesBlockCreateAssert(3 * pageSize, 6 * pageSize, pageSize), BUILD_DEBUG);
+    ExpectEq(testDoesBlockCreateAssert(2 * pageSize, 3 * pageSize, pageSize), BUILD_DEBUG);
+    ExpectEq(testDoesBlockCreateAssert(Kilobytes(64), Megabytes(4), pageSize), 0);
 
     // NOTE: A block of several pages is one committed region.
     BlockAllocator blocks = mmCreateBlockAllocator(Kilobytes(64), Megabytes(4), pageSize);

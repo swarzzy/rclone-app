@@ -4,7 +4,7 @@ static TextureStore g_TestStore;
 
 static BlockAllocator testInitTextureStore(void)
 {
-    BlockAllocator blocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, Megabytes(128), testPageSize());
+    BlockAllocator blocks = mmCreateBlockAllocator(RENDER_TEXTURE_BLOCK_ALLOCATION_SIZE, Megabytes(128), testGetPageSize());
     TextureStore empty = {0};
     g_TestStore = empty;
     return blocks;
@@ -215,17 +215,17 @@ Test(TextureStoreAtlasFailures)
 {
     BlockAllocator blocks = testInitTextureStore();
     Require(texInit(&g_TestStore, &blocks));
-    g_TestFailPageCommit = 1;
+    g_TestShouldFailPageCommit = 1;
     u32 failed = texCreateAtlas(&g_TestStore, "atlas", 16, 2, 4);
-    g_TestFailPageCommit = 0;
+    g_TestShouldFailPageCommit = 0;
     ExpectEq(failed, RENDER_WHITE_TEXTURE);
     ExpectEq(g_TestStore.slotCount, 1);
 
     u32 atlas = texCreateAtlas(&g_TestStore, "atlas", 16, 2, 4);
     Require(atlas != RENDER_WHITE_TEXTURE);
-    g_TestFailPageCommit = 1;
+    g_TestShouldFailPageCommit = 1;
     b32 isGrown = texGrowAtlas(&g_TestStore, atlas, 4);
-    g_TestFailPageCommit = 0;
+    g_TestShouldFailPageCommit = 0;
     Expect(!isGrown);
     ExpectEq(g_TestStore.slots[atlas].info.height, 2);
     ExpectEq(g_TestStore.slots[atlas].info.allocatedSize, 2 * 16);
@@ -236,9 +236,12 @@ Test(TextureStoreAtlasFailures)
     Expect(texGrowAtlas(&g_TestStore, atlas, 4));
     texDestroy(&g_TestStore, atlas);
 
-    while (texCreate(&g_TestStore, "pixel", 0, 1, 1, RenderFormat_R8) != RENDER_WHITE_TEXTURE)
+    // NOTE: Take every slot that is left.
+    u32 texture = 0;
+    do
     {
-    }
+        texture = texCreate(&g_TestStore, "pixel", 0, 1, 1, RenderFormat_R8);
+    } while (texture != RENDER_WHITE_TEXTURE);
     ExpectEq(texCreateAtlas(&g_TestStore, "atlas", 16, 2, 4), RENDER_WHITE_TEXTURE);
     testFreeTextureStore(&blocks);
 }

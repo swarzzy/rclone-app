@@ -22,7 +22,7 @@ void appDrawRowText(UiContext* ui, TextFont* font, Str32 text, TextAlign align, 
     TextStyle style =
     {
         .font = font,
-        .size = 14.0f,
+        .size = APP_TEXT_SIZE,
         .color = color,
         .align = align,
         .valign = TextVAlign_Center,
@@ -35,11 +35,11 @@ void appDrawMessage(UiContext* ui, TextFont* font, Str32 text, u32 color)
     TextStyle style =
     {
         .font = font,
-        .size = 14.0f,
+        .size = APP_TEXT_SIZE,
         .color = color,
-        .wrap = 1,
+        .shouldWrap = 1,
     };
-    uiText(ui, text, &style, 0, 0);
+    uiText(ui, text, &style, 0.0f, 0.0f);
 }
 
 void appDrawCell(UiContext* ui, TextFont* font, u32 column, Str32 text, TextAlign align, f32 width, f32 height)
@@ -57,6 +57,7 @@ Str32 appConvertAsciiToStr32(MemoryStack* stack, const char* text, i32 length)
     {
         return result;
     }
+
     for (i32 i = 0; i < length; i += 1)
     {
         result.data[i] = (u8)text[i];
@@ -70,7 +71,8 @@ Str32 appFormatSize(MemoryStack* stack, uptr size)
     static const char* units[] = {"KB", "MB", "GB", "TB"};
     char text[32];
     i32 length = 0;
-    if (size < 1024)
+
+    if (size < Kilobytes(1))
     {
         length = stbsp_snprintf(text, sizeof(text), "%llu B", (unsigned long long)size);
     }
@@ -85,6 +87,7 @@ Str32 appFormatSize(MemoryStack* stack, uptr size)
         }
         length = stbsp_snprintf(text, sizeof(text), "%.1f %s", value, units[unit]);
     }
+
     return appConvertAsciiToStr32(stack, text, length);
 }
 
@@ -92,10 +95,12 @@ Str32 appGetLastPathPart(Str32 path)
 {
     Str32 name = path;
     uptr nameStartIndex = path.size;
+
     while (nameStartIndex && path.data[nameStartIndex - 1] != '/')
     {
         nameStartIndex -= 1;
     }
+
     name.data += nameStartIndex;
     name.size -= nameStartIndex;
     return name;

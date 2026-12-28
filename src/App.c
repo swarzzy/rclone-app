@@ -13,7 +13,6 @@
 
 #include <string.h>
 
-
 #if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Weverything"
@@ -38,7 +37,20 @@
 #define APP_TYPE_WIDTH 120.0f
 #define APP_BUTTON_WIDTH 80.0f
 #define APP_WIDE_BUTTON_WIDTH 100.0f
+#define APP_UPLOAD_BUTTON_WIDTH 90.0f
+#define APP_UPLOAD_FOLDER_BUTTON_WIDTH 130.0f
+#define APP_FILE_LIST_PADDING 6.0f
+#define APP_REMOTE_PICKER_WIDTH 180.0f
 #define APP_NO_SELECTION_ANCHOR 0xffffffffu
+
+#define APP_REMOTE_SETUP_WIDTH 500.0f
+#define APP_REMOTE_SETUP_HEIGHT 344.0f
+#define APP_REMOTE_SETUP_PADDING 12.0f
+#define APP_REMOTE_CAPTION_WIDTH 106.0f
+#define APP_SHOW_SECRET_WIDTH 74.0f // NOTE: What the secret's field leaves for the Show button.
+#define APP_TEST_CONNECTION_WIDTH 130.0f
+#define APP_CLOSE_SETUP_WIDTH 72.0f // NOTE: Cancel and Save.
+#define APP_DELETE_REMOTE_WIDTH 108.0f
 
 #define APP_MAX_REMOTES 16
 #define APP_REMOTE_FIELD_CAPACITY 256
@@ -114,25 +126,35 @@ static AppState g_App;
 // leap day ends a year.
 static Str32 appFormatModifiedTime(i64 unixTime)
 {
-    i64 daysSinceEpoch = unixTime / 86400;
-    i64 secondOfDay = unixTime % 86400;
+    static const i64 SECONDS_PER_DAY = 86400;
+    static const i64 SECONDS_PER_HOUR = 3600;
+    static const i64 SECONDS_PER_MINUTE = 60;
+    static const i64 YEARS_PER_ERA = 400; // NOTE: The Gregorian calendar repeats every 400 years.
+    static const i64 DAYS_PER_ERA = 146097;
+    static const i64 DAYS_FROM_ERA_START_TO_1970 = 719468; // NOTE: From 0000-03-01 to 1970-01-01.
+    i64 daysSinceEpoch = unixTime / SECONDS_PER_DAY;
+    i64 secondOfDay = unixTime % SECONDS_PER_DAY;
     if (secondOfDay < 0)
     {
-        secondOfDay += 86400;
+        secondOfDay += SECONDS_PER_DAY;
         daysSinceEpoch -= 1;
     }
-    i64 daysSinceYear0March = daysSinceEpoch + 719468;
-    i64 era = (daysSinceYear0March >= 0 ? daysSinceYear0March : daysSinceYear0March - 146096) / 146097;
-    i64 dayOfEra = daysSinceYear0March - era * 146097;
+
+    i64 daysSinceYear0March = daysSinceEpoch + DAYS_FROM_ERA_START_TO_1970;
+    i64 era = (daysSinceYear0March >= 0 ? daysSinceYear0March : daysSinceYear0March - (DAYS_PER_ERA - 1)) / DAYS_PER_ERA;
+    i64 dayOfEra = daysSinceYear0March - era * DAYS_PER_ERA;
     i64 yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
     i64 dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
     i64 monthSinceMarch = (5 * dayOfYear + 2) / 153;
     i64 day = dayOfYear - (153 * monthSinceMarch + 2) / 5 + 1;
     i64 month = monthSinceMarch < 10 ? monthSinceMarch + 3 : monthSinceMarch - 9;
-    i64 year = yearOfEra + era * 400 + (month <= 2);
+    i64 year = yearOfEra + era * YEARS_PER_ERA + (month <= 2);
+
+    i64 hour = secondOfDay / SECONDS_PER_HOUR;
+    i64 minute = secondOfDay % SECONDS_PER_HOUR / SECONDS_PER_MINUTE;
     char text[32];
     i32 length = stbsp_snprintf(text, sizeof(text), "%04lld-%02lld-%02lld %02lld:%02lld", (long long)year, (long long)month,
-        (long long)day, (long long)(secondOfDay / 3600), (long long)(secondOfDay % 3600 / 60));
+        (long long)day, (long long)hour, (long long)minute);
     return appConvertAsciiToStr32(&g_App.frame, text, length);
 }
 
@@ -153,6 +175,7 @@ static Str32 appGetFileType(Str32 name)
         .data = name.data + dotIndex,
         .size = name.size - dotIndex,
     };
+
     Str32 type = str32Concat(&g_App.frame, extension, Str32Lit(" File"));
     for (uptr i = 0; i < extension.size && type.data; i += 1)
     {
@@ -161,6 +184,7 @@ static Str32 appGetFileType(Str32 name)
             type.data[i] -= 'a' - 'A';
         }
     }
+
     return type;
 }
 
@@ -189,21 +213,33 @@ static void appDrawColumnHeader(UiContext* ui)
     FileIndex* index = &g_App.fileIndex;
     FileIndexSortKey clickedSortKey = FileIndexSortKey_Count;
     uiBeginRow(ui);
-    if (uiButton(ui, appGetSortLabel(Str32Lit("Name"), FileIndexSortKey_Name), appGetNameWidth(ui)))
+    Str32 nameLabel = appGetSortLabel(Str32Lit("Name"), FileIndexSortKey_Name);
+    f32 nameWidth = appGetNameWidth(ui);
+    b32 isNameClicked = uiButton(ui, nameLabel, nameWidth);
+    if (isNameClicked)
     {
         clickedSortKey = FileIndexSortKey_Name;
     }
-    if (uiButton(ui, appGetSortLabel(Str32Lit("Date modified"), FileIndexSortKey_Modified), APP_MODIFIED_WIDTH))
+
+    Str32 modifiedLabel = appGetSortLabel(Str32Lit("Date modified"), FileIndexSortKey_Modified);
+    b32 isModifiedClicked = uiButton(ui, modifiedLabel, APP_MODIFIED_WIDTH);
+    if (isModifiedClicked)
     {
         clickedSortKey = FileIndexSortKey_Modified;
     }
+
     // NOTE: Drawn as a header cell, but there is no sort by type.
     uiDisabledButton(ui, Str32Lit("Type"), APP_TYPE_WIDTH);
-    if (uiButton(ui, appGetSortLabel(Str32Lit("Size"), FileIndexSortKey_Size), APP_SIZE_WIDTH))
+
+    Str32 sizeLabel = appGetSortLabel(Str32Lit("Size"), FileIndexSortKey_Size);
+    b32 isSizeClicked = uiButton(ui, sizeLabel, APP_SIZE_WIDTH);
+    if (isSizeClicked)
     {
         clickedSortKey = FileIndexSortKey_Size;
     }
+
     uiEndRow(ui);
+
     if (clickedSortKey != FileIndexSortKey_Count)
     {
         b32 isSortDescending = clickedSortKey == index->sortKey && !index->isSortDescending;
@@ -224,6 +260,7 @@ static void appSelectEntry(const SysInput* input, u32 clickedIndex)
         g_App.selectionAnchor = clickedIndex;
         return;
     }
+
     b32 isRange = sysGetKeyDown(input, Key_Shift) && g_App.selectionAnchor < index->entryCount;
     u32 rangeFirst = clickedIndex;
     u32 rangeLast = clickedIndex;
@@ -236,6 +273,7 @@ static void appSelectEntry(const SysInput* input, u32 clickedIndex)
     {
         g_App.selectionAnchor = clickedIndex;
     }
+
     for (u32 i = 0; i < index->entryCount; i += 1)
     {
         FileIndexEntry* entry = &index->entries[i];
@@ -259,6 +297,7 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
         FileIndexEntry* entry = isParentRow ? 0 : &index->entries[i - parentRowCount];
         Str32 entryPath = entry ? fiGetEntryPath(index, entry) : Str32Lit("");
         Str32 name = entry ? appGetLastPathPart(entryPath) : Str32Lit("..");
+
         uiPushIndex(ui, i);
         b32 isClicked = uiBeginItem(ui, name, APP_ROW_HEIGHT, entry && entry->isSelected);
         if (isClicked)
@@ -278,6 +317,7 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
                 appSelectEntry(input, i - parentRowCount);
             }
         }
+
         b32 isFile = entry && !entry->isDir;
         UiIcon icon =
         {
@@ -286,15 +326,23 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
             .color = isFile ? APP_FILE_COLOR : APP_FOLDER_COLOR,
         };
         uiIcon(ui, Str32Lit("Icon"), icon);
-        appDrawCell(ui, g_App.font, 0, name, TextAlign_Left, fMax(appGetNameWidth(ui), 1.0f), APP_ROW_HEIGHT);
-        appDrawCell(ui, g_App.font, 1, isFile ? appFormatModifiedTime(entry->modifiedTime) : Str32Lit(""), TextAlign_Left, APP_MODIFIED_WIDTH, APP_ROW_HEIGHT);
+
+        f32 nameWidth = fMax(appGetNameWidth(ui), 1.0f);
+        appDrawCell(ui, g_App.font, 0, name, TextAlign_Left, nameWidth, APP_ROW_HEIGHT);
+
+        Str32 modifiedTimeText = isFile ? appFormatModifiedTime(entry->modifiedTimeSeconds) : Str32Lit("");
+        appDrawCell(ui, g_App.font, 1, modifiedTimeText, TextAlign_Left, APP_MODIFIED_WIDTH, APP_ROW_HEIGHT);
+
         Str32 type = Str32Lit("");
         if (entry)
         {
             type = isFile ? appGetFileType(name) : Str32Lit("File folder");
         }
         appDrawCell(ui, g_App.font, 2, type, TextAlign_Left, APP_TYPE_WIDTH, APP_ROW_HEIGHT);
-        appDrawCell(ui, g_App.font, 3, isFile ? appFormatSize(&g_App.frame, entry->size) : Str32Lit(""), TextAlign_Right, APP_SIZE_WIDTH, APP_ROW_HEIGHT);
+
+        Str32 sizeText = isFile ? appFormatSize(&g_App.frame, entry->size) : Str32Lit("");
+        appDrawCell(ui, g_App.font, 3, sizeText, TextAlign_Right, APP_SIZE_WIDTH, APP_ROW_HEIGHT);
+
         uiEndItem(ui);
         uiPopId(ui);
     }
@@ -323,31 +371,36 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
         selectedSize += index->entries[i].isSelected ? index->entries[i].size : 0;
         isFolderSelected |= index->entries[i].isSelected && index->entries[i].isDir;
     }
+
     uiBeginRow(ui);
-    if (uiButton(ui, Str32Lit("Refresh"), APP_BUTTON_WIDTH))
+    b32 isRefreshClicked = uiButton(ui, Str32Lit("Refresh"), APP_BUTTON_WIDTH);
+    if (isRefreshClicked)
     {
         *targetDirPath = index->dirPath;
         *shouldNavigate = 1;
     }
+
     b32 canUpload = appCanUpload();
     if (canUpload)
     {
-        *shouldUpload = uiButton(ui, Str32Lit("Upload..."), 90.0f);
-        *shouldUploadFolder = uiButton(ui, Str32Lit("Upload folder..."), 130.0f);
+        *shouldUpload = uiButton(ui, Str32Lit("Upload..."), APP_UPLOAD_BUTTON_WIDTH);
+        *shouldUploadFolder = uiButton(ui, Str32Lit("Upload folder..."), APP_UPLOAD_FOLDER_BUTTON_WIDTH);
     }
     else
     {
-        uiDisabledButton(ui, Str32Lit("Upload..."), 90.0f);
-        uiDisabledButton(ui, Str32Lit("Upload folder..."), 130.0f);
+        uiDisabledButton(ui, Str32Lit("Upload..."), APP_UPLOAD_BUTTON_WIDTH);
+        uiDisabledButton(ui, Str32Lit("Upload folder..."), APP_UPLOAD_FOLDER_BUTTON_WIDTH);
     }
+
     if (selectedCount)
     {
-        *shouldDownload = uiButton(ui, Str32Lit("Download..."), 100.0f);
+        *shouldDownload = uiButton(ui, Str32Lit("Download..."), APP_WIDE_BUTTON_WIDTH);
     }
     else
     {
-        uiDisabledButton(ui, Str32Lit("Download..."), 100.0f);
+        uiDisabledButton(ui, Str32Lit("Download..."), APP_WIDE_BUTTON_WIDTH);
     }
+
     uiEndRow(ui);
     Str32 path = str32Concat(&g_App.frame, Str32Lit("s3:"), index->dirPath);
     appDrawMessage(ui, g_App.font, path, APP_TEXT_COLOR);
@@ -356,19 +409,24 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
     // NOTE: The status line, then the transfers bar.
     f32 statusHeight = APP_ROW_HEIGHT + APP_BUTTON_HEIGHT + 2.0f * UI_SPACING;
     f32 listHeight = fMax(uiGetRemainingLayoutHeight(ui) - statusHeight, APP_ROW_HEIGHT);
-    uiBeginScroll(ui, Str32Lit("Files"), &g_App.fileListScroll, 0, listHeight, 6.0f);
+    uiBeginScroll(ui, Str32Lit("Files"), &g_App.fileListScroll, 0, listHeight, APP_FILE_LIST_PADDING);
     appDrawFileRows(ui, input, targetDirPath, shouldNavigate);
     if (index->error.size)
     {
-        appDrawMessage(ui, g_App.font, str32Concat(&g_App.frame, Str32Lit("Couldn't list "), path), APP_ERROR_COLOR);
+        Str32 errorTitle = str32Concat(&g_App.frame, Str32Lit("Couldn't list "), path);
+        appDrawMessage(ui, g_App.font, errorTitle, APP_ERROR_COLOR);
         appDrawMessage(ui, g_App.font, index->error, APP_TEXT_COLOR);
+
         uiBeginRow(ui);
-        if (uiButton(ui, Str32Lit("Retry"), APP_BUTTON_WIDTH))
+        b32 isRetryClicked = uiButton(ui, Str32Lit("Retry"), APP_BUTTON_WIDTH);
+        if (isRetryClicked)
         {
             *targetDirPath = index->dirPath;
             *shouldNavigate = 1;
         }
-        if (uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH))
+
+        b32 isEditClicked = uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH);
+        if (isEditClicked)
         {
             *shouldEditRemote = 1;
         }
@@ -398,6 +456,7 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
         i32 length = stbsp_snprintf(text, sizeof(text), index->entryCount == 1 ? "%u entry" : "%u entries", index->entryCount);
         status = appConvertAsciiToStr32(&g_App.frame, text, length);
     }
+
     // NOTE: A folder's size isn't known.
     if (selectedCount && isFolderSelected)
     {
@@ -408,15 +467,23 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
     else if (selectedCount)
     {
         i32 length = stbsp_snprintf(text, sizeof(text), "%u selected (", selectedCount);
-        Str32 selected = str32Concat(&g_App.frame, appConvertAsciiToStr32(&g_App.frame, text, length), appFormatSize(&g_App.frame, selectedSize));
-        status = str32Concat(&g_App.frame, str32Concat(&g_App.frame, selected, Str32Lit(") - ")), status);
+        Str32 countText = appConvertAsciiToStr32(&g_App.frame, text, length);
+        Str32 sizeText = appFormatSize(&g_App.frame, selectedSize);
+        Str32 selected = str32Concat(&g_App.frame, countText, sizeText);
+        selected = str32Concat(&g_App.frame, selected, Str32Lit(") - "));
+        status = str32Concat(&g_App.frame, selected, status);
     }
+
     appDrawRowText(ui, g_App.font, status, TextAlign_Left, 0, APP_ROW_HEIGHT, statusColor);
 }
 
 static Str32 appGetRemoteField(AppRemote* remote, AppRemoteField field)
 {
-    Str32 value = {.data = remote->fields[field], .size = remote->lengths[field]};
+    Str32 value =
+    {
+        .data = remote->fields[field],
+        .size = remote->lengths[field],
+    };
     return value;
 }
 
@@ -452,7 +519,8 @@ static u32 appFindRemote(Str32 name)
 {
     for (u32 index = 0; index < g_App.remoteCount; index += 1)
     {
-        if (str32Equals(name, appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name)))
+        Str32 remoteName = appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name);
+        if (str32Equals(name, remoteName))
         {
             return index;
         }
@@ -471,6 +539,7 @@ static b32 appReadRemoteField(MemoryStack* scratch, Str8 bytes, uptr capacity, S
     {
         return 0;
     }
+
     Str32 decoded = utf8ToStr32(scratch, bytes);
     if (!decoded.data || decoded.size > capacity)
     {
@@ -498,12 +567,16 @@ static void appLoadRemoteSettings(void)
     SysReadFileResult remotesFile = sysReadFile(scratch, g_App.remotesPath);
     if (remotesFile.wasRead)
     {
-        IniReader reader = {.remaining = remotesFile.data};
+        IniReader reader =
+        {
+            .remaining = remotesFile.data,
+        };
         g_App.canWriteRemotes = 1;
         AppRemote* remote = 0;
         u32 fieldsSeen = 0;
         b32 hasLostKey = 0;
         b32 hasInvalidName = 0;
+
         IniEntry entry = {0};
         while (iniReadNext(&reader, &entry))
         {
@@ -515,8 +588,8 @@ static void appLoadRemoteSettings(void)
                 Str32 name = {0};
                 b32 isNameValid = appReadRemoteField(scratch, entry.value, TDB_REMOTE_NAME_SIZE, &name) && appIsValidRemoteName(name);
                 hasInvalidName |= !isNameValid;
-                if (isNameValid && g_App.remoteCount < APP_MAX_REMOTES &&
-                    appFindRemote(name) == g_App.remoteCount)
+                u32 existingIndex = appFindRemote(name);
+                if (isNameValid && g_App.remoteCount < APP_MAX_REMOTES && existingIndex == g_App.remoteCount)
                 {
                     remote = &g_App.remotes[g_App.remoteCount];
                     g_App.remoteCount += 1;
@@ -545,8 +618,9 @@ static void appLoadRemoteSettings(void)
 
                 Str32 text = {0};
                 u32 fieldBit = 1u << field;
-                if (remote && field < AppRemoteField_Count && !(fieldsSeen & fieldBit) &&
-                    appReadRemoteField(scratch, value, APP_REMOTE_FIELD_CAPACITY, &text))
+                b32 canReadField = remote && field < AppRemoteField_Count && !(fieldsSeen & fieldBit);
+                b32 isFieldRead = canReadField && appReadRemoteField(scratch, value, APP_REMOTE_FIELD_CAPACITY, &text);
+                if (isFieldRead)
                 {
                     if (text.size)
                     {
@@ -579,11 +653,15 @@ static void appLoadRemoteSettings(void)
     }
 
     mmStackRewind(scratch, mark);
+
     mark = mmStackGetMark(scratch);
     SysReadFileResult settingsFile = sysReadFile(scratch, g_App.appSettingsPath);
     if (settingsFile.wasRead)
     {
-        IniReader settingsReader = {.remaining = settingsFile.data};
+        IniReader settingsReader =
+        {
+            .remaining = settingsFile.data,
+        };
         g_App.canWriteAppSettings = 1;
         IniEntry entry = {0};
         b32 isAppSection = 0;
@@ -601,8 +679,9 @@ static void appLoadRemoteSettings(void)
             {
                 Str32 name = {0};
                 // NOTE: Any length: a name that is no longer allowed is just not found.
-                if (isAppSection && !hasSelection && iniEquals(entry.key, "selected") &&
-                    appReadRemoteField(scratch, entry.value, APP_REMOTE_FIELD_CAPACITY, &name))
+                b32 isSelectionRead = isAppSection && !hasSelection && iniEquals(entry.key, "selected") &&
+                    appReadRemoteField(scratch, entry.value, APP_REMOTE_FIELD_CAPACITY, &name);
+                if (isSelectionRead)
                 {
                     u32 index = appFindRemote(name);
                     g_App.selectedRemote = index < g_App.remoteCount ? index : 0;
@@ -620,6 +699,7 @@ static void appLoadRemoteSettings(void)
     {
         g_App.canWriteAppSettings = settingsFile.isMissing;
     }
+
     mmStackRewind(scratch, mark);
 }
 
@@ -630,43 +710,58 @@ static b32 appWriteRemotes(u32 editedIndex, AppRemote* replacement)
     {
         return 0;
     }
+
     MemoryStack* scratch = &g_App.frame;
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "remote settings output");
     // NOTE: Base64 takes 4 bytes for every 3. The 32 are for the key name.
     uptr fieldSize = (APP_REMOTE_FIELD_CAPACITY * UTF8_MAX_BYTES + APP_PROTECTION_OVERHEAD) * 4 / 3 + 32;
-    IniWriter writer = {.capacity = APP_MAX_REMOTES * AppRemoteField_Count * fieldSize};
+    IniWriter writer =
+    {
+        .capacity = APP_MAX_REMOTES * AppRemoteField_Count * fieldSize,
+    };
     writer.buffer = mmStackPush(scratch, writer.capacity);
-    b32 ok = writer.buffer != 0;
+    b32 isWritten = writer.buffer != 0;
+
     u32 count = g_App.remoteCount + (editedIndex == g_App.remoteCount);
-    for (u32 index = 0; ok && index < count; index += 1)
+    for (u32 index = 0; isWritten && index < count; index += 1)
     {
         AppRemote* remote = index == editedIndex ? replacement : &g_App.remotes[index];
         if (!remote)
         {
             continue;
         }
-        Str8 name = utf8FromStr32(scratch, appGetRemoteField(remote, AppRemoteField_Name));
-        ok = iniWriteSection(&writer, name);
-        for (u32 field = AppRemoteField_Endpoint; ok && field < AppRemoteField_Count; field += 1)
+        Str32 nameText = appGetRemoteField(remote, AppRemoteField_Name);
+        Str8 name = utf8FromStr32(scratch, nameText);
+        isWritten = iniWriteSection(&writer, name);
+        for (u32 field = AppRemoteField_Endpoint; isWritten && field < AppRemoteField_Count; field += 1)
         {
             const char* key = g_RemoteKeys[field];
-            Str8 keyText = {.data = (u8*)key, .size = strlen(key)};
+            Str8 keyText =
+            {
+                .data = (u8*)key,
+                .size = strlen(key),
+            };
             Str32 text = appGetRemoteField(remote, field);
             Str8 value = utf8FromStr32(scratch, text);
-            ok = !text.size || value.data;
-            if (ok && appIsProtectedField(field) && value.size)
+            isWritten = !text.size || value.data;
+            if (isWritten && appIsProtectedField(field) && value.size)
             {
                 Str8 protectedText = {0};
-                ok = sysProtectText(scratch, value, &protectedText);
+                isWritten = sysProtectText(scratch, value, &protectedText);
                 value = protectedText;
             }
-            ok = ok && iniWriteValue(&writer, keyText, value);
+            isWritten = isWritten && iniWriteValue(&writer, keyText, value);
         }
     }
-    Str8 bytes = {.data = writer.buffer, .size = writer.size};
-    ok = ok && sysWriteFile(scratch, g_App.remotesPath, bytes);
+
+    Str8 bytes =
+    {
+        .data = writer.buffer,
+        .size = writer.size,
+    };
+    isWritten = isWritten && sysWriteFile(scratch, g_App.remotesPath, bytes);
     mmStackRewind(scratch, mark);
-    return ok;
+    return isWritten;
 }
 
 static b32 appWriteSelectedRemote(u32 index)
@@ -682,15 +777,25 @@ static b32 appWriteSelectedRemote(u32 index)
     {
         name = appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name);
     }
+
     Str8 value = utf8FromStr32(scratch, name);
     u8 buffer[TDB_REMOTE_NAME_SIZE * UTF8_MAX_BYTES + 32];
-    IniWriter writer = {.buffer = buffer, .capacity = sizeof(buffer)};
-    b32 ok = (!name.size || value.data) && iniWriteSection(&writer, Str8Lit("app")) &&
+    IniWriter writer =
+    {
+        .buffer = buffer,
+        .capacity = sizeof(buffer),
+    };
+    b32 isWritten = (!name.size || value.data) && iniWriteSection(&writer, Str8Lit("app")) &&
         iniWriteValue(&writer, Str8Lit("selected"), value);
-    Str8 bytes = {.data = buffer, .size = writer.size};
-    ok = ok && sysWriteFile(scratch, g_App.appSettingsPath, bytes);
+
+    Str8 bytes =
+    {
+        .data = buffer,
+        .size = writer.size,
+    };
+    isWritten = isWritten && sysWriteFile(scratch, g_App.appSettingsPath, bytes);
     mmStackRewind(scratch, mark);
-    return ok;
+    return isWritten;
 }
 
 // NOTE: The texts point into the remote.
@@ -717,7 +822,9 @@ static void appOpenSelectedRemote(void)
     }
     RemoteConnection connection = appGetConnection(&g_App.remotes[g_App.selectedRemote]);
     remoteSetConnection(&g_App.remoteFileSource, &connection);
-    fiOpenRoot(&g_App.fileIndex, appGetRemoteField(&g_App.remotes[g_App.selectedRemote], AppRemoteField_Bucket));
+    Str32 bucket = appGetRemoteField(&g_App.remotes[g_App.selectedRemote], AppRemoteField_Bucket);
+    fiOpenRoot(&g_App.fileIndex, bucket);
+
     UiScroll topScroll = {0};
     g_App.fileListScroll = topScroll;
 }
@@ -738,11 +845,13 @@ static void appOpenRemoteSetup(u32 index)
 static void appSaveRemoteDraft(void)
 {
     AppRemote* draft = &g_App.remoteDraft;
-    if (!appHasFieldText(appGetRemoteField(draft, AppRemoteField_Endpoint)))
+    Str32 endpoint = appGetRemoteField(draft, AppRemoteField_Endpoint);
+    if (!appHasFieldText(endpoint))
     {
         g_App.remoteError = Str32Lit("Endpoint is required.");
         return;
     }
+
     Str32 name = appGetRemoteField(draft, AppRemoteField_Name);
     if (!appHasFieldText(name))
     {
@@ -752,7 +861,8 @@ static void appSaveRemoteDraft(void)
             char nameBuffer[32];
             i32 nameLength = stbsp_snprintf(nameBuffer, sizeof(nameBuffer), "Remote %u", suffix);
             name = appConvertAsciiToStr32(&g_App.frame, nameBuffer, nameLength);
-            if (name.size && appFindRemote(name) == g_App.remoteCount)
+            b32 isNameFree = name.size && appFindRemote(name) == g_App.remoteCount;
+            if (isNameFree)
             {
                 memcpy(draft->fields[AppRemoteField_Name], name.data, name.size * sizeof(u32));
                 draft->lengths[AppRemoteField_Name] = name.size;
@@ -761,11 +871,14 @@ static void appSaveRemoteDraft(void)
         }
         name = appGetRemoteField(draft, AppRemoteField_Name);
     }
-    if (!appIsValidRemoteName(name))
+
+    b32 isNameValid = appIsValidRemoteName(name);
+    if (!isNameValid)
     {
         g_App.remoteError = Str32Lit("Use a name of up to 16 ASCII characters, without brackets.");
         return;
     }
+
     u32 index = g_App.editedRemote;
     u32 existingIndex = appFindRemote(name);
     if (existingIndex < g_App.remoteCount && existingIndex != index)
@@ -773,11 +886,14 @@ static void appSaveRemoteDraft(void)
         g_App.remoteError = Str32Lit("That remote name is already in use.");
         return;
     }
-    if (!appWriteRemotes(index, draft))
+
+    b32 isSaved = appWriteRemotes(index, draft);
+    if (!isSaved)
     {
         g_App.remoteError = Str32Lit("Couldn't save remotes.ini.");
         return;
     }
+
     g_App.remotes[index] = *draft;
     if (index == g_App.remoteCount)
     {
@@ -786,14 +902,16 @@ static void appSaveRemoteDraft(void)
     g_App.selectedRemote = index;
     g_App.isRemoteSetupShown = 0;
     Str32 noError = {0};
-    g_App.remoteError = appWriteSelectedRemote(index) ? noError : Str32Lit("Couldn't save app.ini.");
+    b32 isSelectionSaved = appWriteSelectedRemote(index);
+    g_App.remoteError = isSelectionSaved ? noError : Str32Lit("Couldn't save app.ini.");
     appOpenSelectedRemote();
 }
 
 static void appDeleteEditedRemote(void)
 {
     u32 index = g_App.editedRemote;
-    if (!appWriteRemotes(index, 0))
+    b32 isSaved = appWriteRemotes(index, 0);
+    if (!isSaved)
     {
         g_App.remoteError = Str32Lit("Couldn't save remotes.ini.");
         return;
@@ -808,7 +926,8 @@ static void appDeleteEditedRemote(void)
     g_App.selectedRemote = 0;
     g_App.isRemoteSetupShown = 0;
     Str32 noError = {0};
-    g_App.remoteError = appWriteSelectedRemote(0) ? noError : Str32Lit("Couldn't save app.ini.");
+    b32 isSelectionSaved = appWriteSelectedRemote(0);
+    g_App.remoteError = isSelectionSaved ? noError : Str32Lit("Couldn't save app.ini.");
     appOpenSelectedRemote();
 }
 
@@ -819,25 +938,28 @@ static void appDrawRemoteSetup(UiContext* ui)
         Str32Lit("Name"), Str32Lit("Endpoint"), Str32Lit("Region"), Str32Lit("Access key ID"),
         Str32Lit("Secret"), Str32Lit("Bucket"),
     };
-    uiBeginModal(ui, Str32Lit("Remote setup"), 500.0f, 344.0f);
-    uiBeginScroll(ui, Str32Lit("Remote fields"), &g_App.remoteFormScroll, 0, 0, 12.0f);
+    uiBeginModal(ui, Str32Lit("Remote setup"), APP_REMOTE_SETUP_WIDTH, APP_REMOTE_SETUP_HEIGHT);
+    uiBeginScroll(ui, Str32Lit("Remote fields"), &g_App.remoteFormScroll, 0, 0, APP_REMOTE_SETUP_PADDING);
     for (u32 field = 0; field < AppRemoteField_Count; field += 1)
     {
         b32 isSecret = field == AppRemoteField_Secret;
         UiTextBuffer buffer =
         {
             .data = g_App.remoteDraft.fields[field],
-            .size = g_App.remoteDraft.lengths[field],
+            .length = g_App.remoteDraft.lengths[field],
             .capacity = field == AppRemoteField_Name ? TDB_REMOTE_NAME_SIZE : APP_REMOTE_FIELD_CAPACITY,
         };
+
         uiBeginRow(ui);
         Str32 caption = str32Concat(&g_App.frame, labels[field], Str32Lit(":"));
-        appDrawRowText(ui, g_App.font, caption, TextAlign_Left, 106.0f, APP_ROW_HEIGHT, APP_TEXT_COLOR);
-        f32 fieldWidth = isSecret ? fMax(uiGetRemainingLayoutWidth(ui) - 74.0f, 1.0f) : 0.0f;
+        appDrawRowText(ui, g_App.font, caption, TextAlign_Left, APP_REMOTE_CAPTION_WIDTH, APP_ROW_HEIGHT, APP_TEXT_COLOR);
+        f32 fieldWidth = isSecret ? fMax(uiGetRemainingLayoutWidth(ui) - APP_SHOW_SECRET_WIDTH, 1.0f) : 0.0f;
         u32 flags = isSecret && !g_App.isSecretShown ? UiTextFlag_Password : 0;
         uiTextField(ui, labels[field], &buffer, flags, fieldWidth, 0);
-        g_App.remoteDraft.lengths[field] = buffer.size;
-        if (isSecret && uiButton(ui, g_App.isSecretShown ? Str32Lit("Hide") : Str32Lit("Show"), 0))
+        g_App.remoteDraft.lengths[field] = buffer.length;
+
+        b32 isToggleClicked = isSecret && uiButton(ui, g_App.isSecretShown ? Str32Lit("Hide") : Str32Lit("Show"), 0);
+        if (isToggleClicked)
         {
             g_App.isSecretShown = !g_App.isSecretShown;
         }
@@ -845,22 +967,28 @@ static void appDrawRemoteSetup(UiContext* ui)
     }
 
     uiBeginRow(ui);
-    uiDisabledButton(ui, Str32Lit("Test connection"), 130.0f);
-    if (uiButton(ui, Str32Lit("Cancel"), 72.0f))
+    uiDisabledButton(ui, Str32Lit("Test connection"), APP_TEST_CONNECTION_WIDTH);
+    b32 isCancelClicked = uiButton(ui, Str32Lit("Cancel"), APP_CLOSE_SETUP_WIDTH);
+    if (isCancelClicked)
     {
         g_App.isRemoteSetupShown = 0;
         Str32 noError = {0};
         g_App.remoteError = noError;
     }
+
     b32 isEditing = g_App.editedRemote < g_App.remoteCount;
-    if (uiButton(ui, Str32Lit("Save"), 72.0f))
+    b32 isSaveClicked = uiButton(ui, Str32Lit("Save"), APP_CLOSE_SETUP_WIDTH);
+    if (isSaveClicked)
     {
         appSaveRemoteDraft();
     }
-    if (isEditing && uiButton(ui, Str32Lit("Delete remote"), 108.0f))
+
+    b32 isDeleteClicked = isEditing && uiButton(ui, Str32Lit("Delete remote"), APP_DELETE_REMOTE_WIDTH);
+    if (isDeleteClicked)
     {
         appDeleteEditedRemote();
     }
+
     uiEndRow(ui);
     if (g_App.isRemoteSetupShown && g_App.remoteError.size)
     {
@@ -881,9 +1009,11 @@ static void appDrawRemotePicker(UiContext* ui)
             items[index].label = appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name);
         }
         u32 selection = g_App.selectedRemote;
-        if (uiDropdown(ui, Str32Lit("Remote"), items, g_App.remoteCount, &selection, 180.0f))
+        b32 isPicked = uiDropdown(ui, Str32Lit("Remote"), items, g_App.remoteCount, &selection, APP_REMOTE_PICKER_WIDTH);
+        if (isPicked)
         {
-            if (appWriteSelectedRemote(selection))
+            b32 isSaved = appWriteSelectedRemote(selection);
+            if (isSaved)
             {
                 g_App.selectedRemote = selection;
                 Str32 noError = {0};
@@ -898,20 +1028,28 @@ static void appDrawRemotePicker(UiContext* ui)
     }
     else
     {
-        uiDisabledButton(ui, Str32Lit("No remotes"), 180.0f);
+        uiDisabledButton(ui, Str32Lit("No remotes"), APP_REMOTE_PICKER_WIDTH);
     }
+
     if (g_App.remoteCount == APP_MAX_REMOTES)
     {
         uiDisabledButton(ui, Str32Lit("Add remote"), APP_WIDE_BUTTON_WIDTH);
     }
-    else if (uiButton(ui, Str32Lit("Add remote"), APP_WIDE_BUTTON_WIDTH))
+    else
     {
-        appOpenRemoteSetup(g_App.remoteCount);
+        b32 isAddClicked = uiButton(ui, Str32Lit("Add remote"), APP_WIDE_BUTTON_WIDTH);
+        if (isAddClicked)
+        {
+            appOpenRemoteSetup(g_App.remoteCount);
+        }
     }
-    if (g_App.remoteCount && uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH))
+
+    b32 isEditClicked = g_App.remoteCount && uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH);
+    if (isEditClicked)
     {
         appOpenRemoteSetup(g_App.selectedRemote);
     }
+
     uiEndRow(ui);
     if (!g_App.isRemoteSetupShown && g_App.remoteError.size)
     {
@@ -929,11 +1067,13 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     {
         return 0;
     }
+
     g_App.text = txtCreate(&g_App.permanent);
     if (!g_App.text)
     {
         return 0;
     }
+
     // NOTE: A missing font leaves 0: the app runs, but draws no text.
     MemoryStackMark frameStart = mmStackGetMark(&g_App.frame);
     Str8 fontPath = str8Concat(&g_App.frame, exeDirectory, Str8Lit("assets/fonts/Roboto-Medium.ttf"));
@@ -954,18 +1094,22 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         LogError("can't load the font Roboto-Medium.ttf");
     }
     mmStackRewind(&g_App.frame, frameStart);
+
     g_App.ui = uiCreate(&g_App.permanent, g_App.text, g_App.font);
     if (!g_App.ui)
     {
         return 0;
     }
+
     srunStart(&g_App.runner, &g_App.permanent, &g_App.frame, exeDirectory, args, argCount);
     (void)systemInfo; // NOTE: Unused for now.
+
     MemoryStack remoteStack = mmStackReserve(Megabytes(64));
     if (!remoteStack.memory)
     {
         return 0;
     }
+
     g_App.isScript = g_App.runner.isScriptRequested || isOverlayScript;
     Str8 remotesName = g_App.isScript ? Str8Lit("remotes-test.ini") : Str8Lit("remotes.ini");
     Str8 settingsName = g_App.isScript ? Str8Lit("app-test.ini") : Str8Lit("app.ini");
@@ -975,8 +1119,10 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     {
         return 0;
     }
+
     appLoadRemoteSettings();
     uiLoadAtlas(&g_App.frame, &g_App.permanent, exeDirectory);
+
     Scratch scratch =
     {
         .first = &g_App.frame,
@@ -987,6 +1133,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     {
         return 0;
     }
+
     remoteCreate(&g_App.remoteFileSource, remoteStack, &g_App.frame);
     fiCreate(&g_App.fileIndex, &g_App.remoteFileSource);
     appOpenSelectedRemote();
@@ -1010,21 +1157,24 @@ static TransferUpdateResult appUpdateTransfers(void)
         };
         remotes[i] = remote;
     }
-    return xferuiUpdate(g_App.transferUi, remotes, g_App.remoteCount, sysGetSeconds());
+
+    f64 nowSeconds = sysGetSeconds();
+    return xferuiUpdate(g_App.transferUi, remotes, g_App.remoteCount, nowSeconds);
 }
 
-b32 appUpdate(SysInput* input, f32 dt)
+b32 appUpdate(SysInput* input, f32 deltaSeconds)
 {
-    (void)dt;
+    (void)deltaSeconds;
     // NOTE: A copy, so a script can replace the mouse and press keys for this update only.
     SysInput frameInput = *input;
-    b32 scriptRunning = srunBeginUpdate(&g_App.runner, g_App.ui, &frameInput);
+    b32 isScriptRunning = srunBeginUpdate(&g_App.runner, g_App.ui, &frameInput);
 
     b32 isLoading = fiUpdate(&g_App.fileIndex);
 
     MemoryStackMark frameStart = mmStackGetMarkNamed(&g_App.frame, "file list");
     MemoryStackMark secondFrameStart = mmStackGetMarkNamed(&g_App.secondFrame, "update");
     TransferUpdateResult transferResult = appUpdateTransfers();
+
     // NOTE: So the folder the uploads went into shows them.
     if (transferResult.didUploadsFinish && g_App.fileIndex.dirPath.size && !isLoading)
     {
@@ -1032,10 +1182,13 @@ b32 appUpdate(SysInput* input, f32 dt)
         g_App.selectionAnchor = APP_NO_SELECTION_ANCHOR;
         isLoading = 1;
     }
-    if (!g_App.isScript && uiWantsPaste(g_App.ui, &frameInput))
+
+    b32 wantsPaste = !g_App.isScript && uiWantsPaste(g_App.ui, &frameInput);
+    if (wantsPaste)
     {
         Str8 clipboard = {0};
-        if (sysGetClipboardText(&g_App.frame, &clipboard))
+        b32 hasClipboardText = sysGetClipboardText(&g_App.frame, &clipboard);
+        if (hasClipboardText)
         {
             Str32 text = utf8ToStr32(&g_App.frame, clipboard);
             if (!clipboard.size || text.data)
@@ -1044,9 +1197,11 @@ b32 appUpdate(SysInput* input, f32 dt)
             }
         }
     }
+
     b32 wasRemoteSetupShown = g_App.isRemoteSetupShown;
     b32 wasTransferWindowOpen = xferuiIsWindowOpen(g_App.transferUi);
-    if (appIsModalOpen())
+    b32 isModalOpen = appIsModalOpen();
+    if (isModalOpen)
     {
         uiBeginModalFrame(g_App.ui, &frameInput, &g_App.list);
     }
@@ -1054,6 +1209,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     {
         uiBegin(g_App.ui, &frameInput, &g_App.list);
     }
+
     appDrawRemotePicker(g_App.ui);
     Str32 targetDirPath = {0};
     b32 shouldNavigate = 0;
@@ -1063,8 +1219,10 @@ b32 appUpdate(SysInput* input, f32 dt)
     b32 shouldDownload = 0;
     if (g_App.remoteCount)
     {
-        appDrawFileList(g_App.ui, &frameInput, &targetDirPath, &shouldNavigate, &shouldEditRemote, &shouldUpload, &shouldUploadFolder, &shouldDownload);
+        appDrawFileList(g_App.ui, &frameInput, &targetDirPath, &shouldNavigate, &shouldEditRemote, &shouldUpload,
+            &shouldUploadFolder, &shouldDownload);
     }
+
     xferuiDrawBar(g_App.transferUi, g_App.ui);
     if (wasRemoteSetupShown)
     {
@@ -1074,11 +1232,13 @@ b32 appUpdate(SysInput* input, f32 dt)
     {
         xferuiDrawWindow(g_App.transferUi, g_App.ui);
     }
-    b32 uiChanged = uiEnd(g_App.ui);
+
+    b32 hasUiChanged = uiEnd(g_App.ui);
     Str32 copied = uiGetCopiedText(g_App.ui);
     if (!g_App.isScript && copied.size)
     {
-        sysSetClipboardText(utf8FromStr32(&g_App.frame, copied));
+        Str8 copiedText = utf8FromStr32(&g_App.frame, copied);
+        sysSetClipboardText(copiedText);
     }
 
     if (shouldNavigate)
@@ -1109,6 +1269,7 @@ b32 appUpdate(SysInput* input, f32 dt)
 
     b32 isDropAllowed = appCanUpload() && !appIsModalOpen();
     sysSetDropAllowed(isDropAllowed && !g_App.isScript);
+
     Str8* droppedPaths = 0;
     u32 droppedPathCount = 0;
     b32 isDropped = 0;
@@ -1120,6 +1281,7 @@ b32 appUpdate(SysInput* input, f32 dt)
     {
         isDropped = sysTakeDroppedPaths(&g_App.frame, &droppedPaths, &droppedPathCount);
     }
+
     // NOTE: A drop can arrive just after it stopped being allowed: it is taken all the same, so it doesn't wait for later.
     if (isDropped && isDropAllowed)
     {
@@ -1130,8 +1292,8 @@ b32 appUpdate(SysInput* input, f32 dt)
     sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
     mmStackRewind(&g_App.secondFrame, secondFrameStart);
     mmStackRewind(&g_App.frame, frameStart);
-    return uiChanged || scriptRunning || shouldNavigate || shouldEditRemote || isLoading || shouldUpload || shouldUploadFolder || shouldDownload ||
-        isDropped || transferResult.isActive;
+    return hasUiChanged || isScriptRunning || shouldNavigate || shouldEditRemote || isLoading || shouldUpload ||
+        shouldUploadFolder || shouldDownload || isDropped || transferResult.isActive;
 }
 
 void appRender(void)

@@ -76,6 +76,7 @@ void blAddMany(BlockList* list, u64 count)
     {
         return;
     }
+
     u64 newCount = list->count + count;
     u64 lastBlock = (newCount - 1) >> list->dataShift;
     if (newCount < list->count || (lastBlock >> list->addressShift) >= BL_TOP_COUNT)
@@ -110,6 +111,7 @@ void blAddMany(BlockList* list, u64 count)
         list->top[topIndex][block & list->addressMask] = data;
         list->dataBlockCount += 1;
     }
+
     list->count = newCount;
 }
 
@@ -134,11 +136,14 @@ void* blAppend(BlockList* list)
 void* blInsertShift(BlockList* list, u64 index)
 {
     Assert(index <= list->count);
+
     u64 end = list->count;
-    if (!blAppend(list))
+    void* lastSlot = blAppend(list);
+    if (!lastSlot)
     {
         return 0;
     }
+
     while (end > index)
     {
         u64 start = end & ~list->dataMask;
@@ -153,7 +158,9 @@ void* blInsertShift(BlockList* list, u64 index)
         }
         if (start > index)
         {
-            memcpy(blGet(list, start), blGet(list, start - 1), list->stride);
+            void* startSlot = blGet(list, start);
+            void* previousSlot = blGet(list, start - 1);
+            memcpy(startSlot, previousSlot, list->stride);
             start -= 1;
         }
         end = start;
@@ -164,6 +171,7 @@ void* blInsertShift(BlockList* list, u64 index)
 void blRemoveShift(BlockList* list, u64 index)
 {
     Assert(index < list->count);
+
     u64 last = list->count - 1;
     while (index < last)
     {
@@ -179,7 +187,9 @@ void blRemoveShift(BlockList* list, u64 index)
         }
         if (end < last)
         {
-            memcpy(blGet(list, end), blGet(list, end + 1), list->stride);
+            void* endSlot = blGet(list, end);
+            void* nextSlot = blGet(list, end + 1);
+            memcpy(endSlot, nextSlot, list->stride);
             end += 1;
         }
         index = end;
@@ -193,7 +203,9 @@ void blRemoveFlip(BlockList* list, u64 index)
     u64 last = list->count - 1;
     if (index != last)
     {
-        memcpy(blGet(list, index), blGet(list, last), list->stride);
+        void* removedSlot = blGet(list, index);
+        void* lastSlot = blGet(list, last);
+        memcpy(removedSlot, lastSlot, list->stride);
     }
     list->count = last;
 }

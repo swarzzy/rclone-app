@@ -49,7 +49,7 @@ typedef struct RemoteFile
 {
     Str32 key; // NOTE: Full path, starting with the directory's path.
     uptr size; // NOTE: Bytes.
-    i64 modifiedTime; // NOTE: Unix time, seconds.
+    i64 modifiedTimeSeconds; // NOTE: Unix time, seconds.
 } RemoteFile;
 
 typedef struct RemoteListing
@@ -109,18 +109,20 @@ typedef struct RemoteCopyJob
 
 // Copy "bucket/path" to localPath, making missing folders, or localPath to "bucket/path". A start that fails finishes the
 // job. scratch.first is rewound.
-void remoteStartDownload(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, Str32 localPath, RemoteExisting existing, RemoteCopyJob* job);
-void remoteStartUpload(Scratch scratch, const RemoteConnection* connection, Str32 localPath, Str32 remotePath, RemoteExisting existing, RemoteCopyJob* job);
+void remoteStartDownload(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, Str32 localPath,
+    RemoteExisting existing, RemoteCopyJob* job);
+void remoteStartUpload(Scratch scratch, const RemoteConnection* connection, Str32 localPath, Str32 remotePath,
+    RemoteExisting existing, RemoteCopyJob* job);
 void remotePollCopy(Scratch scratch, RemoteCopyJob* job);
-// Asks a running copy or file lookup to stop and returns at once. It then finishes with an error, or without one if it was done
-// already: keep polling a copy.
+// Asks a running copy or file lookup to stop and returns at once. It then finishes with an error, or without
+// one if it was done already: keep polling a copy.
 void remoteStopJob(MemoryStack* scratch, i64 jobId);
 
 // What S3 holds at a path. The same version later means nobody wrote the file in between. Zeroed is no file.
 typedef struct RemoteVersion
 {
     uptr size; // NOTE: Bytes.
-    i64 uploadTime; // NOTE: Unix time, seconds. 0 when there is no file.
+    i64 uploadTimeSeconds; // NOTE: Unix time, seconds. 0 when there is no file.
 } RemoteVersion;
 
 // One file being looked up. Zeroed is not started.
@@ -130,8 +132,8 @@ typedef struct RemoteFileLookupJob
     b32 isFinished;
     Str32 error; // NOTE: When it failed: the backend's error text, on scratch.second. A missing file isn't an error.
     RemoteVersion version;
-    i64 modifiedTime; // NOTE: Unix time in 100 ns, of the local file it was uploaded from. 0 when S3 doesn't have it: another
-                      // program uploaded the file.
+    i64 modifiedTime100ns; // NOTE: Unix time in 100 ns, of the local file it was uploaded from. 0 when S3 doesn't have it:
+                      // another program uploaded the file.
 } RemoteFileLookupJob;
 
 // Looks up the file at "bucket/path". scratch.first is rewound.
@@ -144,7 +146,7 @@ typedef struct RemoteTreeFile
     Str32 path; // NOTE: From that folder: "a/b.txt".
     b32 isDir;
     uptr size; // NOTE: Bytes; 0 for a folder.
-    i64 modifiedTime; // NOTE: Comparisons: the local file's, Unix time in 100 ns.
+    i64 modifiedTime100ns; // NOTE: Comparisons: the local file's, Unix time in 100 ns.
     b32 isInS3; // NOTE: Comparisons: S3 has a file at path, the same or not. For a folder: its ".dir".
 } RemoteTreeFile;
 
@@ -171,5 +173,6 @@ void remotePollTree(Scratch scratch, RemoteTreeJob* job);
 // No result comes after it.
 void remoteCancelTree(MemoryStack* scratch, RemoteTreeJob* job);
 
-// Makes the folder path, "a/b", below the local folder root, and every missing one above it. Logs why and returns 0 when it can't.
+// Makes the folder path, "a/b", below the local folder root, and every missing one above it. Logs why and returns
+// 0 when it can't.
 b32 remoteMakeLocalFolder(MemoryStack* scratch, Str32 root, Str32 path);

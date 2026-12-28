@@ -2,11 +2,15 @@
 
 Test(BaseArrayCount)
 {
-    u32 a[7] = {0};
-    ExpectEq(ArrayCount(a), 7);
+    u32 values[7] = {0};
+    ExpectEq(ArrayCount(values), 7);
 
-    struct { u8 x; u64 y; } b[3] = {0};
-    ExpectEq(ArrayCount(b), 3);
+    struct
+    {
+        u8 small;
+        u64 big;
+    } pairs[3] = {0};
+    ExpectEq(ArrayCount(pairs), 3);
 }
 
 Test(BaseSizeMacros)
@@ -20,16 +24,16 @@ Test(BaseSizeMacros)
 Test(DemoRequire)
 {
     u32 values[] = {5, 7, 9};
-    u32* found = 0;
+    u32* foundValue = 0;
     for (u32 i = 0; i < ArrayCount(values); i += 1)
     {
         if (values[i] == 7)
         {
-            found = &values[i];
+            foundValue = &values[i];
         }
     }
 
     // Stops the test here if nothing was found, so the next line never reads through a null pointer.
-    Require(found);
-    ExpectEq(found - values, 1);
+    Require(foundValue);
+    ExpectEq(foundValue - values, 1);
 }

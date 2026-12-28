@@ -36,6 +36,7 @@ void* mmStackPushAligned(MemoryStack* stack, uptr size, uptr alignment)
     {
         return 0;
     }
+
     uptr end = stack->used + padding + size;
     if (end > stack->committed)
     {
@@ -45,12 +46,14 @@ void* mmStackPushAligned(MemoryStack* stack, uptr size, uptr alignment)
         {
             commitEnd = stack->size;
         }
-        if (!sysCommitPages(stack->memory + stack->committed, commitEnd - stack->committed))
+        b32 isCommitted = sysCommitPages(stack->memory + stack->committed, commitEnd - stack->committed);
+        if (!isCommitted)
         {
             return 0;
         }
         stack->committed = commitEnd;
     }
+
     stack->used = end;
     return (void*)(top + padding);
 }
@@ -89,7 +92,7 @@ void mmStackRewind(MemoryStack* stack, MemoryStackMark mark)
 struct BlockHeader
 {
     BlockHeader* nextFreeBlock;
-    b32 inUse;
+    b32 isInUse;
     b32 isCommitted;
 };
 
@@ -126,6 +129,7 @@ BlockAllocator mmCreateBlockAllocator(uptr allocationSize, uptr maxSize, uptr sy
         sysFreePages(base);
         return blocks;
     }
+
     blocks.base = base;
     blocks.blockSize = allocationSize;
     // NOTE: Count halvings to find the shift where 1 << blockShift equals blockSize.
@@ -161,15 +165,17 @@ void* mmBlockAlloc(BlockAllocator* blocks)
     u8* block = mmGetBlockAddress(blocks, header);
     if (!header->isCommitted)
     {
-        if (!sysCommitPages(block, blocks->blockSize))
+        b32 isCommitted = sysCommitPages(block, blocks->blockSize);
+        if (!isCommitted)
         {
             return 0;
         }
         header->isCommitted = 1;
         blocks->blockCount += 1;
     }
+
     blocks->freeList = header->nextFreeBlock;
-    header->inUse = 1;
+    header->isInUse = 1;
     return block;
 }
 
@@ -182,13 +188,15 @@ void mmBlockFree(BlockAllocator* blocks, void* block)
         InvalidPath;
         return;
     }
+
     BlockHeader* header = (BlockHeader*)blocks->headers.memory + index;
-    Assert(header->inUse);
-    if (!header->inUse)
+    Assert(header->isInUse);
+    if (!header->isInUse)
     {
         return;
     }
-    header->inUse = 0;
+
+    header->isInUse = 0;
     header->nextFreeBlock = blocks->freeList;
     blocks->freeList = header;
 }
@@ -199,7 +207,8 @@ void mmBlocksPurge(BlockAllocator* blocks)
     {
         if (header->isCommitted)
         {
-            sysDecommitPages(mmGetBlockAddress(blocks, header), blocks->blockSize);
+            u8* block = mmGetBlockAddress(blocks, header);
+            sysDecommitPages(block, blocks->blockSize);
             header->isCommitted = 0;
             blocks->blockCount -= 1;
         }

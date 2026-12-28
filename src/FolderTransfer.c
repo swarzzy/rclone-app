@@ -18,15 +18,19 @@ Str32 folderJoinPath(MemoryStack* stack, Str32 folder, u32 separator, Str32 path
     {
         result.data[result.size++] = folder.data[i];
     }
+
     result.data[result.size++] = separator;
+
     for (uptr i = 0; i < path.size; i += 1)
     {
         result.data[result.size++] = path.data[i] == '/' ? separator : path.data[i];
     }
+
     for (uptr i = 0; i < suffix.size; i += 1)
     {
         result.data[result.size++] = suffix.data[i];
     }
+
     return result;
 }
 
@@ -46,11 +50,13 @@ static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, M
         Str32 remotePath = folderJoinPath(scratch, folder->remotePath, '/', file->path, Str32Lit(""));
         Str32 localPath = folderJoinPath(scratch, folder->localPath, '\\', file->path, Str32Lit(""));
         b32 isAllowed = xferIsDownloadAllowed(remotePath, localPath);
+
         if (!file->isDir)
         {
             // NOTE: Also one that isn't allowed: it goes to the failed ones when its turn comes.
             RemoteVersion noVersion = {0};
-            b32 isQueued = tdbAppendPending(db, scratch, folder->direction, folder->existing, noVersion, folder->remoteName, remotePath, localPath, file->size, 0);
+            b32 isQueued = tdbAppendPending(db, scratch, folder->direction, folder->existing, noVersion, folder->remoteName,
+                remotePath, localPath, file->size, 0);
             result->queuedCount += isQueued != 0;
             result->failedCount += !isQueued;
         }
@@ -64,6 +70,7 @@ static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, M
             Str8 remotePathUtf8 = utf8FromStr32(scratch, remotePath);
             LogError("Windows doesn't allow this folder name: %.*s", (int)remotePathUtf8.size, (char*)remotePathUtf8.data);
         }
+
         mmStackRewind(scratch, mark);
     }
 }
@@ -90,6 +97,7 @@ static void folderStart(FolderTransfer* folder, Scratch scratch, const TransferR
     b32 isUpload = folder->direction == TransferDirection_Upload;
     b32 isAllowed = isUpload || xferIsDownloadAllowed(folder->remotePath, folder->localPath);
     const RemoteConnection* connection = xferFindConnection(remotes, remoteCount, folder->remoteName);
+
     if (!isAllowed)
     {
         job->isFinished = 1;
@@ -110,15 +118,17 @@ static void folderStart(FolderTransfer* folder, Scratch scratch, const TransferR
     }
 }
 
-FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, f64 now)
+FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratch scratch, const TransferRemote* remotes,
+    u32 remoteCount, f64 nowSeconds)
 {
     FolderTransferResult result = {0};
-    if (folder->job.id && now - folder->lastPollTime < XFER_POLL_INTERVAL)
+    if (folder->job.id && nowSeconds - folder->lastPollSeconds < XFER_POLL_INTERVAL_SECONDS)
     {
         return result;
     }
 
-    folder->lastPollTime = now;
+    folder->lastPollSeconds = nowSeconds;
+
     if (folder->job.id)
     {
         remotePollTree(scratch, &folder->job);
@@ -127,6 +137,7 @@ FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratc
     {
         folderStart(folder, scratch, remotes, remoteCount);
     }
+
     if (!folder->job.isFinished)
     {
         return result;
@@ -142,6 +153,7 @@ FolderTransferResult folderUpdate(FolderTransfer* folder, TransferDb* db, Scratc
     {
         folderQueueDownloads(folder, db, scratch.first, &result);
     }
+
     RemoteTreeJob notStarted = {0};
     folder->job = notStarted;
     return result;
