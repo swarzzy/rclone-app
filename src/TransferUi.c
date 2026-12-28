@@ -38,6 +38,7 @@ typedef struct PendingTransfer
     i64 localModifiedTime100ns; // NOTE: Uploads: as in TransferRecord, of the same moment as size.
     b32 isSkipped; // NOTE: Never a folder: skipping one skips only the files that exist in it.
     u64 failedId; // NOTE: Retries: the failed TransferRecord's id.
+    struct PendingTransfer* nextPendingTransfer; // NOTE: Set by xferuiAddPending. 0 for the batch's last one.
 } PendingTransfer;
 
 typedef enum TransferTab
@@ -76,7 +77,7 @@ typedef enum TransferTab
 
 struct TransferUi
 {
-    MemoryStack* permanent; // NOTE: Holds the picked files from pendingStart on, while there are any.
+    MemoryStack* batchStack; // NOTE: Only the picked files and their texts. xferuiEndPending empties it.
     // NOTE: Both rewound by the app after every update.
     MemoryStack* frame;
     MemoryStack* secondFrame;
@@ -100,22 +101,19 @@ struct TransferUi
     u32 finishedChangeCount; // NOTE: TransferDb's doneChangeCount or failedChangeCount.
     UiScroll transfersBodyScroll; // NOTE: Only pads the Transfers window; it never scrolls.
     UiScroll promptScroll; // NOTE: Only pads the overwrite prompt.
-    MemoryStackMark pendingStart;
-    PendingTransfer* pendingTransfers;
-    u32 pendingTransferCount;
-    u32 pendingTransferCapacity;
-    u32 uploadFolderIndex; // NOTE: Uploads: the folder being read, or the next pending transfer to look for one.
-    u32 promptedTransferIndex; // NOTE: The pending transfer the overwrite prompt asks about.
-    u32 queuedTransferIndex; // NOTE: The next pending transfer to queue, after the prompt.
+    PendingTransfer* firstPendingTransfer; // NOTE: 0 when nothing is picked. In the order they were picked or found.
+    PendingTransfer* lastPendingTransfer;
+    PendingTransfer* promptedTransfer; // NOTE: The one the overwrite prompt asks about, while it's shown.
     b32 isAnyQueued;
     b32 isRetrying; // NOTE: The batch comes from the failed file.
-    b32 isChecking; // NOTE: The targets of the batch are being looked up, up to nextCheckedIndex.
+    b32 isChecking; // NOTE: The targets of the batch are being looked up.
     RemoteFileLookupJob checks[XFERUI_MAX_CHECK_COUNT];
-    u32 checkedIndexes[XFERUI_MAX_CHECK_COUNT]; // NOTE: The pending transfer of each running check.
-    u32 nextCheckedIndex;
+    PendingTransfer* checkedTransfers[XFERUI_MAX_CHECK_COUNT]; // NOTE: The one each running check is for.
+    PendingTransfer* nextCheckedTransfer; // NOTE: Where to look for the next one to check. 0 after the last.
     f64 lastCheckSeconds;
     UiScroll checkingScroll; // NOTE: Only pads the "Checking files" window.
-    b32 isReadingFolder; // NOTE: folder is the transfer of the one at queuedTransferIndex, for uploads at uploadFolderIndex.
+    b32 isReadingFolder;
+    PendingTransfer* folderPendingTransfer; // NOTE: The folder being read. folder is its transfer.
     FolderTransfer folder;
     UiScroll readingScroll; // NOTE: Only pads the "Reading folder" window.
     Str32 pendingRemoteName;
@@ -124,7 +122,7 @@ struct TransferUi
     b32 shouldApplyToRemaining;
 };
 
-TransferUi* xferuiCreate(MemoryStack* permanent, Scratch scratch, ScriptRunner* runner, b32 isScript,
+TransferUi* xferuiCreate(MemoryStack* permanent, MemoryStack* batchStack, Scratch scratch, ScriptRunner* runner, b32 isScript,
     TextFont* font, Str8 exeDirectory)
 {
     mmStackGetMarkNamed(permanent, "transfers");
@@ -139,7 +137,7 @@ TransferUi* xferuiCreate(MemoryStack* permanent, Scratch scratch, ScriptRunner* 
     }
 
     memset(transferUi, 0, sizeof(*transferUi));
-    transferUi->permanent = permanent;
+    transferUi->batchStack = batchStack;
     transferUi->frame = scratch.first;
     transferUi->secondFrame = scratch.second;
     transferUi->runner = runner;
@@ -207,22 +205,22 @@ static b32 xferuiShowFolderDialog(TransferUi* transferUi, Str8* path)
 
 static void xferuiEndPending(TransferUi* transferUi)
 {
-    transferUi->pendingTransferCount = 0;
+    transferUi->firstPendingTransfer = 0;
+    transferUi->lastPendingTransfer = 0;
     transferUi->isOverwritePromptShown = 0;
     transferUi->isReadingFolder = 0;
     transferUi->isRetrying = 0;
     transferUi->isChecking = 0;
-    mmStackRewind(transferUi->permanent, transferUi->pendingStart);
+
+    MemoryStackMark emptyStack = {0};
+    mmStackRewind(transferUi->batchStack, emptyStack);
 }
 
-// NOTE: Room for a batch of count transfers on the permanent stack, until xferuiEndPending.
-static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteName)
+// NOTE: Starts an empty batch. xferuiEndPending ends it.
+static b32 xferuiBeginPending(TransferUi* transferUi, Str32 remoteName)
 {
-    Assert(!transferUi->pendingTransferCount); // NOTE: The prompt is modal: no new pick while a batch waits.
-    transferUi->pendingStart = mmStackGetMarkNamed(transferUi->permanent, "picked files");
-    transferUi->promptedTransferIndex = 0;
-    transferUi->queuedTransferIndex = 0;
-    transferUi->uploadFolderIndex = 0;
+    Assert(!transferUi->firstPendingTransfer); // NOTE: The prompt is modal: no new pick while a batch waits.
+    mmStackGetMarkNamed(transferUi->batchStack, "picked files");
     transferUi->isAnyQueued = 0;
     transferUi->shouldApplyToRemaining = 0;
 
@@ -230,42 +228,13 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
     transferUi->pendingDirMarkerPath = noPath;
     transferUi->queueError = noPath;
 
-    transferUi->pendingTransfers = mmStackPushAligned(transferUi->permanent, count * sizeof(PendingTransfer), _Alignof(PendingTransfer));
-    transferUi->pendingTransferCapacity = count;
-    transferUi->pendingRemoteName = str32Concat(transferUi->permanent, remoteName, Str32Lit(""));
-
-    if (!transferUi->pendingTransfers || transferUi->pendingRemoteName.size != remoteName.size)
+    transferUi->pendingRemoteName = str32Concat(transferUi->batchStack, remoteName, Str32Lit(""));
+    if (transferUi->pendingRemoteName.size != remoteName.size)
     {
         xferuiEndPending(transferUi);
         transferUi->queueError = Str32Lit("Couldn't queue every file.");
         return 0;
     }
-    return 1;
-}
-
-// NOTE: Room for count more transfers. A full array is copied to one at least twice as large and stays below it until
-// xferuiEndPending, so all the old ones together take less than the last.
-// TODO: We might want a linked list of pending transfers instead: each pushed on the permanent stack as it is found. No
-// capacity and no copies.
-static b32 xferuiGrowPending(TransferUi* transferUi, u32 count)
-{
-    u32 neededCapacity = transferUi->pendingTransferCount + count;
-    if (neededCapacity <= transferUi->pendingTransferCapacity)
-    {
-        return 1;
-    }
-
-    u32 doubledCapacity = 2 * transferUi->pendingTransferCapacity;
-    u32 capacity = neededCapacity > doubledCapacity ? neededCapacity : doubledCapacity;
-    PendingTransfer* transfers = mmStackPushAligned(transferUi->permanent, capacity * sizeof(PendingTransfer), _Alignof(PendingTransfer));
-    if (!transfers)
-    {
-        transferUi->queueError = Str32Lit("Couldn't queue every file.");
-        return 0;
-    }
-    memcpy(transfers, transferUi->pendingTransfers, transferUi->pendingTransferCount * sizeof(PendingTransfer));
-    transferUi->pendingTransfers = transfers;
-    transferUi->pendingTransferCapacity = capacity;
     return 1;
 }
 
@@ -281,9 +250,9 @@ static void xferuiSetQueueError(TransferUi* transferUi, Str32 text)
     transferUi->queueError = error;
 }
 
-// NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending or xferuiGrowPending.
-// An upload gets the local file's size and time of this moment, or from the folder's listing: only that version is sent. A
-// file dated before 1970 is refused: the transfer files keep no negative times.
+// NOTE: Copies the transfer to the end of the batch, its paths right after it on the batch stack. An upload gets the local
+// file's size and time of this moment, or from the folder's listing: only that version is sent. A file dated before 1970 is
+// refused: the transfer files keep no negative times.
 static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
 {
     b32 isTooOld = pending.isFromFolder && pending.localModifiedTime100ns <= 0;
@@ -304,14 +273,24 @@ static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
         return;
     }
 
-    Str32 remotePath = str32Concat(transferUi->permanent, pending.remotePath, Str32Lit(""));
-    Str32 localPath = str32Concat(transferUi->permanent, pending.localPath, Str32Lit(""));
-    if (remotePath.size == pending.remotePath.size && localPath.size == pending.localPath.size)
+    PendingTransfer* addedTransfer = mmStackPushAligned(transferUi->batchStack, sizeof(PendingTransfer), _Alignof(PendingTransfer));
+    Str32 remotePath = str32Concat(transferUi->batchStack, pending.remotePath, Str32Lit(""));
+    Str32 localPath = str32Concat(transferUi->batchStack, pending.localPath, Str32Lit(""));
+    if (addedTransfer && remotePath.size == pending.remotePath.size && localPath.size == pending.localPath.size)
     {
         pending.remotePath = remotePath;
         pending.localPath = localPath;
-        transferUi->pendingTransfers[transferUi->pendingTransferCount] = pending;
-        transferUi->pendingTransferCount += 1;
+        *addedTransfer = pending;
+
+        if (transferUi->lastPendingTransfer)
+        {
+            transferUi->lastPendingTransfer->nextPendingTransfer = addedTransfer;
+        }
+        else
+        {
+            transferUi->firstPendingTransfer = addedTransfer;
+        }
+        transferUi->lastPendingTransfer = addedTransfer;
     }
     else
     {
@@ -319,7 +298,7 @@ static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
     }
 }
 
-static void xferuiReadFolder(TransferUi* transferUi, const PendingTransfer* pending)
+static void xferuiReadFolder(TransferUi* transferUi, PendingTransfer* pending)
 {
     FolderTransfer folder =
     {
@@ -330,6 +309,7 @@ static void xferuiReadFolder(TransferUi* transferUi, const PendingTransfer* pend
         .localPath = pending->localPath,
     };
     transferUi->folder = folder;
+    transferUi->folderPendingTransfer = pending;
     transferUi->isReadingFolder = 1;
 }
 
@@ -339,14 +319,14 @@ static b32 xferuiWriteDirMarker(TransferUi* transferUi)
     return sysWriteFile(transferUi->frame, transferUi->dirMarkerPath, noBytes);
 }
 
-// NOTE: Writes the batch to the transfer database, minus the skipped files, up to the next folder to download: that one
-// has to be read first, and xferuiUpdateFolder continues after it. The open folder's ".dir" goes last, when anything went.
-static void xferuiQueuePending(TransferUi* transferUi)
+// NOTE: Writes the batch, from firstTransfer on, to the transfer database, minus the skipped files, up to the next folder to
+// download: that one has to be read first, and xferuiUpdateFolder continues after it. The open folder's ".dir" goes last,
+// when anything went.
+static void xferuiQueuePending(TransferUi* transferUi, PendingTransfer* firstTransfer)
 {
     MemoryStack* frame = transferUi->frame;
-    while (transferUi->queuedTransferIndex < transferUi->pendingTransferCount)
+    for (PendingTransfer* pending = firstTransfer; pending; pending = pending->nextPendingTransfer)
     {
-        PendingTransfer* pending = &transferUi->pendingTransfers[transferUi->queuedTransferIndex];
         if (pending->isFolder)
         {
             xferuiReadFolder(transferUi, pending);
@@ -369,7 +349,6 @@ static void xferuiQueuePending(TransferUi* transferUi)
                 transferUi->queueError = Str32Lit("Couldn't queue every file.");
             }
         }
-        transferUi->queuedTransferIndex += 1;
     }
 
     if (transferUi->isAnyQueued && transferUi->pendingDirMarkerPath.size)
@@ -411,27 +390,27 @@ static void xferuiShowFolderResult(TransferUi* transferUi, const FolderTransferR
     }
 }
 
-// NOTE: Shows the overwrite prompt for the next existing target. When none is left, queues the batch.
-static void xferuiContinuePending(TransferUi* transferUi)
+// NOTE: Shows the overwrite prompt for the next existing target from firstTransfer on. When none is left, queues the batch.
+static void xferuiContinuePending(TransferUi* transferUi, PendingTransfer* firstTransfer)
 {
     transferUi->isOverwritePromptShown = 0;
-    while (transferUi->promptedTransferIndex < transferUi->pendingTransferCount)
+    for (PendingTransfer* pending = firstTransfer; pending; pending = pending->nextPendingTransfer)
     {
-        if (transferUi->pendingTransfers[transferUi->promptedTransferIndex].doesTargetExist)
+        if (pending->doesTargetExist)
         {
+            transferUi->promptedTransfer = pending;
             transferUi->isOverwritePromptShown = 1;
             return;
         }
-        transferUi->promptedTransferIndex += 1;
     }
-    xferuiQueuePending(transferUi);
+    xferuiQueuePending(transferUi, transferUi->firstPendingTransfer);
 }
 
 // NOTE: Looks the targets of the batch up, then asks about those that exist. xferuiUpdateChecks does the work.
 static void xferuiStartChecks(TransferUi* transferUi)
 {
     memset(transferUi->checks, 0, sizeof(transferUi->checks));
-    transferUi->nextCheckedIndex = 0;
+    transferUi->nextCheckedTransfer = transferUi->firstPendingTransfer;
     transferUi->lastCheckSeconds = 0.0;
     transferUi->isChecking = 1;
 }
@@ -473,7 +452,7 @@ static b32 xferuiTakeCheck(TransferUi* transferUi, u32 checkIndex)
         return 1;
     }
 
-    PendingTransfer* pending = &transferUi->pendingTransfers[transferUi->checkedIndexes[checkIndex]];
+    PendingTransfer* pending = transferUi->checkedTransfers[checkIndex];
     if (job->error.size)
     {
         Str32 name = appGetLastPathPart(pending->remotePath);
@@ -528,17 +507,17 @@ static void xferuiUpdateChecks(TransferUi* transferUi, Scratch scratch, const Tr
             return;
         }
 
-        while (transferUi->nextCheckedIndex < transferUi->pendingTransferCount &&
-            !transferUi->pendingTransfers[transferUi->nextCheckedIndex].needsCheck)
+        while (transferUi->nextCheckedTransfer && !transferUi->nextCheckedTransfer->needsCheck)
         {
-            transferUi->nextCheckedIndex += 1;
+            transferUi->nextCheckedTransfer = transferUi->nextCheckedTransfer->nextPendingTransfer;
         }
 
-        if (!job->id && transferUi->nextCheckedIndex < transferUi->pendingTransferCount)
+        if (!job->id && transferUi->nextCheckedTransfer)
         {
-            transferUi->checkedIndexes[i] = transferUi->nextCheckedIndex;
-            xferuiStartCheck(scratch, remotes, remoteCount, &transferUi->pendingTransfers[transferUi->nextCheckedIndex], job);
-            transferUi->nextCheckedIndex += 1;
+            PendingTransfer* pending = transferUi->nextCheckedTransfer;
+            transferUi->checkedTransfers[i] = pending;
+            transferUi->nextCheckedTransfer = pending->nextPendingTransfer;
+            xferuiStartCheck(scratch, remotes, remoteCount, pending, job);
             isTaken = xferuiTakeCheck(transferUi, i);
             if (!isTaken)
             {
@@ -551,7 +530,7 @@ static void xferuiUpdateChecks(TransferUi* transferUi, Scratch scratch, const Tr
     if (!isAnyRunning)
     {
         transferUi->isChecking = 0;
-        xferuiContinuePending(transferUi);
+        xferuiContinuePending(transferUi, transferUi->firstPendingTransfer);
     }
 }
 
@@ -560,12 +539,6 @@ static void xferuiAddFolderFiles(TransferUi* transferUi, const FolderTransferRes
 {
     MemoryStack* frame = transferUi->frame;
     const FolderTransfer* folder = &transferUi->folder;
-    b32 hasRoom = xferuiGrowPending(transferUi, result->fileCount + 1);
-    if (!hasRoom)
-    {
-        return;
-    }
-
     Str32 noPath = {0};
     Str32 dirMarkerPath = utf8ToStr32(frame, transferUi->dirMarkerPath);
     PendingTransfer dirMarker =
@@ -610,13 +583,12 @@ static void xferuiAddFolderFiles(TransferUi* transferUi, const FolderTransferRes
     }
 }
 
-// NOTE: Reads the folders of an upload batch one after another; each adds its files to the end of the batch. Then the whole
-// batch is checked and asked about together.
-static void xferuiReadNextUploadFolder(TransferUi* transferUi)
+// NOTE: Reads the folders of an upload batch one after another, from firstTransfer on; each adds its files to the end of
+// the batch. Then the whole batch is checked and asked about together.
+static void xferuiReadNextUploadFolder(TransferUi* transferUi, PendingTransfer* firstTransfer)
 {
-    while (transferUi->uploadFolderIndex < transferUi->pendingTransferCount)
+    for (PendingTransfer* pending = firstTransfer; pending; pending = pending->nextPendingTransfer)
     {
-        PendingTransfer* pending = &transferUi->pendingTransfers[transferUi->uploadFolderIndex];
         if (pending->isFolder)
         {
             // NOTE: Every folder without a ".dir" in S3 gets this file.
@@ -631,7 +603,6 @@ static void xferuiReadNextUploadFolder(TransferUi* transferUi)
             xferuiReadFolder(transferUi, pending);
             return;
         }
-        transferUi->uploadFolderIndex += 1;
     }
     xferuiStartChecks(transferUi);
 }
@@ -646,22 +617,22 @@ static void xferuiUpdateFolder(TransferUi* transferUi, Scratch scratch, const Tr
 
     xferuiShowFolderResult(transferUi, &result);
     transferUi->isReadingFolder = 0;
-    if (transferUi->folder.direction == TransferDirection_Upload)
+
+    PendingTransfer* pendingFolder = transferUi->folderPendingTransfer;
+    if (pendingFolder->direction == TransferDirection_Upload)
     {
-        PendingTransfer* folder = &transferUi->pendingTransfers[transferUi->uploadFolderIndex];
-        folder->isFolder = 0;
-        folder->isSkipped = 1;
+        pendingFolder->isFolder = 0;
+        pendingFolder->isSkipped = 1;
 
         if (!result.error.size)
         {
             xferuiAddFolderFiles(transferUi, &result);
         }
-        xferuiReadNextUploadFolder(transferUi);
+        xferuiReadNextUploadFolder(transferUi, pendingFolder->nextPendingTransfer);
         return;
     }
     transferUi->isAnyQueued |= result.queuedCount != 0;
-    transferUi->queuedTransferIndex += 1;
-    xferuiQueuePending(transferUi);
+    xferuiQueuePending(transferUi, pendingFolder->nextPendingTransfer);
 }
 
 TransferUpdateResult xferuiUpdate(TransferUi* transferUi, const TransferRemote* remotes, u32 remoteCount, f64 nowSeconds)
@@ -733,7 +704,7 @@ void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str32 remote
     b32 isStarted = 0;
     if (isChosen && chosen.size)
     {
-        isStarted = xferuiBeginPending(transferUi, selectedCount, remoteName);
+        isStarted = xferuiBeginPending(transferUi, remoteName);
     }
 
     if (!isStarted)
@@ -777,17 +748,17 @@ void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str32 remote
         xferuiAddPending(transferUi, pending);
         mmStackRewind(frame, mark);
     }
-    xferuiContinuePending(transferUi);
+    xferuiContinuePending(transferUi, transferUi->firstPendingTransfer);
 }
 
-// NOTE: Room for count files and folders to upload into the open folder, added with xferuiAddUpload. When the open folder has
-// no ".dir", it gets one with them.
-static b32 xferuiBeginUploads(TransferUi* transferUi, FileIndex* index, u32 count, Str32 remoteName)
+// NOTE: Starts a batch of uploads into the open folder, added with xferuiAddUpload. When the open folder has no
+// ".dir", it gets one with them.
+static b32 xferuiBeginUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteName)
 {
-    b32 isStarted = xferuiBeginPending(transferUi, count, remoteName);
+    b32 isStarted = xferuiBeginPending(transferUi, remoteName);
     if (isStarted && !index->hasDirMarker)
     {
-        transferUi->pendingDirMarkerPath = str32Concat(transferUi->permanent, index->dirPath, Str32Lit("/.dir"));
+        transferUi->pendingDirMarkerPath = str32Concat(transferUi->batchStack, index->dirPath, Str32Lit("/.dir"));
     }
     return isStarted;
 }
@@ -826,7 +797,7 @@ void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteNa
     b32 isStarted = xferuiShowOpenFilesDialog(transferUi, &paths, &pathCount);
     if (isStarted)
     {
-        isStarted = xferuiBeginUploads(transferUi, index, pathCount, remoteName);
+        isStarted = xferuiBeginUploads(transferUi, index, remoteName);
     }
     if (!isStarted)
     {
@@ -837,7 +808,7 @@ void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteNa
     {
         xferuiAddUpload(transferUi, index, paths[i], 0);
     }
-    xferuiReadNextUploadFolder(transferUi);
+    xferuiReadNextUploadFolder(transferUi, transferUi->firstPendingTransfer);
 }
 
 void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str32 remoteName)
@@ -846,7 +817,7 @@ void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str32 rem
     b32 isStarted = xferuiShowFolderDialog(transferUi, &path);
     if (isStarted)
     {
-        isStarted = xferuiBeginUploads(transferUi, index, 1, remoteName);
+        isStarted = xferuiBeginUploads(transferUi, index, remoteName);
     }
     if (!isStarted)
     {
@@ -854,12 +825,12 @@ void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str32 rem
     }
 
     xferuiAddUpload(transferUi, index, path, 1);
-    xferuiReadNextUploadFolder(transferUi);
+    xferuiReadNextUploadFolder(transferUi, transferUi->firstPendingTransfer);
 }
 
 void xferuiStartDroppedUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteName, const Str8* paths, u32 pathCount)
 {
-    b32 isStarted = xferuiBeginUploads(transferUi, index, pathCount, remoteName);
+    b32 isStarted = xferuiBeginUploads(transferUi, index, remoteName);
     if (!isStarted)
     {
         return;
@@ -870,7 +841,7 @@ void xferuiStartDroppedUploads(TransferUi* transferUi, FileIndex* index, Str32 r
         SysFileInfo local = sysGetFileInfo(transferUi->frame, paths[i]);
         xferuiAddUpload(transferUi, index, paths[i], local.isFolder);
     }
-    xferuiReadNextUploadFolder(transferUi);
+    xferuiReadNextUploadFolder(transferUi, transferUi->firstPendingTransfer);
 }
 
 // NOTE: Adds a failed transfer to the batch. Uploads are checked and asked about as when they were chosen: the answer was
@@ -887,7 +858,7 @@ static void xferuiAddRetry(TransferUi* transferUi, const TransferRecord* record)
     PendingTransfer pending =
     {
         .direction = record->direction,
-        .remoteName = utf8ToStr32(transferUi->permanent, remoteNameUtf8),
+        .remoteName = utf8ToStr32(transferUi->batchStack, remoteNameUtf8),
         .remotePath = utf8ToStr32(frame, remotePathUtf8),
         .localPath = utf8ToStr32(frame, localPathUtf8),
         .size = record->size,
@@ -903,7 +874,7 @@ static void xferuiAddRetry(TransferUi* transferUi, const TransferRecord* record)
 static void xferuiStartRetry(TransferUi* transferUi, const TransferRecord* record)
 {
     Str32 noName = {0};
-    b32 isStarted = xferuiBeginPending(transferUi, 1, noName);
+    b32 isStarted = xferuiBeginPending(transferUi, noName);
     if (!isStarted)
     {
         return;
@@ -918,33 +889,22 @@ static void xferuiStartRetryAll(TransferUi* transferUi)
 {
     TransferDb* db = &transferUi->db;
     MemoryStack* frame = transferUi->frame;
-    TransferRecord record = {0};
-    u32 count = 0;
-    tdbRestartFailed(db);
-    b32 isCounted = tdbReadNextFailed(db, frame, &record);
-    while (isCounted)
-    {
-        count += 1;
-        isCounted = tdbReadNextFailed(db, frame, &record);
-    }
-
     Str32 noName = {0};
-    b32 isStarted = xferuiBeginPending(transferUi, count, noName);
+    b32 isStarted = xferuiBeginPending(transferUi, noName);
     if (!isStarted)
     {
         return;
     }
 
     transferUi->isRetrying = 1;
+
+    TransferRecord record = {0};
     tdbRestartFailed(db);
-    for (u32 i = 0; i < count; i += 1)
+    b32 isFound = tdbReadNextFailed(db, frame, &record);
+    while (isFound)
     {
-        b32 isFound = tdbReadNextFailed(db, frame, &record);
-        if (!isFound)
-        {
-            break;
-        }
         xferuiAddRetry(transferUi, &record);
+        isFound = tdbReadNextFailed(db, frame, &record);
     }
     xferuiStartChecks(transferUi);
 }
@@ -957,11 +917,12 @@ static Str32 xferuiGetTarget(TransferUi* transferUi, TransferDirection direction
 
 static void xferuiDrawOverwritePrompt(TransferUi* transferUi, UiContext* ui)
 {
-    PendingTransfer* pending = &transferUi->pendingTransfers[transferUi->promptedTransferIndex];
+    PendingTransfer* pending = transferUi->promptedTransfer;
     u32 remainingCount = 0;
-    for (u32 i = transferUi->promptedTransferIndex + 1; i < transferUi->pendingTransferCount; i += 1)
+    for (PendingTransfer* remainingTransfer = pending->nextPendingTransfer; remainingTransfer;
+        remainingTransfer = remainingTransfer->nextPendingTransfer)
     {
-        remainingCount += transferUi->pendingTransfers[i].doesTargetExist;
+        remainingCount += remainingTransfer->doesTargetExist;
     }
 
     f32 promptHeight = XFERUI_PROMPT_HEIGHT + (remainingCount ? APP_BUTTON_HEIGHT + UI_SPACING : 0.0f);
@@ -995,18 +956,18 @@ static void xferuiDrawOverwritePrompt(TransferUi* transferUi, UiContext* ui)
     if (shouldOverwrite || shouldSkip)
     {
         b32 isForRemaining = remainingCount && transferUi->shouldApplyToRemaining;
-        u32 answeredEnd = isForRemaining ? transferUi->pendingTransferCount : transferUi->promptedTransferIndex + 1;
-        for (u32 i = transferUi->promptedTransferIndex; i < answeredEnd; i += 1)
+        PendingTransfer* firstUnansweredTransfer = isForRemaining ? 0 : pending->nextPendingTransfer;
+        for (PendingTransfer* answeredTransfer = pending; answeredTransfer != firstUnansweredTransfer;
+            answeredTransfer = answeredTransfer->nextPendingTransfer)
         {
-            PendingTransfer* answered = &transferUi->pendingTransfers[i];
-            if (answered->doesTargetExist)
+            if (answeredTransfer->doesTargetExist)
             {
-                answered->isSkipped = shouldSkip && !answered->isFolder;
-                answered->existing = shouldSkip ? RemoteExisting_Skip : answered->existing;
-                answered->doesTargetExist = 0;
+                answeredTransfer->isSkipped = shouldSkip && !answeredTransfer->isFolder;
+                answeredTransfer->existing = shouldSkip ? RemoteExisting_Skip : answeredTransfer->existing;
+                answeredTransfer->doesTargetExist = 0;
             }
         }
-        xferuiContinuePending(transferUi);
+        xferuiContinuePending(transferUi, firstUnansweredTransfer);
     }
     else if (shouldCancelAll)
     {

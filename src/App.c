@@ -88,6 +88,7 @@ typedef struct AppState
 {
     // NOTE: permanent lives as long as the app. frame and secondFrame are rewound after every update.
     MemoryStack permanent;
+    MemoryStack transferBatch; // NOTE: The files picked for a transfer, until they are queued or canceled.
     MemoryStack frame;
     MemoryStack secondFrame; // NOTE: For results that must outlive a rewind of frame, such as the backend's error text.
     TextContext* text;
@@ -1061,9 +1062,10 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
 {
     // NOTE: Address space only; pages are committed as the stacks grow.
     g_App.permanent = mmStackReserve(Gigabytes(1));
+    g_App.transferBatch = mmStackReserve(Gigabytes(1));
     g_App.frame = mmStackReserve(Gigabytes(1));
     g_App.secondFrame = mmStackReserve(Gigabytes(1));
-    if (!g_App.permanent.memory || !g_App.frame.memory || !g_App.secondFrame.memory)
+    if (!g_App.permanent.memory || !g_App.transferBatch.memory || !g_App.frame.memory || !g_App.secondFrame.memory)
     {
         return 0;
     }
@@ -1128,7 +1130,8 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
         .first = &g_App.frame,
         .second = &g_App.secondFrame,
     };
-    g_App.transferUi = xferuiCreate(&g_App.permanent, scratch, &g_App.runner, g_App.isScript, g_App.font, exeDirectory);
+    g_App.transferUi = xferuiCreate(&g_App.permanent, &g_App.transferBatch, scratch, &g_App.runner, g_App.isScript, g_App.font,
+        exeDirectory);
     if (!g_App.transferUi)
     {
         return 0;
