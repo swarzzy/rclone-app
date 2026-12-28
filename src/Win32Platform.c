@@ -457,27 +457,27 @@ b32 sysTakeDroppedPaths(MemoryStack* stack, Str8** paths, u32* pathCount)
     g_Win32.drop = 0;
     u32 count = DragQueryFileW(drop, UINT_MAX, NULL, 0);
     *paths = mmStackPushAligned(stack, count * sizeof(Str8), _Alignof(Str8));
-    b32 ok = count && *paths;
+    b32 hasPaths = count && *paths;
 
-    for (u32 i = 0; ok && i < count; i += 1)
+    for (u32 i = 0; hasPaths && i < count; i += 1)
     {
         UINT length = DragQueryFileW(drop, i, NULL, 0);
         wchar_t* widePath = mmStackPushAligned(stack, ((uptr)length + 1) * sizeof(wchar_t), _Alignof(wchar_t));
-        ok = widePath != 0;
-        if (ok)
+        hasPaths = widePath != 0;
+        if (hasPaths)
         {
             DragQueryFileW(drop, i, widePath, length + 1);
-            ok = win32FromDroppedPath(stack, widePath, &(*paths)[i]);
+            hasPaths = win32FromDroppedPath(stack, widePath, &(*paths)[i]);
         }
     }
     DragFinish(drop);
 
-    if (!ok)
+    if (!hasPaths)
     {
         LogError("Couldn't read the %u dropped paths", count);
     }
-    *pathCount = ok ? count : 0;
-    return ok;
+    *pathCount = hasPaths ? count : 0;
+    return hasPaths;
 }
 
 b32 sysGetClipboardText(MemoryStack* stack, Str8* text)
