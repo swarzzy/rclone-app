@@ -19,7 +19,7 @@ dialog "big.bin"
 click Download...
 wait "1 of 128 transfer slots" present
 click Transfers...
-wait "Transfer list/0 B of 286.1 MB" present
+wait "Transfer list/running" present
 wait "Transfer list/0 B of 286.1 MB" absent
 expect "Transfer list/running" present
 click "Transfers/Pause"
@@ -59,7 +59,7 @@ wait "1 of 128 transfer slots" present
 click Transfers...
 wait "Transfers/Pending" present
 click "Transfers/Pending"
-wait "Transfer list/0 B of 286.1 MB" present
+wait "Transfer list/running" present
 wait "Transfer list/0 B of 286.1 MB" absent
 expect "Transfer list/running" present
 click "Transfers/Pause"
