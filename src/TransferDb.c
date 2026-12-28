@@ -1,3 +1,14 @@
+// Three files of JSON lines: pending, done and failed. A finished transfer is appended to done or failed, then marked
+// finished in pending. A canceled one is only marked. Retrying a failed one appends it to pending again and sets its
+// isFinished in failed to 0. A record's id is the offset of its line in the file it was read from.
+//
+//     {"isFinished":0,"direction":"upload","existing":"overwrite","remoteName":"Home","remote":"bucket/a.txt",
+//      "local":"C:\\a.txt","size":5,"s3Size":4,"s3UploadTime":1765000000,
+//      "localModifiedTime":17650000001234567,"error":""}
+//
+// s3Size and s3UploadTime are the version an upload may replace, 0 for no file. size and localModifiedTime are the local
+// file an upload may send; localModifiedTime is 0 when it was missing, and then it isn't checked.
+
 #define MM_SCOPE_NAME "Transfer"
 
 #include "Json.h"
@@ -9,6 +20,7 @@
 
 // NOTE: Texts that fit a TransferRecord take at most JSON_ESCAPED_MAX times their size, and the rest is short.
 #define TDB_MAX_LINE_SIZE Kilobytes(32) // NOTE: Includes the newline.
+#define TDB_LATEST_READ_SIZE Kilobytes(256) // NOTE: How much of a file's end tdbReadLatest looks at.
 // NOTE: isFinished comes first and is one digit, so it can be changed in place.
 #define TDB_FINISHED_OFFSET (sizeof("{\"isFinished\":") - 1)
 
@@ -347,7 +359,7 @@ static b32 tdbReadNext(TransferDb* db, SysFile file, uptr* offset, MemoryStack* 
         {
             return 0;
         }
-        record->lineOffset = *offset;
+        record->id = *offset;
         *offset += line.size + 1;
     }
     return isValid;
@@ -355,10 +367,10 @@ static b32 tdbReadNext(TransferDb* db, SysFile file, uptr* offset, MemoryStack* 
 
 b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
 {
-    b32 isFound = tdbReadNext(db, db->pending, &db->nextReadOffset, scratch, record);
+    b32 isFound = tdbReadNext(db, db->pending, &db->nextPendingOffset, scratch, record);
     while (isFound && record->isFinished)
     {
-        isFound = tdbReadNext(db, db->pending, &db->nextReadOffset, scratch, record);
+        isFound = tdbReadNext(db, db->pending, &db->nextPendingOffset, scratch, record);
     }
     return isFound;
 }
@@ -366,7 +378,7 @@ b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* rec
 void tdbCancelPending(TransferDb* db, TransferRecord* record)
 {
     record->isFinished = 1;
-    b32 isMarked = sysWriteAt(db->pending, record->lineOffset + TDB_FINISHED_OFFSET, Str8Lit("1"));
+    b32 isMarked = sysWriteAt(db->pending, record->id + TDB_FINISHED_OFFSET, Str8Lit("1"));
     if (!isMarked)
     {
         db->hasWriteError = 1;
@@ -386,17 +398,19 @@ void tdbClearPending(TransferDb* db)
 {
     tdbClearFile(db, &db->pending);
     // NOTE: 0, or past every line when clearing failed: none of them runs any more.
-    db->nextReadOffset = db->pending.size;
+    db->nextPendingOffset = db->pending.size;
 }
 
 void tdbClearDone(TransferDb* db)
 {
     tdbClearFile(db, &db->done);
+    db->doneChangeCount += 1;
 }
 
 void tdbClearFailed(TransferDb* db)
 {
     tdbClearFile(db, &db->failed);
+    db->failedChangeCount += 1;
 }
 
 // NOTE: Marked last: a crash in between runs the transfer again instead of losing it. A canceled one is marked already,
@@ -408,7 +422,7 @@ static void tdbFinishPending(TransferDb* db, SysFile* finishedFile, MemoryStack*
     b32 isSaved = tdbAppendLine(finishedFile, scratch, record);
     if (isSaved && !isMarked)
     {
-        isSaved = sysWriteAt(db->pending, record->lineOffset + TDB_FINISHED_OFFSET, Str8Lit("1"));
+        isSaved = sysWriteAt(db->pending, record->id + TDB_FINISHED_OFFSET, Str8Lit("1"));
     }
     if (!isSaved)
     {
@@ -419,36 +433,45 @@ static void tdbFinishPending(TransferDb* db, SysFile* finishedFile, MemoryStack*
 void tdbAppendDone(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
 {
     tdbFinishPending(db, &db->done, scratch, record);
+    db->doneChangeCount += 1;
 }
 
 void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record, Str32 error)
 {
     tdbSetRecordError(record, scratch, error);
     tdbFinishPending(db, &db->failed, scratch, record);
+    db->failedChangeCount += 1;
 }
 
-b32 tdbReadNextFailed(TransferDb* db, uptr* offset, MemoryStack* scratch, TransferRecord* record)
+void tdbRestartFailed(TransferDb* db)
 {
-    b32 isFound = tdbReadNext(db, db->failed, offset, scratch, record);
+    db->nextFailedOffset = 0;
+}
+
+b32 tdbReadNextFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record)
+{
+    b32 isFound = tdbReadNext(db, db->failed, &db->nextFailedOffset, scratch, record);
     while (isFound && !record->isFinished)
     {
-        isFound = tdbReadNext(db, db->failed, offset, scratch, record);
+        isFound = tdbReadNext(db, db->failed, &db->nextFailedOffset, scratch, record);
     }
     return isFound;
 }
 
-void tdbRemoveFailed(TransferDb* db, uptr lineOffset)
+void tdbRemoveFailed(TransferDb* db, u64 id)
 {
-    b32 isMarked = sysWriteAt(db->failed, lineOffset + TDB_FINISHED_OFFSET, Str8Lit("0"));
+    b32 isMarked = sysWriteAt(db->failed, id + TDB_FINISHED_OFFSET, Str8Lit("0"));
     db->hasWriteError |= !isMarked;
+    db->failedChangeCount += 1;
 }
 
 void tdbTrimFailed(TransferDb* db, MemoryStack* scratch)
 {
     TransferRecord record = {0};
-    uptr offset = 0;
-    b32 isFound = tdbReadNextFailed(db, &offset, scratch, &record);
-    if (!isFound && offset == db->failed.size)
+    tdbRestartFailed(db);
+    b32 isFound = tdbReadNextFailed(db, scratch, &record);
+    // NOTE: Before the end after a file error: then some may be left.
+    if (!isFound && db->nextFailedOffset == db->failed.size)
     {
         tdbClearFailed(db);
     }
@@ -497,7 +520,7 @@ static u32 tdbReadLatest(TransferDb* db, SysFile file, MemoryStack* scratch, Tra
         db->hasReadError |= !isValid;
         if (isValid && record->isFinished)
         {
-            record->lineOffset = file.size - tailSize + lineStart;
+            record->id = file.size - tailSize + lineStart;
             recordCount += 1;
         }
 
