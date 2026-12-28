@@ -1,6 +1,6 @@
 ---
 name: rules-review
-description: "Review a PR for violations of the project's own rules, architecture and code style, with a separate fresh-context agent. Use when the owner says \"/rules-review\" or asks to check a PR against our rules. Not for bugs, security or memory use."
+description: "Review a PR for violations of the project's own rules and architecture, with a separate fresh-context agent. Use when the owner says \"/rules-review\" or asks to check a PR against our rules. Not for code style (style-cop), bugs, security or memory use."
 allowed-tools: Read, Glob, Grep, Bash, Agent
 ---
 
@@ -17,7 +17,7 @@ One separate agent reviews; you prepare its prompt and check what it finds. Revi
 ## Prompt
 
 ````markdown
-Review PR #<N> of swarzzy/rclone-app for violations of the project's own rules, architecture and code style. You did not write this code. Bugs and memory use (allocations, stacks, marks, lifetimes) are not the goal; other reviews cover them.
+Review PR #<N> of swarzzy/rclone-app for violations of the project's own rules and architecture. You did not write this code. Code style (names, formatting, spelling, comment wording), bugs and memory use (allocations, stacks, marks, lifetimes) are not the goal: others cover them. Don't report style at all.
 
 Read-only: don't edit, commit, push, comment on GitHub, build or run tests.
 
@@ -44,8 +44,8 @@ The owner's decisions from the PR's chat, quoted by whoever started you ("none g
 Read these whole, in the worktree:
 
 - AGENTS.md: how to work, what each PR must contain
-- STYLE.md: naming, types, formatting, memory, layers, dependencies
-- docs/agent-lessons.md: past corrections by the owner. Each one is a rule; apply its idea, not only its exact case. Skip the ones about chat or process that a PR can't show
+- STYLE.md: Layers, Dependencies, Compiler warnings, and the design rules in "Base types, macros and asserts" (what is asserted, how functions fail, what a header holds, globals). Its other sections are style or memory: skip them
+- docs/agent-lessons.md: past corrections by the owner. Each one is a rule; apply its idea, not only its exact case. Skip the ones about style, chat or process
 - README.md: architecture, and what the docs must describe
 - docs/product.md: decisions and scope
 - The top comment of every header in `src/`, to know what exists already
@@ -58,7 +58,7 @@ Go through every changed file, tests, scripts and docs included; don't sample. L
 
 1. **Architecture.** Does each piece sit in the right module and layer? Who includes and calls whom? For each new function, struct or buffer, search all of `src/`: does something there already do it? Is anything in a header that no caller needs?
 2. **Simplicity and scope.** Is there code nobody asked for or nothing uses? Abstractions or options for later? Lots of edge-case logic where another approach would need less? Could the same result take clearly less code? If so, say how.
-3. **Style, tests, docs.** Check the diff against STYLE.md rule by rule, names included. Does each new behavior have a check? Do README.md and the header comments still match the code? Does the PR description have what AGENTS.md section 3 asks for?
+3. **Tests and docs.** Does each new behavior have a check? Do README.md and the header comments still match the code? Does the PR description have what AGENTS.md section 3 asks for?
 
 Report only what the PR adds or makes worse. Old code that already broke a rule doesn't count, and doesn't excuse new code that copies it.
 
@@ -83,7 +83,7 @@ Short, plain words, most important first. Report the same violation in many plac
 - Rule: a short quote and its file, or "unwritten" and the two places
 - Fix: one sentence
 
-**Small**: real breaks that change little for a reader or user, such as one name, one stale doc line or one bare number. One line each: `file:line`, what is wrong, the fix.
+**Small**: real breaks that change little for a reader or user, such as one stale doc line. One line each: `file:line`, what is wrong, the fix.
 
 **Questions**: the rule may apply, but it is the owner's call. Same format, with the question instead of the fix.
 

@@ -53,6 +53,8 @@ Owner says `/dialectic`, or asks to stress test a claim or argue both sides: fol
 
 Owner says `/rules-review`, or asks to check a PR against our rules: follow [.claude/skills/rules-review/SKILL.md](.claude/skills/rules-review/SKILL.md).
 
+Owner says `/style-cop`, or asks for a style pass: follow [.claude/skills/style-cop/SKILL.md](.claude/skills/style-cop/SKILL.md).
+
 ## 4. When the owner says you got something wrong
 
 Any correction counts: in chat, a PR review comment, or a changed decision.
