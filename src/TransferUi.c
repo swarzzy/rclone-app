@@ -77,7 +77,7 @@ typedef enum TransferTab
 
 struct TransferUi
 {
-    MemoryStack* permanent; // NOTE: Holds the picked files from pendingStart on, while there are any.
+    MemoryStack* batchStack; // NOTE: Only the picked files and their texts. xferuiEndPending empties it.
     // NOTE: Both rewound by the app after every update.
     MemoryStack* frame;
     MemoryStack* secondFrame;
@@ -101,7 +101,6 @@ struct TransferUi
     u32 finishedChangeCount; // NOTE: TransferDb's doneChangeCount or failedChangeCount.
     UiScroll transfersBodyScroll; // NOTE: Only pads the Transfers window; it never scrolls.
     UiScroll promptScroll; // NOTE: Only pads the overwrite prompt.
-    MemoryStackMark pendingStart;
     PendingTransfer* firstPendingTransfer; // NOTE: 0 when nothing is picked. In the order they were picked or found.
     PendingTransfer* lastPendingTransfer;
     PendingTransfer* promptedTransfer; // NOTE: The one the overwrite prompt asks about, while it's shown.
@@ -123,7 +122,7 @@ struct TransferUi
     b32 shouldApplyToRemaining;
 };
 
-TransferUi* xferuiCreate(MemoryStack* permanent, Scratch scratch, ScriptRunner* runner, b32 isScript,
+TransferUi* xferuiCreate(MemoryStack* permanent, MemoryStack* batchStack, Scratch scratch, ScriptRunner* runner, b32 isScript,
     TextFont* font, Str8 exeDirectory)
 {
     mmStackGetMarkNamed(permanent, "transfers");
@@ -138,7 +137,7 @@ TransferUi* xferuiCreate(MemoryStack* permanent, Scratch scratch, ScriptRunner* 
     }
 
     memset(transferUi, 0, sizeof(*transferUi));
-    transferUi->permanent = permanent;
+    transferUi->batchStack = batchStack;
     transferUi->frame = scratch.first;
     transferUi->secondFrame = scratch.second;
     transferUi->runner = runner;
@@ -212,14 +211,15 @@ static void xferuiEndPending(TransferUi* transferUi)
     transferUi->isReadingFolder = 0;
     transferUi->isRetrying = 0;
     transferUi->isChecking = 0;
-    mmStackRewind(transferUi->permanent, transferUi->pendingStart);
+    MemoryStackMark emptyStack = {0};
+    mmStackRewind(transferUi->batchStack, emptyStack);
 }
 
-// NOTE: Starts an empty batch on the permanent stack. It stays there until xferuiEndPending.
+// NOTE: Starts an empty batch. xferuiEndPending ends it.
 static b32 xferuiBeginPending(TransferUi* transferUi, Str32 remoteName)
 {
     Assert(!transferUi->firstPendingTransfer); // NOTE: The prompt is modal: no new pick while a batch waits.
-    transferUi->pendingStart = mmStackGetMarkNamed(transferUi->permanent, "picked files");
+    mmStackGetMarkNamed(transferUi->batchStack, "picked files");
     transferUi->isAnyQueued = 0;
     transferUi->shouldApplyToRemaining = 0;
 
@@ -227,7 +227,7 @@ static b32 xferuiBeginPending(TransferUi* transferUi, Str32 remoteName)
     transferUi->pendingDirMarkerPath = noPath;
     transferUi->queueError = noPath;
 
-    transferUi->pendingRemoteName = str32Concat(transferUi->permanent, remoteName, Str32Lit(""));
+    transferUi->pendingRemoteName = str32Concat(transferUi->batchStack, remoteName, Str32Lit(""));
     if (transferUi->pendingRemoteName.size != remoteName.size)
     {
         xferuiEndPending(transferUi);
@@ -249,7 +249,7 @@ static void xferuiSetQueueError(TransferUi* transferUi, Str32 text)
     transferUi->queueError = error;
 }
 
-// NOTE: Copies the transfer to the end of the batch, its paths right after it on the permanent stack. An upload gets the local
+// NOTE: Copies the transfer to the end of the batch, its paths right after it on the batch stack. An upload gets the local
 // file's size and time of this moment, or from the folder's listing: only that version is sent. A file dated before 1970 is
 // refused: the transfer files keep no negative times.
 static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
@@ -272,9 +272,9 @@ static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
         return;
     }
 
-    PendingTransfer* added = mmStackPushAligned(transferUi->permanent, sizeof(PendingTransfer), _Alignof(PendingTransfer));
-    Str32 remotePath = str32Concat(transferUi->permanent, pending.remotePath, Str32Lit(""));
-    Str32 localPath = str32Concat(transferUi->permanent, pending.localPath, Str32Lit(""));
+    PendingTransfer* added = mmStackPushAligned(transferUi->batchStack, sizeof(PendingTransfer), _Alignof(PendingTransfer));
+    Str32 remotePath = str32Concat(transferUi->batchStack, pending.remotePath, Str32Lit(""));
+    Str32 localPath = str32Concat(transferUi->batchStack, pending.localPath, Str32Lit(""));
     if (added && remotePath.size == pending.remotePath.size && localPath.size == pending.localPath.size)
     {
         pending.remotePath = remotePath;
@@ -756,7 +756,7 @@ static b32 xferuiBeginUploads(TransferUi* transferUi, FileIndex* index, Str32 re
     b32 isStarted = xferuiBeginPending(transferUi, remoteName);
     if (isStarted && !index->hasDirMarker)
     {
-        transferUi->pendingDirMarkerPath = str32Concat(transferUi->permanent, index->dirPath, Str32Lit("/.dir"));
+        transferUi->pendingDirMarkerPath = str32Concat(transferUi->batchStack, index->dirPath, Str32Lit("/.dir"));
     }
     return isStarted;
 }
@@ -856,7 +856,7 @@ static void xferuiAddRetry(TransferUi* transferUi, const TransferRecord* record)
     PendingTransfer pending =
     {
         .direction = record->direction,
-        .remoteName = utf8ToStr32(transferUi->permanent, remoteNameUtf8),
+        .remoteName = utf8ToStr32(transferUi->batchStack, remoteNameUtf8),
         .remotePath = utf8ToStr32(frame, remotePathUtf8),
         .localPath = utf8ToStr32(frame, localPathUtf8),
         .size = record->size,
