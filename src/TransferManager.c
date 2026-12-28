@@ -23,16 +23,18 @@ const RemoteConnection* xferFindConnection(const TransferRemote* remotes, u32 re
     return 0;
 }
 
-// NOTE: Moves the first slot to done, or to failed with its error logged. One that was canceled and stopped just leaves.
+// NOTE: Moves the first slot to done, or to failed with its error logged. One that was canceled and stopped just leaves,
+// one that was stopped for a pause stays the first.
 static void xferRetireFirst(TransferManager* manager, TransferDb* db, MemoryStack* scratch, Str32 error)
 {
     TransferRecord* record = xferGetSlot(manager, 0);
+    b32 isKept = error.size && manager->isStoppingForPause && !manager->isCanceling;
     if (!error.size)
     {
         tdbAppendDone(db, scratch, record);
         manager->hasUploadSucceeded |= record->direction == TransferDirection_Upload;
     }
-    else if (!manager->isCanceling)
+    else if (!manager->isCanceling && !isKept)
     {
         MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer error");
         Str8 remotePath = tdbGetRemotePath(record);
@@ -45,9 +47,13 @@ static void xferRetireFirst(TransferManager* manager, TransferDb* db, MemoryStac
     manager->jobId = 0;
     manager->isChecking = 0;
     manager->isCanceling = 0;
+    manager->isStoppingForPause = 0;
 
-    manager->firstSlot = (manager->firstSlot + 1) % XFER_SLOT_COUNT;
-    manager->usedSlotCount -= 1;
+    if (!isKept)
+    {
+        manager->firstSlot = (manager->firstSlot + 1) % XFER_SLOT_COUNT;
+        manager->usedSlotCount -= 1;
+    }
 }
 
 // NOTE: Keeps a running job's id and progress.
@@ -156,9 +162,9 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     b32 isSameFile = xferIsLocalFileSameAsRemote(local, job);
 
     Str32 noError = {0};
-    if (manager->isCanceling)
+    if (manager->isCanceling || manager->isStoppingForPause)
     {
-        xferRetireFirst(manager, db, scratch.first, Str32Lit("canceled"));
+        xferRetireFirst(manager, db, scratch.first, Str32Lit("stopped"));
     }
     else if (job->error.size)
     {
@@ -266,7 +272,7 @@ TransferUpdateResult xferUpdate(TransferManager* manager, TransferDb* db, Scratc
         manager->usedSlotCount += hasPending != 0;
     }
 
-    if (manager->usedSlotCount && !manager->jobId)
+    if (manager->usedSlotCount && !manager->jobId && !manager->isPaused)
     {
         manager->lastPollSeconds = nowSeconds;
         xferUpdateFirst(manager, db, scratch, remotes, remoteCount);
@@ -275,7 +281,7 @@ TransferUpdateResult xferUpdate(TransferManager* manager, TransferDb* db, Scratc
     b32 hasUpload = xferHasUpload(manager);
     TransferUpdateResult result =
     {
-        .isActive = manager->usedSlotCount != 0,
+        .isActive = manager->jobId || (manager->usedSlotCount && !manager->isPaused),
         .didUploadsFinish = manager->hasUploadSucceeded && !hasUpload,
     };
     manager->hasUploadSucceeded &= !result.didUploadsFinish;
@@ -326,6 +332,21 @@ void xferCancelAll(TransferManager* manager, TransferDb* db, MemoryStack* scratc
 
     tdbClearPending(db);
     manager->usedSlotCount = runningCount;
+}
+
+void xferPause(TransferManager* manager, MemoryStack* scratch)
+{
+    manager->isPaused = 1;
+    if (manager->jobId && !manager->isCanceling && !manager->isStoppingForPause)
+    {
+        manager->isStoppingForPause = 1;
+        remoteStopJob(scratch, manager->jobId);
+    }
+}
+
+void xferResume(TransferManager* manager)
+{
+    manager->isPaused = 0;
 }
 
 #undef MM_SCOPE_NAME

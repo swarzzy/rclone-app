@@ -1111,4 +1111,146 @@ Test(TransferManagerCancelsCheck)
     testEndTransfers();
 }
 
+Test(TransferManagerPauses)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    Expect(testOpenTransferFiles());
+    g_RcloneStub.copyUnfinishedPollCount = 5;
+    Expect(testAppendNumbered(1));
+    testUpdateTransfers(1.0);
+
+    // NOTE: Active until rclone stopped the copy. Pausing twice stops it once.
+    xferPause(manager, scratch);
+    ExpectEq(g_RcloneStub.stoppedJobId, g_RcloneStub.copyJobIds[0]);
+    g_RcloneStub.stoppedJobId = 0;
+    xferPause(manager, scratch);
+    ExpectEq(g_RcloneStub.stoppedJobId, 0);
+    Expect(testUpdateTransfers(1.25).isActive);
+    Expect(!testUpdateTransfers(1.5).isActive);
+    Expect(!manager->jobId && !manager->isStoppingForPause);
+
+    // NOTE: A new one waits behind the stopped one.
+    Expect(testAppendNumbered(2));
+    Expect(!testUpdateTransfers(1.75).isActive);
+    ExpectEq(manager->usedSlotCount, 2);
+    ExpectEq(xferGetSlot(manager, 0)->size, 1);
+    ExpectEq(g_RcloneStub.copyJobCount, 1);
+    testExpectFinishedCounts(0, 0);
+
+    xferResume(manager);
+    Expect(testUpdateTransfers(2.0).isActive);
+    ExpectEq(g_RcloneStub.copyJobCount, 2);
+    ExpectEq(xferGetSlot(manager, 0)->size, 1);
+
+    // NOTE: Resumed before the copy stopped: it starts again, and nothing failed.
+    xferPause(manager, scratch);
+    xferResume(manager);
+    testUpdateTransfers(2.25);
+    ExpectEq(g_RcloneStub.copyJobCount, 2);
+    g_RcloneStub.copyUnfinishedPollCount = 0;
+    testUpdateTransfers(2.5);
+    ExpectEq(g_RcloneStub.copyJobCount, 3);
+    ExpectEq(manager->usedSlotCount, 2);
+    testUpdateTransfers(2.75);
+    Expect(!testUpdateTransfers(3.0).isActive);
+    testExpectFinishedCounts(2, 0);
+    testExpectPendingAfterRestart(0);
+    testEndTransfers();
+}
+
+Test(TransferManagerPausesTooLate)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    Expect(testOpenTransferFiles());
+    g_RcloneStub.copyUnfinishedPollCount = 5;
+    g_RcloneStub.isStopTooLate = 1;
+    Expect(testAppendNumbered(1));
+    Expect(testAppendNumbered(2));
+    testUpdateTransfers(1.0);
+    xferPause(manager, &g_TestTransfers.scratch);
+    testUpdateTransfers(1.25);
+    Expect(!testUpdateTransfers(1.5).isActive);
+    ExpectEq(manager->usedSlotCount, 1);
+    ExpectEq(xferGetSlot(manager, 0)->size, 2);
+    ExpectEq(g_RcloneStub.copyJobCount, 1);
+    testExpectFinishedCounts(1, 0);
+
+    // NOTE: The pause isn't saved, the waiting one is.
+    testExpectPendingAfterRestart(1);
+    ExpectEq(g_TestTransfers.record.size, 2);
+    testEndTransfers();
+}
+
+Test(TransferManagerCancelsPaused)
+{
+    testBeginTransfers();
+    TransferManager* manager = &g_TestTransfers.manager;
+    TransferDb* db = &g_TestTransfers.db;
+    MemoryStack* scratch = &g_TestTransfers.scratch;
+    Expect(testOpenTransferFiles());
+    g_RcloneStub.copyUnfinishedPollCount = 5;
+    for (u32 i = 1; i <= 3; i += 1)
+    {
+        Expect(testAppendNumbered(i));
+    }
+    testUpdateTransfers(1.0);
+
+    // NOTE: Canceled while it stops: it doesn't stay.
+    xferPause(manager, scratch);
+    xferCancel(manager, db, scratch, 0);
+    testUpdateTransfers(1.25);
+    testUpdateTransfers(1.5);
+    ExpectEq(manager->usedSlotCount, 2);
+    ExpectEq(xferGetSlot(manager, 0)->size, 2);
+
+    // NOTE: The first one has no job now: it leaves at once.
+    xferCancel(manager, db, scratch, 0);
+    ExpectEq(manager->usedSlotCount, 1);
+    ExpectEq(xferGetSlot(manager, 0)->size, 3);
+    xferCancelAll(manager, db, scratch);
+    ExpectEq(manager->usedSlotCount, 0);
+    Expect(!testUpdateTransfers(1.75).isActive);
+    ExpectEq(g_RcloneStub.copyJobCount, 1);
+    testExpectFinishedCounts(0, 0);
+    testExpectPendingAfterRestart(0);
+    testEndTransfers();
+}
+
+Test(TransferManagerPausesCheck)
+{
+    RemoteVersion noVersion = {0};
+    testBeginCheckedUpload(noVersion, "null");
+    TransferManager* manager = &g_TestTransfers.manager;
+    g_RcloneStub.unfinishedPollCount = 5;
+    testUpdateTransfers(1.0);
+    Expect(manager->isChecking);
+    xferPause(manager, &g_TestTransfers.scratch);
+    ExpectEq(g_RcloneStub.stoppedJobId, 1);
+    Expect(!testUpdateTransfers(1.25).isActive);
+    ExpectEq(manager->usedSlotCount, 1);
+
+    // NOTE: The next check is done before it could stop: still nothing is sent before Resume.
+    g_RcloneStub.unfinishedPollCount = 0;
+    xferResume(manager);
+    testUpdateTransfers(1.5);
+    Expect(manager->isChecking);
+    manager->isPaused = 1;
+    manager->isStoppingForPause = 1;
+    Expect(!testUpdateTransfers(1.75).isActive);
+    ExpectEq(manager->usedSlotCount, 1);
+    ExpectEq(g_RcloneStub.copyJobCount, 0);
+    testExpectFinishedCounts(0, 0);
+
+    xferResume(manager);
+    testUpdateTransfers(2.0);
+    testUpdateTransfers(2.25);
+    ExpectEq(g_RcloneStub.copyJobCount, 1);
+    Expect(!testUpdateTransfers(2.5).isActive);
+    testExpectFinishedCounts(1, 0);
+    testEndTransfers();
+}
+
 #undef MM_SCOPE_NAME
