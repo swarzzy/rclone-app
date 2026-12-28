@@ -684,23 +684,28 @@ Test(TransferDbRetry)
     }
 
     // NOTE: Oldest first. Taking out the second leaves the others, also after a restart.
-    uptr offset = 0;
-    Expect(tdbReadNextFailed(db, &offset, scratch, record));
+    tdbRestartFailed(db);
+    Expect(tdbReadNextFailed(db, scratch, record));
     ExpectEq(record->size, 1);
-    Expect(tdbReadNextFailed(db, &offset, scratch, record));
+    Expect(tdbReadNextFailed(db, scratch, record));
     ExpectEq(record->size, 2);
-    tdbRemoveFailed(db, record->lineOffset);
+    ExpectEq(tdbReadLatestFailed(db, scratch, g_TestTransfers.latest, XFER_SLOT_COUNT), 3);
+    ExpectEq(g_TestTransfers.latest[1].size, 2);
+    Expect(g_TestTransfers.latest[1].id == record->id);
+    u32 changeCount = db->failedChangeCount;
+    tdbRemoveFailed(db, g_TestTransfers.latest[1].id);
+    Expect(db->failedChangeCount != changeCount);
     tdbTrimFailed(db, scratch);
     testExpectPendingAfterRestart(0);
     testExpectFinishedCounts(0, 2);
-    offset = 0;
-    Expect(tdbReadNextFailed(db, &offset, scratch, record));
+    tdbRestartFailed(db);
+    Expect(tdbReadNextFailed(db, scratch, record));
     ExpectEq(record->size, 1);
-    tdbRemoveFailed(db, record->lineOffset);
-    Expect(tdbReadNextFailed(db, &offset, scratch, record));
+    tdbRemoveFailed(db, record->id);
+    Expect(tdbReadNextFailed(db, scratch, record));
     ExpectEq(record->size, 3);
-    tdbRemoveFailed(db, record->lineOffset);
-    Expect(!tdbReadNextFailed(db, &offset, scratch, record));
+    tdbRemoveFailed(db, record->id);
+    Expect(!tdbReadNextFailed(db, scratch, record));
 
     // NOTE: None is left: the file is emptied.
     Expect(db->failed.size);
@@ -726,7 +731,7 @@ Test(TransferManagerRetry)
     Expect(testStr8Is(tdbGetError(&latest[0]), Str8Lit("AccessDenied: Access Denied")));
 
     // NOTE: Without its remote it fails again, with the new error.
-    tdbRemoveFailed(db, latest[0].lineOffset);
+    tdbRemoveFailed(db, latest[0].id);
     testExpectFinishedCounts(0, 0);
     Expect(testAppendNumbered(1));
     Scratch scratchPair =
@@ -739,7 +744,7 @@ Test(TransferManagerRetry)
     Expect(testStr8Is(tdbGetError(&latest[0]), Str8Lit("its remote was removed or renamed")));
 
     g_RcloneStub.copyError = 0;
-    tdbRemoveFailed(db, latest[0].lineOffset);
+    tdbRemoveFailed(db, latest[0].id);
     Expect(testAppendNumbered(1));
     testUpdateTransfers(1.75);
     testUpdateTransfers(2.0);
@@ -767,9 +772,17 @@ Test(TransferDbClear)
             tdbAppendFailed(db, scratch, &g_TestTransfers.record, Str32Lit("denied"));
         }
     }
+
+    // NOTE: The change counts tell the UI when to read again.
+    u32 doneChangeCount = db->doneChangeCount;
+    u32 failedChangeCount = db->failedChangeCount;
+    ExpectEq(doneChangeCount, 2);
+    ExpectEq(failedChangeCount, 2);
     tdbClearDone(db);
+    Expect(db->doneChangeCount != doneChangeCount && db->failedChangeCount == failedChangeCount);
     testExpectFinishedCounts(0, 2);
     tdbClearFailed(db);
+    Expect(db->failedChangeCount != failedChangeCount);
     testExpectFinishedCounts(0, 0);
 
     Expect(testAppendNumbered(7));
