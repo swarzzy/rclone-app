@@ -349,6 +349,13 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
     uiEndList(ui, list);
 }
 
+// NOTE: Uploads go into a loaded bucket folder: its listing says which names exist already, so not one cut at the index's cap.
+static b32 appCanUpload(void)
+{
+    const FileIndex* index = &g_App.fileIndex;
+    return index->dirPath.size && !index->isLoading && !index->error.size && index->entryCount == index->dirEntryCount;
+}
+
 // NOTE: Explorer-style: the path, column headers, the rows, and a status line at the bottom. A failed listing shows
 // its error in place of the rows; ".." still works, as it does while a listing loads.
 static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetDirPath, b32* shouldNavigate, b32* shouldEditRemote,
@@ -373,9 +380,8 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
         *shouldNavigate = 1;
     }
 
-    // NOTE: Uploads go into a loaded bucket folder: its listing says which names exist already, so not one cut at the
-    // index's cap.
-    if (index->dirPath.size && !index->isLoading && !index->error.size && index->entryCount == index->dirEntryCount)
+    b32 canUpload = appCanUpload();
+    if (canUpload)
     {
         *shouldUpload = uiButton(ui, Str32Lit("Upload..."), APP_UPLOAD_BUTTON_WIDTH);
         *shouldUploadFolder = uiButton(ui, Str32Lit("Upload folder..."), APP_UPLOAD_FOLDER_BUTTON_WIDTH);
@@ -1261,12 +1267,33 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
         appOpenRemoteSetup(g_App.selectedRemote);
     }
 
+    b32 isDropAllowed = appCanUpload() && !appIsModalOpen();
+    sysSetDropAllowed(isDropAllowed && !g_App.isScript);
+
+    Str8* droppedPaths = 0;
+    u32 droppedPathCount = 0;
+    b32 isDropped = 0;
+    if (g_App.isScript)
+    {
+        isDropped = srunTakeDroppedPaths(&g_App.runner, &g_App.frame, &droppedPaths, &droppedPathCount);
+    }
+    else
+    {
+        isDropped = sysTakeDroppedPaths(&g_App.frame, &droppedPaths, &droppedPathCount);
+    }
+
+    // NOTE: A drop can arrive just after it stopped being allowed: it is taken all the same, so it doesn't wait for later.
+    if (isDropped && isDropAllowed)
+    {
+        xferuiStartDroppedUploads(g_App.transferUi, &g_App.fileIndex, selectedRemoteName, droppedPaths, droppedPathCount);
+    }
+
     srunEndUpdate(&g_App.runner, &g_App.frame);
     sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
     mmStackRewind(&g_App.secondFrame, secondFrameStart);
     mmStackRewind(&g_App.frame, frameStart);
     return hasUiChanged || isScriptRunning || shouldNavigate || shouldEditRemote || isLoading || shouldUpload ||
-        shouldUploadFolder || shouldDownload || transferResult.isActive;
+        shouldUploadFolder || shouldDownload || isDropped || transferResult.isActive;
 }
 
 void appRender(void)

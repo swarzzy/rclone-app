@@ -31,6 +31,7 @@
 //     shot <file.png>                      write the next frame as drawn to a PNG
 //     dialog "<paths>"                     the next native file dialog the app opens returns these instead of showing:
 //                                          one path per line (\n), relative to the exe's folder; "" cancels it
+//     drop "<paths>"                       files and folders dropped on the window; paths as in dialog
 //     lose-device                          make the next frame's Present fail with DEVICE_REMOVED, as a GPU drop does;
 //                                          the app must build a new device (DeviceLoss.txt)
 //
@@ -80,6 +81,8 @@ Str32 uiScriptTakeFileCheck(UiScript* script);
 void uiScriptFinishFileCheck(UiScript* script, b32 wasRead, Str32 contents);
 // NOTE: 1 once after a dialog command: the answer it set, unescaped, on stack. 0 when none is waiting.
 b32 uiScriptTakeDialogAnswer(UiScript* script, MemoryStack* stack, Str32* answer);
+// NOTE: 1 once after a drop command, like uiScriptTakeDialogAnswer.
+b32 uiScriptTakeDrop(UiScript* script, MemoryStack* stack, Str32* paths);
 // NOTE: 1 once after a lose-device command: the caller calls rLoseDevice after it submits the frame it draws.
 b32 uiScriptTakeDeviceLoss(UiScript* script);
 // NOTE: -1 while running, then the code the caller exits with.

@@ -100,6 +100,12 @@ b32 sysShowSaveDialog(MemoryStack* stack, Str8 fileName, Str8* path);
 b32 sysShowOpenFilesDialog(MemoryStack* stack, Str8** paths, u32* pathCount);
 b32 sysShowFolderDialog(MemoryStack* stack, Str8* path);
 
+// Whether files can be dropped on the window; off at first. While off, the cursor over it shows "not allowed".
+void sysSetDropAllowed(b32 isAllowed);
+// The files and folders of the last drop, once. Returns 0 when there was none. The absolute paths and some scratch space go
+// on stack.
+b32 sysTakeDroppedPaths(MemoryStack* stack, Str8** paths, u32* pathCount);
+
 // Returns 0 when the clipboard is busy or holds no text. Empty text is an empty string.
 b32 sysGetClipboardText(MemoryStack* stack, Str8* text);
 b32 sysSetClipboardText(Str8 text);

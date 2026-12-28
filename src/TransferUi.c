@@ -102,6 +102,8 @@ struct TransferUi
     MemoryStackMark pendingStart;
     PendingTransfer* pendingTransfers;
     u32 pendingTransferCount;
+    u32 pendingTransferCapacity;
+    u32 uploadFolderIndex; // NOTE: Uploads: the folder being read, or the next pending transfer to look for one.
     u32 promptedTransferIndex; // NOTE: The pending transfer the overwrite prompt asks about.
     u32 queuedTransferIndex; // NOTE: The next pending transfer to queue, after the prompt.
     b32 isAnyQueued;
@@ -112,7 +114,7 @@ struct TransferUi
     u32 nextCheckedIndex;
     f64 lastCheckSeconds;
     UiScroll checkingScroll; // NOTE: Only pads the "Checking files" window.
-    b32 isReadingFolder; // NOTE: queuedTransferIndex is a folder, and folder is its transfer.
+    b32 isReadingFolder; // NOTE: folder is the transfer of the one at queuedTransferIndex, for uploads at uploadFolderIndex.
     FolderTransfer folder;
     UiScroll readingScroll; // NOTE: Only pads the "Reading folder" window.
     Str32 pendingRemoteName;
@@ -219,6 +221,7 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
     transferUi->pendingStart = mmStackGetMarkNamed(transferUi->permanent, "picked files");
     transferUi->promptedTransferIndex = 0;
     transferUi->queuedTransferIndex = 0;
+    transferUi->uploadFolderIndex = 0;
     transferUi->isAnyQueued = 0;
     transferUi->shouldApplyToRemaining = 0;
 
@@ -227,6 +230,7 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
     transferUi->queueError = noPath;
 
     transferUi->pendingTransfers = mmStackPushAligned(transferUi->permanent, count * sizeof(PendingTransfer), _Alignof(PendingTransfer));
+    transferUi->pendingTransferCapacity = count;
     transferUi->pendingRemoteName = str32Concat(transferUi->permanent, remoteName, Str32Lit(""));
 
     if (!transferUi->pendingTransfers || transferUi->pendingRemoteName.size != remoteName.size)
@@ -235,6 +239,32 @@ static b32 xferuiBeginPending(TransferUi* transferUi, u32 count, Str32 remoteNam
         transferUi->queueError = Str32Lit("Couldn't queue every file.");
         return 0;
     }
+    return 1;
+}
+
+// NOTE: Room for count more transfers. A full array is copied to one at least twice as large and stays below it until
+// xferuiEndPending, so all the old ones together take less than the last.
+// TODO: We might want a linked list of pending transfers instead: each pushed on the permanent stack as it is found. No
+// capacity and no copies.
+static b32 xferuiGrowPending(TransferUi* transferUi, u32 count)
+{
+    u32 neededCapacity = transferUi->pendingTransferCount + count;
+    if (neededCapacity <= transferUi->pendingTransferCapacity)
+    {
+        return 1;
+    }
+
+    u32 doubledCapacity = 2 * transferUi->pendingTransferCapacity;
+    u32 capacity = neededCapacity > doubledCapacity ? neededCapacity : doubledCapacity;
+    PendingTransfer* transfers = mmStackPushAligned(transferUi->permanent, capacity * sizeof(PendingTransfer), _Alignof(PendingTransfer));
+    if (!transfers)
+    {
+        transferUi->queueError = Str32Lit("Couldn't queue every file.");
+        return 0;
+    }
+    memcpy(transfers, transferUi->pendingTransfers, transferUi->pendingTransferCount * sizeof(PendingTransfer));
+    transferUi->pendingTransfers = transfers;
+    transferUi->pendingTransferCapacity = capacity;
     return 1;
 }
 
@@ -250,9 +280,9 @@ static void xferuiSetQueueError(TransferUi* transferUi, Str32 text)
     transferUi->queueError = error;
 }
 
-// NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending. An upload gets the
-// local file's size and time of this moment, or from the folder's listing: only that version is sent. A file dated before
-// 1970 is refused: the transfer files keep no negative times.
+// NOTE: Copies the paths onto the permanent stack. The caller made room for it with xferuiBeginPending or xferuiGrowPending.
+// An upload gets the local file's size and time of this moment, or from the folder's listing: only that version is sent. A
+// file dated before 1970 is refused: the transfer files keep no negative times.
 static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
 {
     b32 isTooOld = pending.isFromFolder && pending.localModifiedTime100ns <= 0;
@@ -525,17 +555,14 @@ static void xferuiUpdateChecks(TransferUi* transferUi, Scratch scratch, const Tr
     }
 }
 
-// NOTE: Replaces the batch, the folder, by the files to upload from it.
+// NOTE: Adds the files to upload from the folder just read to the batch.
 static void xferuiAddFolderFiles(TransferUi* transferUi, const FolderTransferResult* result)
 {
     MemoryStack* frame = transferUi->frame;
     const FolderTransfer* folder = &transferUi->folder;
-    uptr maxCount = (uptr)result->fileCount + 1;
-    transferUi->pendingTransferCount = 0;
-    transferUi->pendingTransfers = mmStackPushAligned(transferUi->permanent, maxCount * sizeof(PendingTransfer), _Alignof(PendingTransfer));
-    if (!transferUi->pendingTransfers)
+    b32 hasRoom = xferuiGrowPending(transferUi, result->fileCount + 1);
+    if (!hasRoom)
     {
-        transferUi->queueError = Str32Lit("Couldn't queue every file.");
         return;
     }
 
@@ -583,6 +610,32 @@ static void xferuiAddFolderFiles(TransferUi* transferUi, const FolderTransferRes
     }
 }
 
+// NOTE: Reads the folders of an upload batch one after another; each adds its files to the end of the batch. Then the whole
+// batch is checked and asked about together.
+static void xferuiReadNextUploadFolder(TransferUi* transferUi)
+{
+    while (transferUi->uploadFolderIndex < transferUi->pendingTransferCount)
+    {
+        PendingTransfer* pending = &transferUi->pendingTransfers[transferUi->uploadFolderIndex];
+        if (pending->isFolder)
+        {
+            // NOTE: Every folder without a ".dir" in S3 gets this file.
+            b32 isMarkerWritten = xferuiWriteDirMarker(transferUi);
+            if (!isMarkerWritten)
+            {
+                xferuiEndPending(transferUi);
+                transferUi->queueError = Str32Lit("Couldn't write the .dir file to upload.");
+                return;
+            }
+
+            xferuiReadFolder(transferUi, pending);
+            return;
+        }
+        transferUi->uploadFolderIndex += 1;
+    }
+    xferuiStartChecks(transferUi);
+}
+
 static void xferuiUpdateFolder(TransferUi* transferUi, Scratch scratch, const TransferRemote* remotes, u32 remoteCount, f64 nowSeconds)
 {
     FolderTransferResult result = folderUpdate(&transferUi->folder, &transferUi->db, scratch, remotes, remoteCount, nowSeconds);
@@ -595,8 +648,15 @@ static void xferuiUpdateFolder(TransferUi* transferUi, Scratch scratch, const Tr
     transferUi->isReadingFolder = 0;
     if (transferUi->folder.direction == TransferDirection_Upload)
     {
-        xferuiAddFolderFiles(transferUi, &result);
-        xferuiStartChecks(transferUi);
+        PendingTransfer* folder = &transferUi->pendingTransfers[transferUi->uploadFolderIndex];
+        folder->isFolder = 0;
+        folder->isSkipped = 1;
+
+        if (!result.error.size)
+        {
+            xferuiAddFolderFiles(transferUi, &result);
+        }
+        xferuiReadNextUploadFolder(transferUi);
         return;
     }
     transferUi->isAnyQueued |= result.queuedCount != 0;
@@ -720,102 +780,97 @@ void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str32 remote
     xferuiContinuePending(transferUi);
 }
 
-// NOTE: The chosen files go into the open folder. A folder without its ".dir" gets one with them.
-void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteName)
+// NOTE: Room for count files and folders to upload into the open folder, added with xferuiAddUpload. When the open folder has
+// no ".dir", it gets one with them.
+static b32 xferuiBeginUploads(TransferUi* transferUi, FileIndex* index, u32 count, Str32 remoteName)
+{
+    b32 isStarted = xferuiBeginPending(transferUi, count, remoteName);
+    if (isStarted && !index->hasDirMarker)
+    {
+        transferUi->pendingDirMarkerPath = str32Concat(transferUi->permanent, index->dirPath, Str32Lit("/.dir"));
+    }
+    return isStarted;
+}
+
+// NOTE: The file or folder goes into the open folder under its own name.
+static void xferuiAddUpload(TransferUi* transferUi, FileIndex* index, Str8 path, b32 isFolder)
 {
     MemoryStack* frame = transferUi->frame;
+    MemoryStackMark mark = mmStackGetMark(frame);
+    Str32 localPath = utf8ToStr32(frame, path);
+    Str32 name = xferuiGetLastLocalPathPart(localPath);
+    if (name.size)
+    {
+        PendingTransfer pending =
+        {
+            .direction = TransferDirection_Upload,
+            .remoteName = transferUi->pendingRemoteName,
+            .remotePath = folderJoinPath(frame, index->dirPath, '/', name, Str32Lit("")),
+            .localPath = localPath,
+            .isFolder = isFolder,
+            .needsCheck = !isFolder,
+        };
+        xferuiAddPending(transferUi, pending);
+    }
+    else
+    {
+        transferUi->queueError = Str32Lit("Can't upload a whole drive.");
+    }
+    mmStackRewind(frame, mark);
+}
+
+void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteName)
+{
     Str8* paths = 0;
     u32 pathCount = 0;
     b32 isStarted = xferuiShowOpenFilesDialog(transferUi, &paths, &pathCount);
     if (isStarted)
     {
-        isStarted = xferuiBeginPending(transferUi, pathCount, remoteName);
+        isStarted = xferuiBeginUploads(transferUi, index, pathCount, remoteName);
     }
     if (!isStarted)
     {
         return;
-    }
-
-    Str32 dirPrefix = str32Concat(frame, index->dirPath, Str32Lit("/"));
-    if (!index->hasDirMarker)
-    {
-        transferUi->pendingDirMarkerPath = str32Concat(transferUi->permanent, dirPrefix, Str32Lit(".dir"));
     }
 
     for (u32 i = 0; i < pathCount; i += 1)
     {
-        MemoryStackMark mark = mmStackGetMark(frame);
-        Str32 localPath = utf8ToStr32(frame, paths[i]);
-        Str32 name = xferuiGetLastLocalPathPart(localPath);
-        PendingTransfer pending =
-        {
-            .direction = TransferDirection_Upload,
-            .remoteName = transferUi->pendingRemoteName,
-            .remotePath = str32Concat(frame, dirPrefix, name),
-            .localPath = localPath,
-            .needsCheck = 1,
-        };
-
-        xferuiAddPending(transferUi, pending);
-        mmStackRewind(frame, mark);
+        xferuiAddUpload(transferUi, index, paths[i], 0);
     }
-    xferuiStartChecks(transferUi);
+    xferuiReadNextUploadFolder(transferUi);
 }
 
-// NOTE: The chosen folder goes into the open folder under its own name. It is compared first: only new and changed files
-// go, and only the changed ones are asked about.
 void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str32 remoteName)
 {
-    MemoryStack* frame = transferUi->frame;
     Str8 path = {0};
     b32 isStarted = xferuiShowFolderDialog(transferUi, &path);
     if (isStarted)
     {
-        isStarted = xferuiBeginPending(transferUi, 1, remoteName);
+        isStarted = xferuiBeginUploads(transferUi, index, 1, remoteName);
     }
     if (!isStarted)
     {
         return;
     }
 
-    Str32 localPath = utf8ToStr32(frame, path);
-    Str32 name = xferuiGetLastLocalPathPart(localPath);
-    if (!name.size)
+    xferuiAddUpload(transferUi, index, path, 1);
+    xferuiReadNextUploadFolder(transferUi);
+}
+
+void xferuiStartDroppedUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteName, const Str8* paths, u32 pathCount)
+{
+    b32 isStarted = xferuiBeginUploads(transferUi, index, pathCount, remoteName);
+    if (!isStarted)
     {
-        xferuiEndPending(transferUi);
-        transferUi->queueError = Str32Lit("Can't upload a whole drive.");
         return;
     }
 
-    b32 isMarkerWritten = xferuiWriteDirMarker(transferUi);
-    if (!isMarkerWritten)
+    for (u32 i = 0; i < pathCount; i += 1)
     {
-        xferuiEndPending(transferUi);
-        transferUi->queueError = Str32Lit("Couldn't write the .dir file to upload.");
-        return;
+        SysFileInfo local = sysGetFileInfo(transferUi->frame, paths[i]);
+        xferuiAddUpload(transferUi, index, paths[i], local.isFolder);
     }
-
-    Str32 dirPrefix = str32Concat(frame, index->dirPath, Str32Lit("/"));
-    if (!index->hasDirMarker)
-    {
-        transferUi->pendingDirMarkerPath = str32Concat(transferUi->permanent, dirPrefix, Str32Lit(".dir"));
-    }
-
-    PendingTransfer pending =
-    {
-        .direction = TransferDirection_Upload,
-        .remotePath = str32Concat(frame, dirPrefix, name),
-        .localPath = localPath,
-        .isFolder = 1,
-    };
-    xferuiAddPending(transferUi, pending);
-
-    if (!transferUi->pendingTransferCount)
-    {
-        xferuiEndPending(transferUi);
-        return;
-    }
-    xferuiReadFolder(transferUi, &transferUi->pendingTransfers[0]);
+    xferuiReadNextUploadFolder(transferUi);
 }
 
 // NOTE: Queues the failed transfer at failedLineOffset again, or all of them. Uploads are checked and asked about as when
