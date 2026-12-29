@@ -129,11 +129,12 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 
 ### Deleting
 
-- Delete removes the selected files and folders, with everything in them, after a confirmation. There is no undo. Disabled like Upload..., with nothing selected, and at the bucket list: a bucket is never deleted.
+- Delete removes the selected files and folders, with everything in them, after a confirmation. There is no undo. Disabled with nothing selected and at the bucket list: a bucket is never deleted.
 - [FileDelete](src/FileDelete.h) runs one rclone job per selected entry, up to 32 at once: `operations/deletefile`, or `operations/delete` for a folder. A window shows "Deleting N of M". Cancel starts no more and stops the running ones; what is deleted stays deleted.
 - A file that is already gone counts as deleted. After any other error the rest goes on; the window then shows how many failed and the first error.
 - When every entry of a folder without a `.dir` is selected, the `.dir` is uploaded first, so the folder stays. If that fails, nothing is deleted. Not at the bucket's root or in a listing cut at the 10,000 cap.
-- The selection in the file index is the work list, so the folder isn't listed again while the window is open, also when an upload finishes; it is listed once at the end.
+- The selection in the file index is the work list, so the folder isn't listed again from the confirmation until the delete is done, also when an upload finishes meanwhile; then it is.
+- A folder without a name (from an S3 key such as `a//x.txt`) is refused: rclone would delete everything in `a`. A folder made by another program as a zero-byte object `name/` stays in the list: rclone doesn't delete that object.
 
 ### Transfers
 

@@ -54,6 +54,7 @@ static struct
     u32 unfinishedPollCount;
     const char* error;
     i64 lastJobId;
+    u32 deletedStatsGroupCount;
     i64 runningJobId;
     u32 pollsLeft;
     const char* tree; // NOTE: The items a recursive listing gives, as rclone writes them.
@@ -337,6 +338,10 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
                 jobId = strtoll((char*)group.data + 4, 0, 10);
             }
             mmStackRewind(stack, mark);
+        }
+        if (!strcmp(method, "core/stats-delete"))
+        {
+            g_RcloneStub.deletedStatsGroupCount += 1;
         }
         copyIndex = testStubFindCopyJob(jobId);
         if (copyIndex == g_RcloneStub.copyJobCount)

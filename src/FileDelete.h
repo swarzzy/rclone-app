@@ -4,7 +4,6 @@
 // list: keep the index unchanged while it runs.
 //
 //     FileDelete fileDelete = {0};
-//     b32 needsDirMarker = delNeedsDirMarker(&fileIndex);
 //     delStart(&fileDelete, &fileIndex, scratch, &connection, dirMarkerPath);
 //     b32 isFinished = delUpdate(&fileDelete, &fileIndex, scratch, &connection, sysGetSeconds()); // every update
 //     if (isFinished && fileDelete.error.size) { show failedCount and error; }

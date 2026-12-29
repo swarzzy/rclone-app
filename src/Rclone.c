@@ -625,6 +625,13 @@ void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
     Str8 reply = {0};
     i32 status = rcCall(scratch, "job/status", input, &reply);
     rcTakeListReply(stack, status, reply, job);
+
+    // NOTE: Each job has its own stats group. rclone keeps 1000 and drops the oldest first, a running copy's among them.
+    if (job->isFinished)
+    {
+        stbsp_snprintf(input, sizeof(input), "{\"group\": \"job/%lld\"}", (long long)job->id);
+        rcCall(scratch, "core/stats-delete", input, &reply);
+    }
     mmStackRewind(scratch, mark);
 }
 

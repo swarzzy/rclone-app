@@ -313,6 +313,19 @@ void remoteStartDeleteFile(Scratch scratch, const RemoteConnection* connection, 
 
 void remoteStartDeleteFolder(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteDeleteJob* job)
 {
+    // NOTE: An S3 key can have an empty part: "a//x.txt" is listed as a folder without a name in "a", at "a/". rclone trims
+    // the "/" and would delete everything in "a", or in the whole bucket.
+    if (!remotePath.size || remotePath.data[remotePath.size - 1] == '/')
+    {
+        RemoteDeleteJob refused =
+        {
+            .isFinished = 1,
+            .error = Str32Lit("A folder without a name can't be deleted"),
+        };
+        *job = refused;
+        return;
+    }
+
     RcloneS3Remote s3 = remoteGetRcloneRemote(connection);
     RcloneListJob rcloneJob = {0};
     rcDeleteFolderStart(scratch.first, scratch.second, &s3, remotePath, &rcloneJob);

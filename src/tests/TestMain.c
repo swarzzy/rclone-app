@@ -385,6 +385,8 @@ static const TestCase g_Tests[] =
     TestEntry(FileDeleteNotFound),
     TestEntry(FileDeleteErrors),
     TestEntry(FileDeleteFailedStarts),
+    TestEntry(FileDeleteFreesStatsGroups),
+    TestEntry(FileDeleteFolderWithoutName),
     TestEntry(FileDeleteCancels),
     TestEntry(FileDeleteUploadsDirMarkerFirst),
     TestEntry(FileDeleteDirMarkerFails),

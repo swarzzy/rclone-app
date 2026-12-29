@@ -194,6 +194,34 @@ Test(FileDeleteFailedStarts)
     testEndDelete();
 }
 
+// NOTE: rclone keeps at most 1000 stats groups and drops the oldest: a running transfer's progress would be lost.
+Test(FileDeleteFreesStatsGroups)
+{
+    testBeginDelete(Str32Lit("fake-bucket/huge"));
+    testSelectEntries(0, 40);
+    u32 groupCountBefore = g_RcloneStub.deletedStatsGroupCount;
+    testStartDelete();
+    testFinishDelete();
+
+    ExpectEq(g_RcloneStub.deletedStatsGroupCount - groupCountBefore, 40);
+    testEndDelete();
+}
+
+// NOTE: The S3 key "fake-bucket//x.txt" is listed as the folder "fake-bucket/". rclone would trim that to the bucket.
+Test(FileDeleteFolderWithoutName)
+{
+    testBeginDelete(Str32Lit("fake-bucket"));
+    RemoteConnection connection = testGetDeleteConnection();
+    RemoteDeleteJob job = {0};
+    remoteStartDeleteFolder(testGetDeleteScratch(), &connection, Str32Lit("fake-bucket/"), &job);
+
+    ExpectEq(g_RcloneStub.deleteCount, 0);
+    ExpectEq(job.id, 0);
+    Expect(job.isFinished);
+    Expect(str32Equals(job.error, Str32Lit("A folder without a name can't be deleted")));
+    testEndDelete();
+}
+
 Test(FileDeleteCancels)
 {
     testBeginDelete(Str32Lit("fake-bucket/huge"));

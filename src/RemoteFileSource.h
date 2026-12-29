@@ -153,7 +153,8 @@ typedef struct RemoteDeleteJob
 } RemoteDeleteJob;
 
 // Delete the file at "bucket/path", or everything below the folder at "bucket/path", its ".dir" included. A versioned
-// bucket keeps the old versions. A folder that fails or is stopped can be partly deleted. scratch.first is rewound.
+// bucket keeps the old versions. A folder that fails or is stopped can be partly deleted.
+// A folder without a name (a path that ends in "/") is refused. scratch.first is rewound.
 void remoteStartDeleteFile(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteDeleteJob* job);
 void remoteStartDeleteFolder(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteDeleteJob* job);
 void remotePollDelete(Scratch scratch, RemoteDeleteJob* job);
