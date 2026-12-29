@@ -74,7 +74,7 @@ static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, M
     }
 }
 
-// NOTE: Moves the files to upload, and the folders that need a ".dir", to the front of the job's.
+// NOTE: Moves the files to upload, and the folders that need a ".dir", to the front of the job's files.
 static void folderKeepUploads(const FolderTransfer* folder, FolderTransferResult* result)
 {
     result->needsDirMarker = folder->job.needsDirMarker;

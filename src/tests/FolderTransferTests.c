@@ -85,7 +85,8 @@ Test(FolderUpload)
         TEST_TREE_FILE("bucket/up/photos/sub/changed.txt", "changed.txt", 7) ", "
         TEST_TREE_FILE("bucket/up/photos/sub/.dir", ".dir", 0) ", "
         TEST_TREE_FILE("bucket/up/photos/b/there.txt", "there.txt", 1) ", "
-        TEST_TREE_FILE("bucket/up/photos/emptied/sub/old.txt", "old.txt", 1) ", " TEST_TREE_FILE("bucket/up/photos/sub.txt", "sub.txt", 9);
+        TEST_TREE_FILE("bucket/up/photos/emptied/sub/old.txt", "old.txt", 1) ", "
+        TEST_TREE_FILE("bucket/up/photos/sub.txt", "sub.txt", 9);
     g_RcloneStub.tree = TEST_TREE_FILE("photos/a.txt", "a.txt", 3) ", " TEST_TREE_DIR("photos/sub", "sub") ", "
         TEST_TREE_DIR("photos/empty", "empty") ", " TEST_TREE_FILE("photos/empty/.dir", ".dir", 0) ", "
         TEST_TREE_DIR("photos/outer", "outer") ", " TEST_TREE_DIR("photos/outer/inner", "inner") ", "
@@ -138,9 +139,11 @@ Test(FolderUpload)
     g_RcloneStub.tree = "";
     result = testFinishFolder(&folder);
     Expect(!result.error.size && !result.fileCount && result.needsDirMarker);
+
     g_RcloneStub.tree = TEST_TREE_FILE("photos/.dir", ".dir", 0);
     result = testFinishFolder(&folder);
     Expect(!result.error.size && !result.fileCount && result.needsDirMarker);
+
     g_RcloneStub.remoteTree = TEST_TREE_FILE("bucket/up/photos/old.txt", "old.txt", 1);
     result = testFinishFolder(&folder);
     Expect(!result.error.size && !result.fileCount && !result.needsDirMarker);

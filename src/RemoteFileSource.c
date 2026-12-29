@@ -379,6 +379,7 @@ static b32 remoteIsFolderEmpty(MemoryStack* scratch, const RcloneListJob* listin
     }
 
     MemoryStackMark mark = mmStackGetMark(scratch);
+
     RcloneFile key =
     {
         .path = str32Concat(scratch, path, Str32Lit("/")),
