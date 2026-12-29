@@ -163,7 +163,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 
 `s3-fake-server.exe <fixture> <port> [delayMs]` serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Add a remote with endpoint `http://127.0.0.1:<port>` and empty keys.
 
-- `delayMs`: a relay in front of rclone's `serve s3` holds each request that long, so listings stay loading for a while.
+- `delayMs`: a relay in front of rclone's `serve s3` holds each piece of a request (up to 64 KB) that long, so listings stay loading for a while. A large upload takes many minutes: run `TransferPause.txt` on a server without it.
 - It locks its exe and `librclone.dll`, so a build next to it fails: run it from a copy of the build folder.
 
 ### Fixture format
