@@ -65,8 +65,10 @@ typedef struct UiContext UiContext;
 typedef struct DrawList DrawList;
 
 // NOTE: For the debug overlay: the app reports its stacks, UI and draw list once per update, before it rewinds its
-// frame stack, so the overlay sees the frame stack's scopes still alive at the end of the update.
-void sysRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, UiContext* ui, const DrawList* list);
+// frame stack, so the overlay sees the frame stack's scopes still alive at the end of the update. transferStack is 0 in an
+// app without transfers.
+void sysRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, const MemoryStack* transferStack, UiContext* ui,
+    const DrawList* list);
 
 typedef struct SysReadFileResult
 {

@@ -8,7 +8,7 @@ Windows-first GUI for syncing local folders with an S3 remote, built on rclone. 
 - **Rendering**: Direct3D 11 behind a small render API (draw lists in, pixels out), so OpenGL or Metal can replace it later. The renderer keeps every texture's pixels in `TextureStore.c`, shared by the backend and the tests: in blocks, or for a growable atlas (text, UI icons: `Atlas.c`) in one reserved range. So callers free theirs right after `rCreateTexture`, and a lost device is rebuilt from the copy.
 - **rclone**: librclone (Go, built as a C shared library), loaded by the platform layer at startup; calls go through rclone's rc API. The rest of the app reaches S3 only through [RemoteFileSource](src/RemoteFileSource.h), which has nothing of rclone in it: another backend, such as the bare S3 API, replaces `RemoteFileSource.c`.
 - **Main loop**: game-style update/render loop; when idle it renders only on change and otherwise sleeps.
-- **Debug overlay**: F1 toggles it. Movable, resizable window: frame and render counters, permanent and frame stack treemaps with selectable scopes, the last app frame's widget hierarchy, every live texture with a preview, a switch back to the old SDF edge shader. Own UI, draw list and embedded ProggyForever font.
+- **Debug overlay**: F1 toggles it. Movable, resizable window: frame and render counters, treemaps of the permanent, frame and transfer stacks with selectable scopes, the last app frame's widget hierarchy, every live texture with a preview, a switch back to the old SDF edge shader. Own UI, draw list and embedded ProggyForever font.
 - **Memory**: no `malloc`; `VirtualAlloc` pages carved by the allocators in `src/Memory.h`. Block allocators reserve separate ranges for blocks and headers and commit both on demand. The draft fixed-stride list in `src/BlockList.h` uses these blocks for data and pointers (unit tests only). Rules: STYLE.md, Memory and strings.
 - **Dependencies**: none outside the repo; third-party source vendored in `ext/`.
 - **Build**: no third-party build system; a small C# program (`src/build/`) drives `cl.exe` or llvm-mingw clang.
@@ -102,6 +102,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `Text.txt` | `playground.exe` | text alignment, line height, letter spacing, box width, markup |
 | `TextField.txt` | `playground.exe` | text fields: typing, editing keys, selection, clipboard, password, multiline |
 | `DebugOverlay.txt` | `playground.exe --ui-overlay` | the debug overlay |
+| `DebugOverlayTransfers.txt` | `rclone-app.exe --ui-overlay` | the debug overlay shows the transfer stack |
 | `DeviceLoss.txt` | `playground.exe` | GPU drop rebuilds the device; then `cmp build/device-before.png build/device-after.png` must succeed |
 | `GlyphAtlas.txt` | `playground.exe`, `--ui-timeout 600` | **slow** (2 to 6 minutes): run it only when a change touches the glyph cache or atlas (`Text.c`, `Atlas.c`) or texture creation and upload (`TextureStore.c`, `D3D11Renderer.c`). Fills the glyph atlas to 8192x8192, then drops the GPU; then `cmp build/glyph-atlas-full.png build/glyph-atlas-rebuilt.png` must succeed |
 

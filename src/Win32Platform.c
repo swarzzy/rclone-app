@@ -95,9 +95,10 @@ void sysFreePages(void* memory)
     VirtualFree(memory, 0, MEM_RELEASE);
 }
 
-void sysRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, UiContext* ui, const DrawList* list)
+void sysRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, const MemoryStack* transferStack, UiContext* ui,
+    const DrawList* list)
 {
-    ovlRecordAppStats(permanent, frame, ui, list);
+    ovlRecordAppStats(permanent, frame, transferStack, ui, list);
 }
 
 f64 sysGetSeconds(void)

@@ -88,6 +88,7 @@ typedef struct OvlAppStats
     const MemoryStack* permanent;
     uptr frameUsed; // NOTE: Before the update's rewind.
     uptr frameCommitted;
+    const MemoryStack* transferStack; // NOTE: 0 in an app without transfers.
     UiContext* ui;
     const DrawList* list;
 } OvlAppStats;
@@ -108,6 +109,15 @@ typedef enum OvlTab
     OvlTab_Count
 } OvlTab;
 
+// NOTE: The stack picker's entries. The last one is left out in an app without transfers.
+typedef enum OvlStack
+{
+    OvlStack_Permanent,
+    OvlStack_Frame,
+    OvlStack_Transfers,
+    OvlStack_Count
+} OvlStack;
+
 typedef struct OverlayState
 {
     MemoryStack permanent;
@@ -119,7 +129,7 @@ typedef struct OverlayState
     b32 isShown;
     UiWindow window;
     u32 tab;
-    u32 stackIndex;
+    u32 pickedStack; // NOTE: An OvlStack.
     OvlScope scope;
     u32 selectedWidgetId;
     u32 collapsedIds[UI_MAX_WIDGETS];
@@ -232,13 +242,15 @@ void ovlTrackMemoryStackRewind(const MemoryStack* stack, uptr stackOffset)
     }
 }
 
-void ovlRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, UiContext* ui, const DrawList* list)
+void ovlRecordAppStats(const MemoryStack* permanent, const MemoryStack* frame, const MemoryStack* transferStack, UiContext* ui,
+    const DrawList* list)
 {
     OvlAppStats app =
     {
         .permanent = permanent,
         .frameUsed = frame->used,
         .frameCommitted = frame->committed,
+        .transferStack = transferStack,
         .ui = ui,
         .list = list,
     };
@@ -453,6 +465,11 @@ static void ovlDrawStats(UiContext* ui, OvlAppStats stats, f64 fps)
     uiLabelValue(ui, Str32Lit("Permanent used / committed"), permanentText);
     Str32 frameText = ovlFormatSizePair(stats.frameUsed, stats.frameCommitted);
     uiLabelValue(ui, Str32Lit("Frame used / committed"), frameText);
+    if (stats.transferStack)
+    {
+        Str32 transfersText = ovlFormatSizePair(stats.transferStack->used, stats.transferStack->committed);
+        uiLabelValue(ui, Str32Lit("Transfers used / committed"), transfersText);
+    }
     uiEndRegion(ui);
 }
 
@@ -933,30 +950,38 @@ static Str32 ovlFormatScopeLabel(OvlScope scope)
 
 static void ovlDrawMemory(UiContext* ui, OvlAppStats stats, Str32* tooltip)
 {
-    UiItem stacks[] =
+    UiItem stacks[OvlStack_Count] =
     {
+        [OvlStack_Permanent] =
         {
             .label = Str32Lit("Permanent"),
         },
+        [OvlStack_Frame] =
         {
             .label = Str32Lit("Frame"),
         },
+        [OvlStack_Transfers] =
+        {
+            .label = Str32Lit("Transfers"),
+        },
     };
+    u32 stackCount = stats.transferStack ? OvlStack_Count : OvlStack_Transfers;
     uiBeginRegion(ui, 0.0f, OVL_STACK_HEADER_HEIGHT, OVL_STACK_PADDING);
     uiBeginRow(ui);
     ovlLabel(ui, Str32Lit("Stack"), OVL_STACK_LABEL_WIDTH);
-    if (uiDropdown(ui, Str32Lit("Stack picker"), stacks, ArrayCount(stacks), &g_Overlay.stackIndex, 0.0f))
+    if (uiDropdown(ui, Str32Lit("Stack picker"), stacks, stackCount, &g_Overlay.pickedStack, 0.0f))
     {
         OvlScope empty = {0};
         g_Overlay.scope = empty;
     }
     uiEndRow(ui);
 
-    b32 isFrameStack = g_Overlay.stackIndex != 0;
-    uptr used = isFrameStack ? stats.frameUsed : stats.permanent->used;
-    uptr committed = isFrameStack ? stats.frameCommitted : stats.permanent->committed;
+    b32 isFrameStack = g_Overlay.pickedStack == OvlStack_Frame;
+    const MemoryStack* liveStack = g_Overlay.pickedStack == OvlStack_Transfers ? stats.transferStack : stats.permanent;
+    uptr used = isFrameStack ? stats.frameUsed : liveStack->used;
+    uptr committed = isFrameStack ? stats.frameCommitted : liveStack->committed;
     OvlStackMarks emptyMarks = {0};
-    const OvlStackMarks* marks = isFrameStack ? &g_Overlay.frameMarks : ovlFindTrackedStack(stats.permanent);
+    const OvlStackMarks* marks = isFrameStack ? &g_Overlay.frameMarks : ovlFindTrackedStack(liveStack);
     if (!marks)
     {
         marks = &emptyMarks;

@@ -287,15 +287,22 @@ Test(OverlayWindowScript)
     frame.used = Kilobytes(4);
     frame.committed = Kilobytes(64);
     ovlTrackMemoryStackMark(&permanent, "Text", "atlas", 0);
-    ovlRecordAppStats(&permanent, &frame, appUi, &g_TestDrawList);
+    MemoryStack transferStack = {0};
+    transferStack.used = Megabytes(2);
+    transferStack.committed = Megabytes(3);
+    ovlTrackMemoryStackMark(&transferStack, "Transfer", "transfers", 0);
+    ovlRecordAppStats(&permanent, &frame, &transferStack, appUi, &g_TestDrawList);
     UiContext* overlay = ovlOpenForUiScript();
     UiScript* script = testCreateScript(
-        "expect Stats value 1\nexpect \"Improved SDF edges\" value 1\nclick \"Improved SDF edges\"\n"
+        "expect Stats value 1\nexpect \"Transfers used / committed\" present\n"
+        "expect \"Improved SDF edges\" value 1\nclick \"Improved SDF edges\"\n"
         "wait \"Improved SDF edges\" value 0\nclick Maximize\nwait \"Debug overlay\" value 1\n"
         "click Maximize\nwait \"Debug overlay\" value 0\n"
         "drag Resize -48 -42\ndrag \"Title bar\" 90 0\n"
         "click Memory\nwait Memory value 1\n"
         "click \"Stack picker\"\nwait \"Stack picker\" flags open\nclick Frame\nwait \"Stack picker\" value 1\n"
+        "click \"Stack picker\"\nclick Transfers\nwait \"Stack picker\" value 2\n"
+        "wait \"Transfer / transfers\" text \"2.0 MB\"\n"
         "click \"Stack picker\"\nclick Permanent\nwait \"Stack picker\" value 0\nclick Treemap\nwait Size present\n"
         "click UI\nwait UI value 1\nclick \"Tree/Root/Expand\"\nwait Root flags !open\n"
         "wait \"Tree/Files\" absent\nclick \"Tree/Root/Expand\"\nwait \"Tree/Files\" present\n"
@@ -331,6 +338,7 @@ Test(OverlayWindowScript)
     Expect(g_Overlay.splitFraction > 0.52f);
 
     ovlTrackMemoryStackRewind(&permanent, 0);
+    ovlTrackMemoryStackRewind(&transferStack, 0);
     sysFreePages(g_Overlay.frame.memory);
     sysFreePages(g_Overlay.permanent.memory);
     OverlayState empty = {0};

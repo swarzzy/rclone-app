@@ -694,7 +694,7 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
     }
 
     srunEndUpdate(&g_App.runner, &g_App.frame);
-    sysRecordAppStats(&g_App.permanent, &g_App.frame, g_App.ui, &g_App.list);
+    sysRecordAppStats(&g_App.permanent, &g_App.frame, 0, g_App.ui, &g_App.list);
     MemoryStackMark frameStart = {0};
     mmStackRewind(&g_App.frame, frameStart);
     return hasChanged || isScriptRunning || g_App.atlasFillState == AtlasFillState_Baking;

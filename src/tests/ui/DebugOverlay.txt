@@ -3,6 +3,7 @@ expect "Debug overlay" value 0
 expect Stats value 1
 expect FPS present
 expect "Draw calls" present
+expect "Transfers used / committed" absent
 shot build/debug-overlay-stats.png
 click "Improved SDF edges"
 wait "Improved SDF edges" value 0
@@ -24,6 +25,7 @@ wait Memory value 1
 expect Treemap present
 click "Stack picker"
 wait "Stack picker" flags open
+expect Transfers absent
 click Frame
 wait "Stack picker" value 1
 click "Stack picker"
