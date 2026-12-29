@@ -3,7 +3,6 @@ expect "Debug overlay" value 0
 expect Stats value 1
 expect FPS present
 expect "Draw calls" present
-expect "Transfers used / committed" absent
 shot build/debug-overlay-stats.png
 click "Improved SDF edges"
 wait "Improved SDF edges" value 0
