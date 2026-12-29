@@ -307,6 +307,7 @@ Test(OverlayWindowScript)
     transferStack.used = Megabytes(2);
     transferStack.committed = Megabytes(3);
     ovlTrackMemoryStackMark(&transferStack, "Transfer", "transfers", 0);
+    ovlTrackMemoryStackMark(&transferStack, "Transfer", "picked files", Kilobytes(512));
     ovlRecordAppStats(&permanent, &frame, &transferStack, appUi, &g_TestDrawList);
     UiContext* overlay = ovlOpenForUiScript();
     UiScript* script = testCreateScript(
@@ -317,7 +318,7 @@ Test(OverlayWindowScript)
         "click Memory\nwait Memory value 1\n"
         "click \"Stack picker\"\nwait \"Stack picker\" flags open\nclick Frame\nwait \"Stack picker\" value 1\n"
         "click \"Stack picker\"\nclick Transfers\nwait \"Stack picker\" value 2\n"
-        "click Treemap\nwait Size text \"2.0 MB\"\n"
+        "click Treemap\nwait Size text \"1.5 MB\"\n"
         "click \"Stack picker\"\nclick Permanent\nwait \"Stack picker\" value 0\nclick Treemap\nwait Size present\n"
         "click UI\nwait UI value 1\nclick \"Tree/Root/Expand\"\nwait Root flags !open\n"
         "wait \"Tree/Files\" absent\nclick \"Tree/Root/Expand\"\nwait \"Tree/Files\" present\n"
