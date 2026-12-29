@@ -327,6 +327,31 @@ static void remoteSortFiles(RcloneListJob* listing, uptr rootLength)
     }
 }
 
+static b32 remoteIsDirMarker(const RcloneFile* file)
+{
+    return !file->isDir && str32Equals(file->name, Str32Lit(".dir"));
+}
+
+// NOTE: Sorts the listing by path and drops every ".dir", so a folder with nothing else in it counts as empty.
+static void remoteSortLocalFiles(RcloneListJob* listing)
+{
+    u32 fileCount = 0;
+    for (u32 i = 0; i < listing->fileCount; i += 1)
+    {
+        RcloneFile file = listing->files[i];
+        if (!remoteIsDirMarker(&file))
+        {
+            listing->files[fileCount] = file;
+            fileCount += 1;
+        }
+    }
+    listing->fileCount = fileCount;
+    if (fileCount)
+    {
+        qsort(listing->files, fileCount, sizeof(RcloneFile), remoteComparePaths);
+    }
+}
+
 // NOTE: remoteFiles went through remoteSortFiles.
 static b32 remoteIsInS3(const RcloneListJob* remoteFiles, Str32 path)
 {
@@ -337,18 +362,35 @@ static b32 remoteIsInS3(const RcloneListJob* remoteFiles, Str32 path)
     return remoteFiles->fileCount && bsearch(&key, remoteFiles->files, remoteFiles->fileCount, sizeof(RcloneFile), remoteComparePaths);
 }
 
-static b32 remoteIsDirMarkerInS3(MemoryStack* scratch, const RcloneListJob* remoteFiles, Str32 path)
+// NOTE: For bsearch: folder's path ends in "/" and matches every file below it.
+static int remoteCompareFolderToFile(const void* folder, const void* file)
 {
+    Str32 folderPath = ((const RcloneFile*)folder)->path;
+    Str32 filePath = ((const RcloneFile*)file)->path;
+    return str32StartsWith(filePath, folderPath) ? 0 : remoteComparePaths(folder, file);
+}
+
+// NOTE: listing is sorted by path.
+static b32 remoteIsFolderEmpty(MemoryStack* scratch, const RcloneListJob* listing, Str32 path)
+{
+    if (!listing->fileCount)
+    {
+        return 1;
+    }
+
     MemoryStackMark mark = mmStackGetMark(scratch);
 
-    Str32 markerPath = str32Concat(scratch, path, Str32Lit("/.dir"));
-    b32 isInS3 = remoteIsInS3(remoteFiles, markerPath);
+    RcloneFile key =
+    {
+        .path = str32Concat(scratch, path, Str32Lit("/")),
+    };
+    b32 isEmpty = !bsearch(&key, listing->files, listing->fileCount, sizeof(RcloneFile), remoteCompareFolderToFile);
     mmStackRewind(scratch, mark);
-    return isInS3;
+    return isEmpty;
 }
 
 // NOTE: listing's paths start with the folder's own path, rootLength characters, and a "/". remoteFiles is 0 for a
-// listing alone.
+// listing alone; else listing went through remoteSortLocalFiles and remoteFiles through remoteSortFiles.
 static void remoteBuildTree(Scratch scratch, const RcloneListJob* listing, const RcloneListJob* remoteFiles, uptr rootLength,
     RemoteTreeJob* job)
 {
@@ -365,13 +407,13 @@ static void remoteBuildTree(Scratch scratch, const RcloneListJob* listing, const
 
     if (remoteFiles)
     {
-        job->hasDirMarker = remoteIsInS3(remoteFiles, Str32Lit(".dir"));
+        job->needsDirMarker = !listing->fileCount && !remoteFiles->fileCount;
     }
 
     for (u32 i = 0; i < listing->fileCount; i += 1)
     {
         const RcloneFile* listed = &listing->files[i];
-        if (!listed->isDir && str32Equals(listed->name, Str32Lit(".dir")))
+        if (remoteIsDirMarker(listed))
         {
             continue;
         }
@@ -389,9 +431,15 @@ static void remoteBuildTree(Scratch scratch, const RcloneListJob* listing, const
             file.path.size = listed->path.size - rootLength - 1;
         }
 
-        if (remoteFiles)
+        if (remoteFiles && file.isDir)
         {
-            file.isInS3 = file.isDir ? remoteIsDirMarkerInS3(scratch.first, remoteFiles, file.path) : remoteIsInS3(remoteFiles, file.path);
+            b32 isLocalEmpty = remoteIsFolderEmpty(scratch.first, listing, listed->path);
+            b32 isRemoteEmpty = remoteIsFolderEmpty(scratch.first, remoteFiles, file.path);
+            file.needsDirMarker = isLocalEmpty && isRemoteEmpty;
+        }
+        else if (remoteFiles)
+        {
+            file.isInS3 = remoteIsInS3(remoteFiles, file.path);
         }
 
         job->files[job->fileCount] = file;
@@ -452,6 +500,7 @@ static void remoteTakeTreeReply(Scratch scratch, RcloneListJob* rcloneJob, Remot
     if (!job->error.size)
     {
         remoteSortFiles(&remoteFiles, job->remotePath.size);
+        remoteSortLocalFiles(rcloneJob);
         // NOTE: A local listing's paths start with the folder's name.
         uptr nameLength = remoteGetLocalNameLength(job->localPath);
         remoteBuildTree(scratch, rcloneJob, &remoteFiles, nameLength, job);

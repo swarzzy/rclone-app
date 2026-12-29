@@ -29,7 +29,7 @@ MVP: a file browser for encrypted S3 storage. Encryption comes before the folder
    - Rename files and folders. S3 has no rename: server-side copy plus delete, for every file in a renamed folder.
    - List basics: multi-select, sorting by name, size and date, refresh, keyboard shortcuts.
 4. **Folders**
-   - Done (#133): upload and download a folder with its subfolders, one transfer per file; uploads put a `.dir` in each.
+   - Done (#133): upload and download a folder with its subfolders, one transfer per file; uploads put a `.dir` in the empty ones.
    - Done: uploading a folder again sends only new and changed files, and asks about the changed ones.
    - Changed files are found by size and modified time. That should work on rclone's crypt remotes too (from its source, not tested).
    - Done (#142): drop files and folders from Explorer to upload.

@@ -16,8 +16,7 @@ wait old.txt present
 dialog "remotes-test.ini"
 click Upload...
 wait "1 of 128 transfer slots" present
-expect "Couldn't queue the folder's .dir. Couldn't open the transfer files." present
-wait "Couldn't queue the folder's .dir. Couldn't update the transfer files." present 5
+wait "Couldn't update the transfer files." present 5
 expect "0 of 128 transfer slots" present
 # The upload lists its folder again.
 wait old.txt present
@@ -28,11 +27,17 @@ click Download...
 wait "1 of 128 transfer slots" present
 expect "Couldn't update the transfer files." present
 wait "0 of 128 transfer slots" present 5
+# The file for a .dir is written before a folder is read.
+dialog "downloads"
+click "Upload folder..."
+wait "Couldn't write the .dir file to upload. Couldn't update the transfer files." present
+expect "0 of 128 transfer slots" present
 # The fake server gives an object its file's date as the upload time. 1970 counts as none, so looking epoch.txt up fails:
 # nothing of that pick is queued.
 dialog "epoch.txt"
 click Upload...
 wait "1 of 128 transfer slots" present
+expect "Couldn't update the transfer files." present
 wait "0 of 128 transfer slots" present 5
 wait epoch.txt present 5
 dialog "missing.txt\nepoch.txt"
