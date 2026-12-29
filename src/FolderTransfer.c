@@ -57,7 +57,6 @@ static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, M
             RemoteVersion noVersion = {0};
             b32 isQueued = tdbAppendPending(db, scratch, folder->direction, folder->existing, noVersion, folder->remoteName,
                 remotePath, localPath, file->size, 0);
-            result->queuedCount += isQueued != 0;
             result->failedCount += !isQueued;
         }
         else if (isAllowed)
@@ -75,15 +74,15 @@ static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, M
     }
 }
 
-// NOTE: Moves the files to upload to the front of the job's.
+// NOTE: Moves the files to upload, and the folders that need a ".dir", to the front of the job's files.
 static void folderKeepUploads(const FolderTransfer* folder, FolderTransferResult* result)
 {
-    result->isDirMarkerMissing = !folder->job.hasDirMarker;
+    result->needsDirMarker = folder->job.needsDirMarker;
     result->files = folder->job.files;
     for (u32 i = 0; i < folder->job.fileCount; i += 1)
     {
         RemoteTreeFile file = folder->job.files[i];
-        if (!file.isDir || !file.isInS3)
+        if (!file.isDir || file.needsDirMarker)
         {
             result->files[result->fileCount] = file;
             result->fileCount += 1;

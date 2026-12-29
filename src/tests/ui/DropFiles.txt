@@ -20,15 +20,15 @@ wait "14 of 128 transfer slots" present 5
 wait "0 of 128 transfer slots" present 30
 click drop
 wait old.txt present
-# One file. The folder gets its .dir with it.
+# One file.
 drop "dropped/tree/a.txt"
-wait "2 of 128 transfer slots" present 5
+wait "1 of 128 transfer slots" present 5
 wait a.txt present 10
 expect "2 entries" present
-# One folder.
+# One folder: a.txt, and a .dir for each of the two empty folders.
 drop "dropped/tree"
 wait "Reading folder/Cancel" present
-wait "4 of 128 transfer slots" present 5
+wait "3 of 128 transfer slots" present 5
 wait tree present 10
 click tree
 wait empty present
@@ -37,7 +37,7 @@ click empty
 wait "0 entries" present
 # A file and two folders at once.
 drop "dropped/batch\ndropped/tree/a.txt\ndropped/tree"
-wait "18 of 128 transfer slots" present 5
+wait "16 of 128 transfer slots" present 5
 wait "0 of 128 transfer slots" present 90
 wait "3 entries" present 5
 expect a.txt present
@@ -81,6 +81,13 @@ frames 60
 expect "Checking files/Cancel" absent
 expect "0 of 128 transfer slots" present
 expect file1.txt absent
+# An empty folder by itself: only its .dir goes.
+drop "dropped/tree/empty"
+wait "1 of 128 transfer slots" present 5
+wait empty present 10
+expect "4 entries" present
+click empty
+wait "0 entries" present
 click "Edit remote"
 wait "Remote setup/Delete remote" present
 click "Remote setup/Delete remote"

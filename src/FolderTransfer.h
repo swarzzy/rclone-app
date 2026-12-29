@@ -28,11 +28,10 @@ typedef struct FolderTransferResult
 {
     b32 isFinished; // NOTE: Once.
     Str32 error; // NOTE: When reading it failed: the backend's error, on scratch.second.
-    // NOTE: Uploads, on scratch.second. path is from the folder. A folder is there only when S3 has no ".dir" for it.
+    // NOTE: Uploads, on scratch.second. path is from the folder. A folder is there only when it needs a ".dir".
     RemoteTreeFile* files;
     u32 fileCount;
-    b32 isDirMarkerMissing; // NOTE: Uploads: S3 has no ".dir" for the folder itself.
-    u32 queuedCount; // NOTE: Downloads.
+    b32 needsDirMarker; // NOTE: Uploads: the folder itself needs a ".dir".
     u32 failedCount; // NOTE: Downloads that couldn't be queued and folders that couldn't be made.
 } FolderTransferResult;
 

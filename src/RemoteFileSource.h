@@ -12,8 +12,8 @@
 //     RemoteListDirResult result = remotePollListDir(&remote);
 //     if (result.isFinished && !result.error.size) { use result.listing; }
 //
-// A path starts with the bucket; the empty path lists the buckets. Listings hide ".dir", the zero-byte object every
-// folder holds so it stays when empty. A new start or a cancel stops the running listing, and its result never comes.
+// A path starts with the bucket; the empty path lists the buckets. Listings hide ".dir", the zero-byte object
+// that keeps an empty folder. A new start or a cancel stops the running listing, and its result never comes.
 //
 // Transfers, on any connection. A job is a plain struct of the caller's, polled until it finished, at least every 30
 // seconds:
@@ -166,7 +166,8 @@ typedef struct RemoteTreeFile
     b32 isDir;
     uptr size; // NOTE: Bytes; 0 for a folder.
     i64 modifiedTime100ns; // NOTE: Comparisons: the local file's, Unix time in 100 ns.
-    b32 isInS3; // NOTE: Comparisons: S3 has a file at path, the same or not. For a folder: its ".dir".
+    b32 isInS3; // NOTE: Comparisons: S3 has a file at path, the same or not. 0 for a folder.
+    b32 needsDirMarker; // NOTE: Comparisons: a folder with nothing in it, here or in S3: only a ".dir" can keep it there.
 } RemoteTreeFile;
 
 // A whole folder being read. Zeroed is not started. Keep it unchanged between polls.
@@ -175,9 +176,9 @@ typedef struct RemoteTreeJob
     i64 id; // NOTE: The backend's. 0 when nothing runs.
     b32 isFinished;
     Str32 error; // NOTE: When it failed: the backend's error text, on scratch.second. There are no files then.
-    RemoteTreeFile* files; // NOTE: Once finished, on scratch.second: folders first. ".dir" is hidden.
+    RemoteTreeFile* files; // NOTE: Once finished, on scratch.second: folders first, comparisons by path. ".dir" is hidden.
     u32 fileCount;
-    b32 hasDirMarker; // NOTE: Comparisons: S3 has a ".dir" for the folder itself.
+    b32 needsDirMarker; // NOTE: Comparisons: the same for the folder itself.
     Str32 localPath; // NOTE: Comparisons. The caller's text, like remotePath: valid until the job finished.
     Str32 remotePath;
     i64 remoteListId; // NOTE: Comparisons: the backend's finished listing of the folder in S3.

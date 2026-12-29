@@ -37,13 +37,13 @@ wait "3 of 128 transfer slots" present
 wait "0 of 128 transfer slots" present 15
 expect "Couldn't queue every file." absent
 expect-file folders/tree/sub/remotes-test.ini "[Fake]\nendpoint=http://127.0.0.1:8093\nregion=\naccess_key_id=\nsecret=\nbucket=transfer-bucket\n"
-# Back up under drop: every folder gets its .dir, drop too, so the empty one arrives.
+# Back up under drop: only the empty folder gets a .dir, so it arrives too.
 click drop
 wait old.txt present
 dialog "folders/tree"
 click "Upload folder..."
 wait "Reading folder/Cancel" present
-wait "6 of 128 transfer slots" present
+wait "3 of 128 transfer slots" present
 wait tree present 15
 click tree
 wait empty present
@@ -70,8 +70,8 @@ expect "0 of 128 transfer slots" present
 click Transfers...
 wait "Transfers/Done" present
 click "Transfers/Done"
-wait "Transfer list/.dir[3]" present
-expect "Transfer list/.dir[4]" absent
+wait "Transfer list/.dir" present
+expect "Transfer list/.dir[1]" absent
 click "Transfers/Close"
 wait "Transfers/Close" absent
 # Onto the folder it came from: a.txt there has no modified time (another program uploaded it), so it asks.
