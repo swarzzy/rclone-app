@@ -95,10 +95,13 @@ wait "Delete files/Deleting 0 of 200" absent 20
 shot build/delete-progress.png
 click "Delete files/Cancel"
 wait "Delete files/Cancel" absent 20
+# The old list stays until the stopped deletes end. After loading the list is back at the top.
+wait Loading... present
 wait Loading... absent
 expect "200 entries" absent
 expect "0 entries" absent
-expect file99.txt present
+scroll Files -300
+wait file99.txt present
 scroll Files 300
 wait .. present
 click ..
