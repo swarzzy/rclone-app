@@ -1658,10 +1658,11 @@ static b32 uiFieldInsert(UiFocusedField* field, UiTextBuffer* text, Str8 src, b3
     uptr srcEnd = 0;
     while (srcEnd < src.size)
     {
-        uptr nextCharStart = utf8GetNextCharStart(src, srcEnd);
         // NOTE: Only characters of one byte are refused.
+        uptr nextCharStart = srcEnd + 1;
         if (uiFieldIsCharAllowed(src.data[srcEnd], isMultiline))
         {
+            nextCharStart = utf8GetNextCharStart(src, srcEnd);
             uptr charSize = nextCharStart - srcEnd;
             if (insertedSize + charSize > roomSize)
             {
