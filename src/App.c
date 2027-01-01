@@ -14,19 +14,6 @@
 
 #include <string.h>
 
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Weverything"
-#else
-#pragma warning(push, 0)
-#endif
-#include <stb/stb_sprintf.h>
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#else
-#pragma warning(pop)
-#endif
-
 // NOTE: The real app browses the selected remote through the file index. Transfers live in TransferUi.c. The UI
 // framework's test screen lives in Playground.c.
 
@@ -58,7 +45,7 @@
 #define APP_DELETE_SHOWN_NAME_COUNT 3
 
 #define APP_MAX_REMOTES 16
-#define APP_REMOTE_FIELD_CAPACITY 256
+#define APP_REMOTE_FIELD_CAPACITY Kilobytes(1)
 
 typedef enum AppRemoteField
 {
@@ -73,8 +60,8 @@ typedef enum AppRemoteField
 
 typedef struct AppRemote
 {
-    u32 fields[AppRemoteField_Count][APP_REMOTE_FIELD_CAPACITY];
-    uptr lengths[AppRemoteField_Count];
+    u8 fields[AppRemoteField_Count][APP_REMOTE_FIELD_CAPACITY];
+    uptr sizes[AppRemoteField_Count];
 } AppRemote;
 
 static const char* const g_RemoteKeys[AppRemoteField_Count] =
@@ -116,7 +103,7 @@ typedef struct AppState
     UiScroll remoteFormScroll;
     b32 isRemoteSetupShown;
     b32 isSecretShown;
-    Str32 remoteError;
+    Str8 remoteError;
 
     RemoteFileSource remoteFileSource;
     FileIndex fileIndex;
@@ -135,7 +122,7 @@ static AppState g_App;
 
 // NOTE: UTC, "YYYY-MM-DD HH:MM". The date is Howard Hinnant's days_from_civil inverse: years start on March 1, so the
 // leap day ends a year.
-static Str32 appFormatModifiedTime(i64 unixTime)
+static Str8 appFormatModifiedTime(i64 unixTime)
 {
     static const i64 SECONDS_PER_DAY = 86400;
     static const i64 SECONDS_PER_HOUR = 3600;
@@ -163,14 +150,12 @@ static Str32 appFormatModifiedTime(i64 unixTime)
 
     i64 hour = secondOfDay / SECONDS_PER_HOUR;
     i64 minute = secondOfDay % SECONDS_PER_HOUR / SECONDS_PER_MINUTE;
-    char text[32];
-    i32 length = stbsp_snprintf(text, sizeof(text), "%04lld-%02lld-%02lld %02lld:%02lld", (long long)year, (long long)month,
-        (long long)day, (long long)hour, (long long)minute);
-    return appConvertAsciiToStr32(&g_App.frame, text, length);
+    return str8Format(&g_App.frame, "%04lld-%02lld-%02lld %02lld:%02lld", (long long)year, (long long)month, (long long)day,
+        (long long)hour, (long long)minute);
 }
 
 // NOTE: "JPG File" for "a.jpg", as Explorer's Type column shows it; "File" with no extension.
-static Str32 appGetFileType(Str32 name)
+static Str8 appGetFileType(Str8 name)
 {
     uptr dotIndex = name.size;
     while (dotIndex && name.data[dotIndex - 1] != '.')
@@ -179,15 +164,15 @@ static Str32 appGetFileType(Str32 name)
     }
     if (dotIndex <= 1 || dotIndex == name.size)
     {
-        return Str32Lit("File");
+        return Str8Lit("File");
     }
-    Str32 extension =
+    Str8 extension =
     {
         .data = name.data + dotIndex,
         .size = name.size - dotIndex,
     };
 
-    Str32 type = str32Concat(&g_App.frame, extension, Str32Lit(" File"));
+    Str8 type = str8Concat(&g_App.frame, extension, Str8Lit(" File"));
     for (uptr i = 0; i < extension.size && type.data; i += 1)
     {
         if (type.data[i] >= 'a' && type.data[i] <= 'z')
@@ -200,7 +185,7 @@ static Str32 appGetFileType(Str32 name)
 }
 
 // NOTE: The column the list is sorted by gets an arrow.
-static Str32 appGetSortLabel(Str32 label, FileIndexSortKey sortKey)
+static Str8 appGetSortLabel(Str8 label, FileIndexSortKey sortKey)
 {
     FileIndex* index = &g_App.fileIndex;
     if (index->sortKey != sortKey)
@@ -208,7 +193,7 @@ static Str32 appGetSortLabel(Str32 label, FileIndexSortKey sortKey)
         return label;
     }
     // NOTE: ASCII: the font has no triangles.
-    return str32Concat(&g_App.frame, label, index->isSortDescending ? Str32Lit(" v") : Str32Lit(" ^"));
+    return str8Concat(&g_App.frame, label, index->isSortDescending ? Str8Lit(" v") : Str8Lit(" ^"));
 }
 
 // NOTE: The name column takes what the fixed columns leave.
@@ -224,7 +209,7 @@ static void appDrawColumnHeader(UiContext* ui)
     FileIndex* index = &g_App.fileIndex;
     FileIndexSortKey clickedSortKey = FileIndexSortKey_Count;
     uiBeginRow(ui);
-    Str32 nameLabel = appGetSortLabel(Str32Lit("Name"), FileIndexSortKey_Name);
+    Str8 nameLabel = appGetSortLabel(Str8Lit("Name"), FileIndexSortKey_Name);
     f32 nameWidth = appGetNameWidth(ui);
     b32 isNameClicked = uiButton(ui, nameLabel, nameWidth);
     if (isNameClicked)
@@ -232,7 +217,7 @@ static void appDrawColumnHeader(UiContext* ui)
         clickedSortKey = FileIndexSortKey_Name;
     }
 
-    Str32 modifiedLabel = appGetSortLabel(Str32Lit("Date modified"), FileIndexSortKey_Modified);
+    Str8 modifiedLabel = appGetSortLabel(Str8Lit("Date modified"), FileIndexSortKey_Modified);
     b32 isModifiedClicked = uiButton(ui, modifiedLabel, APP_MODIFIED_WIDTH);
     if (isModifiedClicked)
     {
@@ -240,9 +225,9 @@ static void appDrawColumnHeader(UiContext* ui)
     }
 
     // NOTE: Drawn as a header cell, but there is no sort by type.
-    uiDisabledButton(ui, Str32Lit("Type"), APP_TYPE_WIDTH);
+    uiDisabledButton(ui, Str8Lit("Type"), APP_TYPE_WIDTH);
 
-    Str32 sizeLabel = appGetSortLabel(Str32Lit("Size"), FileIndexSortKey_Size);
+    Str8 sizeLabel = appGetSortLabel(Str8Lit("Size"), FileIndexSortKey_Size);
     b32 isSizeClicked = uiButton(ui, sizeLabel, APP_SIZE_WIDTH);
     if (isSizeClicked)
     {
@@ -292,10 +277,10 @@ static void appSelectEntry(const SysInput* input, u32 clickedIndex)
     }
 }
 
-static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetDirPath, b32* shouldNavigate)
+static void appDrawFileRows(UiContext* ui, const SysInput* input, Str8* targetDirPath, b32* shouldNavigate)
 {
     FileIndex* index = &g_App.fileIndex;
-    u32 parentRowCount = index->dirPath.size > index->rootPathLength;
+    u32 parentRowCount = index->dirPath.size > index->rootPathSize;
     u32 rowCount = index->entryCount + parentRowCount;
     UiList list = uiBeginList(ui, rowCount, APP_ROW_HEIGHT);
     b32 isCtrlDown = sysGetKeyDown(input, Key_Ctrl);
@@ -306,8 +291,8 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
         // NOTE: Rows are "..", then the entries: directories first.
         b32 isParentRow = i < parentRowCount;
         FileIndexEntry* entry = isParentRow ? 0 : &index->entries[i - parentRowCount];
-        Str32 entryPath = entry ? fiGetEntryPath(index, entry) : Str32Lit("");
-        Str32 name = entry ? appGetLastPathPart(entryPath) : Str32Lit("..");
+        Str8 entryPath = entry ? fiGetEntryPath(index, entry) : Str8Lit("");
+        Str8 name = entry ? appGetLastPathPart(entryPath) : Str8Lit("..");
 
         uiPushIndex(ui, i);
         b32 isClicked = uiBeginItem(ui, name, APP_ROW_HEIGHT, entry && entry->isSelected);
@@ -315,7 +300,7 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
         {
             if (isParentRow)
             {
-                *targetDirPath = str32GetParentPath(index->dirPath);
+                *targetDirPath = str8GetParentPath(index->dirPath);
                 *shouldNavigate = 1;
             }
             else if (entry->isDir && !isSelecting)
@@ -336,22 +321,22 @@ static void appDrawFileRows(UiContext* ui, const SysInput* input, Str32* targetD
             .size = APP_ICON_SIZE,
             .color = isFile ? APP_FILE_COLOR : APP_FOLDER_COLOR,
         };
-        uiIcon(ui, Str32Lit("Icon"), icon);
+        uiIcon(ui, Str8Lit("Icon"), icon);
 
         f32 nameWidth = fMax(appGetNameWidth(ui), 1.0f);
         appDrawCell(ui, g_App.font, 0, name, TextAlign_Left, nameWidth, APP_ROW_HEIGHT);
 
-        Str32 modifiedTimeText = isFile ? appFormatModifiedTime(entry->modifiedTimeSeconds) : Str32Lit("");
+        Str8 modifiedTimeText = isFile ? appFormatModifiedTime(entry->modifiedTimeSeconds) : Str8Lit("");
         appDrawCell(ui, g_App.font, 1, modifiedTimeText, TextAlign_Left, APP_MODIFIED_WIDTH, APP_ROW_HEIGHT);
 
-        Str32 type = Str32Lit("");
+        Str8 type = Str8Lit("");
         if (entry)
         {
-            type = isFile ? appGetFileType(name) : Str32Lit("File folder");
+            type = isFile ? appGetFileType(name) : Str8Lit("File folder");
         }
         appDrawCell(ui, g_App.font, 2, type, TextAlign_Left, APP_TYPE_WIDTH, APP_ROW_HEIGHT);
 
-        Str32 sizeText = isFile ? appFormatSize(&g_App.frame, entry->size) : Str32Lit("");
+        Str8 sizeText = isFile ? appFormatSize(&g_App.frame, entry->size) : Str8Lit("");
         appDrawCell(ui, g_App.font, 3, sizeText, TextAlign_Right, APP_SIZE_WIDTH, APP_ROW_HEIGHT);
 
         uiEndItem(ui);
@@ -369,7 +354,7 @@ static b32 appCanUpload(void)
 
 // NOTE: Explorer-style: the path, column headers, the rows, and a status line at the bottom. A failed listing shows
 // its error in place of the rows; ".." still works, as it does while a listing loads.
-static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetDirPath, b32* shouldNavigate, b32* shouldEditRemote,
+static void appDrawFileList(UiContext* ui, const SysInput* input, Str8* targetDirPath, b32* shouldNavigate, b32* shouldEditRemote,
     b32* shouldUpload, b32* shouldUploadFolder, b32* shouldDownload)
 {
     FileIndex* index = &g_App.fileIndex;
@@ -384,7 +369,7 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
     }
 
     uiBeginRow(ui);
-    b32 isRefreshClicked = uiButton(ui, Str32Lit("Refresh"), APP_BUTTON_WIDTH);
+    b32 isRefreshClicked = uiButton(ui, Str8Lit("Refresh"), APP_BUTTON_WIDTH);
     if (isRefreshClicked)
     {
         *targetDirPath = index->dirPath;
@@ -394,28 +379,28 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
     b32 canUpload = appCanUpload();
     if (canUpload)
     {
-        *shouldUpload = uiButton(ui, Str32Lit("Upload..."), APP_UPLOAD_BUTTON_WIDTH);
-        *shouldUploadFolder = uiButton(ui, Str32Lit("Upload folder..."), APP_UPLOAD_FOLDER_BUTTON_WIDTH);
+        *shouldUpload = uiButton(ui, Str8Lit("Upload..."), APP_UPLOAD_BUTTON_WIDTH);
+        *shouldUploadFolder = uiButton(ui, Str8Lit("Upload folder..."), APP_UPLOAD_FOLDER_BUTTON_WIDTH);
     }
     else
     {
-        uiDisabledButton(ui, Str32Lit("Upload..."), APP_UPLOAD_BUTTON_WIDTH);
-        uiDisabledButton(ui, Str32Lit("Upload folder..."), APP_UPLOAD_FOLDER_BUTTON_WIDTH);
+        uiDisabledButton(ui, Str8Lit("Upload..."), APP_UPLOAD_BUTTON_WIDTH);
+        uiDisabledButton(ui, Str8Lit("Upload folder..."), APP_UPLOAD_FOLDER_BUTTON_WIDTH);
     }
 
     if (selectedCount)
     {
-        *shouldDownload = uiButton(ui, Str32Lit("Download..."), APP_WIDE_BUTTON_WIDTH);
+        *shouldDownload = uiButton(ui, Str8Lit("Download..."), APP_WIDE_BUTTON_WIDTH);
     }
     else
     {
-        uiDisabledButton(ui, Str32Lit("Download..."), APP_WIDE_BUTTON_WIDTH);
+        uiDisabledButton(ui, Str8Lit("Download..."), APP_WIDE_BUTTON_WIDTH);
     }
 
     // NOTE: The bucket list has an empty path: the app never deletes a bucket.
     if (selectedCount && index->dirPath.size)
     {
-        b32 isDeleteClicked = uiButton(ui, Str32Lit("Delete"), APP_BUTTON_WIDTH);
+        b32 isDeleteClicked = uiButton(ui, Str8Lit("Delete"), APP_BUTTON_WIDTH);
         if (isDeleteClicked)
         {
             g_App.isDeleteConfirmationShown = 1;
@@ -423,34 +408,34 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
     }
     else
     {
-        uiDisabledButton(ui, Str32Lit("Delete"), APP_BUTTON_WIDTH);
+        uiDisabledButton(ui, Str8Lit("Delete"), APP_BUTTON_WIDTH);
     }
 
     uiEndRow(ui);
-    Str32 path = str32Concat(&g_App.frame, Str32Lit("s3:"), index->dirPath);
+    Str8 path = str8Concat(&g_App.frame, Str8Lit("s3:"), index->dirPath);
     appDrawMessage(ui, g_App.font, path, APP_TEXT_COLOR);
     appDrawColumnHeader(ui);
 
     // NOTE: The status line, then the transfers bar.
     f32 statusHeight = APP_ROW_HEIGHT + APP_BUTTON_HEIGHT + 2.0f * UI_SPACING;
     f32 listHeight = fMax(uiGetRemainingLayoutHeight(ui) - statusHeight, APP_ROW_HEIGHT);
-    uiBeginScroll(ui, Str32Lit("Files"), &g_App.fileListScroll, 0, listHeight, APP_FILE_LIST_PADDING);
+    uiBeginScroll(ui, Str8Lit("Files"), &g_App.fileListScroll, 0, listHeight, APP_FILE_LIST_PADDING);
     appDrawFileRows(ui, input, targetDirPath, shouldNavigate);
     if (index->error.size)
     {
-        Str32 errorTitle = str32Concat(&g_App.frame, Str32Lit("Couldn't list "), path);
+        Str8 errorTitle = str8Concat(&g_App.frame, Str8Lit("Couldn't list "), path);
         appDrawMessage(ui, g_App.font, errorTitle, APP_ERROR_COLOR);
         appDrawMessage(ui, g_App.font, index->error, APP_TEXT_COLOR);
 
         uiBeginRow(ui);
-        b32 isRetryClicked = uiButton(ui, Str32Lit("Retry"), APP_BUTTON_WIDTH);
+        b32 isRetryClicked = uiButton(ui, Str8Lit("Retry"), APP_BUTTON_WIDTH);
         if (isRetryClicked)
         {
             *targetDirPath = index->dirPath;
             *shouldNavigate = 1;
         }
 
-        b32 isEditClicked = uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH);
+        b32 isEditClicked = uiButton(ui, Str8Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH);
         if (isEditClicked)
         {
             *shouldEditRemote = 1;
@@ -459,60 +444,55 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
     }
     uiEndScroll(ui);
 
-    Str32 status = {0};
+    Str8 status = {0};
     u32 statusColor = APP_TEXT_COLOR;
-    char text[96];
     if (index->isLoading)
     {
-        status = Str32Lit("Loading...");
+        status = Str8Lit("Loading...");
     }
     else if (index->error.size)
     {
-        status = Str32Lit("Listing failed");
+        status = Str8Lit("Listing failed");
         statusColor = APP_ERROR_COLOR;
     }
     else if (index->entryCount < index->dirEntryCount)
     {
-        i32 length = stbsp_snprintf(text, sizeof(text), "Showing %u of %u entries", index->entryCount, index->dirEntryCount);
-        status = appConvertAsciiToStr32(&g_App.frame, text, length);
+        status = str8Format(&g_App.frame, "Showing %u of %u entries", index->entryCount, index->dirEntryCount);
     }
     else
     {
-        i32 length = stbsp_snprintf(text, sizeof(text), index->entryCount == 1 ? "%u entry" : "%u entries", index->entryCount);
-        status = appConvertAsciiToStr32(&g_App.frame, text, length);
+        status = str8Format(&g_App.frame, index->entryCount == 1 ? "%u entry" : "%u entries", index->entryCount);
     }
 
     // NOTE: A folder's size isn't known.
     if (selectedCount && isFolderSelected)
     {
-        i32 length = stbsp_snprintf(text, sizeof(text), "%u selected - ", selectedCount);
-        Str32 selected = appConvertAsciiToStr32(&g_App.frame, text, length);
-        status = str32Concat(&g_App.frame, selected, status);
+        Str8 selected = str8Format(&g_App.frame, "%u selected - ", selectedCount);
+        status = str8Concat(&g_App.frame, selected, status);
     }
     else if (selectedCount)
     {
-        i32 length = stbsp_snprintf(text, sizeof(text), "%u selected (", selectedCount);
-        Str32 countText = appConvertAsciiToStr32(&g_App.frame, text, length);
-        Str32 sizeText = appFormatSize(&g_App.frame, selectedSize);
-        Str32 selected = str32Concat(&g_App.frame, countText, sizeText);
-        selected = str32Concat(&g_App.frame, selected, Str32Lit(") - "));
-        status = str32Concat(&g_App.frame, selected, status);
+        Str8 countText = str8Format(&g_App.frame, "%u selected (", selectedCount);
+        Str8 sizeText = appFormatSize(&g_App.frame, selectedSize);
+        Str8 selected = str8Concat(&g_App.frame, countText, sizeText);
+        selected = str8Concat(&g_App.frame, selected, Str8Lit(") - "));
+        status = str8Concat(&g_App.frame, selected, status);
     }
 
     appDrawRowText(ui, g_App.font, status, TextAlign_Left, 0, APP_ROW_HEIGHT, statusColor);
 }
 
-static Str32 appGetRemoteField(AppRemote* remote, AppRemoteField field)
+static Str8 appGetRemoteField(AppRemote* remote, AppRemoteField field)
 {
-    Str32 value =
+    Str8 value =
     {
         .data = remote->fields[field],
-        .size = remote->lengths[field],
+        .size = remote->sizes[field],
     };
     return value;
 }
 
-static b32 appHasFieldText(Str32 value)
+static b32 appHasFieldText(Str8 value)
 {
     for (uptr i = 0; i < value.size; i += 1)
     {
@@ -524,7 +504,7 @@ static b32 appHasFieldText(Str32 value)
     return 0;
 }
 
-static b32 appIsValidRemoteName(Str32 name)
+static b32 appIsValidRemoteName(Str8 name)
 {
     if (!appHasFieldText(name) || name.size > TDB_REMOTE_NAME_SIZE)
     {
@@ -540,12 +520,12 @@ static b32 appIsValidRemoteName(Str32 name)
     return 1;
 }
 
-static u32 appFindRemote(Str32 name)
+static u32 appFindRemote(Str8 name)
 {
     for (u32 index = 0; index < g_App.remoteCount; index += 1)
     {
-        Str32 remoteName = appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name);
-        if (str32Equals(name, remoteName))
+        Str8 remoteName = appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name);
+        if (str8Equals(name, remoteName))
         {
             return index;
         }
@@ -553,31 +533,15 @@ static u32 appFindRemote(Str32 name)
     return g_App.remoteCount;
 }
 
-static b32 appReadRemoteField(MemoryStack* scratch, Str8 bytes, uptr capacity, Str32* text)
+// NOTE: Nothing in it would change when the field is shown and written back.
+static b32 appIsValidRemoteField(Str8 value, uptr capacity)
 {
-    if (!bytes.size)
+    if (!value.size)
     {
         return 1;
     }
-    if (bytes.size > capacity * UTF8_MAX_BYTES || memchr(bytes.data, 0, bytes.size) ||
-        memchr(bytes.data, '\r', bytes.size))
-    {
-        return 0;
-    }
-
-    Str32 decoded = utf8ToStr32(scratch, bytes);
-    if (!decoded.data || decoded.size > capacity)
-    {
-        return 0;
-    }
-    // NOTE: The decoder replaces malformed UTF-8. Never write those replacements back over the source.
-    Str8 encoded = utf8FromStr32(scratch, decoded);
-    if (encoded.size != bytes.size || memcmp(encoded.data, bytes.data, bytes.size) != 0)
-    {
-        return 0;
-    }
-    *text = decoded;
-    return 1;
+    return value.size <= capacity && !memchr(value.data, 0, value.size) && !memchr(value.data, '\r', value.size) &&
+        utf8IsValid(value);
 }
 
 static b32 appIsProtectedField(u32 field)
@@ -610,16 +574,16 @@ static void appLoadRemoteSettings(void)
             {
                 remote = 0;
                 fieldsSeen = 0;
-                Str32 name = {0};
-                b32 isNameValid = appReadRemoteField(scratch, entry.value, TDB_REMOTE_NAME_SIZE, &name) && appIsValidRemoteName(name);
+                Str8 name = entry.value;
+                b32 isNameValid = appIsValidRemoteName(name);
                 hasInvalidName |= !isNameValid;
                 u32 existingIndex = appFindRemote(name);
                 if (isNameValid && g_App.remoteCount < APP_MAX_REMOTES && existingIndex == g_App.remoteCount)
                 {
                     remote = &g_App.remotes[g_App.remoteCount];
                     g_App.remoteCount += 1;
-                    memcpy(remote->fields[AppRemoteField_Name], name.data, name.size * sizeof(u32));
-                    remote->lengths[AppRemoteField_Name] = name.size;
+                    memcpy(remote->fields[AppRemoteField_Name], name.data, name.size);
+                    remote->sizes[AppRemoteField_Name] = name.size;
                 }
                 else
                 {
@@ -641,17 +605,16 @@ static void appLoadRemoteSettings(void)
                     hasLostKey |= !sysUnprotectText(scratch, entry.value, &value);
                 }
 
-                Str32 text = {0};
                 u32 fieldBit = 1u << field;
                 b32 canReadField = remote && field < AppRemoteField_Count && !(fieldsSeen & fieldBit);
-                b32 isFieldRead = canReadField && appReadRemoteField(scratch, value, APP_REMOTE_FIELD_CAPACITY, &text);
+                b32 isFieldRead = canReadField && appIsValidRemoteField(value, APP_REMOTE_FIELD_CAPACITY);
                 if (isFieldRead)
                 {
-                    if (text.size)
+                    if (value.size)
                     {
-                        memcpy(remote->fields[field], text.data, text.size * sizeof(u32));
+                        memcpy(remote->fields[field], value.data, value.size);
                     }
-                    remote->lengths[field] = text.size;
+                    remote->sizes[field] = value.size;
                     fieldsSeen |= fieldBit;
                 }
                 else
@@ -665,11 +628,11 @@ static void appLoadRemoteSettings(void)
 
         if (hasInvalidName)
         {
-            g_App.remoteError = Str32Lit("remotes.ini has a remote that wasn't loaded: its name must be 1 to 16 ASCII characters, no brackets.");
+            g_App.remoteError = Str8Lit("remotes.ini has a remote that wasn't loaded: its name must be 1 to 16 ASCII characters, no brackets.");
         }
         else if (hasLostKey)
         {
-            g_App.remoteError = Str32Lit("Couldn't decrypt some saved keys. Edit the remote and enter them again.");
+            g_App.remoteError = Str8Lit("Couldn't decrypt some saved keys. Edit the remote and enter them again.");
         }
     }
     else
@@ -702,13 +665,12 @@ static void appLoadRemoteSettings(void)
             }
             else
             {
-                Str32 name = {0};
                 // NOTE: Any length: a name that is no longer allowed is just not found.
                 b32 isSelectionRead = isAppSection && !hasSelection && iniEquals(entry.key, "selected") &&
-                    appReadRemoteField(scratch, entry.value, APP_REMOTE_FIELD_CAPACITY, &name);
+                    appIsValidRemoteField(entry.value, APP_REMOTE_FIELD_CAPACITY);
                 if (isSelectionRead)
                 {
-                    u32 index = appFindRemote(name);
+                    u32 index = appFindRemote(entry.value);
                     g_App.selectedRemote = index < g_App.remoteCount ? index : 0;
                     hasSelection = 1;
                 }
@@ -739,7 +701,7 @@ static b32 appWriteRemotes(u32 editedIndex, AppRemote* replacement)
     MemoryStack* scratch = &g_App.frame;
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "remote settings output");
     // NOTE: Base64 takes 4 bytes for every 3. The 32 are for the key name.
-    uptr fieldSize = (APP_REMOTE_FIELD_CAPACITY * UTF8_MAX_BYTES + APP_PROTECTION_OVERHEAD) * 4 / 3 + 32;
+    uptr fieldSize = (APP_REMOTE_FIELD_CAPACITY + APP_PROTECTION_OVERHEAD) * 4 / 3 + 32;
     IniWriter writer =
     {
         .capacity = APP_MAX_REMOTES * AppRemoteField_Count * fieldSize,
@@ -755,8 +717,7 @@ static b32 appWriteRemotes(u32 editedIndex, AppRemote* replacement)
         {
             continue;
         }
-        Str32 nameText = appGetRemoteField(remote, AppRemoteField_Name);
-        Str8 name = utf8FromStr32(scratch, nameText);
+        Str8 name = appGetRemoteField(remote, AppRemoteField_Name);
         isWritten = iniWriteSection(&writer, name);
         for (u32 field = AppRemoteField_Endpoint; isWritten && field < AppRemoteField_Count; field += 1)
         {
@@ -766,10 +727,8 @@ static b32 appWriteRemotes(u32 editedIndex, AppRemote* replacement)
                 .data = (u8*)key,
                 .size = strlen(key),
             };
-            Str32 text = appGetRemoteField(remote, field);
-            Str8 value = utf8FromStr32(scratch, text);
-            isWritten = !text.size || value.data;
-            if (isWritten && appIsProtectedField(field) && value.size)
+            Str8 value = appGetRemoteField(remote, field);
+            if (appIsProtectedField(field) && value.size)
             {
                 Str8 protectedText = {0};
                 isWritten = sysProtectText(scratch, value, &protectedText);
@@ -797,21 +756,20 @@ static b32 appWriteSelectedRemote(u32 index)
     }
     MemoryStack* scratch = &g_App.frame;
     MemoryStackMark mark = mmStackGetMark(scratch);
-    Str32 name = {0};
+    Str8 name = {0};
     if (index < g_App.remoteCount)
     {
         name = appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name);
     }
 
-    Str8 value = utf8FromStr32(scratch, name);
-    u8 buffer[TDB_REMOTE_NAME_SIZE * UTF8_MAX_BYTES + 32];
+    u8 buffer[TDB_REMOTE_NAME_SIZE + 32];
     IniWriter writer =
     {
         .buffer = buffer,
         .capacity = sizeof(buffer),
     };
-    b32 isWritten = (!name.size || value.data) && iniWriteSection(&writer, Str8Lit("app")) &&
-        iniWriteValue(&writer, Str8Lit("selected"), value);
+    b32 isWritten = iniWriteSection(&writer, Str8Lit("app")) &&
+        iniWriteValue(&writer, Str8Lit("selected"), name);
 
     Str8 bytes =
     {
@@ -847,7 +805,7 @@ static void appOpenSelectedRemote(void)
     }
     RemoteConnection connection = appGetConnection(&g_App.remotes[g_App.selectedRemote]);
     remoteSetConnection(&g_App.remoteFileSource, &connection);
-    Str32 bucket = appGetRemoteField(&g_App.remotes[g_App.selectedRemote], AppRemoteField_Bucket);
+    Str8 bucket = appGetRemoteField(&g_App.remotes[g_App.selectedRemote], AppRemoteField_Bucket);
     fiOpenRoot(&g_App.fileIndex, bucket);
 
     UiScroll topScroll = {0};
@@ -858,7 +816,7 @@ static void appOpenRemoteSetup(u32 index)
 {
     AppRemote empty = {0};
     UiScroll topScroll = {0};
-    Str32 noError = {0};
+    Str8 noError = {0};
     g_App.editedRemote = index;
     g_App.remoteDraft = index < g_App.remoteCount ? g_App.remotes[index] : empty;
     g_App.remoteFormScroll = topScroll;
@@ -870,35 +828,33 @@ static void appOpenRemoteSetup(u32 index)
 static void appSaveRemoteDraft(void)
 {
     AppRemote* draft = &g_App.remoteDraft;
-    Str32 endpoint = appGetRemoteField(draft, AppRemoteField_Endpoint);
+    Str8 endpoint = appGetRemoteField(draft, AppRemoteField_Endpoint);
     if (!appHasFieldText(endpoint))
     {
-        g_App.remoteError = Str32Lit("Endpoint is required.");
+        g_App.remoteError = Str8Lit("Endpoint is required.");
         return;
     }
 
-    Str32 bucket = appGetRemoteField(draft, AppRemoteField_Bucket);
+    Str8 bucket = appGetRemoteField(draft, AppRemoteField_Bucket);
     b32 hasEmptyBucketPart = remoteHasEmptyPathPart(bucket);
     if (hasEmptyBucketPart)
     {
-        g_App.remoteError = Str32Lit("Bucket has an empty folder name.");
+        g_App.remoteError = Str8Lit("Bucket has an empty folder name.");
         return;
     }
 
-    Str32 name = appGetRemoteField(draft, AppRemoteField_Name);
+    Str8 name = appGetRemoteField(draft, AppRemoteField_Name);
     if (!appHasFieldText(name))
     {
         // NOTE: At most remoteCount of these names can already be in use.
         for (u32 suffix = 1; suffix <= g_App.remoteCount + 1; suffix += 1)
         {
-            char nameBuffer[32];
-            i32 nameLength = stbsp_snprintf(nameBuffer, sizeof(nameBuffer), "Remote %u", suffix);
-            name = appConvertAsciiToStr32(&g_App.frame, nameBuffer, nameLength);
+            name = str8Format(&g_App.frame, "Remote %u", suffix);
             b32 isNameFree = name.size && appFindRemote(name) == g_App.remoteCount;
             if (isNameFree)
             {
-                memcpy(draft->fields[AppRemoteField_Name], name.data, name.size * sizeof(u32));
-                draft->lengths[AppRemoteField_Name] = name.size;
+                memcpy(draft->fields[AppRemoteField_Name], name.data, name.size);
+                draft->sizes[AppRemoteField_Name] = name.size;
                 break;
             }
         }
@@ -908,7 +864,7 @@ static void appSaveRemoteDraft(void)
     b32 isNameValid = appIsValidRemoteName(name);
     if (!isNameValid)
     {
-        g_App.remoteError = Str32Lit("Use a name of up to 16 ASCII characters, without brackets.");
+        g_App.remoteError = Str8Lit("Use a name of up to 16 ASCII characters, without brackets.");
         return;
     }
 
@@ -916,14 +872,14 @@ static void appSaveRemoteDraft(void)
     u32 existingIndex = appFindRemote(name);
     if (existingIndex < g_App.remoteCount && existingIndex != index)
     {
-        g_App.remoteError = Str32Lit("That remote name is already in use.");
+        g_App.remoteError = Str8Lit("That remote name is already in use.");
         return;
     }
 
     b32 isSaved = appWriteRemotes(index, draft);
     if (!isSaved)
     {
-        g_App.remoteError = Str32Lit("Couldn't save remotes.ini.");
+        g_App.remoteError = Str8Lit("Couldn't save remotes.ini.");
         return;
     }
 
@@ -934,9 +890,9 @@ static void appSaveRemoteDraft(void)
     }
     g_App.selectedRemote = index;
     g_App.isRemoteSetupShown = 0;
-    Str32 noError = {0};
+    Str8 noError = {0};
     b32 isSelectionSaved = appWriteSelectedRemote(index);
-    g_App.remoteError = isSelectionSaved ? noError : Str32Lit("Couldn't save app.ini.");
+    g_App.remoteError = isSelectionSaved ? noError : Str8Lit("Couldn't save app.ini.");
     appOpenSelectedRemote();
 }
 
@@ -946,7 +902,7 @@ static void appDeleteEditedRemote(void)
     b32 isSaved = appWriteRemotes(index, 0);
     if (!isSaved)
     {
-        g_App.remoteError = Str32Lit("Couldn't save remotes.ini.");
+        g_App.remoteError = Str8Lit("Couldn't save remotes.ini.");
         return;
     }
 
@@ -958,40 +914,40 @@ static void appDeleteEditedRemote(void)
     }
     g_App.selectedRemote = 0;
     g_App.isRemoteSetupShown = 0;
-    Str32 noError = {0};
+    Str8 noError = {0};
     b32 isSelectionSaved = appWriteSelectedRemote(0);
-    g_App.remoteError = isSelectionSaved ? noError : Str32Lit("Couldn't save app.ini.");
+    g_App.remoteError = isSelectionSaved ? noError : Str8Lit("Couldn't save app.ini.");
     appOpenSelectedRemote();
 }
 
 static void appDrawRemoteSetup(UiContext* ui)
 {
-    const Str32 labels[AppRemoteField_Count] =
+    const Str8 labels[AppRemoteField_Count] =
     {
-        Str32Lit("Name"), Str32Lit("Endpoint"), Str32Lit("Region"), Str32Lit("Access key ID"),
-        Str32Lit("Secret"), Str32Lit("Bucket"),
+        Str8Lit("Name"), Str8Lit("Endpoint"), Str8Lit("Region"), Str8Lit("Access key ID"),
+        Str8Lit("Secret"), Str8Lit("Bucket"),
     };
-    uiBeginModal(ui, Str32Lit("Remote setup"), APP_REMOTE_SETUP_WIDTH, APP_REMOTE_SETUP_HEIGHT);
-    uiBeginScroll(ui, Str32Lit("Remote fields"), &g_App.remoteFormScroll, 0, 0, APP_REMOTE_SETUP_PADDING);
+    uiBeginModal(ui, Str8Lit("Remote setup"), APP_REMOTE_SETUP_WIDTH, APP_REMOTE_SETUP_HEIGHT);
+    uiBeginScroll(ui, Str8Lit("Remote fields"), &g_App.remoteFormScroll, 0, 0, APP_REMOTE_SETUP_PADDING);
     for (u32 field = 0; field < AppRemoteField_Count; field += 1)
     {
         b32 isSecret = field == AppRemoteField_Secret;
         UiTextBuffer buffer =
         {
             .data = g_App.remoteDraft.fields[field],
-            .length = g_App.remoteDraft.lengths[field],
+            .size = g_App.remoteDraft.sizes[field],
             .capacity = field == AppRemoteField_Name ? TDB_REMOTE_NAME_SIZE : APP_REMOTE_FIELD_CAPACITY,
         };
 
         uiBeginRow(ui);
-        Str32 caption = str32Concat(&g_App.frame, labels[field], Str32Lit(":"));
+        Str8 caption = str8Concat(&g_App.frame, labels[field], Str8Lit(":"));
         appDrawRowText(ui, g_App.font, caption, TextAlign_Left, APP_REMOTE_CAPTION_WIDTH, APP_ROW_HEIGHT, APP_TEXT_COLOR);
         f32 fieldWidth = isSecret ? fMax(uiGetRemainingLayoutWidth(ui) - APP_SHOW_SECRET_WIDTH, 1.0f) : 0.0f;
         u32 flags = isSecret && !g_App.isSecretShown ? UiTextFlag_Password : 0;
         uiTextField(ui, labels[field], &buffer, flags, fieldWidth, 0);
-        g_App.remoteDraft.lengths[field] = buffer.length;
+        g_App.remoteDraft.sizes[field] = buffer.size;
 
-        b32 isToggleClicked = isSecret && uiButton(ui, g_App.isSecretShown ? Str32Lit("Hide") : Str32Lit("Show"), 0);
+        b32 isToggleClicked = isSecret && uiButton(ui, g_App.isSecretShown ? Str8Lit("Hide") : Str8Lit("Show"), 0);
         if (isToggleClicked)
         {
             g_App.isSecretShown = !g_App.isSecretShown;
@@ -1000,23 +956,23 @@ static void appDrawRemoteSetup(UiContext* ui)
     }
 
     uiBeginRow(ui);
-    uiDisabledButton(ui, Str32Lit("Test connection"), APP_TEST_CONNECTION_WIDTH);
-    b32 isCancelClicked = uiButton(ui, Str32Lit("Cancel"), APP_CLOSE_SETUP_WIDTH);
+    uiDisabledButton(ui, Str8Lit("Test connection"), APP_TEST_CONNECTION_WIDTH);
+    b32 isCancelClicked = uiButton(ui, Str8Lit("Cancel"), APP_CLOSE_SETUP_WIDTH);
     if (isCancelClicked)
     {
         g_App.isRemoteSetupShown = 0;
-        Str32 noError = {0};
+        Str8 noError = {0};
         g_App.remoteError = noError;
     }
 
     b32 isEditing = g_App.editedRemote < g_App.remoteCount;
-    b32 isSaveClicked = uiButton(ui, Str32Lit("Save"), APP_CLOSE_SETUP_WIDTH);
+    b32 isSaveClicked = uiButton(ui, Str8Lit("Save"), APP_CLOSE_SETUP_WIDTH);
     if (isSaveClicked)
     {
         appSaveRemoteDraft();
     }
 
-    b32 isDeleteClicked = isEditing && uiButton(ui, Str32Lit("Delete remote"), APP_DELETE_REMOTE_WIDTH);
+    b32 isDeleteClicked = isEditing && uiButton(ui, Str8Lit("Delete remote"), APP_DELETE_REMOTE_WIDTH);
     if (isDeleteClicked)
     {
         appDeleteEditedRemote();
@@ -1042,42 +998,42 @@ static void appDrawRemotePicker(UiContext* ui)
             items[index].label = appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name);
         }
         u32 selection = g_App.selectedRemote;
-        b32 isPicked = uiDropdown(ui, Str32Lit("Remote"), items, g_App.remoteCount, &selection, APP_REMOTE_PICKER_WIDTH);
+        b32 isPicked = uiDropdown(ui, Str8Lit("Remote"), items, g_App.remoteCount, &selection, APP_REMOTE_PICKER_WIDTH);
         if (isPicked)
         {
             b32 isSaved = appWriteSelectedRemote(selection);
             if (isSaved)
             {
                 g_App.selectedRemote = selection;
-                Str32 noError = {0};
+                Str8 noError = {0};
                 g_App.remoteError = noError;
                 appOpenSelectedRemote();
             }
             else
             {
-                g_App.remoteError = Str32Lit("Couldn't save app.ini.");
+                g_App.remoteError = Str8Lit("Couldn't save app.ini.");
             }
         }
     }
     else
     {
-        uiDisabledButton(ui, Str32Lit("No remotes"), APP_REMOTE_PICKER_WIDTH);
+        uiDisabledButton(ui, Str8Lit("No remotes"), APP_REMOTE_PICKER_WIDTH);
     }
 
     if (g_App.remoteCount == APP_MAX_REMOTES)
     {
-        uiDisabledButton(ui, Str32Lit("Add remote"), APP_WIDE_BUTTON_WIDTH);
+        uiDisabledButton(ui, Str8Lit("Add remote"), APP_WIDE_BUTTON_WIDTH);
     }
     else
     {
-        b32 isAddClicked = uiButton(ui, Str32Lit("Add remote"), APP_WIDE_BUTTON_WIDTH);
+        b32 isAddClicked = uiButton(ui, Str8Lit("Add remote"), APP_WIDE_BUTTON_WIDTH);
         if (isAddClicked)
         {
             appOpenRemoteSetup(g_App.remoteCount);
         }
     }
 
-    b32 isEditClicked = g_App.remoteCount && uiButton(ui, Str32Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH);
+    b32 isEditClicked = g_App.remoteCount && uiButton(ui, Str8Lit("Edit remote"), APP_WIDE_BUTTON_WIDTH);
     if (isEditClicked)
     {
         appOpenRemoteSetup(g_App.selectedRemote);
@@ -1091,24 +1047,24 @@ static void appDrawRemotePicker(UiContext* ui)
 }
 
 // NOTE: "3 files and 1 folder with everything in it".
-static Str32 appFormatDeletedEntries(u32 fileCount, u32 folderCount)
+static Str8 appFormatDeletedEntries(u32 fileCount, u32 folderCount)
 {
-    char text[96];
-    i32 length = 0;
+    Str8 files = {0};
+    Str8 folders = {0};
     if (fileCount)
     {
-        length = stbsp_snprintf(text, sizeof(text), fileCount == 1 ? "%u file" : "%u files", fileCount);
+        files = str8Format(&g_App.frame, fileCount == 1 ? "%u file" : "%u files", fileCount);
     }
     if (fileCount && folderCount)
     {
-        length += stbsp_snprintf(text + length, (int)sizeof(text) - length, " and ");
+        files = str8Concat(&g_App.frame, files, Str8Lit(" and "));
     }
     if (folderCount)
     {
-        length += stbsp_snprintf(text + length, (int)sizeof(text) - length,
-            folderCount == 1 ? "%u folder with everything in it" : "%u folders with everything in them", folderCount);
+        folders = str8Format(&g_App.frame, folderCount == 1 ? "%u folder with everything in it" : "%u folders with everything in them",
+            folderCount);
     }
-    return appConvertAsciiToStr32(&g_App.frame, text, length);
+    return str8Concat(&g_App.frame, files, folders);
 }
 
 static Scratch appGetScratch(void)
@@ -1123,7 +1079,7 @@ static Scratch appGetScratch(void)
 
 static void appStartDelete(void)
 {
-    Str32 dirMarkerPath = {0};
+    Str8 dirMarkerPath = {0};
     b32 needsDirMarker = delNeedsDirMarker(&g_App.fileIndex);
     if (needsDirMarker)
     {
@@ -1141,7 +1097,7 @@ static void appDrawDeleteConfirmation(UiContext* ui)
     FileIndex* index = &g_App.fileIndex;
     u32 fileCount = 0;
     u32 folderCount = 0;
-    Str32 names = {0};
+    Str8 names = {0};
     for (u32 i = 0; i < index->entryCount; i += 1)
     {
         FileIndexEntry* entry = &index->entries[i];
@@ -1153,10 +1109,10 @@ static void appDrawDeleteConfirmation(UiContext* ui)
         u32 shownCount = fileCount + folderCount;
         if (shownCount < APP_DELETE_SHOWN_NAME_COUNT)
         {
-            Str32 entryPath = fiGetEntryPath(index, entry);
-            Str32 name = appGetLastPathPart(entryPath);
-            names = shownCount ? str32Concat(frame, names, Str32Lit(", ")) : names;
-            names = str32Concat(frame, names, name);
+            Str8 entryPath = fiGetEntryPath(index, entry);
+            Str8 name = appGetLastPathPart(entryPath);
+            names = shownCount ? str8Concat(frame, names, Str8Lit(", ")) : names;
+            names = str8Concat(frame, names, name);
         }
         fileCount += !entry->isDir;
         folderCount += entry->isDir != 0;
@@ -1165,25 +1121,23 @@ static void appDrawDeleteConfirmation(UiContext* ui)
     u32 selectedCount = fileCount + folderCount;
     if (selectedCount > APP_DELETE_SHOWN_NAME_COUNT)
     {
-        char text[32];
-        i32 length = stbsp_snprintf(text, sizeof(text), ", and %u more", selectedCount - APP_DELETE_SHOWN_NAME_COUNT);
-        Str32 moreText = appConvertAsciiToStr32(frame, text, length);
-        names = str32Concat(frame, names, moreText);
+        Str8 moreText = str8Format(frame, ", and %u more", selectedCount - APP_DELETE_SHOWN_NAME_COUNT);
+        names = str8Concat(frame, names, moreText);
     }
 
-    Str32 entriesText = appFormatDeletedEntries(fileCount, folderCount);
-    Str32 question = str32Concat(frame, Str32Lit("Delete "), entriesText);
-    question = str32Concat(frame, question, Str32Lit(" from s3:"));
-    question = str32Concat(frame, question, index->dirPath);
-    question = str32Concat(frame, question, Str32Lit("?"));
+    Str8 entriesText = appFormatDeletedEntries(fileCount, folderCount);
+    Str8 question = str8Concat(frame, Str8Lit("Delete "), entriesText);
+    question = str8Concat(frame, question, Str8Lit(" from s3:"));
+    question = str8Concat(frame, question, index->dirPath);
+    question = str8Concat(frame, question, Str8Lit("?"));
 
     appDrawMessage(ui, g_App.font, question, APP_TEXT_COLOR);
     appDrawMessage(ui, g_App.font, names, APP_TEXT_COLOR);
-    appDrawMessage(ui, g_App.font, Str32Lit("This can't be undone."), APP_ERROR_COLOR);
+    appDrawMessage(ui, g_App.font, Str8Lit("This can't be undone."), APP_ERROR_COLOR);
 
     uiBeginRow(ui);
-    b32 isCancelClicked = uiButton(ui, Str32Lit("Cancel"), APP_BUTTON_WIDTH);
-    b32 isDeleteClicked = uiButton(ui, Str32Lit("Delete"), APP_BUTTON_WIDTH);
+    b32 isCancelClicked = uiButton(ui, Str8Lit("Cancel"), APP_BUTTON_WIDTH);
+    b32 isDeleteClicked = uiButton(ui, Str8Lit("Delete"), APP_BUTTON_WIDTH);
     uiEndRow(ui);
 
     if (isCancelClicked || isDeleteClicked)
@@ -1199,18 +1153,16 @@ static void appDrawDeleteConfirmation(UiContext* ui)
 static void appDrawDeleteProgress(UiContext* ui)
 {
     FileDelete* fileDelete = &g_App.fileDelete;
-    char text[64];
-    i32 length = stbsp_snprintf(text, sizeof(text), "Deleting %u of %u", fileDelete->finishedCount, fileDelete->selectedCount);
-    Str32 progress = appConvertAsciiToStr32(&g_App.frame, text, length);
+    Str8 progress = str8Format(&g_App.frame, "Deleting %u of %u", fileDelete->finishedCount, fileDelete->selectedCount);
     appDrawMessage(ui, g_App.font, progress, APP_TEXT_COLOR);
 
     if (fileDelete->isCanceling)
     {
-        uiDisabledButton(ui, Str32Lit("Canceling"), APP_BUTTON_WIDTH);
+        uiDisabledButton(ui, Str8Lit("Canceling"), APP_BUTTON_WIDTH);
         return;
     }
 
-    b32 isCancelClicked = uiButton(ui, Str32Lit("Cancel"), APP_BUTTON_WIDTH);
+    b32 isCancelClicked = uiButton(ui, Str8Lit("Cancel"), APP_BUTTON_WIDTH);
     if (isCancelClicked)
     {
         delCancel(fileDelete, &g_App.frame);
@@ -1220,21 +1172,19 @@ static void appDrawDeleteProgress(UiContext* ui)
 static void appDrawDeleteError(UiContext* ui)
 {
     FileDelete* fileDelete = &g_App.fileDelete;
-    Str32 message = Str32Lit("Nothing was deleted: the folder's .dir, which keeps it when it's empty, couldn't be uploaded.");
+    Str8 message = Str8Lit("Nothing was deleted: the folder's .dir, which keeps it when it's empty, couldn't be uploaded.");
     if (fileDelete->failedCount)
     {
-        char text[64];
-        i32 length = stbsp_snprintf(text, sizeof(text), "Couldn't delete %u of %u. The first error:", fileDelete->failedCount,
+        message = str8Format(&g_App.frame, "Couldn't delete %u of %u. The first error:", fileDelete->failedCount,
             fileDelete->selectedCount);
-        message = appConvertAsciiToStr32(&g_App.frame, text, length);
     }
     appDrawMessage(ui, g_App.font, message, APP_TEXT_COLOR);
     appDrawMessage(ui, g_App.font, fileDelete->error, APP_ERROR_COLOR);
 
-    b32 isCloseClicked = uiButton(ui, Str32Lit("Close"), APP_BUTTON_WIDTH);
+    b32 isCloseClicked = uiButton(ui, Str8Lit("Close"), APP_BUTTON_WIDTH);
     if (isCloseClicked)
     {
-        Str32 noError = {0};
+        Str8 noError = {0};
         fileDelete->error = noError;
     }
 }
@@ -1246,8 +1196,8 @@ static b32 appIsDeleteWindowOpen(void)
 
 static void appDrawDeleteWindow(UiContext* ui)
 {
-    uiBeginModal(ui, Str32Lit("Delete files"), APP_DELETE_WINDOW_WIDTH, APP_DELETE_WINDOW_HEIGHT);
-    uiBeginScroll(ui, Str32Lit("Delete body"), &g_App.deleteWindowScroll, 0.0f, 0.0f, APP_REMOTE_SETUP_PADDING);
+    uiBeginModal(ui, Str8Lit("Delete files"), APP_DELETE_WINDOW_WIDTH, APP_DELETE_WINDOW_HEIGHT);
+    uiBeginScroll(ui, Str8Lit("Delete body"), &g_App.deleteWindowScroll, 0.0f, 0.0f, APP_REMOTE_SETUP_PADDING);
     if (g_App.isDeleteConfirmationShown)
     {
         appDrawDeleteConfirmation(ui);
@@ -1413,11 +1363,7 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
         b32 hasClipboardText = sysGetClipboardText(&g_App.frame, &clipboard);
         if (hasClipboardText)
         {
-            Str32 text = utf8ToStr32(&g_App.frame, clipboard);
-            if (!clipboard.size || text.data)
-            {
-                uiSetClipboard(g_App.ui, text);
-            }
+            uiSetClipboard(g_App.ui, clipboard);
         }
     }
 
@@ -1435,7 +1381,7 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
     }
 
     appDrawRemotePicker(g_App.ui);
-    Str32 targetDirPath = {0};
+    Str8 targetDirPath = {0};
     b32 shouldNavigate = 0;
     b32 shouldEditRemote = 0;
     b32 shouldUpload = 0;
@@ -1462,11 +1408,10 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
     }
 
     b32 hasUiChanged = uiEnd(g_App.ui);
-    Str32 copied = uiGetCopiedText(g_App.ui);
+    Str8 copied = uiGetCopiedText(g_App.ui);
     if (!g_App.isScript && copied.size)
     {
-        Str8 copiedText = utf8FromStr32(&g_App.frame, copied);
-        sysSetClipboardText(copiedText);
+        sysSetClipboardText(copied);
     }
 
     if (shouldNavigate)
@@ -1477,7 +1422,7 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
         g_App.fileListScroll = topScroll;
     }
     // NOTE: After uiEnd: a native dialog blocks this update until it closes.
-    Str32 selectedRemoteName = appGetRemoteField(&g_App.remotes[g_App.selectedRemote], AppRemoteField_Name);
+    Str8 selectedRemoteName = appGetRemoteField(&g_App.remotes[g_App.selectedRemote], AppRemoteField_Name);
     if (shouldUpload)
     {
         xferuiStartUploads(g_App.transferUi, &g_App.fileIndex, selectedRemoteName);

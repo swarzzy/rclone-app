@@ -9,10 +9,10 @@ static FolderTransferResult testUpdateFolder(FolderTransfer* folder, f64 nowSeco
 {
     TransferRemote remote =
     {
-        .name = Str32Lit("Home"),
+        .name = Str8Lit("Home"),
         .connection =
         {
-            .endpoint = Str32Lit("home-host"),
+            .endpoint = Str8Lit("home-host"),
         },
     };
     Scratch scratch =
@@ -36,9 +36,9 @@ static FolderTransfer testMakeFolder(TransferDirection direction)
     {
         .direction = direction,
         .existing = RemoteExisting_Fail,
-        .remoteName = Str32Lit("Home"),
-        .remotePath = Str32Lit("bucket/up/photos"),
-        .localPath = Str32Lit("C:\\my\\photos"),
+        .remoteName = Str8Lit("Home"),
+        .remotePath = Str8Lit("bucket/up/photos"),
+        .localPath = Str8Lit("C:\\my\\photos"),
     };
     return folder;
 }
@@ -49,11 +49,11 @@ static b32 testNextQueuedIs(TransferDirection direction, RemoteExisting existing
         testRecordIs(&g_TestTransfers.record, direction, remotePath, localPath, size);
 }
 
-static const RemoteTreeFile* testFindFolderFile(const FolderTransferResult* result, Str32 path)
+static const RemoteTreeFile* testFindFolderFile(const FolderTransferResult* result, Str8 path)
 {
     for (u32 i = 0; i < result->fileCount; i += 1)
     {
-        if (str32Equals(result->files[i].path, path))
+        if (str8Equals(result->files[i].path, path))
         {
             return &result->files[i];
         }
@@ -107,17 +107,17 @@ Test(FolderUpload)
     Expect(!result.needsDirMarker);
     // NOTE: The 5 files and the folders "empty" and "outer/inner".
     ExpectEq(result.fileCount, 7);
-    const RemoteTreeFile* addedFile = testFindFolderFile(&result, Str32Lit("a.txt"));
-    const RemoteTreeFile* changedFile = testFindFolderFile(&result, Str32Lit("sub/changed.txt"));
-    const RemoteTreeFile* formerFolder = testFindFolderFile(&result, Str32Lit("b"));
-    const RemoteTreeFile* nestedFile = testFindFolderFile(&result, Str32Lit("sub.txt"));
-    const RemoteTreeFile* emptyFolder = testFindFolderFile(&result, Str32Lit("empty"));
+    const RemoteTreeFile* addedFile = testFindFolderFile(&result, Str8Lit("a.txt"));
+    const RemoteTreeFile* changedFile = testFindFolderFile(&result, Str8Lit("sub/changed.txt"));
+    const RemoteTreeFile* formerFolder = testFindFolderFile(&result, Str8Lit("b"));
+    const RemoteTreeFile* nestedFile = testFindFolderFile(&result, Str8Lit("sub.txt"));
+    const RemoteTreeFile* emptyFolder = testFindFolderFile(&result, Str8Lit("empty"));
     Expect(addedFile && !addedFile->isInS3 && addedFile->size == 3);
     Expect(changedFile && changedFile->isInS3 && changedFile->size == 5000000000 && changedFile->modifiedTime100ns == 17000000001234567);
     Expect(formerFolder && !formerFolder->isInS3);
     Expect(nestedFile && nestedFile->isInS3);
     Expect(emptyFolder && emptyFolder->isDir);
-    Expect(testFindFolderFile(&result, Str32Lit("outer/inner")));
+    Expect(testFindFolderFile(&result, Str8Lit("outer/inner")));
     ExpectEq(g_TestTransfers.db.pending.size, 0);
     ExpectEq(g_RcloneStub.mkdirInputs[0], 0);
 
@@ -206,7 +206,7 @@ Test(FolderQueuesNothing)
     FolderTransfer folder = testMakeFolder(TransferDirection_Upload);
     g_RcloneStub.error = "directory not found";
     FolderTransferResult result = testFinishFolder(&folder);
-    Expect(str32Equals(result.error, Str32Lit("directory not found")));
+    Expect(str8Equals(result.error, Str8Lit("directory not found")));
     ExpectEq(result.fileCount, 0);
     testRewindFolderResult();
 
@@ -214,7 +214,7 @@ Test(FolderQueuesNothing)
     FolderTransfer failedFolder = testMakeFolder(TransferDirection_Download);
     g_RcloneStub.error = "no such bucket";
     result = testFinishFolder(&failedFolder);
-    Expect(str32Equals(result.error, Str32Lit("no such bucket")));
+    Expect(str8Equals(result.error, Str8Lit("no such bucket")));
     testRewindFolderResult();
 
     // NOTE: A key with an empty folder name.
@@ -222,7 +222,7 @@ Test(FolderQueuesNothing)
     g_RcloneStub.tree = TEST_TREE_FILE("bucket/up/photos//a.txt", "a.txt", 3);
     FolderTransfer folderWithEmptyNameInside = testMakeFolder(TransferDirection_Download);
     result = testFinishFolder(&folderWithEmptyNameInside);
-    Expect(result.error.size && str32StartsWith(result.error, Str32Lit("S3 has a key with an empty folder name")));
+    Expect(result.error.size && str8StartsWith(result.error, Str8Lit("S3 has a key with an empty folder name")));
     testRewindFolderResult();
     g_RcloneStub.tree = TEST_TREE_FILE("photos/a.txt", "a.txt", 3);
 
@@ -235,14 +235,14 @@ Test(FolderQueuesNothing)
 
     // NOTE: A remote that is gone, a folder name that would leave the chosen folder, and a target folder that can't be made.
     FolderTransfer download = testMakeFolder(TransferDirection_Download);
-    download.remoteName = Str32Lit("Gone");
+    download.remoteName = Str8Lit("Gone");
     result = testUpdateFolder(&download, 3.0);
     Expect(result.isFinished && result.error.size);
-    download.remoteName = Str32Lit("Home");
-    download.remotePath = Str32Lit("bucket/up/..\\..\\photos");
+    download.remoteName = Str8Lit("Home");
+    download.remotePath = Str8Lit("bucket/up/..\\..\\photos");
     result = testUpdateFolder(&download, 3.25);
     Expect(result.isFinished && result.error.size);
-    download.remotePath = Str32Lit("bucket/up/photos");
+    download.remotePath = Str8Lit("bucket/up/photos");
     g_RcloneStub.tree = TEST_TREE_FILE("bucket/up/photos/a.txt", "a.txt", 3);
     g_RcloneStub.mkdirError = "a file is there";
     testUpdateFolder(&download, 4.0);

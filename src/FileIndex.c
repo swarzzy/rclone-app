@@ -1,17 +1,16 @@
 #include "FileIndex.h"
 #include "Platform.h"
-#include "Utf8.h"
 
 #include <string.h>
 
-// NOTE: ASCII letters' case ignored, then by character for ties, so "B" and "b" keep a fixed order.
-static i32 fiCompareNames(Str32 leftName, Str32 rightName)
+// NOTE: ASCII letters' case ignored, then by byte for ties, so "B" and "b" keep a fixed order.
+static i32 fiCompareNames(Str8 leftName, Str8 rightName)
 {
-    uptr commonLength = leftName.size < rightName.size ? leftName.size : rightName.size;
-    for (uptr i = 0; i < commonLength; i += 1)
+    uptr commonSize = leftName.size < rightName.size ? leftName.size : rightName.size;
+    for (uptr i = 0; i < commonSize; i += 1)
     {
-        u32 leftCharacter = leftName.data[i];
-        u32 rightCharacter = rightName.data[i];
+        u8 leftCharacter = leftName.data[i];
+        u8 rightCharacter = rightName.data[i];
         u32 leftFoldedCharacter = leftCharacter >= 'A' && leftCharacter <= 'Z' ? leftCharacter + ('a' - 'A') : leftCharacter;
         u32 rightFoldedCharacter = rightCharacter >= 'A' && rightCharacter <= 'Z' ? rightCharacter + ('a' - 'A') : rightCharacter;
         if (leftFoldedCharacter != rightFoldedCharacter)
@@ -25,7 +24,7 @@ static i32 fiCompareNames(Str32 leftName, Str32 rightName)
         return leftName.size < rightName.size ? -1 : 1;
     }
 
-    for (uptr i = 0; i < commonLength; i += 1)
+    for (uptr i = 0; i < commonSize; i += 1)
     {
         if (leftName.data[i] != rightName.data[i])
         {
@@ -55,8 +54,8 @@ static i32 fiCompareEntries(FileIndex* index, FileIndexEntry* leftEntry, FileInd
 
     if (!order)
     {
-        Str32 leftPath = fiGetEntryPath(index, leftEntry);
-        Str32 rightPath = fiGetEntryPath(index, rightEntry);
+        Str8 leftPath = fiGetEntryPath(index, leftEntry);
+        Str8 rightPath = fiGetEntryPath(index, rightEntry);
         order = fiCompareNames(leftPath, rightPath);
     }
 
@@ -109,24 +108,24 @@ static void fiSortEntries(FileIndex* index)
 }
 
 // NOTE: Returns 0 when the array or pathText is full.
-static b32 fiAddEntry(FileIndex* index, Str32 path, uptr size, i64 modifiedTimeSeconds, b32 isDir)
+static b32 fiAddEntry(FileIndex* index, Str8 path, uptr size, i64 modifiedTimeSeconds, b32 isDir)
 {
-    b32 hasPathTextRoom = path.size <= ArrayCount(index->pathText) - index->pathTextUsedLength;
+    b32 hasPathTextRoom = path.size <= ArrayCount(index->pathText) - index->pathTextUsedSize;
     if (index->entryCount == FILE_INDEX_MAX_ENTRY_COUNT || !hasPathTextRoom)
     {
         return 0;
     }
 
     FileIndexEntry* entry = &index->entries[index->entryCount];
-    entry->pathOffset = index->pathTextUsedLength * sizeof(u32);
-    entry->pathLength = (u32)path.size;
+    entry->pathOffset = index->pathTextUsedSize;
+    entry->pathSize = (u32)path.size;
 
     if (path.size)
     {
-        memcpy(index->pathText + index->pathTextUsedLength, path.data, path.size * sizeof(u32));
+        memcpy(index->pathText + index->pathTextUsedSize, path.data, path.size);
     }
 
-    index->pathTextUsedLength += entry->pathLength;
+    index->pathTextUsedSize += entry->pathSize;
     entry->size = size;
     entry->modifiedTimeSeconds = modifiedTimeSeconds;
     entry->isDir = isDir;
@@ -140,34 +139,34 @@ void fiCreate(FileIndex* index, RemoteFileSource* remote)
     index->remote = remote;
 }
 
-void fiOpenRoot(FileIndex* index, Str32 rootPath)
+void fiOpenRoot(FileIndex* index, Str8 rootPath)
 {
     fiOpenDir(index, rootPath);
-    index->rootPathLength = (u32)index->dirPath.size;
+    index->rootPathSize = (u32)index->dirPath.size;
 }
 
 void fiClose(FileIndex* index)
 {
     remoteCancelListDir(index->remote);
     index->dirPath.size = 0;
-    index->rootPathLength = 0;
-    index->pathTextUsedLength = 0;
+    index->rootPathSize = 0;
+    index->pathTextUsedSize = 0;
     index->entryCount = 0;
     index->dirEntryCount = 0;
     index->isLoading = 0;
-    Str32 noError = {0};
+    Str8 noError = {0};
     index->error = noError;
 }
 
-Str32 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry)
+Str8 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry)
 {
-    Str32 path = {0};
-    path.data = index->pathText + entry->pathOffset / sizeof(u32);
-    path.size = entry->pathLength;
+    Str8 path = {0};
+    path.data = index->pathText + entry->pathOffset;
+    path.size = entry->pathSize;
     return path;
 }
 
-void fiOpenDir(FileIndex* index, Str32 dirPath)
+void fiOpenDir(FileIndex* index, Str8 dirPath)
 {
     if (dirPath.size > ArrayCount(index->pathText))
     {
@@ -178,12 +177,12 @@ void fiOpenDir(FileIndex* index, Str32 dirPath)
     // NOTE: memmove: dirPath may lie in pathText, where it goes.
     if (dirPath.size)
     {
-        memmove(index->pathText, dirPath.data, dirPath.size * sizeof(u32));
+        memmove(index->pathText, dirPath.data, dirPath.size);
     }
 
     index->dirPath.data = index->pathText;
     index->dirPath.size = dirPath.size;
-    index->pathTextUsedLength = (u32)dirPath.size;
+    index->pathTextUsedSize = (u32)dirPath.size;
 
     remoteStartListDir(index->remote, index->dirPath);
 
@@ -191,7 +190,7 @@ void fiOpenDir(FileIndex* index, Str32 dirPath)
     index->dirEntryCount = 0;
     index->hasDirMarker = 0;
     index->isLoading = 1;
-    Str32 noError = {0};
+    Str8 noError = {0};
     index->error = noError;
 }
 
@@ -211,7 +210,8 @@ b32 fiUpdate(FileIndex* index)
     if (result.error.size)
     {
         index->error = result.error;
-        LogError("can't list %s: %s", utf8Text(index->dirPath).data, utf8Text(result.error).data);
+        LogError("can't list %.*s: %.*s", (int)index->dirPath.size, (char*)index->dirPath.data, (int)result.error.size,
+            (char*)result.error.data);
         return 0;
     }
 

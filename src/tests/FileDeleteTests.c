@@ -15,7 +15,7 @@ static RemoteConnection testGetDeleteConnection(void)
 {
     RemoteConnection connection =
     {
-        .endpoint = Str32Lit("http://stub.example"),
+        .endpoint = Str8Lit("http://stub.example"),
     };
     return connection;
 }
@@ -31,7 +31,7 @@ static Scratch testGetDeleteScratch(void)
 }
 
 // NOTE: Opens the folder with nothing selected. End with testEndDelete.
-static void testBeginDelete(Str32 dirPath)
+static void testBeginDelete(Str8 dirPath)
 {
     memset(&g_TestDelete, 0, sizeof(g_TestDelete));
     g_TestDelete.secondScratch = mmStackReserve(Megabytes(16));
@@ -58,7 +58,7 @@ static void testStartDelete(void)
 {
     Scratch scratch = testGetDeleteScratch();
     RemoteConnection connection = testGetDeleteConnection();
-    delStart(&g_TestDelete.fileDelete, &g_TestFileIndex, scratch, &connection, Str32Lit("C:\\app\\dir-marker"));
+    delStart(&g_TestDelete.fileDelete, &g_TestFileIndex, scratch, &connection, Str8Lit("C:\\app\\dir-marker"));
 }
 
 // NOTE: The second scratch stack is emptied after it, as the app's is after every update: errors must not live there.
@@ -102,7 +102,7 @@ static u32 testCountDeletes(const char* method, const char* text)
 
 Test(FileDeleteFile)
 {
-    testBeginDelete(Str32Lit("fake-bucket"));
+    testBeginDelete(Str8Lit("fake-bucket"));
     // NOTE: Entries: huge, many, sub, a&b.txt, B.txt, empty.txt.
     testSelectEntries(3, 2);
     testStartDelete();
@@ -123,7 +123,7 @@ Test(FileDeleteFile)
 
 Test(FileDeleteFolder)
 {
-    testBeginDelete(Str32Lit("fake-bucket"));
+    testBeginDelete(Str8Lit("fake-bucket"));
     testSelectEntries(2, 1);
     testStartDelete();
     testFinishDelete();
@@ -137,7 +137,7 @@ Test(FileDeleteFolder)
 
 Test(FileDeleteNotFound)
 {
-    testBeginDelete(Str32Lit("fake-bucket"));
+    testBeginDelete(Str8Lit("fake-bucket"));
     g_RcloneStub.deleteError = "object not found";
     g_RcloneStub.failingDeleteInputText = "a&b.txt";
     testSelectEntries(3, 2);
@@ -152,7 +152,7 @@ Test(FileDeleteNotFound)
 
 Test(FileDeleteErrors)
 {
-    testBeginDelete(Str32Lit("fake-bucket/huge"));
+    testBeginDelete(Str8Lit("fake-bucket/huge"));
     // NOTE: file1.txt is the first entry; file1000.txt and others come next. More than run at once, so some start later.
     g_RcloneStub.deleteUnfinishedPollCount = 1;
     g_RcloneStub.deleteError = "AccessDenied: Access Denied";
@@ -167,7 +167,7 @@ Test(FileDeleteErrors)
     ExpectEq(g_TestDelete.fileDelete.selectedCount, TEST_DELETE_ENTRY_COUNT);
     ExpectEq(g_TestDelete.fileDelete.finishedCount, TEST_DELETE_ENTRY_COUNT);
     ExpectEq(g_TestDelete.fileDelete.failedCount, 1);
-    Expect(str32Equals(g_TestDelete.fileDelete.error, Str32Lit("AccessDenied: Access Denied")));
+    Expect(str8Equals(g_TestDelete.fileDelete.error, Str8Lit("AccessDenied: Access Denied")));
 
     // NOTE: The next one starts clean.
     g_RcloneStub.deleteError = 0;
@@ -183,7 +183,7 @@ Test(FileDeleteErrors)
 // NOTE: rclone not answering: every start fails at once, and more are selected than there are job slots.
 Test(FileDeleteFailedStarts)
 {
-    testBeginDelete(Str32Lit("fake-bucket/huge"));
+    testBeginDelete(Str8Lit("fake-bucket/huge"));
     RcloneLibrary noLibrary = {0};
     rcInit(&g_TestFileIndexRemote.scratch, &noLibrary, Str8Lit(""));
     testSelectEntries(0, TEST_DELETE_ENTRY_COUNT);
@@ -192,14 +192,14 @@ Test(FileDeleteFailedStarts)
 
     ExpectEq(g_TestDelete.fileDelete.finishedCount, TEST_DELETE_ENTRY_COUNT);
     ExpectEq(g_TestDelete.fileDelete.failedCount, TEST_DELETE_ENTRY_COUNT);
-    Expect(str32Equals(g_TestDelete.fileDelete.error, Str32Lit("rclone didn't start, see the log next to the exe")));
+    Expect(str8Equals(g_TestDelete.fileDelete.error, Str8Lit("rclone didn't start, see the log next to the exe")));
     testEndDelete();
 }
 
 // NOTE: rclone keeps at most 1000 stats groups and drops the oldest: a running transfer's progress would be lost.
 Test(FileDeleteFreesStatsGroups)
 {
-    testBeginDelete(Str32Lit("fake-bucket/huge"));
+    testBeginDelete(Str8Lit("fake-bucket/huge"));
     testSelectEntries(0, TEST_DELETE_ENTRY_COUNT);
     u32 groupCountBefore = g_RcloneStub.deletedStatsGroupCount;
     testStartDelete();
@@ -212,22 +212,22 @@ Test(FileDeleteFreesStatsGroups)
 // NOTE: The S3 key "fake-bucket//x.txt" is listed as the folder "fake-bucket/". rclone would trim that to the bucket.
 Test(FileDeleteFolderWithoutName)
 {
-    testBeginDelete(Str32Lit("fake-bucket"));
+    testBeginDelete(Str8Lit("fake-bucket"));
     Scratch scratch = testGetDeleteScratch();
     RemoteConnection connection = testGetDeleteConnection();
     RemoteDeleteJob job = {0};
-    remoteStartDeleteFolder(scratch, &connection, Str32Lit("fake-bucket/"), &job);
+    remoteStartDeleteFolder(scratch, &connection, Str8Lit("fake-bucket/"), &job);
 
     ExpectEq(g_RcloneStub.deleteCount, 0);
     ExpectEq(job.id, 0);
     Expect(job.isFinished);
-    Expect(str32Equals(job.error, Str32Lit("A folder without a name can't be deleted")));
+    Expect(str8Equals(job.error, Str8Lit("A folder without a name can't be deleted")));
     testEndDelete();
 }
 
 Test(FileDeleteCancels)
 {
-    testBeginDelete(Str32Lit("fake-bucket/huge"));
+    testBeginDelete(Str8Lit("fake-bucket/huge"));
     g_RcloneStub.deleteUnfinishedPollCount = 100;
     testSelectEntries(0, TEST_DELETE_ENTRY_COUNT);
     testStartDelete();
@@ -252,7 +252,7 @@ Test(FileDeleteCancels)
 
 Test(FileDeleteUploadsDirMarkerFirst)
 {
-    testBeginDelete(Str32Lit("fake-bucket/many"));
+    testBeginDelete(Str8Lit("fake-bucket/many"));
     g_RcloneStub.copyUnfinishedPollCount = 2;
     testSelectEntries(0, 2);
     testStartDelete();
@@ -275,7 +275,7 @@ Test(FileDeleteUploadsDirMarkerFirst)
 
 Test(FileDeleteDirMarkerFails)
 {
-    testBeginDelete(Str32Lit("fake-bucket/many"));
+    testBeginDelete(Str8Lit("fake-bucket/many"));
     g_RcloneStub.copyError = "AccessDenied: Access Denied";
     testSelectEntries(0, 2);
     testStartDelete();
@@ -283,12 +283,12 @@ Test(FileDeleteDirMarkerFails)
     ExpectEq(g_RcloneStub.copyJobCount, 1);
     ExpectEq(g_RcloneStub.deleteCount, 0);
     ExpectEq(g_TestDelete.fileDelete.failedCount, 0);
-    Expect(str32Equals(g_TestDelete.fileDelete.error, Str32Lit("AccessDenied: Access Denied")));
+    Expect(str8Equals(g_TestDelete.fileDelete.error, Str8Lit("AccessDenied: Access Denied")));
 
     // NOTE: The local file couldn't be written.
     Scratch scratch = testGetDeleteScratch();
     RemoteConnection connection = testGetDeleteConnection();
-    delStart(&g_TestDelete.fileDelete, &g_TestFileIndex, scratch, &connection, Str32Lit(""));
+    delStart(&g_TestDelete.fileDelete, &g_TestFileIndex, scratch, &connection, Str8Lit(""));
     testFinishDelete();
     ExpectEq(g_RcloneStub.copyJobCount, 1);
     ExpectEq(g_RcloneStub.deleteCount, 0);
@@ -301,7 +301,7 @@ Test(FileDeleteCancelsDirMarker)
     // NOTE: The second time the upload completes before it could stop.
     for (u32 i = 0; i < 2; i += 1)
     {
-        testBeginDelete(Str32Lit("fake-bucket/many"));
+        testBeginDelete(Str8Lit("fake-bucket/many"));
         g_RcloneStub.copyUnfinishedPollCount = 100;
         g_RcloneStub.isStopTooLate = i == 1;
         testSelectEntries(0, 2);
@@ -318,7 +318,7 @@ Test(FileDeleteCancelsDirMarker)
 
 Test(FileDeleteNeedsDirMarker)
 {
-    testBeginDelete(Str32Lit("fake-bucket/many"));
+    testBeginDelete(Str8Lit("fake-bucket/many"));
     testSelectEntries(0, 1);
     Expect(!delNeedsDirMarker(&g_TestFileIndex));
     testStartDelete();
@@ -329,20 +329,20 @@ Test(FileDeleteNeedsDirMarker)
     testEndDelete();
 
     // NOTE: It has a ".dir".
-    testBeginDelete(Str32Lit("fake-bucket/sub"));
+    testBeginDelete(Str8Lit("fake-bucket/sub"));
     testSelectEntries(0, 2);
     Expect(!delNeedsDirMarker(&g_TestFileIndex));
     testEndDelete();
 
     // NOTE: A bucket stays without one.
-    testBeginDelete(Str32Lit("other-bucket"));
+    testBeginDelete(Str8Lit("other-bucket"));
     testSelectEntries(0, 1);
     Expect(!g_TestFileIndex.hasDirMarker);
     Expect(!delNeedsDirMarker(&g_TestFileIndex));
     testEndDelete();
 
     // NOTE: The list is cut: files that aren't in it stay.
-    testBeginDelete(Str32Lit("fake-bucket/huge"));
+    testBeginDelete(Str8Lit("fake-bucket/huge"));
     testSelectEntries(0, g_TestFileIndex.entryCount);
     Expect(!g_TestFileIndex.hasDirMarker);
     Expect(!delNeedsDirMarker(&g_TestFileIndex));

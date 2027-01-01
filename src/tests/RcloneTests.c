@@ -39,30 +39,30 @@ static RcloneListJob testParseList(MemoryStack* stack, const char* reply, b32* i
 // NOTE: Expected values from Python's calendar.timegm.
 Test(RcloneParsesTime)
 {
-    ExpectEq(rcParseTime(Str32Lit("1970-01-01T00:00:00Z")), 0);
-    ExpectEq(rcParseTime(Str32Lit("1969-12-31T23:59:59Z")), -1);
-    ExpectEq(rcParseTime(Str32Lit("2024-02-29T12:00:00.5Z")), 1709208000);
-    ExpectEq(rcParseTime(Str32Lit("2000-03-01T00:00:00Z")), 951868800);
-    ExpectEq(rcParseTime(Str32Lit("2100-03-01T00:00:00Z")), 4107542400);
-    ExpectEq(rcParseTime(Str32Lit("2026-12-01T10:14:05.123456789Z")), 1796120045);
-    ExpectEq(rcParseTime(Str32Lit("2026-12-01T10:14:05")), 1796120045);
+    ExpectEq(rcParseTime(Str8Lit("1970-01-01T00:00:00Z")), 0);
+    ExpectEq(rcParseTime(Str8Lit("1969-12-31T23:59:59Z")), -1);
+    ExpectEq(rcParseTime(Str8Lit("2024-02-29T12:00:00.5Z")), 1709208000);
+    ExpectEq(rcParseTime(Str8Lit("2000-03-01T00:00:00Z")), 951868800);
+    ExpectEq(rcParseTime(Str8Lit("2100-03-01T00:00:00Z")), 4107542400);
+    ExpectEq(rcParseTime(Str8Lit("2026-12-01T10:14:05.123456789Z")), 1796120045);
+    ExpectEq(rcParseTime(Str8Lit("2026-12-01T10:14:05")), 1796120045);
 
     // NOTE: Not that shape: 0.
-    ExpectEq(rcParseTime(Str32Lit("")), 0);
-    ExpectEq(rcParseTime(Str32Lit("2026-12-01T10:14")), 0);
-    ExpectEq(rcParseTime(Str32Lit("2026-12-01 10:14:05Z")), 0);
-    ExpectEq(rcParseTime(Str32Lit("2026-1-01T10:14:05Z")), 0);
+    ExpectEq(rcParseTime(Str8Lit("")), 0);
+    ExpectEq(rcParseTime(Str8Lit("2026-12-01T10:14")), 0);
+    ExpectEq(rcParseTime(Str8Lit("2026-12-01 10:14:05Z")), 0);
+    ExpectEq(rcParseTime(Str8Lit("2026-1-01T10:14:05Z")), 0);
 }
 
 Test(RcloneParsesExactTime)
 {
-    ExpectEq(rcParseExactTime(Str32Lit("1970-01-01T00:00:01Z")), 10000000);
-    ExpectEq(rcParseExactTime(Str32Lit("2023-11-14T22:13:20.1234567Z")), 17000000001234567);
-    ExpectEq(rcParseExactTime(Str32Lit("2023-11-14T14:13:20.1234567-08:00")), 17000000001234567);
-    ExpectEq(rcParseExactTime(Str32Lit("2023-11-15T03:43:20.12+05:30")), 17000000001200000);
+    ExpectEq(rcParseExactTime(Str8Lit("1970-01-01T00:00:01Z")), 10000000);
+    ExpectEq(rcParseExactTime(Str8Lit("2023-11-14T22:13:20.1234567Z")), 17000000001234567);
+    ExpectEq(rcParseExactTime(Str8Lit("2023-11-14T14:13:20.1234567-08:00")), 17000000001234567);
+    ExpectEq(rcParseExactTime(Str8Lit("2023-11-15T03:43:20.12+05:30")), 17000000001200000);
     // NOTE: 100 ns is the finest a local file has.
-    ExpectEq(rcParseExactTime(Str32Lit("2023-11-14T22:13:20.123456789Z")), 17000000001234567);
-    ExpectEq(rcParseExactTime(Str32Lit("")), 0);
+    ExpectEq(rcParseExactTime(Str8Lit("2023-11-14T22:13:20.123456789Z")), 17000000001234567);
+    ExpectEq(rcParseExactTime(Str8Lit("")), 0);
 }
 
 Test(RcloneParseListReply)
@@ -85,14 +85,14 @@ Test(RcloneParseListReply)
     Expect(job.isFinished);
     ExpectEq(job.error.size, 0);
     Require(job.fileCount == 2);
-    Expect(str32Equals(job.files[0].path, Str32Lit("bucket/a \"q\" \\ & \u00fc \U0001F600")));
+    Expect(str8Equals(job.files[0].path, Str8Lit("bucket/a \"q\" \\ & \u00fc \U0001F600")));
     ExpectEq(job.files[0].size, 5368709120ll);
-    Expect(str32Equals(job.files[1].path, Str32Lit("b/c.txt \u00fc \ufffd!\ufffd")));
+    Expect(str8Equals(job.files[1].path, Str8Lit("b/c.txt \u00fc \ufffd!\ufffd")));
     ExpectEq(job.files[1].size, 0);
 
     job = testParseList(&stack, "{\"error\": \"didn't find section in config file (\\\"s3\\\")\", \"finished\": true, \"output\": {}, \"success\": false}", &isParsed);
     Expect(isParsed);
-    Expect(str32Equals(job.error, Str32Lit("didn't find section in config file (\"s3\")")));
+    Expect(str8Equals(job.error, Str8Lit("didn't find section in config file (\"s3\")")));
     ExpectEq(job.fileCount, 0);
 
     job = testParseList(&stack, "{\"finished\": true, \"output\": {\"list\": []}, \"success\": true}", &isParsed);
@@ -116,7 +116,7 @@ Test(RcloneParseListReply)
     RcloneListJob rejected = {0};
     rcTakeListReply(&stack, RC_STATUS_OK, broken, &rejected);
     Expect(rejected.isFinished && !rejected.files && !rejected.fileCount);
-    Expect(str32Equals(rejected.error, Str32Lit("rclone: can't read its reply")));
+    Expect(str8Equals(rejected.error, Str8Lit("rclone: can't read its reply")));
     ExpectEq(stack.used, used);
     sysFreePages(stack.memory);
 }
@@ -125,11 +125,11 @@ Test(RcloneParseListReply)
 Test(RcloneRefusesEmptyFolderNames)
 {
     static const char* const PATHS[] = {"bucket/a/", "bucket//", "bucket/a//x.txt", "bucket//x.txt", "/x.txt"};
-    const u32 folderPathCount = 2; // NOTE: The first ones in PATHS are folders.
+    const u32 folderCount = 2; // NOTE: The first ones in PATHS are folders.
     MemoryStack stack = mmStackReserve(Megabytes(1));
     for (u32 i = 0; i < ArrayCount(PATHS); i += 1)
     {
-        const char* isDirJsonValue = i < folderPathCount ? "true" : "false";
+        const char* isDirJsonValue = i < folderCount ? "true" : "false";
         char text[256];
         i32 length = stbsp_snprintf(text, sizeof(text), "{\"finished\": true, \"success\": true, \"output\": {\"list\": ["
             "{\"Path\": \"bucket/b.txt\"}, {\"Path\": \"%s\", \"IsDir\": %s}]}}", PATHS[i], isDirJsonValue);
@@ -148,18 +148,17 @@ Test(RcloneRefusesEmptyFolderNames)
             .data = (u8*)text,
             .size = (uptr)length,
         };
-        Str32 expectedError = utf8ToStr32(&stack, expected);
         Expect(job.isFinished && !job.files && !job.fileCount);
-        Expect(str32Equals(job.error, expectedError));
+        Expect(str8Equals(job.error, expected));
     }
     sysFreePages(stack.memory);
 }
 
-static RcloneFile* testFindFile(RcloneListJob* job, Str32 path)
+static RcloneFile* testFindFile(RcloneListJob* job, Str8 path)
 {
     for (u32 i = 0; i < job->fileCount; i += 1)
     {
-        if (str32Equals(job->files[i].path, path))
+        if (str8Equals(job->files[i].path, path))
         {
             return &job->files[i];
         }
@@ -178,7 +177,7 @@ static u32 testSeedS3(MemoryStack* stack, FILE* fixture, HINTERNET connection, R
         {
             return 0;
         }
-        files[objectCount].path = utf8ToStr32(stack, object.path);
+        files[objectCount].path = str8Concat(stack, object.path, Str8Lit(""));
         files[objectCount].size = (i64)object.size;
         objectCount += 1;
     }
@@ -217,7 +216,7 @@ Test(S3FixtureBadLines)
     Expect(!strcmp(testGetFixtureError("5 a/\n"), "a path isn't bucket/path"));
 }
 
-static RcloneListJob testListRemote(MemoryStack* stack, MemoryStack* scratch, const RcloneS3Remote* s3, Str32 remote)
+static RcloneListJob testListRemote(MemoryStack* stack, MemoryStack* scratch, const RcloneS3Remote* s3, Str8 remote)
 {
     RcloneListJob job = {0};
     rcListStart(scratch, stack, s3, remote, &job);
@@ -257,34 +256,34 @@ static void testExpectS3Listings(MemoryStack* stack, MemoryStack* scratch, FILE*
     };
     RcloneS3Remote s3 =
     {
-        .endpoint = utf8ToStr32(stack, endpointText),
+        .endpoint = endpointText,
     };
     RcloneS3Remote* remote = &s3;
     Require(objectCount == 16);
-    RcloneListJob root = testListRemote(stack, scratch, remote, Str32Lit(""));
+    RcloneListJob root = testListRemote(stack, scratch, remote, Str8Lit(""));
     Require(root.fileCount == 1);
     Expect(root.files[0].isDir);
-    Expect(str32Equals(root.files[0].name, Str32Lit("fixture-bucket")));
-    Expect(str32Equals(root.files[0].path, Str32Lit("fixture-bucket")));
+    Expect(str8Equals(root.files[0].name, Str8Lit("fixture-bucket")));
+    Expect(str8Equals(root.files[0].path, Str8Lit("fixture-bucket")));
 
-    RcloneListJob bucket = testListRemote(stack, scratch, remote, Str32Lit("fixture-bucket"));
+    RcloneListJob bucket = testListRemote(stack, scratch, remote, Str8Lit("fixture-bucket"));
     Require(bucket.fileCount == 4);
-    Expect(bucket.files[0].isDir && str32Equals(bucket.files[0].name, Str32Lit("many")));
-    Expect(bucket.files[1].isDir && str32Equals(bucket.files[1].name, Str32Lit("sub")));
-    Expect(!bucket.files[2].isDir && str32Equals(bucket.files[2].name, Str32Lit("a&b.txt")));
-    Expect(!bucket.files[3].isDir && str32Equals(bucket.files[3].name, Str32Lit("empty.txt")));
+    Expect(bucket.files[0].isDir && str8Equals(bucket.files[0].name, Str8Lit("many")));
+    Expect(bucket.files[1].isDir && str8Equals(bucket.files[1].name, Str8Lit("sub")));
+    Expect(!bucket.files[2].isDir && str8Equals(bucket.files[2].name, Str8Lit("a&b.txt")));
+    Expect(!bucket.files[3].isDir && str8Equals(bucket.files[3].name, Str8Lit("empty.txt")));
     ExpectEq(bucket.files[2].size, 5);
     ExpectEq(bucket.files[3].size, 0);
     // NOTE: S3's LastModified: seeded a moment ago.
     i64 nowSeconds = (i64)time(0);
     Expect(bucket.files[2].modifiedTimeSeconds > nowSeconds - 600 && bucket.files[2].modifiedTimeSeconds <= nowSeconds + 60);
 
-    RcloneListJob many = testListRemote(stack, scratch, remote, Str32Lit("fixture-bucket/many"));
+    RcloneListJob many = testListRemote(stack, scratch, remote, Str8Lit("fixture-bucket/many"));
     ExpectEq(many.fileCount, 12);
-    RcloneListJob sub = testListRemote(stack, scratch, remote, Str32Lit("fixture-bucket/sub"));
+    RcloneListJob sub = testListRemote(stack, scratch, remote, Str8Lit("fixture-bucket/sub"));
     Require(sub.fileCount == 2);
-    Expect(sub.files[0].isDir && str32Equals(sub.files[0].name, Str32Lit("deep")));
-    RcloneListJob deep = testListRemote(stack, scratch, remote, Str32Lit("fixture-bucket/sub/deep"));
+    Expect(sub.files[0].isDir && str8Equals(sub.files[0].name, Str8Lit("deep")));
+    RcloneListJob deep = testListRemote(stack, scratch, remote, Str8Lit("fixture-bucket/sub/deep"));
     ExpectEq(deep.fileCount, 1);
 
     // Every seeded object must still be listed with its original path and size.
@@ -312,10 +311,9 @@ static void testExpectS3Listings(MemoryStack* stack, MemoryStack* scratch, FILE*
 static void testExpectLocalFile(MemoryStack* stack, MemoryStack* scratch, Str8 exeDirectory)
 {
     static const i64 MODIFIED_TIME_100NS = 17000000001234567; // NOTE: Unix time in 100 ns.
-    Str8 folderPath = str8Concat(stack, exeDirectory, Str8Lit("test-names"));
-    Str32 folder = utf8ToStr32(stack, folderPath);
+    Str8 folder = str8Concat(stack, exeDirectory, Str8Lit("test-names"));
     Str8 path = str8Concat(stack, exeDirectory, Str8Lit("test-names\\a\xEF\xBC\x9A" "b.txt"));
-    wchar_t* wideFolder = win32ToWide(stack, folderPath, 0);
+    wchar_t* wideFolder = win32ToWide(stack, folder, 0);
     wchar_t* widePath = win32ToWide(stack, path, 0);
     CreateDirectoryW(wideFolder, 0);
     testWriteLocalFile(scratch, path, 4, MODIFIED_TIME_100NS);
@@ -329,8 +327,8 @@ static void testExpectLocalFile(MemoryStack* stack, MemoryStack* scratch, Str8 e
     }
     Require(tree.fileCount == 1);
     // NOTE: The name as it is on disk: rclone would list its "：" as ":".
-    Str32 listedPath = utf8ToStr32(stack, Str8Lit("test-names/a\xEF\xBC\x9A" "b.txt"));
-    Expect(str32Equals(tree.files[0].path, listedPath));
+    Str8 listedPath = Str8Lit("test-names/a\xEF\xBC\x9A" "b.txt");
+    Expect(str8Equals(tree.files[0].path, listedPath));
     // NOTE: A folder's file and a single one get the same time, to 100 ns.
     SysFileInfo info = sysGetFileInfo(scratch, path);
     ExpectEq(info.modifiedTime100ns, MODIFIED_TIME_100NS);
@@ -397,11 +395,11 @@ Test(RcloneInit)
         {
             if (jsonKeyIs(key, "id"))
             {
-                serverId = utf8FromStr32(&stack, jsonReadString(&stack, &json));
+                serverId = jsonReadString(&stack, &json);
             }
             else if (jsonKeyIs(key, "addr"))
             {
-                serverAddress = utf8FromStr32(&stack, jsonReadString(&stack, &json));
+                serverAddress = jsonReadString(&stack, &json);
             }
             else
             {
@@ -431,17 +429,17 @@ Test(RcloneInit)
     // NOTE: A secret without a key fails in rclone before any request.
     RcloneS3Remote halfKey =
     {
-        .endpoint = Str32Lit("http://127.0.0.1:1"),
-        .secretAccessKey = Str32Lit("secret"),
+        .endpoint = Str8Lit("http://127.0.0.1:1"),
+        .secretAccessKey = Str8Lit("secret"),
     };
     RcloneListJob job = {0};
-    rcListStart(&scratch, &stack, &halfKey, Str32Lit(""), &job);
+    rcListStart(&scratch, &stack, &halfKey, Str8Lit(""), &job);
     for (u32 i = 0; i < 500 && !job.isFinished; i += 1)
     {
         Sleep(10);
         rcListPoll(&scratch, &stack, &job);
     }
-    Expect(job.isFinished && str32Equals(job.error, Str32Lit("access_key_id not found")));
+    Expect(job.isFinished && str8Equals(job.error, Str8Lit("access_key_id not found")));
     ExpectEq(scratch.used, 0);
     sysFreePages(scratch.memory);
     sysFreePages(stack.memory);

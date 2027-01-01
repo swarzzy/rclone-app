@@ -55,7 +55,7 @@ typedef struct TransferDb
 b32 tdbOpen(TransferDb* db, MemoryStack* scratch, Str8 pendingPath, Str8 donePath, Str8 failedPath);
 // 0 when a text is empty, the name isn't ASCII or is longer than TDB_REMOTE_NAME_SIZE, or both paths take more than
 // TDB_RECORD_TEXT_SIZE.
-b32 tdbSetRecordTexts(TransferRecord* record, MemoryStack* scratch, Str32 remoteName, Str32 remotePath, Str32 localPath);
+b32 tdbSetRecordTexts(TransferRecord* record, Str8 remoteName, Str8 remotePath, Str8 localPath);
 Str8 tdbGetRemoteName(const TransferRecord* record);
 Str8 tdbGetRemotePath(const TransferRecord* record);
 Str8 tdbGetLocalPath(const TransferRecord* record);
@@ -63,13 +63,13 @@ Str8 tdbGetLocalPath(const TransferRecord* record);
 Str8 tdbGetError(const TransferRecord* record);
 // 0 when tdbSetRecordTexts fails or the write failed.
 b32 tdbAppendPending(TransferDb* db, MemoryStack* scratch, TransferDirection direction, RemoteExisting existing,
-    RemoteVersion replacedVersion, Str32 remoteName, Str32 remotePath, Str32 localPath, uptr size, i64 localModifiedTime100ns);
+    RemoteVersion replacedVersion, Str8 remoteName, Str8 remotePath, Str8 localPath, uptr size, i64 localModifiedTime100ns);
 // The next pending transfer, oldest first. 0 when all were read, or on a file error (hasReadError). Skips finished and
 // malformed ones.
 b32 tdbReadNextPending(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
 // Move a record tdbReadNextPending returned. A failure sets hasWriteError.
 void tdbAppendDone(TransferDb* db, MemoryStack* scratch, TransferRecord* record);
-void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record, Str32 error);
+void tdbAppendFailed(TransferDb* db, MemoryStack* scratch, TransferRecord* record, Str8 error);
 // Drop a record tdbReadNextPending returned: it doesn't come back after a restart. A failure sets hasWriteError.
 // tdbAppendDone still takes it, for a copy that completed anyway.
 void tdbCancelPending(TransferDb* db, TransferRecord* record);

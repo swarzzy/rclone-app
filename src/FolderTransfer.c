@@ -2,13 +2,12 @@
 
 #include "FolderTransfer.h"
 #include "Strings.h"
-#include "Utf8.h"
 
-Str32 folderJoinPath(MemoryStack* stack, Str32 folder, u32 separator, Str32 path, Str32 suffix)
+Str8 folderJoinPath(MemoryStack* stack, Str8 folder, u8 separator, Str8 path, Str8 suffix)
 {
-    Str32 result = {0};
-    uptr length = folder.size + 1 + path.size + suffix.size;
-    result.data = mmStackPushAligned(stack, length * sizeof(u32), _Alignof(u32));
+    Str8 result = {0};
+    uptr size = folder.size + 1 + path.size + suffix.size;
+    result.data = mmStackPushAligned(stack, size, 1);
     if (!result.data)
     {
         return result;
@@ -36,7 +35,7 @@ Str32 folderJoinPath(MemoryStack* stack, Str32 folder, u32 separator, Str32 path
 
 static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, MemoryStack* scratch, FolderTransferResult* result)
 {
-    b32 isTargetMade = remoteMakeLocalFolder(scratch, folder->localPath, Str32Lit(""));
+    b32 isTargetMade = remoteMakeLocalFolder(scratch, folder->localPath, Str8Lit(""));
     if (!isTargetMade)
     {
         result->failedCount += 1;
@@ -47,8 +46,8 @@ static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, M
     {
         const RemoteTreeFile* file = &folder->job.files[i];
         MemoryStackMark mark = mmStackGetMark(scratch);
-        Str32 remotePath = folderJoinPath(scratch, folder->remotePath, '/', file->path, Str32Lit(""));
-        Str32 localPath = folderJoinPath(scratch, folder->localPath, '\\', file->path, Str32Lit(""));
+        Str8 remotePath = folderJoinPath(scratch, folder->remotePath, '/', file->path, Str8Lit(""));
+        Str8 localPath = folderJoinPath(scratch, folder->localPath, '\\', file->path, Str8Lit(""));
         b32 isAllowed = xferIsDownloadAllowed(remotePath, localPath);
 
         if (!file->isDir)
@@ -66,8 +65,7 @@ static void folderQueueDownloads(const FolderTransfer* folder, TransferDb* db, M
         }
         else
         {
-            Str8 remotePathUtf8 = utf8FromStr32(scratch, remotePath);
-            LogError("Windows doesn't allow this folder name: %.*s", (int)remotePathUtf8.size, (char*)remotePathUtf8.data);
+            LogError("Windows doesn't allow this folder name: %.*s", (int)remotePath.size, (char*)remotePath.data);
         }
 
         mmStackRewind(scratch, mark);
@@ -100,12 +98,12 @@ static void folderStart(FolderTransfer* folder, Scratch scratch, const TransferR
     if (!isAllowed)
     {
         job->isFinished = 1;
-        job->error = Str32Lit("Windows doesn't allow this folder name");
+        job->error = Str8Lit("Windows doesn't allow this folder name");
     }
     else if (!connection)
     {
         job->isFinished = 1;
-        job->error = Str32Lit("its remote was removed or renamed");
+        job->error = Str8Lit("its remote was removed or renamed");
     }
     else if (isUpload)
     {

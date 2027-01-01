@@ -43,7 +43,7 @@ typedef struct TransferManager
 // A remote a transfer can name.
 typedef struct TransferRemote
 {
-    Str32 name;
+    Str8 name;
     RemoteConnection connection;
 } TransferRemote;
 
@@ -57,9 +57,9 @@ typedef struct TransferUpdateResult
 // modified time (another program uploaded it) never is.
 b32 xferIsLocalFileSameAsRemote(SysFileInfo localFile, const RemoteFileLookupJob* remoteLookup);
 // Windows allows every name in localPath, an absolute path made from remotePath, and it means no other place than there.
-b32 xferIsDownloadAllowed(Str32 remotePath, Str32 localPath);
+b32 xferIsDownloadAllowed(Str8 remotePath, Str8 localPath);
 // 0 when no remote has the name.
-const RemoteConnection* xferFindConnection(const TransferRemote* remotes, u32 remoteCount, Str32 name);
+const RemoteConnection* xferFindConnection(const TransferRemote* remotes, u32 remoteCount, Str8 name);
 // nowSeconds is from sysGetSeconds. A transfer whose remote isn't in remotes fails.
 TransferUpdateResult xferUpdate(TransferManager* manager, TransferDb* db, Scratch scratch, const TransferRemote* remotes,
     u32 remoteCount, f64 nowSeconds);

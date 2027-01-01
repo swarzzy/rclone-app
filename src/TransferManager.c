@@ -2,7 +2,6 @@
 
 #include "TransferManager.h"
 #include "Strings.h"
-#include "Utf8.h"
 
 // NOTE: index counts from the running transfer.
 static TransferRecord* xferGetSlot(TransferManager* manager, u32 index)
@@ -11,11 +10,11 @@ static TransferRecord* xferGetSlot(TransferManager* manager, u32 index)
     return &manager->slots[(manager->firstSlot + index) % XFER_SLOT_COUNT];
 }
 
-const RemoteConnection* xferFindConnection(const TransferRemote* remotes, u32 remoteCount, Str32 name)
+const RemoteConnection* xferFindConnection(const TransferRemote* remotes, u32 remoteCount, Str8 name)
 {
     for (u32 i = 0; i < remoteCount; i += 1)
     {
-        if (str32Equals(remotes[i].name, name))
+        if (str8Equals(remotes[i].name, name))
         {
             return &remotes[i].connection;
         }
@@ -25,7 +24,7 @@ const RemoteConnection* xferFindConnection(const TransferRemote* remotes, u32 re
 
 // NOTE: Moves the first slot to done, or to failed with its error logged. One that was canceled and stopped just leaves,
 // one that was stopped for a pause stays the first.
-static void xferRetireFirst(TransferManager* manager, TransferDb* db, MemoryStack* scratch, Str32 error)
+static void xferRetireFirst(TransferManager* manager, TransferDb* db, MemoryStack* scratch, Str8 error)
 {
     TransferRecord* record = xferGetSlot(manager, 0);
     b32 isKept = error.size && manager->isStoppingForPause && !manager->isCanceling;
@@ -36,11 +35,8 @@ static void xferRetireFirst(TransferManager* manager, TransferDb* db, MemoryStac
     }
     else if (!manager->isCanceling && !isKept)
     {
-        MemoryStackMark mark = mmStackGetMarkNamed(scratch, "transfer error");
         Str8 remotePath = tdbGetRemotePath(record);
-        Str8 errorUtf8 = utf8FromStr32(scratch, error);
-        LogError("transfer of %.*s failed: %.*s", (int)remotePath.size, (char*)remotePath.data, (int)errorUtf8.size, (char*)errorUtf8.data);
-        mmStackRewind(scratch, mark);
+        LogError("transfer of %.*s failed: %.*s", (int)remotePath.size, (char*)remotePath.data, (int)error.size, (char*)error.data);
         tdbAppendFailed(db, scratch, record, error);
     }
 
@@ -71,7 +67,7 @@ static void xferTakeJobReply(TransferManager* manager, TransferDb* db, MemorySta
     manager->bytesPerSecond = job->bytesPerSecond;
 }
 
-b32 xferIsDownloadAllowed(Str32 remotePath, Str32 localPath)
+b32 xferIsDownloadAllowed(Str8 remotePath, Str8 localPath)
 {
     // NOTE: In a local path these would only separate folders.
     for (uptr i = 0; i < remotePath.size; i += 1)
@@ -86,7 +82,7 @@ b32 xferIsDownloadAllowed(Str32 remotePath, Str32 localPath)
     // NOTE: From behind the drive, "C:". Windows drops a dot or space at the end of a name, and ".." is the parent folder.
     for (uptr i = 2; i < localPath.size; i += 1)
     {
-        u32 character = localPath.data[i];
+        u8 character = localPath.data[i];
         b32 isNameEnd = i + 1 == localPath.size || localPath.data[i + 1] == '\\';
 
         b32 isForbidden = character < ' ' || character == '<' || character == '>' || character == ':' || character == '"' ||
@@ -103,10 +99,8 @@ static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scra
 {
     MemoryStackMark mark = mmStackGetMarkNamed(scratch.first, "transfer start");
     const TransferRecord* record = xferGetSlot(manager, 0);
-    Str8 remotePathUtf8 = tdbGetRemotePath(record);
-    Str8 localPathUtf8 = tdbGetLocalPath(record);
-    Str32 remotePath = utf8ToStr32(scratch.first, remotePathUtf8);
-    Str32 localPath = utf8ToStr32(scratch.first, localPathUtf8);
+    Str8 remotePath = tdbGetRemotePath(record);
+    Str8 localPath = tdbGetLocalPath(record);
     b32 isDownloadAllowed = xferIsDownloadAllowed(remotePath, localPath);
     RemoteCopyJob job = {0};
     if (record->direction == TransferDirection_Upload)
@@ -120,7 +114,7 @@ static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scra
     else
     {
         job.isFinished = 1;
-        job.error = Str32Lit("Windows doesn't allow this file name");
+        job.error = Str8Lit("Windows doesn't allow this file name");
     }
 
     xferTakeJobReply(manager, db, scratch.first, &job);
@@ -161,10 +155,10 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     b32 wasLocalFileChanged = xferWasLocalFileChanged(local, record);
     b32 isSameFile = xferIsLocalFileSameAsRemote(local, job);
 
-    Str32 noError = {0};
+    Str8 noError = {0};
     if (manager->isCanceling || manager->isStoppingForPause)
     {
-        xferRetireFirst(manager, db, scratch.first, Str32Lit("stopped"));
+        xferRetireFirst(manager, db, scratch.first, Str8Lit("stopped"));
     }
     else if (job->error.size)
     {
@@ -172,7 +166,7 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     }
     else if (wasLocalFileChanged)
     {
-        xferRetireFirst(manager, db, scratch.first, Str32Lit("The local file was changed"));
+        xferRetireFirst(manager, db, scratch.first, Str8Lit("The local file was changed"));
     }
     else if (isUnchanged || !job->version.uploadTimeSeconds)
     {
@@ -184,7 +178,7 @@ static void xferTakeCheckReply(TransferManager* manager, TransferDb* db, Scratch
     }
     else
     {
-        xferRetireFirst(manager, db, scratch.first, Str32Lit("The file in S3 was changed by someone else"));
+        xferRetireFirst(manager, db, scratch.first, Str8Lit("The file in S3 was changed by someone else"));
     }
 }
 
@@ -194,10 +188,8 @@ static void xferUpdateFirst(TransferManager* manager, TransferDb* db, Scratch sc
     MemoryStackMark mark = mmStackGetMarkNamed(scratch.first, "transfer remote");
     MemoryStackMark errorMark = mmStackGetMarkNamed(scratch.second, "transfer error");
     const TransferRecord* record = xferGetSlot(manager, 0);
-    Str8 remoteNameUtf8 = tdbGetRemoteName(record);
-    Str8 remotePathUtf8 = tdbGetRemotePath(record);
-    Str32 remoteName = utf8ToStr32(scratch.first, remoteNameUtf8);
-    Str32 remotePath = utf8ToStr32(scratch.first, remotePathUtf8);
+    Str8 remoteName = tdbGetRemoteName(record);
+    Str8 remotePath = tdbGetRemotePath(record);
     const RemoteConnection* connection = xferFindConnection(remotes, remoteCount, remoteName);
 
     b32 needsCheck = record->direction == TransferDirection_Upload && record->existing != RemoteExisting_Skip;
@@ -213,7 +205,7 @@ static void xferUpdateFirst(TransferManager* manager, TransferDb* db, Scratch sc
     }
     else if (!connection)
     {
-        xferRetireFirst(manager, db, scratch.first, Str32Lit("its remote was removed or renamed"));
+        xferRetireFirst(manager, db, scratch.first, Str8Lit("its remote was removed or renamed"));
     }
     else if (needsCheck)
     {

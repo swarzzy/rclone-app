@@ -2,10 +2,9 @@
 
 #include "DebugOverlay.h"
 #include "ProggyFont.h"
+#include "Strings.h"
 #include "UiInternal.h"
-#include "Utf8.h"
 
-#include <stdarg.h>
 #include <string.h>
 
 #if defined(__clang__)
@@ -323,7 +322,7 @@ b32 ovlUpdate(SysInput* input, f32 deltaSeconds)
     }
 
     g_Overlay.layoutInput = *input;
-    const UiWidget* window = uidbgFindWidget(ui, uiHash(Str32Lit("Debug overlay"), 0));
+    const UiWidget* window = uidbgFindWidget(ui, uiHash(Str8Lit("Debug overlay"), 0));
 
     Vector2 mouse = input->mouse;
     b32 isOverWindow = window && mouse.x >= window->rect.x && mouse.x < window->rect.x + window->rect.w &&
@@ -378,41 +377,20 @@ static void ovlPrintSize(char* buffer, i32 capacity, uptr size)
     }
 }
 
-// NOTE: text is what stbsp_snprintf wrote, cut to its buffer.
-static Str32 ovlConvertAsciiText(MemoryStack* stack, const char* text)
-{
-    Str8 utf8 =
-    {
-        .data = (u8*)text,
-        .size = strlen(text),
-    };
-    return utf8ToStr32(stack, utf8);
-}
-
-static Str32 ovlFormat(const char* format, ...)
-{
-    char buffer[256];
-    va_list arguments;
-    va_start(arguments, format);
-    stbsp_vsnprintf(buffer, sizeof(buffer), format, arguments);
-    va_end(arguments);
-    return ovlConvertAsciiText(&g_Overlay.frame, buffer);
-}
-
-static Str32 ovlFormatSize(uptr bytes)
+static Str8 ovlFormatSize(uptr bytes)
 {
     char buffer[32];
     ovlPrintSize(buffer, sizeof(buffer), bytes);
-    return ovlConvertAsciiText(&g_Overlay.frame, buffer);
+    return str8Format(&g_Overlay.frame, "%s", buffer);
 }
 
-static Str32 ovlFormatSizePair(uptr used, uptr committed)
+static Str8 ovlFormatSizePair(uptr used, uptr committed)
 {
     char usedText[32];
     char committedText[32];
     ovlPrintSize(usedText, sizeof(usedText), used);
     ovlPrintSize(committedText, sizeof(committedText), committed);
-    return ovlFormat("%s / %s", usedText, committedText);
+    return str8Format(&g_Overlay.frame, "%s / %s", usedText, committedText);
 }
 
 static const TextStyle g_OverlayTextStyle =
@@ -422,7 +400,7 @@ static const TextStyle g_OverlayTextStyle =
     .valign = TextVAlign_Center,
 };
 
-static void ovlLabel(UiContext* ui, Str32 label, f32 width)
+static void ovlLabel(UiContext* ui, Str8 label, f32 width)
 {
     TextStyle style = g_OverlayTextStyle;
     style.font = g_Overlay.font;
@@ -434,42 +412,42 @@ static void ovlDrawStats(UiContext* ui, OvlAppStats stats, f64 fps)
     f64 frameMs = fps > 0.0 ? 1000.0 / fps : 0.0;
     u32 widgetCount = stats.ui && stats.ui->last ? stats.ui->last->count : 0;
     uiBeginRegion(ui, 0.0f, 0.0f, OVL_STATS_PADDING);
-    ovlLabel(ui, Str32Lit("FRAME"), 0.0f);
-    Str32 fpsText = ovlFormat("%.0f", fps);
-    uiLabelValue(ui, Str32Lit("FPS"), fpsText);
-    Str32 frameTimeText = ovlFormat("%.1f ms", frameMs);
-    uiLabelValue(ui, Str32Lit("Frame time"), frameTimeText);
+    ovlLabel(ui, Str8Lit("FRAME"), 0.0f);
+    Str8 fpsText = str8Format(&g_Overlay.frame, "%.0f", fps);
+    uiLabelValue(ui, Str8Lit("FPS"), fpsText);
+    Str8 frameTimeText = str8Format(&g_Overlay.frame, "%.1f ms", frameMs);
+    uiLabelValue(ui, Str8Lit("Frame time"), frameTimeText);
 
     uiReserveLayoutRect(ui, 0.0f, OVL_SECTION_GAP);
-    ovlLabel(ui, Str32Lit("RENDER"), 0.0f);
-    Str32 drawCallsText = ovlFormat("%u", stats.list->commandCount);
-    uiLabelValue(ui, Str32Lit("Draw calls"), drawCallsText);
+    ovlLabel(ui, Str8Lit("RENDER"), 0.0f);
+    Str8 drawCallsText = str8Format(&g_Overlay.frame, "%u", stats.list->commandCount);
+    uiLabelValue(ui, Str8Lit("Draw calls"), drawCallsText);
 
-    Str32 verticesText = ovlFormat("%u", stats.list->vertexCount);
-    uiLabelValue(ui, Str32Lit("Vertices"), verticesText);
-    Str32 trianglesText = ovlFormat("%u", stats.list->indexCount / 3);
-    uiLabelValue(ui, Str32Lit("Triangles"), trianglesText);
-    if (uiCheckbox(ui, Str32Lit("Improved SDF edges"), &g_Overlay.useImprovedDistanceFields, 0.0f))
+    Str8 verticesText = str8Format(&g_Overlay.frame, "%u", stats.list->vertexCount);
+    uiLabelValue(ui, Str8Lit("Vertices"), verticesText);
+    Str8 trianglesText = str8Format(&g_Overlay.frame, "%u", stats.list->indexCount / 3);
+    uiLabelValue(ui, Str8Lit("Triangles"), trianglesText);
+    if (uiCheckbox(ui, Str8Lit("Improved SDF edges"), &g_Overlay.useImprovedDistanceFields, 0.0f))
     {
         rSetImprovedDistanceFields(g_Overlay.useImprovedDistanceFields);
     }
 
     uiReserveLayoutRect(ui, 0.0f, OVL_SECTION_GAP);
-    ovlLabel(ui, Str32Lit("UI"), 0.0f);
-    Str32 widgetsText = ovlFormat("%u", widgetCount);
-    uiLabelValue(ui, Str32Lit("Widgets"), widgetsText);
+    ovlLabel(ui, Str8Lit("UI"), 0.0f);
+    Str8 widgetsText = str8Format(&g_Overlay.frame, "%u", widgetCount);
+    uiLabelValue(ui, Str8Lit("Widgets"), widgetsText);
 
     uiReserveLayoutRect(ui, 0.0f, OVL_SECTION_GAP);
-    ovlLabel(ui, Str32Lit("MEMORY"), 0.0f);
-    Str32 permanentText = ovlFormatSizePair(stats.permanent->used, stats.permanent->committed);
-    uiLabelValue(ui, Str32Lit("Permanent used / committed"), permanentText);
-    Str32 frameText = ovlFormatSizePair(stats.frameUsed, stats.frameCommitted);
-    uiLabelValue(ui, Str32Lit("Frame used / committed"), frameText);
+    ovlLabel(ui, Str8Lit("MEMORY"), 0.0f);
+    Str8 permanentText = ovlFormatSizePair(stats.permanent->used, stats.permanent->committed);
+    uiLabelValue(ui, Str8Lit("Permanent used / committed"), permanentText);
+    Str8 frameText = ovlFormatSizePair(stats.frameUsed, stats.frameCommitted);
+    uiLabelValue(ui, Str8Lit("Frame used / committed"), frameText);
 
     if (stats.transferStack)
     {
-        Str32 transfersText = ovlFormatSizePair(stats.transferStack->used, stats.transferStack->committed);
-        uiLabelValue(ui, Str32Lit("Transfers used / committed"), transfersText);
+        Str8 transfersText = ovlFormatSizePair(stats.transferStack->used, stats.transferStack->committed);
+        uiLabelValue(ui, Str8Lit("Transfers used / committed"), transfersText);
     }
 
     uiEndRegion(ui);
@@ -700,7 +678,7 @@ static void ovlFill(DrawList* list, DrawRect rect, DrawRect clip, u32 color)
     ovlDrawQuad(list, rect, clip, RENDER_WHITE_TEXTURE, color);
 }
 
-static void ovlDrawLabel(UiContext* ui, DrawList* list, const TextStyle* style, DrawRect rect, Str32 label)
+static void ovlDrawLabel(UiContext* ui, DrawList* list, const TextStyle* style, DrawRect rect, Str8 label)
 {
     DrawRect bounds = ui->clips[ui->clipCount - 1];
     DrawRect clip =
@@ -728,30 +706,23 @@ static void ovlDrawLabel(UiContext* ui, DrawList* list, const TextStyle* style, 
 }
 
 // NOTE: "name (size)", drawn in the tile's top row.
-static Str32 ovlFormatTileLabel(MemoryStack* stack, const OvlTile* tile)
+static Str8 ovlFormatTileLabel(MemoryStack* stack, const OvlTile* tile)
 {
     char size[32];
-    char text[128];
     ovlPrintSize(size, sizeof(size), tile->bytes);
-    stbsp_snprintf(text, sizeof(text), "%s (%s)", tile->name, size);
-    return ovlConvertAsciiText(stack, text);
+    return str8Format(stack, "%s (%s)", tile->name, size);
 }
 
 // NOTE: Size first, so a tooltip cut at the window's edge still shows it.
-static Str32 ovlFormatTooltip(MemoryStack* stack, const OvlTile* tile, const char* subsystem)
+static Str8 ovlFormatTooltip(MemoryStack* stack, const OvlTile* tile, const char* subsystem)
 {
     char size[32];
-    char text[128];
     ovlPrintSize(size, sizeof(size), tile->bytes);
     if (subsystem)
     {
-        stbsp_snprintf(text, sizeof(text), "%s  %s / %s", size, subsystem, tile->name);
+        return str8Format(stack, "%s  %s / %s", size, subsystem, tile->name);
     }
-    else
-    {
-        stbsp_snprintf(text, sizeof(text), "%s  %s", size, tile->name);
-    }
-    return ovlConvertAsciiText(stack, text);
+    return str8Format(stack, "%s  %s", size, tile->name);
 }
 
 static void ovlDrawOutline(DrawList* list, DrawRect rect, DrawRect clip, f32 scale)
@@ -774,7 +745,7 @@ static void ovlDrawOutline(DrawList* list, DrawRect rect, DrawRect clip, f32 sca
     ovlFill(list, edge, clip, color);
 }
 
-static void ovlDrawTooltip(UiContext* ui, DrawList* list, const TextStyle* style, Vector2 mouse, Str32 label)
+static void ovlDrawTooltip(UiContext* ui, DrawList* list, const TextStyle* style, Vector2 mouse, Str8 label)
 {
     DrawRect clip = ui->clips[0];
     TextBox box = {0};
@@ -814,11 +785,11 @@ static void ovlDrawTooltip(UiContext* ui, DrawList* list, const TextStyle* style
     txtDraw(ui->text, list, rect, label, style, box);
 }
 
-static void ovlDrawMap(UiContext* ui, const OvlStackMarks* marks, uptr used, Str32* tooltip)
+static void ovlDrawMap(UiContext* ui, const OvlStackMarks* marks, uptr used, Str8* tooltip)
 {
     UiRect area = uiReserveLayoutRect(ui, 0.0f, 0.0f);
     b32 isHot;
-    b32 isClicked = uiRegisterClickableRect(ui, Str32Lit("Treemap"), area, &isHot);
+    b32 isClicked = uiRegisterClickableRect(ui, Str8Lit("Treemap"), area, &isHot);
     DrawRect rect =
     {
         .x0 = (i32)area.x,
@@ -838,7 +809,7 @@ static void ovlDrawMap(UiContext* ui, const OvlStackMarks* marks, uptr used, Str
     {
         DrawRect message = rect;
         message.y1 = iMin(rect.y1, rect.y0 + labelHeight);
-        ovlDrawLabel(ui, list, &style, message, Str32Lit("Stack is empty"));
+        ovlDrawLabel(ui, list, &style, message, Str8Lit("Stack is empty"));
         return;
     }
 
@@ -855,7 +826,7 @@ static void ovlDrawMap(UiContext* ui, const OvlStackMarks* marks, uptr used, Str
         DrawRect row = fill;
         row.y1 = iMin(row.y1, row.y0 + labelHeight);
         MemoryStackMark labelStart = mmStackGetMark(&g_Overlay.frame);
-        Str32 label = ovlFormatTileLabel(&g_Overlay.frame, tile);
+        Str8 label = ovlFormatTileLabel(&g_Overlay.frame, tile);
         ovlDrawLabel(ui, list, &style, row, label);
 
         OvlTile children[OVL_MAX_MARKS];
@@ -870,7 +841,7 @@ static void ovlDrawMap(UiContext* ui, const OvlStackMarks* marks, uptr used, Str
 
             DrawRect childRow = childFill;
             childRow.y1 = iMin(childRow.y1, childRow.y0 + labelHeight);
-            Str32 childLabel = ovlFormatTileLabel(&g_Overlay.frame, child);
+            Str8 childLabel = ovlFormatTileLabel(&g_Overlay.frame, child);
             ovlDrawLabel(ui, list, &style, childRow, childLabel);
         }
         mmStackRewind(&g_Overlay.frame, labelStart);
@@ -941,38 +912,38 @@ static u32 ovlCollectScopes(const OvlStackMarks* marks, uptr used, OvlScope* sco
     return count;
 }
 
-static Str32 ovlFormatScopeLabel(OvlScope scope)
+static Str8 ovlFormatScopeLabel(OvlScope scope)
 {
     if (scope.name)
     {
-        return ovlFormat("%s / %s", scope.subsystem, scope.name);
+        return str8Format(&g_Overlay.frame, "%s / %s", scope.subsystem, scope.name);
     }
-    return ovlConvertAsciiText(&g_Overlay.frame, scope.subsystem);
+    return str8Format(&g_Overlay.frame, "%s", scope.subsystem);
 }
 
-static void ovlDrawMemory(UiContext* ui, OvlAppStats stats, Str32* tooltip)
+static void ovlDrawMemory(UiContext* ui, OvlAppStats stats, Str8* tooltip)
 {
     UiItem stacks[OvlStack_Count] =
     {
         [OvlStack_Permanent] =
         {
-            .label = Str32Lit("Permanent"),
+            .label = Str8Lit("Permanent"),
         },
         [OvlStack_Frame] =
         {
-            .label = Str32Lit("Frame"),
+            .label = Str8Lit("Frame"),
         },
         [OvlStack_Transfers] =
         {
-            .label = Str32Lit("Transfers"),
+            .label = Str8Lit("Transfers"),
         },
     };
     u32 stackCount = stats.transferStack ? OvlStack_Count : OvlStack_Transfers;
 
     uiBeginRegion(ui, 0.0f, OVL_STACK_HEADER_HEIGHT, OVL_STACK_PADDING);
     uiBeginRow(ui);
-    ovlLabel(ui, Str32Lit("Stack"), OVL_STACK_LABEL_WIDTH);
-    if (uiDropdown(ui, Str32Lit("Stack picker"), stacks, stackCount, &g_Overlay.pickedStack, 0.0f))
+    ovlLabel(ui, Str8Lit("Stack"), OVL_STACK_LABEL_WIDTH);
+    if (uiDropdown(ui, Str8Lit("Stack picker"), stacks, stackCount, &g_Overlay.pickedStack, 0.0f))
     {
         OvlScope empty = {0};
         g_Overlay.scope = empty;
@@ -997,19 +968,19 @@ static void ovlDrawMemory(UiContext* ui, OvlAppStats stats, Str32* tooltip)
     char committedText[32];
     ovlPrintSize(usedText, sizeof(usedText), used);
     ovlPrintSize(committedText, sizeof(committedText), committed);
-    Str32 summary = ovlFormat("used %s   committed %s   scopes %u", usedText, committedText, count);
+    Str8 summary = str8Format(&g_Overlay.frame, "used %s   committed %s   scopes %u", usedText, committedText, count);
     ovlLabel(ui, summary, 0.0f);
     uiEndRegion(ui);
 
     uiBeginRow(ui);
     f32 mapWidth = uiGetRemainingLayoutWidth(ui) * OVL_MAP_WIDTH_RATIO;
     uiBeginRegion(ui, mapWidth, 0.0f, 0.0f);
-    uiLabelValue(ui, Str32Lit("TREEMAP"), Str32Lit(""));
+    uiLabelValue(ui, Str8Lit("TREEMAP"), Str8Lit(""));
     ovlDrawMap(ui, marks, used, tooltip);
     uiEndRegion(ui);
 
     uiBeginRegion(ui, 0.0f, 0.0f, OVL_DETAILS_PADDING);
-    ovlLabel(ui, Str32Lit("SELECTED SCOPE"), 0.0f);
+    ovlLabel(ui, Str8Lit("SELECTED SCOPE"), 0.0f);
 
     OvlScope scope = g_Overlay.scope;
     scope.bytes = 0;
@@ -1026,18 +997,18 @@ static void ovlDrawMemory(UiContext* ui, OvlAppStats stats, Str32* tooltip)
 
     if (scope.bytes)
     {
-        Str32 scopeLabel = ovlFormatScopeLabel(scope);
-        Str32 scopeSize = ovlFormatSize(scope.bytes);
-        Str32 scopeShare = ovlFormat("%.1f%%", 100.0 * (f64)scope.bytes / (f64)used);
+        Str8 scopeLabel = ovlFormatScopeLabel(scope);
+        Str8 scopeSize = ovlFormatSize(scope.bytes);
+        Str8 scopeShare = str8Format(&g_Overlay.frame, "%.1f%%", 100.0 * (f64)scope.bytes / (f64)used);
         ovlLabel(ui, scopeLabel, 0.0f);
-        uiLabelValue(ui, Str32Lit("Size"), scopeSize);
-        uiLabelValue(ui, Str32Lit("Of stack"), scopeShare);
+        uiLabelValue(ui, Str8Lit("Size"), scopeSize);
+        uiLabelValue(ui, Str8Lit("Of stack"), scopeShare);
     }
     else
     {
-        ovlLabel(ui, Str32Lit("Click a tile"), 0.0f);
+        ovlLabel(ui, Str8Lit("Click a tile"), 0.0f);
     }
-    ovlLabel(ui, Str32Lit("LARGEST SCOPES"), 0.0f);
+    ovlLabel(ui, Str8Lit("LARGEST SCOPES"), 0.0f);
     for (u32 entry = 0; entry < count && entry < OVL_LARGEST_SCOPE_COUNT; entry += 1)
     {
         u32 largest = entry;
@@ -1053,8 +1024,8 @@ static void ovlDrawMemory(UiContext* ui, OvlAppStats stats, Str32* tooltip)
         scopes[largest] = scopes[entry];
         scopes[entry] = next;
         uiPushIndex(ui, entry);
-        Str32 nextLabel = ovlFormatScopeLabel(next);
-        Str32 nextSize = ovlFormatSize(next.bytes);
+        Str8 nextLabel = ovlFormatScopeLabel(next);
+        Str8 nextSize = ovlFormatSize(next.bytes);
         uiLabelValue(ui, nextLabel, nextSize);
         uiPopId(ui);
     }
@@ -1072,33 +1043,15 @@ typedef struct OvlTreeNode
     b32 isHidden;
 } OvlTreeNode;
 
-static Str32 ovlFormatWidgetDescription(const UiWidget* widget)
+static Str8 ovlFormatWidgetDescription(const UiWidget* widget)
 {
     const char* typeName = uidbgGetWidgetTypeName(widget->type);
-    Str32 type = ovlConvertAsciiText(&g_Overlay.frame, typeName);
-    if (!widget->label.size)
+    Str8 label = widget->label;
+    if (!label.size)
     {
-        return type;
+        return str8Format(&g_Overlay.frame, "%s", typeName);
     }
-
-    uptr length = type.size + 2 + widget->label.size;
-    u32* data = mmStackPushAligned(&g_Overlay.frame, length * sizeof(u32), _Alignof(u32));
-    if (!data)
-    {
-        return type;
-    }
-
-    memcpy(data, type.data, type.size * sizeof(u32));
-    data[type.size] = ' ';
-    data[type.size + 1] = ' ';
-    memcpy(data + type.size + 2, widget->label.data, widget->label.size * sizeof(u32));
-
-    Str32 result =
-    {
-        .data = data,
-        .size = length,
-    };
-    return result;
+    return str8Format(&g_Overlay.frame, "%s  %.*s", typeName, (int)label.size, (char*)label.data);
 }
 
 static void ovlDrawHierarchy(UiContext* ui, UiContext* app)
@@ -1153,17 +1106,17 @@ static void ovlDrawHierarchy(UiContext* ui, UiContext* app)
         }
     }
 
-    Str32 root = ovlFormat("Root  window %u x %u", ui->input->windowWidth, ui->input->windowHeight);
-    uiBeginSplit(ui, Str32Lit("Hierarchy splitter"), &g_Overlay.splitFraction);
-    uiLabelValue(ui, Str32Lit("HIERARCHY"), Str32Lit(""));
-    uiBeginScroll(ui, Str32Lit("Tree"), &g_Overlay.treeScroll, 0.0f, 0.0f, 0.0f);
+    Str8 root = str8Format(&g_Overlay.frame, "Root  window %u x %u", ui->input->windowWidth, ui->input->windowHeight);
+    uiBeginSplit(ui, Str8Lit("Hierarchy splitter"), &g_Overlay.splitFraction);
+    uiLabelValue(ui, Str8Lit("HIERARCHY"), Str8Lit(""));
+    uiBeginScroll(ui, Str8Lit("Tree"), &g_Overlay.treeScroll, 0.0f, 0.0f, 0.0f);
     UiList list = uiBeginList(ui, rowCount, UI_TREE_ROW_HEIGHT);
     for (u32 row = list.first; row < list.end; row += 1)
     {
         if (row == 0)
         {
             b32 isExpanded = !g_Overlay.isRootCollapsed;
-            b32 isClicked = uiTreeRow(ui, Str32Lit("Root"), root, 0, g_Overlay.selectedWidgetId == 0, &isExpanded);
+            b32 isClicked = uiTreeRow(ui, Str8Lit("Root"), root, 0, g_Overlay.selectedWidgetId == 0, &isExpanded);
             if (isClicked)
             {
                 g_Overlay.selectedWidgetId = 0;
@@ -1176,8 +1129,8 @@ static void ovlDrawHierarchy(UiContext* ui, UiContext* app)
         u32 index = visibleIndices[row];
         OvlTreeNode* node = &nodes[index];
         const UiWidget* widget = &frame->widgets[index];
-        Str32 description = ovlFormatWidgetDescription(widget);
-        Str32 label = widget->label.size ? widget->label : description;
+        Str8 description = ovlFormatWidgetDescription(widget);
+        Str8 label = widget->label.size ? widget->label : description;
         b32 isExpanded = node->collapsedIndex == g_Overlay.collapsedCount;
         b32 wasExpanded = isExpanded;
 
@@ -1206,34 +1159,34 @@ static void ovlDrawHierarchy(UiContext* ui, UiContext* app)
     uiEndScroll(ui);
     uiBeginSplitBottomPane(ui);
     uiBeginRegion(ui, 0.0f, 0.0f, OVL_DETAILS_PADDING);
-    ovlLabel(ui, Str32Lit("DETAILS"), 0.0f);
+    ovlLabel(ui, Str8Lit("DETAILS"), 0.0f);
     if (selectedIndex < count)
     {
         const UiWidget* widget = &frame->widgets[selectedIndex];
-        Str32 description = ovlFormatWidgetDescription(widget);
-        Str32 idText = ovlFormat("0x%08X", widget->id);
+        Str8 description = ovlFormatWidgetDescription(widget);
+        Str8 idText = str8Format(&g_Overlay.frame, "0x%08X", widget->id);
         UiRect rect = widget->rect;
-        Str32 rectText = ovlFormat("%.0f, %.0f  %.0f x %.0f", rect.x, rect.y, rect.w, rect.h);
-        Str32 childrenText = ovlFormat("%u", nodes[selectedIndex].childCount);
+        Str8 rectText = str8Format(&g_Overlay.frame, "%.0f, %.0f  %.0f x %.0f", rect.x, rect.y, rect.w, rect.h);
+        Str8 childrenText = str8Format(&g_Overlay.frame, "%u", nodes[selectedIndex].childCount);
         const char* hot = widget->flags & UiWidgetFlag_Hot ? "yes" : "no";
         const char* active = widget->flags & UiWidgetFlag_Active ? "yes" : "no";
-        Str32 stateText = ovlFormat("hot: %s  active: %s", hot, active);
+        Str8 stateText = str8Format(&g_Overlay.frame, "hot: %s  active: %s", hot, active);
 
         ovlLabel(ui, description, 0.0f);
-        uiLabelValue(ui, Str32Lit("ID"), idText);
-        uiLabelValue(ui, Str32Lit("Rect"), rectText);
-        uiLabelValue(ui, Str32Lit("Children"), childrenText);
-        uiLabelValue(ui, Str32Lit("State"), stateText);
+        uiLabelValue(ui, Str8Lit("ID"), idText);
+        uiLabelValue(ui, Str8Lit("Rect"), rectText);
+        uiLabelValue(ui, Str8Lit("Children"), childrenText);
+        uiLabelValue(ui, Str8Lit("State"), stateText);
     }
     else if (!g_Overlay.selectedWidgetId)
     {
-        Str32 rootChildrenText = ovlFormat("%u", rootChildCount);
+        Str8 rootChildrenText = str8Format(&g_Overlay.frame, "%u", rootChildCount);
         ovlLabel(ui, root, 0.0f);
-        uiLabelValue(ui, Str32Lit("Children"), rootChildrenText);
+        uiLabelValue(ui, Str8Lit("Children"), rootChildrenText);
     }
     else
     {
-        ovlLabel(ui, Str32Lit("Widget is no longer drawn"), 0.0f);
+        ovlLabel(ui, Str8Lit("Widget is no longer drawn"), 0.0f);
     }
     uiEndRegion(ui);
     uiEndRegion(ui);
@@ -1328,13 +1281,13 @@ static void ovlDrawTextures(UiContext* ui)
         }
     }
 
-    uiBeginSplit(ui, Str32Lit("Textures splitter"), &g_Overlay.textureSplitFraction);
+    uiBeginSplit(ui, Str8Lit("Textures splitter"), &g_Overlay.textureSplitFraction);
     char totalSizeText[32];
     ovlPrintSize(totalSizeText, sizeof(totalSizeText), totalSize);
-    Str32 summary = ovlFormat("%u live   %s in %u blocks", liveCount, totalSizeText, totalBlockCount);
-    uiLabelValue(ui, Str32Lit("TEXTURES"), summary);
+    Str8 summary = str8Format(&g_Overlay.frame, "%u live   %s in %u blocks", liveCount, totalSizeText, totalBlockCount);
+    uiLabelValue(ui, Str8Lit("TEXTURES"), summary);
 
-    uiBeginScroll(ui, Str32Lit("Texture list"), &g_Overlay.textureListScroll, 0.0f, 0.0f, 0.0f);
+    uiBeginScroll(ui, Str8Lit("Texture list"), &g_Overlay.textureListScroll, 0.0f, 0.0f, 0.0f);
     UiList list = uiBeginList(ui, liveCount, UI_TREE_ROW_HEIGHT);
     for (u32 row = list.first; row < list.end; row += 1)
     {
@@ -1346,10 +1299,10 @@ static void ovlDrawTextures(UiContext* ui)
         char dimensionsText[32];
         stbsp_snprintf(dimensionsText, sizeof(dimensionsText), "%u x %u", info->width, info->height);
         const char* formatName = ovlGetFormatName(info->format);
-        Str32 description = ovlFormat("%-3u %-16s %-12s %-6s %s", texture, info->name, dimensionsText,
+        Str8 description = str8Format(&g_Overlay.frame, "%-3u %-16s %-12s %-6s %s", texture, info->name, dimensionsText,
             formatName, sizeText);
 
-        Str32 label = ovlConvertAsciiText(&g_Overlay.frame, info->name);
+        Str8 label = str8Format(&g_Overlay.frame, "%s", info->name);
         b32 isSelected = g_Overlay.isTextureSelected && g_Overlay.selectedTexture == texture;
         uiPushIndex(ui, texture);
         b32 isClicked = uiTreeRow(ui, label, description, 0, isSelected, 0);
@@ -1365,32 +1318,32 @@ static void ovlDrawTextures(UiContext* ui)
 
     uiBeginSplitBottomPane(ui);
     uiBeginRegion(ui, 0.0f, 0.0f, OVL_DETAILS_PADDING);
-    ovlLabel(ui, Str32Lit("DETAILS"), 0.0f);
+    ovlLabel(ui, Str8Lit("DETAILS"), 0.0f);
     if (g_Overlay.isTextureSelected)
     {
         const RenderTextureInfo* info = rGetTexture(g_Overlay.selectedTexture);
         if (info)
         {
-            Str32 title = ovlFormat("%s  (slot %u)", info->name, g_Overlay.selectedTexture);
-            Str32 dimensions = ovlFormat("%u x %u", info->width, info->height);
+            Str8 title = str8Format(&g_Overlay.frame, "%s  (slot %u)", info->name, g_Overlay.selectedTexture);
+            Str8 dimensions = str8Format(&g_Overlay.frame, "%u x %u", info->width, info->height);
             const char* formatName = ovlGetFormatName(info->format);
-            Str32 format = ovlConvertAsciiText(&g_Overlay.frame, formatName);
+            Str8 format = str8Format(&g_Overlay.frame, "%s", formatName);
             uptr textureSize = ovlGetTextureSize(info);
-            Str32 textureSizeText = ovlFormatSize(textureSize);
-            Str32 allocatedSizeText = ovlFormatSize(info->allocatedSize);
-            Str32 blockCountText = ovlFormat("%u", info->blockCount);
+            Str8 textureSizeText = ovlFormatSize(textureSize);
+            Str8 allocatedSizeText = ovlFormatSize(info->allocatedSize);
+            Str8 blockCountText = str8Format(&g_Overlay.frame, "%u", info->blockCount);
 
             ovlLabel(ui, title, 0.0f);
-            uiLabelValue(ui, Str32Lit("Size"), dimensions);
-            uiLabelValue(ui, Str32Lit("Format"), format);
-            uiLabelValue(ui, Str32Lit("Bytes"), textureSizeText);
-            uiLabelValue(ui, Str32Lit("Allocated"), allocatedSizeText);
-            uiLabelValue(ui, Str32Lit("Blocks"), blockCountText);
+            uiLabelValue(ui, Str8Lit("Size"), dimensions);
+            uiLabelValue(ui, Str8Lit("Format"), format);
+            uiLabelValue(ui, Str8Lit("Bytes"), textureSizeText);
+            uiLabelValue(ui, Str8Lit("Allocated"), allocatedSizeText);
+            uiLabelValue(ui, Str8Lit("Blocks"), blockCountText);
             ovlDrawTexturePreview(ui, g_Overlay.selectedTexture, info);
         }
         else
         {
-            ovlLabel(ui, Str32Lit("Texture was destroyed"), 0.0f);
+            ovlLabel(ui, Str8Lit("Texture was destroyed"), 0.0f);
         }
     }
     uiEndRegion(ui);
@@ -1410,11 +1363,11 @@ void ovlBuild(void)
     uiBegin(ui, &g_Overlay.layoutInput, g_Overlay.list);
     if (g_Overlay.isShown)
     {
-        uiBeginWindow(ui, Str32Lit("Debug overlay"), &g_Overlay.window, &g_Overlay.isShown);
-        Str32 tabs[] = {Str32Lit("Stats"), Str32Lit("Memory"), Str32Lit("UI"), Str32Lit("Textures")};
+        uiBeginWindow(ui, Str8Lit("Debug overlay"), &g_Overlay.window, &g_Overlay.isShown);
+        Str8 tabs[] = {Str8Lit("Stats"), Str8Lit("Memory"), Str8Lit("UI"), Str8Lit("Textures")};
         uiTabs(ui, tabs, ArrayCount(tabs), &g_Overlay.tab);
 
-        Str32 tooltip = {0};
+        Str8 tooltip = {0};
 
         if (g_Overlay.tab == OvlTab_Stats)
         {

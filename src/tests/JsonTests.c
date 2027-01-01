@@ -202,32 +202,32 @@ Test(JsonBadInteger)
     }
 }
 
-static b32 testDoesJsonStringMatch(const char* text, Str32 expected)
+static b32 testDoesJsonStringMatch(const char* text, Str8 expected)
 {
     u32 memory[64];
     MemoryStack stack = mmStackCreate(memory, sizeof(memory));
     JsonReader json = testMakeJson(text);
-    Str32 value = jsonReadString(&stack, &json);
-    return !json.hasFailed && json.at == json.end && str32Equals(value, expected);
+    Str8 value = jsonReadString(&stack, &json);
+    return !json.hasFailed && json.at == json.end && str8Equals(value, expected);
 }
 
 Test(JsonStringUtf8)
 {
-    Expect(testDoesJsonStringMatch(" \"plain text\"", Str32Lit("plain text")));
-    Expect(testDoesJsonStringMatch("\"a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z\"", Str32Lit("a\u00e9\u20ac\U0001f600z")));
+    Expect(testDoesJsonStringMatch(" \"plain text\"", Str8Lit("plain text")));
+    Expect(testDoesJsonStringMatch("\"a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z\"", Str8Lit("a\u00e9\u20ac\U0001f600z")));
 }
 
 Test(JsonStringEscapes)
 {
-    Expect(testDoesJsonStringMatch("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"", Str32Lit("\"\\/\b\f\n\r\t")));
+    Expect(testDoesJsonStringMatch("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"", Str8Lit("\"\\/\b\f\n\r\t")));
     // NOTE: A decoded NUL must not cut the string short.
-    Expect(testDoesJsonStringMatch("\"\\u0026\\u0000\\u00Fc\\u20ac\"", Str32Lit("&\0\u00fc\u20ac")));
+    Expect(testDoesJsonStringMatch("\"\\u0026\\u0000\\u00Fc\\u20ac\"", Str8Lit("&\0\u00fc\u20ac")));
 }
 
 Test(JsonStringSurrogates)
 {
-    Expect(testDoesJsonStringMatch("\"\\uD800\\uDC00\\ud83d\\ude00\\uDBFF\\uDFFF\"", Str32Lit("\U00010000\U0001f600\U0010ffff")));
-    Expect(testDoesJsonStringMatch("\"\xef\xbf\xbd\"", Str32Lit("\ufffd")));
+    Expect(testDoesJsonStringMatch("\"\\uD800\\uDC00\\ud83d\\ude00\\uDBFF\\uDFFF\"", Str8Lit("\U00010000\U0001f600\U0010ffff")));
+    Expect(testDoesJsonStringMatch("\"\xef\xbf\xbd\"", Str8Lit("\ufffd")));
 }
 
 Test(JsonEscape)
@@ -238,7 +238,7 @@ Test(JsonEscape)
     char* end = jsonEscape(buffer + 1, input.data, input.size);
     *end = '"';
     end[1] = 0;
-    Expect(testDoesJsonStringMatch(buffer, Str32Lit("\0\n\t\x1f\\\"/\u00e9")));
+    Expect(testDoesJsonStringMatch(buffer, Str8Lit("\0\n\t\x1f\\\"/\u00e9")));
 }
 
 Test(JsonStringStackFull)
@@ -458,9 +458,9 @@ Test(JsonControlBytes)
         .at = (u8*)buffer,
         .end = (u8*)end + 1,
     };
-    u32 memory[sizeof(buffer)];
+    u8 memory[sizeof(buffer)];
     MemoryStack stack = mmStackCreate(memory, sizeof(memory));
-    Str32 value = jsonReadString(&stack, &json);
+    Str8 value = jsonReadString(&stack, &json);
     Require(!json.hasFailed && json.at == json.end && value.size == ArrayCount(controls));
     for (u32 i = 0; i < value.size; i += 1)
     {
@@ -470,16 +470,11 @@ Test(JsonControlBytes)
 
 Test(JsonUtf8Boundaries)
 {
-    u32 codepoints[] = {0x80, 0x7FF, 0x800, 0xD7FF};
-    Str32 expected =
-    {
-        .data = codepoints,
-        .size = ArrayCount(codepoints),
-    };
-    Expect(testDoesJsonStringMatch("\"\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\"", expected));
-    Expect(testDoesJsonStringMatch("\"\xee\x80\x80\xef\xbf\xbf\"", Str32Lit("\ue000\uffff")));
-    Expect(testDoesJsonStringMatch("\"\xf0\x90\x80\x80\xf4\x8f\xbf\xbf\"", Str32Lit("\U00010000\U0010ffff")));
-    Expect(testDoesJsonStringMatch("\"\\ud7ff\\ue000\\uffff\"", Str32Lit("\ud7ff\ue000\uffff")));
+    Expect(testDoesJsonStringMatch("\"\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\"",
+        Str8Lit("\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf")));
+    Expect(testDoesJsonStringMatch("\"\xee\x80\x80\xef\xbf\xbf\"", Str8Lit("\ue000\uffff")));
+    Expect(testDoesJsonStringMatch("\"\xf0\x90\x80\x80\xf4\x8f\xbf\xbf\"", Str8Lit("\U00010000\U0010ffff")));
+    Expect(testDoesJsonStringMatch("\"\\ud7ff\\ue000\\uffff\"", Str8Lit("\ud7ff\ue000\uffff")));
 
     // NOTE: A non-ASCII byte on its own is either illegal or a truncated sequence.
     for (u32 byte = 0x80; byte <= 0xFF; byte += 1)
@@ -533,11 +528,11 @@ Test(JsonUtf8Boundaries)
                 ExpectEq(skipped.hasFailed != 0, isInvalid);
                 Expect(skipped.at == skipped.end);
 
-                u32 memory[UTF8_MAX_BYTES];
+                u8 memory[UTF8_MAX_BYTES];
                 MemoryStack stack = mmStackCreate(memory, sizeof(memory));
-                Str32 value = jsonReadString(&stack, &json);
+                Str8 value = jsonReadString(&stack, &json);
                 ExpectEq(json.hasFailed != 0, isInvalid);
-                ExpectEq(value.size, !isInvalid);
+                ExpectEq(value.size, isInvalid ? 0 : size);
                 Expect(json.at == json.end);
             }
         }
@@ -548,9 +543,9 @@ Test(JsonWriteObjectLine)
 {
     JsonField fields[] =
     {
-        jsonMakeTextField("key\"", Str32Lit("\"\\\n\0\U0001f600")),
+        jsonMakeTextField("key\"", Str8Lit("\"\\\n\0\U0001f600")),
         jsonMakeNumberField("size", UINT64_MAX),
-        jsonMakeTextField("empty", Str32Lit("")),
+        jsonMakeTextField("empty", Str8Lit("")),
         jsonMakeNumberField("zero", 0),
     };
     Str8 expected = Str8Lit("{\"key\\\"\":\"\\\"\\\\\\u000a\\u0000\xf0\x9f\x98\x80\","
@@ -571,7 +566,7 @@ Test(JsonWriteObjectLine)
 
 static b32 testReadObjectLine(MemoryStack* stack, Str8 line, JsonField* fields)
 {
-    Str32 noText = {0};
+    Str8 noText = {0};
     fields[0] = jsonMakeTextField("name", noText);
     fields[1] = jsonMakeNumberField("size", 0);
     MemoryStackMark empty = {0};
@@ -586,7 +581,7 @@ Test(JsonReadObjectLine)
     JsonField fields[2];
     // NOTE: Any order, other members skipped, the last of a repeated member counts.
     Expect(testReadObjectLine(&stack, Str8Lit("{\"other\":[{\"size\":1}],\"size\":7,\"name\":\"a\\n\\u0444\",\"size\":8}"), fields));
-    Expect(str32Equals(fields[0].text, Str32Lit("a\n\u0444")));
+    Expect(str8Equals(fields[0].text, Str8Lit("a\n\u0444")));
     ExpectEq(fields[1].number, 8);
     Expect(testReadObjectLine(&stack, Str8Lit(" { \"name\" : \"\" , \"size\" : 0 } "), fields));
     ExpectEq(fields[0].text.size, 0);

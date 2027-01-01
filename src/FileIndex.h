@@ -8,8 +8,8 @@
 //
 //     static FileIndex fileIndex;                                     // big: keep it off the C stack
 //     fiCreate(&fileIndex, &remoteFileSource);
-//     fiOpenRoot(&fileIndex, Str32Lit("bucket"));                    // the remote's bucket, or "" for the bucket list
-//     fiOpenDir(&fileIndex, Str32Lit("bucket/sub"));
+//     fiOpenRoot(&fileIndex, Str8Lit("bucket"));                    // the remote's bucket, or "" for the bucket list
+//     fiOpenDir(&fileIndex, Str8Lit("bucket/sub"));
 //     fiUpdate(&fileIndex);                                         // every update; 1 while it loads
 //     fiSetSort(&fileIndex, FileIndexSortKey_Size, 1);
 //
@@ -36,7 +36,7 @@ typedef struct FileIndexEntry
     uptr pathOffset; // NOTE: Bytes from the start of pathText.
     uptr size; // NOTE: Bytes; 0 for a directory.
     i64 modifiedTimeSeconds; // NOTE: Unix time, seconds; 0 for a directory.
-    u32 pathLength; // NOTE: Characters. The full path.
+    u32 pathSize; // NOTE: The full path.
     b32 isDir;
     b32 isSelected; // NOTE: The UI's selection; sorting keeps it.
 } FileIndexEntry;
@@ -44,10 +44,10 @@ typedef struct FileIndexEntry
 typedef struct FileIndex
 {
     RemoteFileSource* remote;
-    Str32 dirPath; // NOTE: At the start of pathText.
-    u32 rootPathLength; // NOTE: Characters. The root is the start of dirPath: the browser goes no higher.
+    Str8 dirPath; // NOTE: At the start of pathText.
+    u32 rootPathSize; // NOTE: The root is the start of dirPath: the browser goes no higher.
     b32 isLoading;
-    Str32 error; // NOTE: The failed listing's error text, else empty.
+    Str8 error; // NOTE: The failed listing's error text, else empty.
     b32 hasDirMarker; // NOTE: The loaded directory holds its hidden ".dir".
     FileIndexSortKey sortKey;
     b32 isSortDescending;
@@ -55,18 +55,18 @@ typedef struct FileIndex
     u32 entryCount;
     FileIndexEntry entries[FILE_INDEX_MAX_ENTRY_COUNT];
     FileIndexEntry sortScratchEntries[FILE_INDEX_MAX_ENTRY_COUNT];
-    u32 pathTextUsedLength; // NOTE: Characters.
-    u32 pathText[FILE_INDEX_PATH_TEXT_SIZE / sizeof(u32)];
+    u32 pathTextUsedSize;
+    u8 pathText[FILE_INDEX_PATH_TEXT_SIZE];
 } FileIndex;
 
 void fiCreate(FileIndex* index, RemoteFileSource* remote);
-void fiOpenRoot(FileIndex* index, Str32 rootPath);
+void fiOpenRoot(FileIndex* index, Str8 rootPath);
 // Stops the listing and empties the index: no remote to list.
 void fiClose(FileIndex* index);
 // dirPath may point into the index (an entry's path, or a part of dirPath). Logs and keeps the open directory when the
 // path doesn't fit in pathText.
-void fiOpenDir(FileIndex* index, Str32 dirPath);
+void fiOpenDir(FileIndex* index, Str8 dirPath);
 // Polls the listing. Returns isLoading: 1 while the listing runs, so the caller keeps updating.
 b32 fiUpdate(FileIndex* index);
-Str32 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry);
+Str8 fiGetEntryPath(FileIndex* index, FileIndexEntry* entry);
 void fiSetSort(FileIndex* index, FileIndexSortKey sortKey, b32 isSortDescending);

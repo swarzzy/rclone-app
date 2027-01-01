@@ -1,7 +1,7 @@
 #pragma once
 
 // Text: TrueType fonts (stb_truetype), a glyph cache baked on demand into one SDF atlas texture, and a layout that
-// wraps, aligns and draws UTF-32 text into a DrawList.
+// wraps, aligns and draws text into a DrawList.
 //
 // FONTS
 // txtAddFont takes a font file's bytes (.ttf, .otf, or the first font of a .ttc), which must outlive the context, and
@@ -123,7 +123,7 @@ TextCacheInfo txtGetCacheInfo(const TextContext* text);
 // NOTE: The box sets text position, alignment and line layout in pixels. The clip is the renderer's scissor: it
 // hides pixels outside its edges (for example, in a scroll view) without changing layout or measurements.
 // Returns the width of the longest line and the height of all laid-out lines. Pass list 0 to measure only.
-Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box);
+Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str8 string, const TextStyle* style, TextBox box);
 // NOTE: The width of string drawn as one line, trailing spaces included (txtDraw drops them), for carets. No markup;
 // box, alignment and wrap don't matter.
-f32 txtMeasureWidth(TextContext* text, Str32 string, const TextStyle* style);
+f32 txtMeasureWidth(TextContext* text, Str8 string, const TextStyle* style);

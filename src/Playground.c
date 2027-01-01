@@ -82,9 +82,9 @@ typedef struct AppState
     f32 textWidth;
     b32 hasTextMarkup;
     UiScroll textPreviewScroll;
-    u32 nameChars[256];
-    u32 secretChars[256];
-    u32 notesChars[4096];
+    u8 nameText[256];
+    u8 secretText[256];
+    u8 notesText[4096];
     UiTextBuffer name;
     UiTextBuffer secret;
     UiTextBuffer notes;
@@ -209,12 +209,12 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     g_App.textWidth = 640.0f;
     g_App.hasTextMarkup = 1;
 
-    g_App.name.data = g_App.nameChars;
-    g_App.name.capacity = ArrayCount(g_App.nameChars);
-    g_App.secret.data = g_App.secretChars;
-    g_App.secret.capacity = ArrayCount(g_App.secretChars);
-    g_App.notes.data = g_App.notesChars;
-    g_App.notes.capacity = ArrayCount(g_App.notesChars);
+    g_App.name.data = g_App.nameText;
+    g_App.name.capacity = ArrayCount(g_App.nameText);
+    g_App.secret.data = g_App.secretText;
+    g_App.secret.capacity = ArrayCount(g_App.secretText);
+    g_App.notes.data = g_App.notesText;
+    g_App.notes.capacity = ArrayCount(g_App.notesText);
     return 1;
 }
 
@@ -293,36 +293,16 @@ static void appLogInput(SysInput* input)
         LogDebug("wheel %.2f, %.2f", input->wheel, input->wheelX);
     }
 
-    if (input->textLength > 0)
+    if (input->textSize > 0)
     {
-        Str32 typed =
-        {
-            .data = input->text,
-            .size = input->textLength,
-        };
-        Str8 utf8 = utf8FromStr32(&g_App.frame, typed);
-        LogDebug("text \"%.*s\"", (int)utf8.size, (const char*)utf8.data);
+        LogDebug("text \"%.*s\"", (int)input->textSize, (const char*)input->text);
     }
 }
 
 // NOTE: A label as tall as a button, so it lines up with the widgets in its row.
 static void appDrawLabel(UiContext* ui, const char* format, f32 value, f32 width)
 {
-    static const u32 LABEL_CAPACITY = 64;
-    char* buffer = mmStackPush(&g_App.frame, LABEL_CAPACITY);
-    if (!buffer)
-    {
-        return;
-    }
-
-    int size = stbsp_snprintf(buffer, (int)LABEL_CAPACITY, format, (double)value);
-    Str8 formatted =
-    {
-        .data = (u8*)buffer,
-        .size = (uptr)size,
-    };
-
-    Str32 label = utf8ToStr32(&g_App.frame, formatted);
+    Str8 label = str8Format(&g_App.frame, format, (double)value);
     TextStyle style =
     {
         .font = g_App.fonts[AppFont_Roboto],
@@ -359,29 +339,29 @@ static void appDrawTextPlayground(UiContext* ui)
 {
     UiItem aligns[] =
     {
-        {.label = Str32Lit("Left")},
-        {.label = Str32Lit("Center")},
-        {.label = Str32Lit("Right")},
-        {.label = Str32Lit("Justify")},
+        {.label = Str8Lit("Left")},
+        {.label = Str8Lit("Center")},
+        {.label = Str8Lit("Right")},
+        {.label = Str8Lit("Justify")},
     };
     UiItem valigns[] =
     {
-        {.label = Str32Lit("Top")},
-        {.label = Str32Lit("Middle")},
-        {.label = Str32Lit("Bottom")},
+        {.label = Str8Lit("Top")},
+        {.label = Str8Lit("Middle")},
+        {.label = Str8Lit("Bottom")},
     };
     UiItem fonts[] =
     {
-        {.label = Str32Lit("Roboto")},
-        {.label = Str32Lit("Neucha")},
+        {.label = Str8Lit("Roboto")},
+        {.label = Str8Lit("Neucha")},
     };
 
     uiBeginRow(ui);
     appDrawLabel(ui, "Text", 0.0f, 40);
-    uiDropdown(ui, Str32Lit("Font"), fonts, ArrayCount(fonts), &g_App.textFont, 120);
-    uiDropdown(ui, Str32Lit("Align"), aligns, ArrayCount(aligns), &g_App.textAlign, 120);
-    uiDropdown(ui, Str32Lit("Vertical"), valigns, ArrayCount(valigns), &g_App.textVAlign, 120);
-    Str32 markupLabel = g_App.hasTextMarkup ? Str32Lit("Markup: on") : Str32Lit("Markup: off");
+    uiDropdown(ui, Str8Lit("Font"), fonts, ArrayCount(fonts), &g_App.textFont, 120);
+    uiDropdown(ui, Str8Lit("Align"), aligns, ArrayCount(aligns), &g_App.textAlign, 120);
+    uiDropdown(ui, Str8Lit("Vertical"), valigns, ArrayCount(valigns), &g_App.textVAlign, 120);
+    Str8 markupLabel = g_App.hasTextMarkup ? Str8Lit("Markup: on") : Str8Lit("Markup: off");
     b32 isMarkupClicked = uiButton(ui, markupLabel, 130);
     if (isMarkupClicked)
     {
@@ -391,16 +371,16 @@ static void appDrawTextPlayground(UiContext* ui)
 
     uiBeginRow(ui);
     appDrawLabel(ui, "Size %.0f", g_App.textSize, 70);
-    uiSlider(ui, Str32Lit("Size"), &g_App.textSize, 8.0f, 48.0f, 150);
+    uiSlider(ui, Str8Lit("Size"), &g_App.textSize, 8.0f, 48.0f, 150);
     appDrawLabel(ui, "Line height %.2f", g_App.textLineHeight, 120);
-    uiSlider(ui, Str32Lit("Line height"), &g_App.textLineHeight, 0.8f, 2.5f, 150);
+    uiSlider(ui, Str8Lit("Line height"), &g_App.textLineHeight, 0.8f, 2.5f, 150);
     appDrawLabel(ui, "Spacing %.1f", g_App.textSpacing, 90);
-    uiSlider(ui, Str32Lit("Spacing"), &g_App.textSpacing, -2.0f, 10.0f, 150);
+    uiSlider(ui, Str8Lit("Spacing"), &g_App.textSpacing, -2.0f, 10.0f, 150);
     appDrawLabel(ui, "Width %.0f", g_App.textWidth, 80);
-    uiSlider(ui, Str32Lit("Width"), &g_App.textWidth, 150.0f, 1200.0f, 150);
+    uiSlider(ui, Str8Lit("Width"), &g_App.textWidth, 150.0f, 1200.0f, 150);
     uiEndRow(ui);
 
-    Str32 sample = Str32Lit(
+    Str8 sample = Str8Lit(
         "<size=22><color=#7fb2ff>Text rendering</color></size>\n"
         "The quick brown fox jumps over the lazy dog. <color=#ff9f43>Inline tags</color> change "
         "<size=22>size</size> and <color=#5ee08a>color</color>, and they <size=19><color=#ff6b81>nest</color></size>. "
@@ -422,7 +402,7 @@ static void appDrawTextPlayground(UiContext* ui)
     // NOTE: In a scrollview for its background, sized to fit it exactly, so it never scrolls.
     f32 height = 220.0f;
     uiBeginRow(ui);
-    uiBeginScroll(ui, Str32Lit("Preview"), &g_App.textPreviewScroll, g_App.textWidth, height, 6.0f);
+    uiBeginScroll(ui, Str8Lit("Preview"), &g_App.textPreviewScroll, g_App.textWidth, height, 6.0f);
     uiText(ui, sample, &style, 0, height - 12.0f);
     uiEndScroll(ui);
     appDrawBoxes(ui);
@@ -458,17 +438,17 @@ static void appBakeAtlasFillGlyphs(void)
 // NOTE: FILL_SAMPLE_LENGTH glyphs of the fill from firstGlyphInFont on, as one line of text.
 static void appDrawAtlasFillSample(UiContext* ui, TextFont* font, u32 firstGlyphInFont)
 {
-    u32 codepoints[FILL_SAMPLE_LENGTH];
+    u8 sampleText[FILL_SAMPLE_LENGTH * UTF8_MAX_BYTES];
+    Str8 sample =
+    {
+        .data = sampleText,
+    };
     for (u32 i = 0; i < FILL_SAMPLE_LENGTH; i += 1)
     {
-        codepoints[i] = appGetAtlasFillCodepoint(firstGlyphInFont + i);
+        u32 codepoint = appGetAtlasFillCodepoint(firstGlyphInFont + i);
+        sample.size += utf8Encode(codepoint, sample.data + sample.size);
     }
 
-    Str32 sample =
-    {
-        .data = codepoints,
-        .size = FILL_SAMPLE_LENGTH,
-    };
     TextStyle style =
     {
         .font = font,
@@ -478,32 +458,16 @@ static void appDrawAtlasFillSample(UiContext* ui, TextFont* font, u32 firstGlyph
     uiText(ui, sample, &style, 0, 28.0f);
 }
 
-PrintfFormat(1, 2)
-static Str32 appFormatStr32(const char* format, ...)
-{
-    char buffer[64];
-    va_list args;
-    va_start(args, format);
-    int size = stbsp_vsnprintf(buffer, sizeof(buffer), format, args);
-    va_end(args);
-    Str8 formatted =
-    {
-        .data = (u8*)buffer,
-        .size = (uptr)size,
-    };
-    return utf8ToStr32(&g_App.frame, formatted);
-}
-
 // NOTE: Bakes glyphs until the largest atlas is full, to check the glyph cache on the real renderer.
 static void appDrawAtlasFill(UiContext* ui)
 {
     appBakeAtlasFillGlyphs();
     TextCacheInfo info = txtGetCacheInfo(g_App.text);
-    Str32 glyphCount = appFormatStr32("%u", info.glyphCount);
-    Str32 atlasSize = appFormatStr32("%u x %u", info.atlasWidth, info.atlasHeight);
-    uiLabelValue(ui, Str32Lit("Glyphs"), glyphCount);
-    uiLabelValue(ui, Str32Lit("Atlas size"), atlasSize);
-    uiLabelValue(ui, Str32Lit("Glyph cache"), info.isClosed ? Str32Lit("closed") : Str32Lit("open"));
+    Str8 glyphCount = str8Format(&g_App.frame, "%u", info.glyphCount);
+    Str8 atlasSize = str8Format(&g_App.frame, "%u x %u", info.atlasWidth, info.atlasHeight);
+    uiLabelValue(ui, Str8Lit("Glyphs"), glyphCount);
+    uiLabelValue(ui, Str8Lit("Atlas size"), atlasSize);
+    uiLabelValue(ui, Str8Lit("Glyph cache"), info.isClosed ? Str8Lit("closed") : Str8Lit("open"));
 
     // NOTE: The first glyphs baked must draw right through every growth step.
     appDrawAtlasFillSample(ui, g_App.atlasFillFonts[0], 0);
@@ -547,7 +511,7 @@ static void appDrawIconSizes(UiContext* ui)
         {
             uiPushIndex(ui, sprite);
             UiIcon icon = appMakeIcon((UiSprite)sprite, sizes[i]);
-            uiIcon(ui, Str32Lit("Sized icon"), icon);
+            uiIcon(ui, Str8Lit("Sized icon"), icon);
             uiPopId(ui);
         }
         uiEndRow(ui);
@@ -564,27 +528,27 @@ static void appDrawPlayground(UiContext* ui)
     UiIcon arrowsIcon = appMakeIcon(UiSprite_Arrows, APP_ICON_SIZE);
 
     uiBeginRow(ui);
-    b32 isToggleClicked = uiIconButton(ui, Str32Lit("Toggle"), arrowsIcon, 120);
+    b32 isToggleClicked = uiIconButton(ui, Str8Lit("Toggle"), arrowsIcon, 120);
     if (isToggleClicked)
     {
         g_App.isToggled = !g_App.isToggled;
     }
-    uiIconButton(ui, Str32Lit("Add folder"), folderIcon, 160);
-    uiIconButton(ui, Str32Lit("Options"), cloudIcon, 140);
-    b32 isResetClicked = uiButton(ui, Str32Lit("Reset"), 100);
+    uiIconButton(ui, Str8Lit("Add folder"), folderIcon, 160);
+    uiIconButton(ui, Str8Lit("Options"), cloudIcon, 140);
+    b32 isResetClicked = uiButton(ui, Str8Lit("Reset"), 100);
     if (isResetClicked)
     {
         g_App.sliderValue = 50.0f;
         g_App.choiceIndex = 0;
     }
-    uiIcon(ui, Str32Lit("Status"), g_App.isToggled ? arrowsIcon : fileIcon);
+    uiIcon(ui, Str8Lit("Status"), g_App.isToggled ? arrowsIcon : fileIcon);
     if (g_App.atlasFillState != AtlasFillState_NotStarted)
     {
-        uiDisabledButton(ui, Str32Lit("Fill atlas"), 120);
+        uiDisabledButton(ui, Str8Lit("Fill atlas"), 120);
     }
     else
     {
-        b32 isFillClicked = uiButton(ui, Str32Lit("Fill atlas"), 120);
+        b32 isFillClicked = uiButton(ui, Str8Lit("Fill atlas"), 120);
         if (isFillClicked)
         {
             b32 hasFillFonts = appLoadAtlasFillFonts();
@@ -600,49 +564,49 @@ static void appDrawPlayground(UiContext* ui)
 
     UiItem choices[] =
     {
-        {.label = Str32Lit("Local disk"), .icon = folderIcon},
-        {.label = Str32Lit("Cloud"), .icon = cloudIcon},
-        {.label = Str32Lit("Backup archive"), .icon = fileIcon},
-        {.label = Str32Lit("Missing icon"), .icon.size = 16.0f},
+        {.label = Str8Lit("Local disk"), .icon = folderIcon},
+        {.label = Str8Lit("Cloud"), .icon = cloudIcon},
+        {.label = Str8Lit("Backup archive"), .icon = fileIcon},
+        {.label = Str8Lit("Missing icon"), .icon.size = 16.0f},
     };
     uiBeginRow(ui);
-    uiDropdown(ui, Str32Lit("Choice"), choices, ArrayCount(choices), &g_App.choiceIndex, 220);
-    uiSlider(ui, Str32Lit("Slider"), &g_App.sliderValue, 0.0f, 100.0f, 260);
-    uiCheckbox(ui, Str32Lit("Checked"), &g_App.isChecked, 110);
-    uiProgressBar(ui, Str32Lit("Progress"), g_App.sliderValue / 100.0f, 200);
+    uiDropdown(ui, Str8Lit("Choice"), choices, ArrayCount(choices), &g_App.choiceIndex, 220);
+    uiSlider(ui, Str8Lit("Slider"), &g_App.sliderValue, 0.0f, 100.0f, 260);
+    uiCheckbox(ui, Str8Lit("Checked"), &g_App.isChecked, 110);
+    uiProgressBar(ui, Str8Lit("Progress"), g_App.sliderValue / 100.0f, 200);
     uiEndRow(ui);
 
     uiBeginRow(ui);
     appDrawLabel(ui, "Name:", 0.0f, 50);
-    uiTextField(ui, Str32Lit("Name"), &g_App.name, 0, 300, 0);
+    uiTextField(ui, Str8Lit("Name"), &g_App.name, 0, 300, 0);
     appDrawLabel(ui, "Secret:", 0.0f, 50);
-    uiTextField(ui, Str32Lit("Secret"), &g_App.secret, UiTextFlag_Password, 300, 0);
+    uiTextField(ui, Str8Lit("Secret"), &g_App.secret, UiTextFlag_Password, 300, 0);
     uiEndRow(ui);
     uiBeginRow(ui);
     appDrawLabel(ui, "Notes:", 0.0f, 50);
-    uiTextField(ui, Str32Lit("Notes"), &g_App.notes, UiTextFlag_Multiline, 662, 64);
+    uiTextField(ui, Str8Lit("Notes"), &g_App.notes, UiTextFlag_Multiline, 662, 64);
     uiEndRow(ui);
 
     appDrawTextPlayground(ui);
 
-    uiBeginScroll(ui, Str32Lit("Files"), &g_App.filesScroll, 0, 0, 6.0f);
+    uiBeginScroll(ui, Str8Lit("Files"), &g_App.filesScroll, 0, 0, 6.0f);
     for (u32 i = 0; i < 30; i += 1)
     {
         uiPushIndex(ui, i);
         uiBeginRow(ui);
-        uiIcon(ui, Str32Lit("Kind"), i % 3 == 0 ? folderIcon : fileIcon);
-        uiButton(ui, Str32Lit("Open"), 0);
+        uiIcon(ui, Str8Lit("Kind"), i % 3 == 0 ? folderIcon : fileIcon);
+        uiButton(ui, Str8Lit("Open"), 0);
         uiEndRow(ui);
         uiPopId(ui);
 
         if (i == 9)
         {
             // NOTE: A nested scrollview, to check clipping and that the wheel goes to the innermost one.
-            uiBeginScroll(ui, Str32Lit("Limits"), &g_App.limitsScroll, 0, 140, 6.0f);
+            uiBeginScroll(ui, Str8Lit("Limits"), &g_App.limitsScroll, 0, 140, 6.0f);
             for (u32 j = 0; j < ArrayCount(g_App.limitValues); j += 1)
             {
                 uiPushIndex(ui, j);
-                uiSlider(ui, Str32Lit("Limit"), &g_App.limitValues[j], 0.0f, 10.0f, 0);
+                uiSlider(ui, Str8Lit("Limit"), &g_App.limitValues[j], 0.0f, 10.0f, 0);
                 uiPopId(ui);
             }
             uiEndScroll(ui);
@@ -674,11 +638,7 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
         b32 isClipboardRead = sysGetClipboardText(&g_App.frame, &clipboard);
         if (isClipboardRead)
         {
-            Str32 converted = utf8ToStr32(&g_App.frame, clipboard);
-            if (clipboard.size == 0 || converted.size > 0)
-            {
-                uiSetClipboard(g_App.ui, converted);
-            }
+            uiSetClipboard(g_App.ui, clipboard);
         }
     }
 
@@ -686,11 +646,10 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
     appDrawPlayground(g_App.ui);
     b32 hasChanged = uiEnd(g_App.ui);
 
-    Str32 copied = uiGetCopiedText(g_App.ui);
+    Str8 copied = uiGetCopiedText(g_App.ui);
     if (!g_App.runner.script && copied.size)
     {
-        Str8 copiedUtf8 = utf8FromStr32(&g_App.frame, copied);
-        sysSetClipboardText(copiedUtf8);
+        sysSetClipboardText(copied);
     }
 
     srunEndUpdate(&g_App.runner, &g_App.frame);

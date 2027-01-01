@@ -1,16 +1,16 @@
 #pragma once
 
 // Ui.c's own types and helpers, shared only with UiDebug.c and UiScript.c (the test channel reads the frame's widget
-// list) and the unit tests. App code uses Ui.h. All text here is UTF-32.
+// list) and the unit tests. App code uses Ui.h.
 
 #include "Ui.h"
 
 #define UI_MAX_WIDGETS 1024
-#define UI_MAX_FRAME_STRING_CHARS 8192
+#define UI_MAX_FRAME_STRING_SIZE Kilobytes(32)
 #define UI_MAX_DEPTH 32
 #define UI_MAX_POPUP_ITEMS 64
-#define UI_MAX_POPUP_LABEL_CHARS 2048
-#define UI_MAX_CLIPBOARD 16384 // NOTE: Characters.
+#define UI_MAX_POPUP_LABEL_SIZE Kilobytes(8)
+#define UI_MAX_CLIPBOARD_SIZE Kilobytes(64)
 
 typedef enum UiWidgetType
 {
@@ -52,13 +52,13 @@ typedef struct UiWidget
     u32 parentId; // NOTE: Id of the innermost widget container, 0 at the top level.
     UiWidgetType type;
     u32 flags;
-    Str32 label; // NOTE: Points into the frame's string buffer, so it outlives the caller's string.
+    Str8 label; // NOTE: Points into the frame's string buffer, so it outlives the caller's string.
     UiRect rect;
     UiRect visible; // NOTE: rect cut by the clip rects around it.
     // NOTE: Slider value, scroll offset in pixels, selected dropdown index, an icon's UiSprite, text width, 1 for a
     // checked checkbox or selected item, or a progress bar's fraction.
     f32 value;
-    Str32 text; // NOTE: A field's text or a label/value row's value, copied into the frame.
+    Str8 text; // NOTE: A field's text or a label/value row's value, copied into the frame.
 } UiWidget;
 
 typedef struct UiLayout
@@ -89,10 +89,10 @@ typedef struct UiPopup
     u32 ownerId; // NOTE: The dropdown whose list is open, 0 when none is.
     b32 wasOwnerSeen; // NOTE: The owner ran this frame; if not, the popup closes.
     UiRect rect;
-    UiItem items[UI_MAX_POPUP_ITEMS]; // NOTE: Copies, labels in labelChars: the caller's array may be gone by uiEnd.
+    UiItem items[UI_MAX_POPUP_ITEMS]; // NOTE: Copies, labels in labelText: the caller's array may be gone by uiEnd.
     u32 itemCount;
-    u32 labelChars[UI_MAX_POPUP_LABEL_CHARS];
-    uptr labelCharCount;
+    u8 labelText[UI_MAX_POPUP_LABEL_SIZE];
+    uptr labelTextSize;
     u32 selectedIndex;
     i32 hoveredIndex;
 } UiPopup;
@@ -101,8 +101,8 @@ typedef struct UiFrameWidgets
 {
     UiWidget widgets[UI_MAX_WIDGETS];
     u32 count;
-    u32 strings[UI_MAX_FRAME_STRING_CHARS]; // NOTE: The frame's string buffer: the widgets' labels and texts.
-    uptr stringCount;
+    u8 strings[UI_MAX_FRAME_STRING_SIZE]; // NOTE: The frame's string buffer: the widgets' labels and texts.
+    uptr stringsSize;
 } UiFrameWidgets;
 
 // NOTE: The text field that has the keyboard.
@@ -110,7 +110,7 @@ typedef struct UiFocusedField
 {
     u32 id; // NOTE: 0 when no field has the focus.
     b32 wasSeen; // NOTE: It ran this frame; if not, it loses the focus.
-    uptr caret; // NOTE: Character indices. The selection is between the anchor (where it started) and the caret.
+    uptr caret; // NOTE: Byte offsets, at the start of a character. The selection is between the anchor (where it started) and the caret.
     uptr anchor;
     Vector2 scroll; // NOTE: Pixels the text is scrolled by, to keep the caret in view.
 } UiFocusedField;
@@ -138,8 +138,8 @@ struct UiContext
     UiPopup popup;
 
     UiFocusedField field;
-    u32 clipboard[UI_MAX_CLIPBOARD]; // NOTE: UTF-32.
-    uptr clipboardLength;
+    u8 clipboard[UI_MAX_CLIPBOARD_SIZE];
+    uptr clipboardSize;
     b32 hasCopied; // NOTE: A field copied into the clipboard this frame, so the app puts it on the OS clipboard.
 
     u32 ids[UI_MAX_DEPTH];
@@ -160,15 +160,15 @@ struct UiContext
     UiFrameWidgets* last;
 };
 
-u32 uiHash(Str32 data, u32 seed);
+u32 uiHash(Str8 data, u32 seed);
 
 // The test channel (UiDebug.c): the frame's widget list keeps copies of the widgets' strings, and scripts look widgets
 // up in the last finished frame.
 
 // NOTE: Copies text into the current frame's string buffer, so it outlives the caller's. Empty when the buffer is full.
-Str32 uidbgPushFrameString(UiContext* ui, Str32 text);
+Str8 uidbgPushFrameString(UiContext* ui, Str8 text);
 // NOTE: count stars in the current frame's string buffer: what a password field shows. Empty when the buffer is full.
-Str32 uidbgPushFrameStars(UiContext* ui, uptr count);
+Str8 uidbgPushFrameStars(UiContext* ui, uptr count);
 // NOTE: The last finished frame's widget with this id. 0 when none.
 const UiWidget* uidbgFindWidget(UiContext* ui, u32 id);
 const char* uidbgGetWidgetTypeName(UiWidgetType type);

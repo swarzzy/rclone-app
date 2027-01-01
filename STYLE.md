@@ -23,7 +23,7 @@ A reader must understand a name without reading the code around it. Never shorte
 
 - Full words that say what the thing is or holds: `dirFirstBlock`, not `found`; `fileListScroll`, not `files`.
 - A function name has a verb after the prefix: `fiGetFileEntrySize`, `fiAllocDirBlock`; not `fiEntrySize`, `fiNewBlock`, `fiBlockDir`.
-- Units in the name: `Size` is bytes, `Length` is characters, `Count` is items, `Offset` is bytes from a start: `keyLength`, `nextEntryOffset`. (`Str8.size` and `Str32.size` are the old exception: bytes and characters.) Time values say theirs too: `startSeconds`, `delayMs`, `modifiedTime100ns`.
+- Units in the name: `Size` is bytes, `Length` is characters, `Count` is items, `Offset` is bytes from a start: `keyLength`, `nextEntryOffset`. Time values say theirs too: `startSeconds`, `delayMs`, `modifiedTime100ns`.
 - A link says where it leads: `nextThisDirBlock`, `nextAnotherDirBlock`; not `next`, `nextDir`.
 - Booleans read as a question: `isDirRow`, `hasParentRow`, `shouldNavigate`.
 - A comment says what a name can't: the unit or the invariant, never a restatement of the name.
@@ -69,7 +69,7 @@ b32 rcJobStart(RcloneJob* job, Str8 src, Str8 dst)
 - Every `if`, `for`, `while`, `switch` case and function body is in braces on its own lines, even one statement.
 - Separate logical steps inside a function with blank lines.
 - No heavy one-liners; split a long expression into named locals.
-- No function call inside another call's arguments, nor in an `if` or `while` condition: put its result in a named local first. Exceptions: small utility functions such as `str32Equals`, JSON reader calls such as `jsonNextMember`, and macros such as `Str32Lit` and `ArrayCount`. When the second call may run only if the first succeeded, nest it in an `if`:
+- No function call inside another call's arguments, nor in an `if` or `while` condition: put its result in a named local first. Exceptions: small utility functions such as `str8Equals`, JSON reader calls such as `jsonNextMember`, and macros such as `Str8Lit` and `ArrayCount`. When the second call may run only if the first succeeded, nest it in an `if`:
 
 ```c
 b32 isQueued = tdbAppendPending(db, scratch, ...);
@@ -110,9 +110,8 @@ No `malloc` or `free`. Memory is `VirtualAlloc` pages carved by stacks and block
 - A zeroed struct is a valid empty state, so `= {0}` is all most things need.
 - Prefer fixed-capacity arrays where a hard limit makes sense (jobs, remotes). No container library.
 - Strings have a length, no NUL terminator.
-- Text shown or worked on is UTF-32 (`Str32`, `Str32Lit`), converted where it enters the app (JSON parse, OS call, file read): UI, remote listings and paths on screen, edit fields, clipboard, typed input. UTF-8 (`Str8`) lives only in storage and at OS, file and network boundaries (`utf8ToStr32`, `utf8FromStr32`). No code steps through UTF-8 bytes.
-- Internal text that is never shown to the user or translated, and is always ASCII (command-line flags, JSON keys, rc method names, log format strings), stays one-byte `Str8` or `char*`: one byte is one character, no conversion.
-- The platform layer converts to UTF-16 at the call site and uses only `W` Win32 functions, so non-ASCII paths work.
+- All text is UTF-8 (`Str8`, `Str8Lit`). Scan bytes for ASCII; use the `Utf8.h` helpers to step or cut by character.
+- Only the platform layer converts, to UTF-16 at the call site, and uses only `W` Win32 functions, so non-ASCII paths work.
 
 ## Layers
 

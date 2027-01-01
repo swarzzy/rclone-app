@@ -91,12 +91,7 @@ static DrawRect testMakeTextClip(void)
     return clip;
 }
 
-static b32 testStr32Is(const u32* chars, uptr size, Str32 expected)
-{
-    return size == expected.size && memcmp(chars, expected.data, size * sizeof(u32)) == 0;
-}
-
-static Vector2 testMeasure(TextContext* text, Str32 string, const TextStyle* style, f32 width)
+static Vector2 testMeasure(TextContext* text, Str8 string, const TextStyle* style, f32 width)
 {
     DrawRect clip = testMakeTextClip();
     TextBox box = testMakeTextBox(width, 0.0f);
@@ -104,7 +99,7 @@ static Vector2 testMeasure(TextContext* text, Str32 string, const TextStyle* sty
 }
 
 // NOTE: Draws into g_TestTextList and returns how many glyph quads it pushed.
-static u32 testDraw(TextContext* text, Str32 string, const TextStyle* style, TextBox box)
+static u32 testDraw(TextContext* text, Str8 string, const TextStyle* style, TextBox box)
 {
     DrawRect clip = testMakeTextClip();
     rListReset(&g_TestTextList, clip);
@@ -123,7 +118,7 @@ static b32 testIsNear(f32 a, f32 b)
     return fAbs(a - b) < 0.01f;
 }
 
-static uptr testParseTag(Str32 string, TextTag* tag)
+static uptr testParseTag(Str8 string, TextTag* tag)
 {
     TextTag empty = {0};
     *tag = empty;
@@ -133,52 +128,52 @@ static uptr testParseTag(Str32 string, TextTag* tag)
 Test(TextParseTag)
 {
     TextTag tag;
-    ExpectEq(testParseTag(Str32Lit("<size=20>x"), &tag), 9);
+    ExpectEq(testParseTag(Str8Lit("<size=20>x"), &tag), 9);
     ExpectEq(tag.type, TextTagType_Size);
     Expect(tag.size == 20.0f);
-    ExpectEq(testParseTag(Str32Lit("<color=#ff8040>"), &tag), 15);
+    ExpectEq(testParseTag(Str8Lit("<color=#ff8040>"), &tag), 15);
     ExpectEq(tag.type, TextTagType_Color);
     ExpectEq(tag.color, DrawColor(0xff, 0x80, 0x40, 0xff));
-    ExpectEq(testParseTag(Str32Lit("<color=#FF804080>"), &tag), 17);
+    ExpectEq(testParseTag(Str8Lit("<color=#FF804080>"), &tag), 17);
     ExpectEq(tag.color, DrawColor(0xff, 0x80, 0x40, 0x80));
-    ExpectEq(testParseTag(Str32Lit("</size>"), &tag), 7);
+    ExpectEq(testParseTag(Str8Lit("</size>"), &tag), 7);
     ExpectEq(tag.type, TextTagType_EndSize);
-    ExpectEq(testParseTag(Str32Lit("</color>"), &tag), 8);
+    ExpectEq(testParseTag(Str8Lit("</color>"), &tag), 8);
     ExpectEq(tag.type, TextTagType_EndColor);
 
     // NOTE: Not tags: these are drawn as text.
-    ExpectEq(testParseTag(Str32Lit("<size=abc>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<size=0>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<size=401>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<size=>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<color=#ff80>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<color=#gg8040>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<bold>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<size=20"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<size=2<size=20>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("a < b"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("</>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("< size=20>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<SIZE=20>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<size=20 >"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<size=-5>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<size=1000>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<color=ff8040>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("<color=#ff80401>"), &tag), 0);
-    ExpectEq(testParseTag(Str32Lit("</size"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<size=abc>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<size=0>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<size=401>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<size=>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<color=#ff80>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<color=#gg8040>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<bold>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<size=20"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<size=2<size=20>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("a < b"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("</>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("< size=20>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<SIZE=20>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<size=20 >"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<size=-5>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<size=1000>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<color=ff8040>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("<color=#ff80401>"), &tag), 0);
+    ExpectEq(testParseTag(Str8Lit("</size"), &tag), 0);
 
     // NOTE: The limits are in; the tag ends at the first '>'.
-    ExpectEq(testParseTag(Str32Lit("<size=1>"), &tag), 8);
+    ExpectEq(testParseTag(Str8Lit("<size=1>"), &tag), 8);
     Expect(tag.size == 1.0f);
-    ExpectEq(testParseTag(Str32Lit("<size=400>>"), &tag), 10);
+    ExpectEq(testParseTag(Str8Lit("<size=400>>"), &tag), 10);
     Expect(tag.size == 400.0f);
-    ExpectEq(testParseTag(Str32Lit("<size=007>"), &tag), 10);
+    ExpectEq(testParseTag(Str8Lit("<size=007>"), &tag), 10);
     Expect(tag.size == 7.0f);
 }
 
 // NOTE: Draws with markup and returns the quad count, the glyphs that survived the tags.
-static u32 testDrawMarkup(TextContext* text, Str32 string)
+static u32 testDrawMarkup(TextContext* text, Str8 string)
 {
     TextStyle style = testMakeTextStyle();
     style.hasMarkup = 1;
@@ -195,35 +190,35 @@ Test(TextMarkupNesting)
     u32 white = testMakeTextStyle().color;
 
     // NOTE: Nested colors pop back one level at a time.
-    Require(testDrawMarkup(text, Str32Lit("<color=#ff0000>a<color=#0000ff>b</color>c</color>d")) == 4);
+    Require(testDrawMarkup(text, Str8Lit("<color=#ff0000>a<color=#0000ff>b</color>c</color>d")) == 4);
     ExpectEq(testGetQuad(0)->color, red);
     ExpectEq(testGetQuad(1)->color, blue);
     ExpectEq(testGetQuad(2)->color, red);
     ExpectEq(testGetQuad(3)->color, white);
 
     // NOTE: Size and color stacks are separate: closing a color doesn't touch the size.
-    Require(testDrawMarkup(text, Str32Lit("<size=40><color=#ff0000>x</color>x</size>x")) == 3);
+    Require(testDrawMarkup(text, Str8Lit("<size=40><color=#ff0000>x</color>x</size>x")) == 3);
     f32 bigHeight = testGetQuad(0)[3].position.y - testGetQuad(0)[0].position.y;
     Expect(testIsNear(testGetQuad(1)[3].position.y - testGetQuad(1)[0].position.y, bigHeight));
     ExpectEq(testGetQuad(1)->color, white);
     Expect(testGetQuad(2)[3].position.y - testGetQuad(2)[0].position.y < bigHeight);
 
     // NOTE: An unclosed tag lasts to the end; a bad tag is text and changes nothing.
-    Require(testDrawMarkup(text, Str32Lit("<color=#ff0000>ab")) == 2);
+    Require(testDrawMarkup(text, Str8Lit("<color=#ff0000>ab")) == 2);
     ExpectEq(testGetQuad(1)->color, red);
-    ExpectEq(testDrawMarkup(text, Str32Lit("<color=#red>a")), 13);
+    ExpectEq(testDrawMarkup(text, Str8Lit("<color=#red>a")), 13);
     ExpectEq(testGetQuad(12)->color, white);
 
     // NOTE: 16 levels nest; the 17th is drawn as text.
-    Str32 tag = Str32Lit("<size=9>");
-    u32 nestedTags[512];
-    Str32 string =
+    Str8 tag = Str8Lit("<size=9>");
+    u8 nestedTags[512];
+    Str8 string =
     {
         .data = nestedTags,
     };
     for (u32 i = 0; i < 17; i += 1)
     {
-        memcpy(nestedTags + string.size, tag.data, tag.size * sizeof(u32));
+        memcpy(nestedTags + string.size, tag.data, tag.size);
         string.size += tag.size;
     }
     nestedTags[string.size] = 'x';
@@ -240,7 +235,7 @@ Test(TextMarkup)
     TextBox box = testMakeTextBox(1000.0f, 100.0f);
 
     // NOTE: The tags draw nothing; the sized letter is twice as tall, the colored one red, and the style comes back.
-    Require(testDraw(text, Str32Lit("x<size=40><color=#ff0000>x</color></size>x"), &style, box) == 3);
+    Require(testDraw(text, Str8Lit("x<size=40><color=#ff0000>x</color></size>x"), &style, box) == 3);
     f32 smallHeight = testGetQuad(0)[3].position.y - testGetQuad(0)[0].position.y;
     f32 bigHeight = testGetQuad(1)[3].position.y - testGetQuad(1)[0].position.y;
     Expect(testIsNear(bigHeight, 2.0f * smallHeight));
@@ -253,9 +248,9 @@ Test(TextMarkup)
     Expect(fAbs(testGetQuad(0)[3].position.y - testGetQuad(1)[3].position.y) < 2.0f * TEXT_SDF_PADDING * 40.0f / TEXT_BAKE_SIZE);
 
     // NOTE: A closing tag with nothing open, and markup turned off, are text.
-    ExpectEq(testDraw(text, Str32Lit("</size>x"), &style, box), 8);
+    ExpectEq(testDraw(text, Str8Lit("</size>x"), &style, box), 8);
     style.hasMarkup = 0;
-    ExpectEq(testDraw(text, Str32Lit("<size=40>x"), &style, box), 10);
+    ExpectEq(testDraw(text, Str8Lit("<size=40>x"), &style, box), 10);
 }
 
 Test(TextGlyphCache)
@@ -264,18 +259,18 @@ Test(TextGlyphCache)
     Require(text);
     TextStyle style = testMakeTextStyle();
     txtBeginFrame(text);
-    testMeasure(text, Str32Lit("abcabc"), &style, 1000.0f);
+    testMeasure(text, Str8Lit("abcabc"), &style, 1000.0f);
     ExpectEq(text->cacheCount, 3);
     ExpectEq(txtEndFrame(text), 0);
 
     // NOTE: Only a new glyph is uploaded, and only its pixels.
     g_TestUploadCount = 0;
     txtBeginFrame(text);
-    testMeasure(text, Str32Lit("abc"), &style, 1000.0f);
+    testMeasure(text, Str8Lit("abc"), &style, 1000.0f);
     ExpectEq(txtEndFrame(text), 0);
     ExpectEq(g_TestUploadCount, 0);
     txtBeginFrame(text);
-    testMeasure(text, Str32Lit("d"), &style, 1000.0f);
+    testMeasure(text, Str8Lit("d"), &style, 1000.0f);
     ExpectEq(txtEndFrame(text), 0);
     ExpectEq(g_TestUploadCount, 1);
     const TextGlyph* glyph = txtGetGlyph(text, g_TestRoboto, 'd');
@@ -406,7 +401,7 @@ Test(TextAtlasGrows)
         // NOTE: The glyph from before the step keeps its entry; its UVs use the new size.
         Expect(txtGetGlyph(text, g_TestRoboto, '!') == first);
         Expect(memcmp(first, &firstBefore, sizeof(TextGlyph)) == 0);
-        Require(testDraw(text, Str32Lit("!"), &style, box) == 1);
+        Require(testDraw(text, Str8Lit("!"), &style, box) == 1);
         Expect(testGetQuad(0)[2].uv.x == (f32)(first->atlasX + first->width) / (f32)TEST_ATLAS_WIDTH);
         Expect(testGetQuad(0)[2].uv.y == (f32)(first->atlasY + first->height) / (f32)heights[i]);
 
@@ -431,7 +426,7 @@ static void testCountBakes(const MemoryStack* stack, const char* subsystem, cons
 }
 
 // NOTE: After the cache closed: "!" from before draws, a new glyph is skipped without a bake and asks for no frame.
-static void testExpectClosedCache(TextContext* text, Str32 newGlyph)
+static void testExpectClosedCache(TextContext* text, Str8 newGlyph)
 {
     TextStyle style = testMakeTextStyle();
     TextBox box = testMakeTextBox(1000.0f, 100.0f);
@@ -444,7 +439,7 @@ static void testExpectClosedCache(TextContext* text, Str32 newGlyph)
     for (u32 frame = 0; frame < 2; frame += 1)
     {
         txtBeginFrame(text);
-        ExpectEq(testDraw(text, Str32Lit("!"), &style, box), 1);
+        ExpectEq(testDraw(text, Str8Lit("!"), &style, box), 1);
         ExpectEq(testDraw(text, newGlyph, &style, box), 0);
         ExpectEq(txtEndFrame(text), 0);
     }
@@ -459,11 +454,13 @@ Test(TextFullAtlasClosesCache)
     TextContext* text = testCreateTextWithSmallAtlas();
     Require(text);
     u32 skippedCodepoint = testFillLargestAtlas(text);
+    u8 encoded[UTF8_MAX_BYTES];
+    u32 encodedSize = utf8Encode(skippedCodepoint, encoded);
     ExpectEq(text->atlas.height, TEST_MAX_ATLAS_HEIGHT);
-    Str32 newGlyph =
+    Str8 newGlyph =
     {
-        .data = &skippedCodepoint,
-        .size = 1,
+        .data = encoded,
+        .size = encodedSize,
     };
     testExpectClosedCache(text, newGlyph);
     testExpectGlyphsInAtlas(text);
@@ -479,7 +476,7 @@ Test(TextFullTableClosesCache)
     Expect(!txtGetGlyph(text, g_TestRoboto, 'd'));
     ExpectEq(txtEndFrame(text), 0);
     ExpectEq(text->atlas.height, TEXT_ATLAS_HEIGHT);
-    testExpectClosedCache(text, Str32Lit("d"));
+    testExpectClosedCache(text, Str8Lit("d"));
 }
 
 Test(TextFailedGrowthClosesCache)
@@ -488,12 +485,14 @@ Test(TextFailedGrowthClosesCache)
     Require(text);
     txtBeginFrame(text);
     u32 skippedCodepoint = testFillAtlas(text, '!');
+    u8 encoded[UTF8_MAX_BYTES];
+    u32 encodedSize = utf8Encode(skippedCodepoint, encoded);
     ExpectEq(txtEndFrame(text), 1);
 
-    Str32 newGlyph =
+    Str8 newGlyph =
     {
-        .data = &skippedCodepoint,
-        .size = 1,
+        .data = encoded,
+        .size = encodedSize,
     };
     g_TestShouldFailPageCommit = 1;
     txtBeginFrame(text);
@@ -513,7 +512,7 @@ Test(TextPrewarm)
     // NOTE: Drawing prewarmed characters bakes nothing new.
     TextStyle style = testMakeTextStyle();
     txtBeginFrame(text);
-    testMeasure(text, Str32Lit("Hello, world! {123} ~"), &style, 1000.0f);
+    testMeasure(text, Str8Lit("Hello, world! {123} ~"), &style, 1000.0f);
     ExpectEq(text->cacheCount, 95);
     ExpectEq(txtEndFrame(text), 0);
 }
@@ -523,9 +522,9 @@ Test(TextFonts)
     TextContext* text = testCreateText();
     Require(text);
     TextStyle style = testMakeTextStyle();
-    f32 robotoWidth = testMeasure(text, Str32Lit("hello"), &style, 1000.0f).x;
+    f32 robotoWidth = testMeasure(text, Str8Lit("hello"), &style, 1000.0f).x;
     style.font = g_TestNeucha;
-    f32 neuchaWidth = testMeasure(text, Str32Lit("hello"), &style, 1000.0f).x;
+    f32 neuchaWidth = testMeasure(text, Str8Lit("hello"), &style, 1000.0f).x;
     Expect(robotoWidth != neuchaWidth);
 
     // NOTE: The same codepoint in two fonts is two glyphs.
@@ -544,7 +543,7 @@ Test(TextFonts)
 
     // NOTE: No font draws nothing.
     style.font = 0;
-    Expect(testMeasure(text, Str32Lit("hello"), &style, 1000.0f).x == 0.0f);
+    Expect(testMeasure(text, Str8Lit("hello"), &style, 1000.0f).x == 0.0f);
 }
 
 // NOTE: Every glyph pair kerns as stb_truetype says. Returns how many pairs kern at all.
@@ -580,7 +579,7 @@ Test(TextKerningMatchesFont)
     i32 units = stbtt_GetGlyphKernAdvance(&g_TestRoboto->info, glyphL->index, glyphT->index);
     Expect(units != stbtt_GetGlyphKernAdvance(&g_TestRoboto->info, glyphT->index, glyphL->index));
     f32 bakedWidth = glyphL->advance + glyphT->advance + (f32)units * g_TestRoboto->bakeScale;
-    Expect(testIsNear(txtMeasureWidth(text, Str32Lit("LT"), &style), bakedWidth * style.size / TEXT_BAKE_SIZE));
+    Expect(testIsNear(txtMeasureWidth(text, Str8Lit("LT"), &style), bakedWidth * style.size / TEXT_BAKE_SIZE));
 }
 
 // NOTE: The table directory entry of a font file: tag, checksum, offset, length. 0 when the font lacks the table.
@@ -605,9 +604,9 @@ static void testExpectNoKerning(TextContext* text, TextFont* font, uptr permanen
     ExpectEq(g_TestTextStack.used, permanentUsedBefore);
     TextStyle style = testMakeTextStyle();
     style.font = font;
-    ExpectEq(testDraw(text, Str32Lit("LT"), &style, testMakeTextBox(1000.0f, 100.0f)), 2);
-    f32 advanceWidth = txtMeasureWidth(text, Str32Lit("L"), &style) + txtMeasureWidth(text, Str32Lit("T"), &style);
-    Expect(testIsNear(txtMeasureWidth(text, Str32Lit("LT"), &style), advanceWidth));
+    ExpectEq(testDraw(text, Str8Lit("LT"), &style, testMakeTextBox(1000.0f, 100.0f)), 2);
+    f32 advanceWidth = txtMeasureWidth(text, Str8Lit("L"), &style) + txtMeasureWidth(text, Str8Lit("T"), &style);
+    Expect(testIsNear(txtMeasureWidth(text, Str8Lit("LT"), &style), advanceWidth));
 }
 
 Test(TextKerningGlyphLimit)
@@ -676,38 +675,38 @@ Test(TextLines)
     TextContext* text = testCreateText();
     Require(text);
     TextStyle style = testMakeTextStyle();
-    Vector2 oneLineSize = testMeasure(text, Str32Lit("hello world"), &style, 1000.0f);
+    Vector2 oneLineSize = testMeasure(text, Str8Lit("hello world"), &style, 1000.0f);
     Expect(oneLineSize.x > 0.0f && oneLineSize.y > 0.0f);
-    ExpectEq(testMeasure(text, Str32Lit(""), &style, 1000.0f).y, 0);
+    ExpectEq(testMeasure(text, Str8Lit(""), &style, 1000.0f).y, 0);
 
     // NOTE: '\n' breaks; an empty line between keeps its height. Without wrap a narrow box changes nothing.
-    Expect(testIsNear(testMeasure(text, Str32Lit("hello\nworld"), &style, 1000.0f).y, 2.0f * oneLineSize.y));
-    Expect(testIsNear(testMeasure(text, Str32Lit("hello\n\nworld"), &style, 1000.0f).y, 3.0f * oneLineSize.y));
-    Expect(testIsNear(testMeasure(text, Str32Lit("hello world"), &style, 10.0f).y, oneLineSize.y));
+    Expect(testIsNear(testMeasure(text, Str8Lit("hello\nworld"), &style, 1000.0f).y, 2.0f * oneLineSize.y));
+    Expect(testIsNear(testMeasure(text, Str8Lit("hello\n\nworld"), &style, 1000.0f).y, 3.0f * oneLineSize.y));
+    Expect(testIsNear(testMeasure(text, Str8Lit("hello world"), &style, 10.0f).y, oneLineSize.y));
 
     // NOTE: Wrapping breaks at the space and drops it; a word wider than the box breaks between characters.
     style.shouldWrap = 1;
-    Vector2 helloSize = testMeasure(text, Str32Lit("hello"), &style, 1000.0f);
-    Vector2 worldSize = testMeasure(text, Str32Lit("world"), &style, 1000.0f);
+    Vector2 helloSize = testMeasure(text, Str8Lit("hello"), &style, 1000.0f);
+    Vector2 worldSize = testMeasure(text, Str8Lit("world"), &style, 1000.0f);
     f32 widestWidth = fMax(helloSize.x, worldSize.x);
-    Vector2 wrappedSize = testMeasure(text, Str32Lit("hello world"), &style, widestWidth + 1.0f);
+    Vector2 wrappedSize = testMeasure(text, Str8Lit("hello world"), &style, widestWidth + 1.0f);
     Expect(testIsNear(wrappedSize.y, 2.0f * oneLineSize.y));
     Expect(testIsNear(wrappedSize.x, widestWidth));
-    Vector2 splitSize = testMeasure(text, Str32Lit("hello"), &style, 0.5f * helloSize.x);
+    Vector2 splitSize = testMeasure(text, Str8Lit("hello"), &style, 0.5f * helloSize.x);
     Expect(splitSize.y >= 2.0f * oneLineSize.y - 0.01f);
     Expect(splitSize.x <= 0.5f * helloSize.x);
 
     // NOTE: Line height scales every line; letter spacing adds between characters, not after the last.
     style.shouldWrap = 0;
     style.lineHeight = 2.0f;
-    Expect(testIsNear(testMeasure(text, Str32Lit("hello\nworld"), &style, 1000.0f).y, 4.0f * oneLineSize.y));
+    Expect(testIsNear(testMeasure(text, Str8Lit("hello\nworld"), &style, 1000.0f).y, 4.0f * oneLineSize.y));
     style.lineHeight = 0.0f;
     style.letterSpacing = 3.0f;
-    Expect(testIsNear(testMeasure(text, Str32Lit("hello"), &style, 1000.0f).x, helloSize.x + 4.0f * 3.0f));
+    Expect(testIsNear(testMeasure(text, Str8Lit("hello"), &style, 1000.0f).x, helloSize.x + 4.0f * 3.0f));
 
     // NOTE: Scale multiplies everything: size, letter spacing, line height.
     style.scale = 2.0f;
-    Vector2 scaledSize = testMeasure(text, Str32Lit("hello"), &style, 1000.0f);
+    Vector2 scaledSize = testMeasure(text, Str8Lit("hello"), &style, 1000.0f);
     Expect(testIsNear(scaledSize.x, 2.0f * (helloSize.x + 4.0f * 3.0f)));
     Expect(testIsNear(scaledSize.y, 2.0f * oneLineSize.y));
 }
@@ -718,21 +717,21 @@ Test(TextAlign)
     Require(text);
     TextStyle style = testMakeTextStyle();
     TextBox box = testMakeTextBox(400.0f, 300.0f);
-    f32 width = testMeasure(text, Str32Lit("hello"), &style, 1000.0f).x;
-    f32 height = testMeasure(text, Str32Lit("hello"), &style, 1000.0f).y;
+    f32 width = testMeasure(text, Str8Lit("hello"), &style, 1000.0f).x;
+    f32 height = testMeasure(text, Str8Lit("hello"), &style, 1000.0f).y;
 
-    Require(testDraw(text, Str32Lit("hello"), &style, box) == 5);
+    Require(testDraw(text, Str8Lit("hello"), &style, box) == 5);
     f32 left = testGetQuad(0)->position.x;
     f32 top = testGetQuad(0)->position.y;
     style.align = TextAlign_Center;
     style.valign = TextVAlign_Center;
-    testDraw(text, Str32Lit("hello"), &style, box);
+    testDraw(text, Str8Lit("hello"), &style, box);
     Expect(testIsNear(testGetQuad(0)->position.x - left, 0.5f * (box.w - width)));
     // NOTE: The baseline is rounded to a pixel.
     Expect(fAbs(testGetQuad(0)->position.y - top - 0.5f * (box.h - height)) <= 1.0f);
     style.align = TextAlign_Right;
     style.valign = TextVAlign_Bottom;
-    testDraw(text, Str32Lit("hello"), &style, box);
+    testDraw(text, Str8Lit("hello"), &style, box);
     Expect(testIsNear(testGetQuad(0)->position.x - left, box.w - width));
     Expect(fAbs(testGetQuad(0)->position.y - top - (box.h - height)) <= 1.0f);
 
@@ -741,14 +740,14 @@ Test(TextAlign)
     style.shouldWrap = 1;
     style.valign = TextVAlign_Top;
     style.align = TextAlign_Left;
-    f32 firstLineWidth = testMeasure(text, Str32Lit("aa bb cc"), &style, 1000.0f).x;
-    box.w = firstLineWidth + 0.5f * testMeasure(text, Str32Lit("dd"), &style, 1000.0f).x;
-    Require(testDraw(text, Str32Lit("aa bb cc dd"), &style, box) == 8);
+    f32 firstLineWidth = testMeasure(text, Str8Lit("aa bb cc"), &style, 1000.0f).x;
+    box.w = firstLineWidth + 0.5f * testMeasure(text, Str8Lit("dd"), &style, 1000.0f).x;
+    Require(testDraw(text, Str8Lit("aa bb cc dd"), &style, box) == 8);
     f32 leftCc = testGetQuad(5)->position.x;
     f32 leftBb = testGetQuad(2)->position.x;
     f32 leftDd = testGetQuad(6)->position.x;
     style.align = TextAlign_Justify;
-    testDraw(text, Str32Lit("aa bb cc dd"), &style, box);
+    testDraw(text, Str8Lit("aa bb cc dd"), &style, box);
     f32 slack = box.w - firstLineWidth;
     Expect(testIsNear(testGetQuad(5)->position.x - leftCc, slack));
     Expect(testIsNear(testGetQuad(2)->position.x - leftBb, 0.5f * slack));
@@ -761,7 +760,7 @@ Test(TextClip)
     Require(text);
     TextStyle style = testMakeTextStyle();
     TextBox box = testMakeTextBox(1000.0f, 0.0f);
-    Require(testDraw(text, Str32Lit("aaaaaaaaaa"), &style, box) == 10);
+    Require(testDraw(text, Str8Lit("aaaaaaaaaa"), &style, box) == 10);
     DrawVertex third = *testGetQuad(2);
     DrawVertex sixth = *testGetQuad(5);
 
@@ -771,23 +770,23 @@ Test(TextClip)
     clip.x0 = (i32)fCeil(testGetQuad(1)[1].position.x);
     clip.x1 = (i32)fFloor(testGetQuad(6)->position.x);
     rListReset(&g_TestTextList, testMakeTextClip());
-    Vector2 size = txtDraw(text, &g_TestTextList, clip, Str32Lit("aaaaaaaaaa"), &style, box);
+    Vector2 size = txtDraw(text, &g_TestTextList, clip, Str8Lit("aaaaaaaaaa"), &style, box);
     ExpectEq(g_TestTextList.vertexCount / 4, 4);
     Expect(testIsNear(testGetQuad(0)->position.x, third.position.x));
     Expect(testIsNear(testGetQuad(3)->position.x, sixth.position.x));
-    Expect(testIsNear(size.x, testMeasure(text, Str32Lit("aaaaaaaaaa"), &style, 1000.0f).x));
+    Expect(testIsNear(size.x, testMeasure(text, Str8Lit("aaaaaaaaaa"), &style, 1000.0f).x));
 
     // NOTE: Three lines, the clip covers only the second.
-    f32 lineHeight = testMeasure(text, Str32Lit("a"), &style, 1000.0f).y;
+    f32 lineHeight = testMeasure(text, Str8Lit("a"), &style, 1000.0f).y;
     clip = testMakeTextClip();
     clip.y0 = (i32)(box.y + 1.2f * lineHeight);
     clip.y1 = (i32)(box.y + 1.8f * lineHeight);
     rListReset(&g_TestTextList, testMakeTextClip());
-    txtDraw(text, &g_TestTextList, clip, Str32Lit("a\naa\na"), &style, box);
+    txtDraw(text, &g_TestTextList, clip, Str8Lit("a\naa\na"), &style, box);
     ExpectEq(g_TestTextList.vertexCount / 4, 2);
 }
 
-static f32 testMeasureWidth(TextContext* text, Str32 string, const TextStyle* style)
+static f32 testMeasureWidth(TextContext* text, Str8 string, const TextStyle* style)
 {
     return txtMeasureWidth(text, string, style);
 }
@@ -798,9 +797,9 @@ Test(TextWidth)
     Require(text);
     TextStyle style = testMakeTextStyle();
     // NOTE: The same width as a layout of the line, but trailing spaces count: a caret after them must move.
-    f32 helloWidth = testMeasureWidth(text, Str32Lit("hello"), &style);
-    Expect(testIsNear(helloWidth, testMeasure(text, Str32Lit("hello"), &style, 1000.0f).x));
-    Expect(testMeasureWidth(text, Str32Lit("hello "), &style) > helloWidth + 1.0f);
-    Expect(testMeasureWidth(text, Str32Lit("hello  "), &style) > testMeasureWidth(text, Str32Lit("hello "), &style) + 1.0f);
-    ExpectEq(testMeasureWidth(text, Str32Lit(""), &style), 0);
+    f32 helloWidth = testMeasureWidth(text, Str8Lit("hello"), &style);
+    Expect(testIsNear(helloWidth, testMeasure(text, Str8Lit("hello"), &style, 1000.0f).x));
+    Expect(testMeasureWidth(text, Str8Lit("hello "), &style) > helloWidth + 1.0f);
+    Expect(testMeasureWidth(text, Str8Lit("hello  "), &style) > testMeasureWidth(text, Str8Lit("hello "), &style) + 1.0f);
+    ExpectEq(testMeasureWidth(text, Str8Lit(""), &style), 0);
 }

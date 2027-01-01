@@ -1,6 +1,20 @@
 #include "Strings.h"
 
+#include <stdarg.h>
 #include <string.h>
+
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+#else
+#pragma warning(push, 0)
+#endif
+#include <stb/stb_sprintf.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#else
+#pragma warning(pop)
+#endif
 
 Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b)
 {
@@ -23,32 +37,28 @@ Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b)
     return result;
 }
 
-Str32 str32Concat(MemoryStack* stack, Str32 a, Str32 b)
+Str8 str8Format(MemoryStack* stack, const char* format, ...)
 {
-    Str32 result = {0};
-    if (!a.size && !b.size)
-    {
-        return result;
-    }
-    result.data = mmStackPushAligned(stack, (a.size + b.size) * sizeof(u32), _Alignof(u32));
-    if (!result.data)
-    {
-        return result;
-    }
+    va_list arguments;
+    va_start(arguments, format);
+    va_list measureArguments;
+    va_copy(measureArguments, arguments);
+    i32 size = stbsp_vsnprintf(0, 0, format, measureArguments);
+    va_end(measureArguments);
 
-    result.size = a.size + b.size;
-    if (a.size)
+    Str8 result = {0};
+    // NOTE: stb_sprintf ends the text with a NUL.
+    result.data = mmStackPushAligned(stack, (uptr)size + 1, 1);
+    if (result.data)
     {
-        memcpy(result.data, a.data, a.size * sizeof(u32));
+        stbsp_vsnprintf((char*)result.data, size + 1, format, arguments);
+        result.size = (uptr)size;
     }
-    if (b.size)
-    {
-        memcpy(result.data + a.size, b.data, b.size * sizeof(u32));
-    }
+    va_end(arguments);
     return result;
 }
 
-b32 str32StartsWith(Str32 text, Str32 prefix)
+b32 str8StartsWith(Str8 text, Str8 prefix)
 {
     if (text.size < prefix.size)
     {
@@ -64,14 +74,14 @@ b32 str32StartsWith(Str32 text, Str32 prefix)
     return 1;
 }
 
-b32 str32Equals(Str32 a, Str32 b)
+b32 str8Equals(Str8 a, Str8 b)
 {
-    return a.size == b.size && str32StartsWith(a, b);
+    return a.size == b.size && str8StartsWith(a, b);
 }
 
-Str32 str32GetParentPath(Str32 path)
+Str8 str8GetParentPath(Str8 path)
 {
-    Str32 parentPath = path;
+    Str8 parentPath = path;
     while (parentPath.size && parentPath.data[parentPath.size - 1] != '/')
     {
         parentPath.size -= 1;
@@ -83,7 +93,7 @@ Str32 str32GetParentPath(Str32 path)
     return parentPath;
 }
 
-i32 str32GetHexDigitValue(u32 character)
+i32 str8GetHexDigitValue(u32 character)
 {
     if (character >= '0' && character <= '9')
     {

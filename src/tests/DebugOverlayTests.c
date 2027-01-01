@@ -71,17 +71,17 @@ Test(OverlayStatsText)
     uiBegin(panel, &input, &g_TestDrawList);
     ovlDrawStats(panel, stats, 60.0);
     uiEnd(panel);
-    const UiWidget* fps = testFindWidget(panel, Str32Lit("FPS"));
-    const UiWidget* frameTime = testFindWidget(panel, Str32Lit("Frame time"));
-    const UiWidget* widgets = testFindWidget(panel, Str32Lit("Widgets"));
-    const UiWidget* frame = uidbgFindWidget(panel, uiHash(Str32Lit("Frame used / committed"), 0));
-    u32 transfersWidgetId = uiHash(Str32Lit("Transfers used / committed"), 0);
+    const UiWidget* fps = testFindWidget(panel, Str8Lit("FPS"));
+    const UiWidget* frameTime = testFindWidget(panel, Str8Lit("Frame time"));
+    const UiWidget* widgets = testFindWidget(panel, Str8Lit("Widgets"));
+    const UiWidget* frame = uidbgFindWidget(panel, uiHash(Str8Lit("Frame used / committed"), 0));
+    u32 transfersWidgetId = uiHash(Str8Lit("Transfers used / committed"), 0);
     Require(fps && frameTime && widgets && frame);
     Expect(!uidbgFindWidget(panel, transfersWidgetId));
-    Expect(str32Equals(fps->text, Str32Lit("60")));
-    Expect(str32Equals(frameTime->text, Str32Lit("16.7 ms")));
-    Expect(str32Equals(widgets->text, Str32Lit("105")));
-    Expect(str32Equals(frame->text, Str32Lit("804 B / 0 B")));
+    Expect(str8Equals(fps->text, Str8Lit("60")));
+    Expect(str8Equals(frameTime->text, Str8Lit("16.7 ms")));
+    Expect(str8Equals(widgets->text, Str8Lit("105")));
+    Expect(str8Equals(frame->text, Str8Lit("804 B / 0 B")));
 
     MemoryStack transferStack =
     {
@@ -95,7 +95,7 @@ Test(OverlayStatsText)
 
     const UiWidget* transfersWidget = uidbgFindWidget(panel, transfersWidgetId);
     Require(transfersWidget);
-    Expect(str32Equals(transfersWidget->text, Str32Lit("1.0 MB / 2.0 MB")));
+    Expect(str8Equals(transfersWidget->text, Str8Lit("1.0 MB / 2.0 MB")));
 
     MemoryStack empty = {0};
     g_Overlay.frame = empty;
@@ -197,7 +197,7 @@ Test(OverlayTileLabelsFit)
         .x1 = 25,
         .y1 = 5,
     };
-    Str32 label = Str32Lit("MMMM");
+    Str8 label = Str8Lit("MMMM");
     ovlDrawLabel(ui, &g_TestDrawList, &style, tile, label);
     ExpectEq(g_TestDrawList.vertexCount, 0);
     tile.x1 = 5;
@@ -221,11 +221,11 @@ Test(OverlayTreeRowFits)
     ui->font = g_TestRoboto;
     SysInput input = testMakeUiInput(1.0f);
     uiBegin(ui, &input, &g_TestDrawList);
-    uiTreeRow(ui, Str32Lit("Multiline"), Str32Lit("M\nMMMM"), 0, 0, 0);
+    uiTreeRow(ui, Str8Lit("Multiline"), Str8Lit("M\nMMMM"), 0, 0, 0);
     ExpectEq(g_TestDrawList.vertexCount, 4);
     u32 firstRowVertexCount = g_TestDrawList.vertexCount;
     uiBeginRegion(ui, 40.0f, 60.0f, 0.0f);
-    uiTreeRow(ui, Str32Lit("Wide"), Str32Lit("MMMM"), 0, 0, 0);
+    uiTreeRow(ui, Str8Lit("Wide"), Str8Lit("MMMM"), 0, 0, 0);
     ExpectEq(g_TestDrawList.vertexCount - firstRowVertexCount, 4);
     uiEndRegion(ui);
     uiEnd(ui);
@@ -243,7 +243,7 @@ Test(OverlayWindowButtonIcons)
     };
     b32 isShown = 1;
     uiBegin(ui, &input, &g_TestDrawList);
-    uiBeginWindow(ui, Str32Lit("Overlay"), &window, &isShown);
+    uiBeginWindow(ui, Str8Lit("Overlay"), &window, &isShown);
     u32 iconCommandCount = 0;
     for (u32 index = 0; index < g_TestDrawList.commandCount; index += 1)
     {
@@ -291,8 +291,8 @@ Test(OverlayWindowScript)
     input.windowHeight = 720;
     UiScroll filesScroll = {0};
     uiBegin(appUi, &input, &g_TestDrawList);
-    uiBeginScroll(appUi, Str32Lit("Files"), &filesScroll, 0.0f, 0.0f, 6.0f);
-    uiButton(appUi, Str32Lit("Open"), 0.0f);
+    uiBeginScroll(appUi, Str8Lit("Files"), &filesScroll, 0.0f, 0.0f, 6.0f);
+    uiButton(appUi, Str8Lit("Open"), 0.0f);
     uiEndScroll(appUi);
     uiEnd(appUi);
 
@@ -338,8 +338,8 @@ Test(OverlayWindowScript)
         uiScriptStep(script, overlay, &scriptedInput, (f64)update / 120.0);
         ovlUpdate(&scriptedInput, 0.0f);
         ovlBuild();
-        const UiWidget* treemap = testFindWidget(overlay, Str32Lit("Treemap"));
-        const UiWidget* resizeGrip = testFindWidget(overlay, Str32Lit("Resize"));
+        const UiWidget* treemap = testFindWidget(overlay, Str8Lit("Treemap"));
+        const UiWidget* resizeGrip = testFindWidget(overlay, Str8Lit("Resize"));
         if (treemap && resizeGrip)
         {
             Expect(treemap->rect.y + treemap->rect.h <= resizeGrip->rect.y);
@@ -387,28 +387,28 @@ Test(OverlayTextures)
 
     UiContext* panel = testResetUi();
     testDrawTexturesTab(panel);
-    const UiWidget* header = testFindWidget(panel, Str32Lit("TEXTURES"));
+    const UiWidget* header = testFindWidget(panel, Str8Lit("TEXTURES"));
     Require(header);
-    Expect(str32Equals(header->text, Str32Lit("3 live   4.0 MB in 69 blocks")));
-    Expect(testFindWidget(panel, Str32Lit("Texture list/white")) != 0);
-    Expect(testFindWidget(panel, Str32Lit("Texture list/folder.png")) != 0);
-    Expect(!testFindWidget(panel, Str32Lit("Size")));
+    Expect(str8Equals(header->text, Str8Lit("3 live   4.0 MB in 69 blocks")));
+    Expect(testFindWidget(panel, Str8Lit("Texture list/white")) != 0);
+    Expect(testFindWidget(panel, Str8Lit("Texture list/folder.png")) != 0);
+    Expect(!testFindWidget(panel, Str8Lit("Size")));
 
     g_Overlay.selectedTexture = atlas;
     g_Overlay.isTextureSelected = 1;
     testDrawTexturesTab(panel);
-    const UiWidget* row = testFindWidget(panel, Str32Lit("Texture list/font atlas"));
-    const UiWidget* size = testFindWidget(panel, Str32Lit("Size"));
-    const UiWidget* format = testFindWidget(panel, Str32Lit("Format"));
-    const UiWidget* blocks = testFindWidget(panel, Str32Lit("Blocks"));
+    const UiWidget* row = testFindWidget(panel, Str8Lit("Texture list/font atlas"));
+    const UiWidget* size = testFindWidget(panel, Str8Lit("Size"));
+    const UiWidget* format = testFindWidget(panel, Str8Lit("Format"));
+    const UiWidget* blocks = testFindWidget(panel, Str8Lit("Blocks"));
     Require(row && size && format && blocks);
     Expect(row->value == 1.0f);
-    Expect(str32Equals(size->text, Str32Lit("2048 x 2048")));
-    Expect(str32Equals(format->text, Str32Lit("R8")));
-    Expect(str32Equals(blocks->text, Str32Lit("67")));
-    const UiWidget* allocated = testFindWidget(panel, Str32Lit("Allocated"));
+    Expect(str8Equals(size->text, Str8Lit("2048 x 2048")));
+    Expect(str8Equals(format->text, Str8Lit("R8")));
+    Expect(str8Equals(blocks->text, Str8Lit("67")));
+    const UiWidget* allocated = testFindWidget(panel, Str8Lit("Allocated"));
     Require(allocated);
-    Expect(str32Equals(allocated->text, Str32Lit("4.2 MB")));
+    Expect(str8Equals(allocated->text, Str8Lit("4.2 MB")));
     u32 previewCommandCount = 0;
     for (u32 index = 0; index < g_TestDrawList.commandCount; index += 1)
     {
@@ -421,12 +421,12 @@ Test(OverlayTextures)
 
     rDestroyTexture(atlas);
     testDrawTexturesTab(panel);
-    Expect(!testFindWidget(panel, Str32Lit("Texture list/font atlas")));
-    Expect(!testFindWidget(panel, Str32Lit("Size")));
-    Expect(testFindWidget(panel, Str32Lit("Texture was destroyed")) != 0);
-    header = testFindWidget(panel, Str32Lit("TEXTURES"));
+    Expect(!testFindWidget(panel, Str8Lit("Texture list/font atlas")));
+    Expect(!testFindWidget(panel, Str8Lit("Size")));
+    Expect(testFindWidget(panel, Str8Lit("Texture was destroyed")) != 0);
+    header = testFindWidget(panel, Str8Lit("TEXTURES"));
     Require(header);
-    Expect(str32Equals(header->text, Str32Lit("2 live   1.0 KB in 2 blocks")));
+    Expect(str8Equals(header->text, Str8Lit("2 live   1.0 KB in 2 blocks")));
 
     rDestroyTexture(icon);
     sysFreePages(g_Overlay.frame.memory);

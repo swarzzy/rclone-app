@@ -4,6 +4,7 @@
 #include "Atlas.h"
 #include "Platform.h"
 #include "Strings.h"
+#include "Utf8.h"
 
 #include <string.h>
 
@@ -358,7 +359,7 @@ TextCacheInfo txtGetCacheInfo(const TextContext* text)
     return info;
 }
 
-static b32 txtParseSize(Str32 digits, f32* size)
+static b32 txtParseSize(Str8 digits, f32* size)
 {
     if (digits.size == 0 || digits.size > 3)
     {
@@ -383,7 +384,7 @@ static b32 txtParseSize(Str32 digits, f32* size)
 }
 
 // NOTE: #rrggbb or #rrggbbaa, without the #.
-static b32 txtParseColor(Str32 hex, u32* color)
+static b32 txtParseColor(Str8 hex, u32* color)
 {
     if (hex.size != 6 && hex.size != 8)
     {
@@ -393,8 +394,8 @@ static b32 txtParseColor(Str32 hex, u32* color)
     u8 channels[4] = {0, 0, 0, 255};
     for (uptr i = 0; i < hex.size; i += 2)
     {
-        i32 high = str32GetHexDigitValue(hex.data[i]);
-        i32 low = str32GetHexDigitValue(hex.data[i + 1]);
+        i32 high = str8GetHexDigitValue(hex.data[i]);
+        i32 low = str8GetHexDigitValue(hex.data[i + 1]);
         if (high < 0 || low < 0)
         {
             return 0;
@@ -405,8 +406,8 @@ static b32 txtParseColor(Str32 hex, u32* color)
     return 1;
 }
 
-// NOTE: Returns the length of the tag that starts at s[at] ('<'), or 0 when it isn't one.
-static uptr txtParseTag(Str32 string, uptr at, TextTag* tag)
+// NOTE: Returns the size of the tag that starts at s[at] ('<'), or 0 when it isn't one.
+static uptr txtParseTag(Str8 string, uptr at, TextTag* tag)
 {
     uptr end = at + 1;
     while (end < string.size && string.data[end] != '>' && string.data[end] != '<')
@@ -418,22 +419,22 @@ static uptr txtParseTag(Str32 string, uptr at, TextTag* tag)
         return 0;
     }
 
-    Str32 body =
+    Str8 body =
     {
         .data = string.data + at + 1,
         .size = end - at - 1,
     };
-    if (str32Equals(body, Str32Lit("/size")))
+    if (str8Equals(body, Str8Lit("/size")))
     {
         tag->type = TextTagType_EndSize;
     }
-    else if (str32Equals(body, Str32Lit("/color")))
+    else if (str8Equals(body, Str8Lit("/color")))
     {
         tag->type = TextTagType_EndColor;
     }
-    else if (str32StartsWith(body, Str32Lit("size=")))
+    else if (str8StartsWith(body, Str8Lit("size=")))
     {
-        Str32 value =
+        Str8 value =
         {
             .data = body.data + 5,
             .size = body.size - 5,
@@ -445,9 +446,9 @@ static uptr txtParseTag(Str32 string, uptr at, TextTag* tag)
         }
         tag->type = TextTagType_Size;
     }
-    else if (str32StartsWith(body, Str32Lit("color=#")))
+    else if (str8StartsWith(body, Str8Lit("color=#")))
     {
-        Str32 value =
+        Str8 value =
         {
             .data = body.data + 7,
             .size = body.size - 7,
@@ -602,7 +603,7 @@ static void txtAddChar(TextContext* text, u32* count, u32 codepoint, f32 size, u
 }
 
 // NOTE: Fills text->chars from the string, applying tags when style->hasMarkup. Returns the character count.
-static u32 txtBuildChars(TextContext* text, Str32 string, const TextStyle* style, u32 maxLineCount)
+static u32 txtBuildChars(TextContext* text, Str8 string, const TextStyle* style, u32 maxLineCount)
 {
     f32 sizes[TEXT_MAX_TAG_DEPTH + 1];
     u32 colors[TEXT_MAX_TAG_DEPTH + 1];
@@ -619,7 +620,7 @@ static u32 txtBuildChars(TextContext* text, Str32 string, const TextStyle* style
         if (style->hasMarkup && string.data[at] == '<')
         {
             TextTag tag = {0};
-            uptr length = txtParseTag(string, at, &tag);
+            uptr tagSize = txtParseTag(string, at, &tag);
             b32 isApplied = 0;
             if (tag.type == TextTagType_Size && sizeDepth < TEXT_MAX_TAG_DEPTH)
             {
@@ -645,12 +646,12 @@ static u32 txtBuildChars(TextContext* text, Str32 string, const TextStyle* style
             }
             if (isApplied)
             {
-                at += length;
+                at += tagSize;
                 continue;
             }
         }
 
-        u32 codepoint = string.data[at];
+        u32 codepoint = utf8Decode(string, &at);
         txtAddChar(text, &count, codepoint, sizes[sizeDepth], colors[colorDepth], style);
         if (codepoint == '\n')
         {
@@ -661,7 +662,6 @@ static u32 txtBuildChars(TextContext* text, Str32 string, const TextStyle* style
                 break;
             }
         }
-        at += 1;
     }
     return count;
 }
@@ -890,7 +890,7 @@ static Vector2 txtDrawChars(TextContext* text, DrawList* list, DrawRect clip, u3
     return size;
 }
 
-Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str32 string, const TextStyle* style, TextBox box)
+Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str8 string, const TextStyle* style, TextBox box)
 {
     Vector2 size = {0};
     if (!style->font)
@@ -901,7 +901,7 @@ Vector2 txtDraw(TextContext* text, DrawList* list, DrawRect clip, Str32 string, 
     return txtDrawChars(text, list, clip, charCount, style, box);
 }
 
-f32 txtMeasureWidth(TextContext* text, Str32 string, const TextStyle* style)
+f32 txtMeasureWidth(TextContext* text, Str8 string, const TextStyle* style)
 {
     if (!style->font)
     {

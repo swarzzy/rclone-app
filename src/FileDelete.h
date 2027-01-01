@@ -15,7 +15,7 @@
 #include "RemoteFileSource.h"
 
 #define DELETE_MAX_JOB_COUNT 32
-#define DELETE_MAX_ERROR_LENGTH 512
+#define DELETE_MAX_ERROR_SIZE Kilobytes(2)
 
 typedef struct FileDelete
 {
@@ -24,8 +24,8 @@ typedef struct FileDelete
     u32 selectedCount;
     u32 finishedCount; // NOTE: Deleted, failed or stopped.
     u32 failedCount;
-    Str32 error; // NOTE: The first one, in errorText. With failedCount 0 the ".dir" failed: nothing was deleted.
-    u32 errorText[DELETE_MAX_ERROR_LENGTH];
+    Str8 error; // NOTE: The first one, in errorText. With failedCount 0 the ".dir" failed: nothing was deleted.
+    u8 errorText[DELETE_MAX_ERROR_SIZE];
     b32 isUploadingDirMarker;
     RemoteCopyJob dirMarkerJob;
     RemoteDeleteJob jobs[DELETE_MAX_JOB_COUNT]; // NOTE: Zeroed is free.
@@ -36,7 +36,7 @@ typedef struct FileDelete
 // Everything in the open folder is selected and nothing else would keep it: it has no ".dir" and isn't a bucket.
 b32 delNeedsDirMarker(FileIndex* index);
 // dirMarkerPath is a zero-byte local file, only used when delNeedsDirMarker; empty when it couldn't be written.
-void delStart(FileDelete* fileDelete, FileIndex* index, Scratch scratch, const RemoteConnection* connection, Str32 dirMarkerPath);
+void delStart(FileDelete* fileDelete, FileIndex* index, Scratch scratch, const RemoteConnection* connection, Str8 dirMarkerPath);
 // nowSeconds is from sysGetSeconds. Returns 1 once, when everything finished.
 b32 delUpdate(FileDelete* fileDelete, FileIndex* index, Scratch scratch, const RemoteConnection* connection, f64 nowSeconds);
 // Stops the running jobs. What is deleted already stays deleted.

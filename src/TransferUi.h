@@ -31,10 +31,10 @@ b32 xferuiIsWindowOpen(const TransferUi* transferUi);
 void xferuiDrawWindow(TransferUi* transferUi, UiContext* ui);
 // Queue the files and folders selected in index, or files or one folder picked for its open folder, on the remote with
 // that name. Each asks where or what with a native dialog.
-void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str32 remoteName);
-void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteName);
-void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str32 remoteName);
+void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str8 remoteName);
+void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str8 remoteName);
+void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str8 remoteName);
 // The same without a dialog, for files and folders in any mix.
-void xferuiStartDroppedUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteName, const Str8* paths, u32 pathCount);
+void xferuiStartDroppedUploads(TransferUi* transferUi, FileIndex* index, Str8 remoteName, const Str8* paths, u32 pathCount);
 // Writes the zero-byte file that is uploaded as a folder's ".dir". Returns its path, on scratch.first; empty when it can't.
-Str32 xferuiMakeDirMarkerFile(TransferUi* transferUi);
+Str8 xferuiMakeDirMarkerFile(TransferUi* transferUi);

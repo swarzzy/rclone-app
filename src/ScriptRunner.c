@@ -4,7 +4,6 @@
 #include "Image.h"
 #include "Renderer.h"
 #include "Strings.h"
-#include "Utf8.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -143,20 +142,17 @@ void srunEndUpdate(ScriptRunner* runner, MemoryStack* scratch)
         return;
     }
 
-    Str32 fileCheckPath = uiScriptTakeFileCheck(runner->script);
+    Str8 fileCheckPath = uiScriptTakeFileCheck(runner->script);
     if (fileCheckPath.size)
     {
         MemoryStackMark mark = mmStackGetMark(scratch);
-        Str8 fileName = utf8FromStr32(scratch, fileCheckPath);
-        Str8 filePath = str8Concat(scratch, runner->exeDirectory, fileName);
+        Str8 filePath = str8Concat(scratch, runner->exeDirectory, fileCheckPath);
         SysReadFileResult file = {0};
-        if (runner->exeDirectory.data && fileName.data && filePath.data)
+        if (runner->exeDirectory.data && filePath.data)
         {
             file = sysReadFile(scratch, filePath);
         }
-        Str32 contents = utf8ToStr32(scratch, file.data);
-        b32 wasRead = file.wasRead && (!file.data.size || contents.data);
-        uiScriptFinishFileCheck(runner->script, wasRead, contents);
+        uiScriptFinishFileCheck(runner->script, file.wasRead, file.data);
         mmStackRewind(scratch, mark);
     }
 
@@ -174,7 +170,7 @@ void srunEndUpdate(ScriptRunner* runner, MemoryStack* scratch)
 }
 
 // NOTE: One path per line of text, each joined to the exe's folder. 0 when there are none.
-static b32 srunSplitPaths(ScriptRunner* runner, MemoryStack* stack, Str32 text, Str8** paths, u32* pathCount)
+static b32 srunSplitPaths(ScriptRunner* runner, MemoryStack* stack, Str8 text, Str8** paths, u32* pathCount)
 {
     if (!text.size)
     {
@@ -201,15 +197,14 @@ static b32 srunSplitPaths(ScriptRunner* runner, MemoryStack* stack, Str32 text, 
         {
             lineEnd += 1;
         }
-        Str32 line =
+        Str8 line =
         {
             .data = text.data + lineStart,
             .size = lineEnd - lineStart,
         };
 
-        Str8 name = utf8FromStr32(stack, line);
-        (*paths)[lineIndex] = str8Concat(stack, runner->exeDirectory, name);
-        if ((line.size && !name.data) || !(*paths)[lineIndex].data)
+        (*paths)[lineIndex] = str8Concat(stack, runner->exeDirectory, line);
+        if (!(*paths)[lineIndex].data)
         {
             return 0;
         }
@@ -221,14 +216,14 @@ static b32 srunSplitPaths(ScriptRunner* runner, MemoryStack* stack, Str32 text, 
 
 b32 srunTakeDialogPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, u32* pathCount)
 {
-    Str32 answer = {0};
+    Str8 answer = {0};
     b32 isAnswered = runner->script && uiScriptTakeDialogAnswer(runner->script, stack, &answer);
     return isAnswered && srunSplitPaths(runner, stack, answer, paths, pathCount);
 }
 
 b32 srunTakeDroppedPaths(ScriptRunner* runner, MemoryStack* stack, Str8** paths, u32* pathCount)
 {
-    Str32 dropped = {0};
+    Str8 dropped = {0};
     b32 isDropped = runner->script && uiScriptTakeDrop(runner->script, stack, &dropped);
     return isDropped && srunSplitPaths(runner, stack, dropped, paths, pathCount);
 }
@@ -257,11 +252,10 @@ void srunEndRender(ScriptRunner* runner, MemoryStack* scratch)
     }
 
     MemoryStackMark mark = mmStackGetMark(scratch);
-    Str32 path = uiScriptTakeShot(runner->script);
+    Str8 path = uiScriptTakeShot(runner->script);
     if (path.size)
     {
-        Str8 fileName = utf8FromStr32(scratch, path);
-        b32 isWritten = srunWriteShot(runner, scratch, fileName);
+        b32 isWritten = srunWriteShot(runner, scratch, path);
         uiScriptFinishShot(runner->script, isWritten);
     }
 
