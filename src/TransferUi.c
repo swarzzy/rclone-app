@@ -312,8 +312,8 @@ static void xferuiReadFolder(TransferUi* transferUi, PendingTransfer* pending)
 // NOTE: One that is there is left alone: Windows doesn't replace a file that a running upload has open.
 static b32 xferuiWriteDirMarker(TransferUi* transferUi)
 {
-    SysFileInfo existing = sysGetFileInfo(transferUi->frame, transferUi->dirMarkerPath);
-    if (existing.doesExist && !existing.size)
+    SysFileInfo existingFile = sysGetFileInfo(transferUi->frame, transferUi->dirMarkerPath);
+    if (existingFile.doesExist && !existingFile.size)
     {
         return 1;
     }

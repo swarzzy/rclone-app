@@ -125,12 +125,14 @@ Test(RcloneParseListReply)
 Test(RcloneRefusesEmptyFolderNames)
 {
     static const char* const PATHS[] = {"bucket/a/", "bucket//", "bucket/a//x.txt", "bucket//x.txt", "/x.txt"};
+    const u32 folderPathCount = 2; // NOTE: The first ones in PATHS are folders.
     MemoryStack stack = mmStackReserve(Megabytes(1));
     for (u32 i = 0; i < ArrayCount(PATHS); i += 1)
     {
+        const char* isDirJsonValue = i < folderPathCount ? "true" : "false";
         char text[256];
         i32 length = stbsp_snprintf(text, sizeof(text), "{\"finished\": true, \"success\": true, \"output\": {\"list\": ["
-            "{\"Path\": \"bucket/b.txt\"}, {\"Path\": \"%s\", \"IsDir\": %s}]}}", PATHS[i], i < 2 ? "true" : "false");
+            "{\"Path\": \"bucket/b.txt\"}, {\"Path\": \"%s\", \"IsDir\": %s}]}}", PATHS[i], isDirJsonValue);
         Str8 reply =
         {
             .data = (u8*)text,

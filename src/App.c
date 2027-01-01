@@ -128,7 +128,7 @@ typedef struct AppState
     FileDelete fileDelete;
     b32 isDeleteConfirmationShown;
     b32 shouldListAgain; // NOTE: Uploads finished: waits while the list is what is being deleted.
-    UiScroll deleteScroll; // NOTE: Pads the delete window; scrolls only when a very long path doesn't fit.
+    UiScroll deleteWindowScroll; // NOTE: Pads the delete window; scrolls only when a very long path doesn't fit.
 } AppState;
 
 static AppState g_App;
@@ -1209,6 +1209,7 @@ static void appDrawDeleteProgress(UiContext* ui)
         uiDisabledButton(ui, Str32Lit("Canceling"), APP_BUTTON_WIDTH);
         return;
     }
+
     b32 isCancelClicked = uiButton(ui, Str32Lit("Cancel"), APP_BUTTON_WIDTH);
     if (isCancelClicked)
     {
@@ -1246,7 +1247,7 @@ static b32 appIsDeleteWindowOpen(void)
 static void appDrawDeleteWindow(UiContext* ui)
 {
     uiBeginModal(ui, Str32Lit("Delete files"), APP_DELETE_WINDOW_WIDTH, APP_DELETE_WINDOW_HEIGHT);
-    uiBeginScroll(ui, Str32Lit("Delete body"), &g_App.deleteScroll, 0.0f, 0.0f, APP_REMOTE_SETUP_PADDING);
+    uiBeginScroll(ui, Str32Lit("Delete body"), &g_App.deleteWindowScroll, 0.0f, 0.0f, APP_REMOTE_SETUP_PADDING);
     if (g_App.isDeleteConfirmationShown)
     {
         appDrawDeleteConfirmation(ui);
@@ -1390,12 +1391,13 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
 
     b32 isDeleteFinished = appUpdateDelete();
 
-    // NOTE: So the folder shows what was uploaded into it and what is deleted. The list is the work list of a delete, from
-    // the confirmation on: it isn't replaced before the end.
+    // NOTE: So the folder shows what was uploaded into it, and no longer what was deleted. The list is the work list of a
+    // delete, from the confirmation on: it isn't replaced before the end.
     if (transferResult.didUploadsFinish && g_App.fileIndex.dirPath.size && !isLoading)
     {
         g_App.shouldListAgain = 1;
     }
+
     b32 isListInUse = g_App.isDeleteConfirmationShown || g_App.fileDelete.isRunning;
     if (isDeleteFinished || (g_App.shouldListAgain && !isListInUse))
     {

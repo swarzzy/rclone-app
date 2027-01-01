@@ -1,5 +1,7 @@
 // Delete tests (FileDelete.c), on the rclone stub in RemoteFileSourceTests.c and the index of FileIndexTests.c.
 
+#define TEST_DELETE_ENTRY_COUNT 40 // NOTE: More than DELETE_MAX_JOB_COUNT.
+
 typedef struct TestDelete
 {
     FileDelete fileDelete;
@@ -68,8 +70,8 @@ static b32 testUpdateDelete(void)
     b32 isFinished = delUpdate(&g_TestDelete.fileDelete, &g_TestFileIndex, scratch, &connection, g_TestDelete.nowSeconds);
 
     memset(g_TestDelete.secondScratch.memory, 0, g_TestDelete.secondScratch.used);
-    MemoryStackMark empty = {0};
-    mmStackRewind(&g_TestDelete.secondScratch, empty);
+    MemoryStackMark emptyStack = {0};
+    mmStackRewind(&g_TestDelete.secondScratch, emptyStack);
     return isFinished;
 }
 
@@ -137,7 +139,7 @@ Test(FileDeleteNotFound)
 {
     testBeginDelete(Str32Lit("fake-bucket"));
     g_RcloneStub.deleteError = "object not found";
-    g_RcloneStub.deleteErrorText = "a&b.txt";
+    g_RcloneStub.failingDeleteInputText = "a&b.txt";
     testSelectEntries(3, 2);
     testStartDelete();
     testFinishDelete();
@@ -154,16 +156,16 @@ Test(FileDeleteErrors)
     // NOTE: file1.txt is the first entry; file1000.txt and others come next. More than run at once, so some start later.
     g_RcloneStub.deleteUnfinishedPollCount = 1;
     g_RcloneStub.deleteError = "AccessDenied: Access Denied";
-    g_RcloneStub.deleteErrorText = "huge/file1.txt";
-    testSelectEntries(0, 40);
+    g_RcloneStub.failingDeleteInputText = "huge/file1.txt";
+    testSelectEntries(0, TEST_DELETE_ENTRY_COUNT);
     testStartDelete();
     testUpdateDelete();
     ExpectEq(g_RcloneStub.runningDeleteCount, DELETE_MAX_JOB_COUNT);
     testFinishDelete();
 
-    ExpectEq(g_RcloneStub.deleteCount, 40);
-    ExpectEq(g_TestDelete.fileDelete.selectedCount, 40);
-    ExpectEq(g_TestDelete.fileDelete.finishedCount, 40);
+    ExpectEq(g_RcloneStub.deleteCount, TEST_DELETE_ENTRY_COUNT);
+    ExpectEq(g_TestDelete.fileDelete.selectedCount, TEST_DELETE_ENTRY_COUNT);
+    ExpectEq(g_TestDelete.fileDelete.finishedCount, TEST_DELETE_ENTRY_COUNT);
     ExpectEq(g_TestDelete.fileDelete.failedCount, 1);
     Expect(str32Equals(g_TestDelete.fileDelete.error, Str32Lit("AccessDenied: Access Denied")));
 
@@ -174,7 +176,7 @@ Test(FileDeleteErrors)
     ExpectEq(g_TestDelete.fileDelete.error.size, 0);
     g_RcloneStub.deleteCount = 0;
     testFinishDelete();
-    ExpectEq(g_RcloneStub.deleteCount, 40);
+    ExpectEq(g_RcloneStub.deleteCount, TEST_DELETE_ENTRY_COUNT);
     testEndDelete();
 }
 
@@ -182,14 +184,14 @@ Test(FileDeleteErrors)
 Test(FileDeleteFailedStarts)
 {
     testBeginDelete(Str32Lit("fake-bucket/huge"));
-    RcloneLibrary none = {0};
-    rcInit(&g_TestFileIndexRemote.scratch, &none, Str8Lit(""));
-    testSelectEntries(0, 40);
+    RcloneLibrary noLibrary = {0};
+    rcInit(&g_TestFileIndexRemote.scratch, &noLibrary, Str8Lit(""));
+    testSelectEntries(0, TEST_DELETE_ENTRY_COUNT);
     testStartDelete();
     testFinishDelete();
 
-    ExpectEq(g_TestDelete.fileDelete.finishedCount, 40);
-    ExpectEq(g_TestDelete.fileDelete.failedCount, 40);
+    ExpectEq(g_TestDelete.fileDelete.finishedCount, TEST_DELETE_ENTRY_COUNT);
+    ExpectEq(g_TestDelete.fileDelete.failedCount, TEST_DELETE_ENTRY_COUNT);
     Expect(str32Equals(g_TestDelete.fileDelete.error, Str32Lit("rclone didn't start, see the log next to the exe")));
     testEndDelete();
 }
@@ -198,12 +200,12 @@ Test(FileDeleteFailedStarts)
 Test(FileDeleteFreesStatsGroups)
 {
     testBeginDelete(Str32Lit("fake-bucket/huge"));
-    testSelectEntries(0, 40);
+    testSelectEntries(0, TEST_DELETE_ENTRY_COUNT);
     u32 groupCountBefore = g_RcloneStub.deletedStatsGroupCount;
     testStartDelete();
     testFinishDelete();
 
-    ExpectEq(g_RcloneStub.deletedStatsGroupCount - groupCountBefore, 40);
+    ExpectEq(g_RcloneStub.deletedStatsGroupCount - groupCountBefore, TEST_DELETE_ENTRY_COUNT);
     testEndDelete();
 }
 
@@ -211,9 +213,10 @@ Test(FileDeleteFreesStatsGroups)
 Test(FileDeleteFolderWithoutName)
 {
     testBeginDelete(Str32Lit("fake-bucket"));
+    Scratch scratch = testGetDeleteScratch();
     RemoteConnection connection = testGetDeleteConnection();
     RemoteDeleteJob job = {0};
-    remoteStartDeleteFolder(testGetDeleteScratch(), &connection, Str32Lit("fake-bucket/"), &job);
+    remoteStartDeleteFolder(scratch, &connection, Str32Lit("fake-bucket/"), &job);
 
     ExpectEq(g_RcloneStub.deleteCount, 0);
     ExpectEq(job.id, 0);
@@ -226,7 +229,7 @@ Test(FileDeleteCancels)
 {
     testBeginDelete(Str32Lit("fake-bucket/huge"));
     g_RcloneStub.deleteUnfinishedPollCount = 100;
-    testSelectEntries(0, 40);
+    testSelectEntries(0, TEST_DELETE_ENTRY_COUNT);
     testStartDelete();
     testUpdateDelete();
     ExpectEq(g_RcloneStub.runningDeleteCount, DELETE_MAX_JOB_COUNT);
@@ -236,7 +239,7 @@ Test(FileDeleteCancels)
     {
         Expect(g_RcloneStub.deletes[i].isStopped);
     }
-    // NOTE: It waits until they stopped.
+    // NOTE: It waits until they have stopped.
     Expect(!testUpdateDelete());
     Expect(g_TestDelete.fileDelete.isRunning);
     testFinishDelete();

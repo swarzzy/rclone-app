@@ -466,9 +466,9 @@ static b32 rcCheckListedPaths(MemoryStack* stack, RcloneListJob* job)
         b32 hasEmptyPart = rcHasEmptyPathPart(path);
         if (hasEmptyPart)
         {
-            Str32 start = Str32Lit("S3 has a key with an empty folder name, which the app doesn't support: \"");
-            Str32 text = str32Concat(stack, start, path);
-            job->error = str32Concat(stack, text, Str32Lit("\""));
+            Str32 errorStart = Str32Lit("S3 has a key with an empty folder name, which the app doesn't support: \"");
+            Str32 errorWithPath = str32Concat(stack, errorStart, path);
+            job->error = str32Concat(stack, errorWithPath, Str32Lit("\""));
             return 0;
         }
     }
@@ -640,7 +640,7 @@ void rcDeleteFileStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3R
 
 void rcDeleteFolderStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
 {
-    // NOTE: operations/delete takes no path, only a fs: the folder is its root. The "/" at the end: S3 can hold a file "a"
+    // NOTE: operations/delete takes no path, only an fs: the folder is its root. The "/" at the end: S3 can hold a file "a"
     // and a folder "a/" together, and without it rclone takes the file and refuses. Not operations/purge: on a versioned
     // bucket that erases the old versions too.
     static const char* const PARTS[] =
@@ -672,6 +672,7 @@ void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
         stbsp_snprintf(input, sizeof(input), "{\"group\": \"job/%lld\"}", (long long)job->id);
         rcCall(scratch, "core/stats-delete", input, &reply);
     }
+
     mmStackRewind(scratch, mark);
 }
 

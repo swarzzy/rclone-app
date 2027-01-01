@@ -10,7 +10,7 @@
 // operations/copyfile jobs (transfers) say "not finished" copyUnfinishedPollCount times, with TEST_STUB_COPY_STEP more
 // bytes in core/stats each time, then succeed, or fail with copyError. A stopped one says it once more, then fails.
 // operations/deletefile and operations/delete jobs say "not finished" deleteUnfinishedPollCount times, then succeed, or
-// fail with deleteError when their input has deleteErrorText in it. Stopping one works as for a copy.
+// fail with deleteError when their input has failingDeleteInputText in it. Stopping one works as for a copy.
 
 #define TEST_STUB_MODIFIED_TIME 1765000000 // NOTE: 2025-12-06 05:46:40 UTC.
 #define TEST_STUB_HUGE_COUNT 10050
@@ -82,7 +82,7 @@ static struct
     char lastCopyInput[2048];
     u32 deleteUnfinishedPollCount;
     const char* deleteError;
-    const char* deleteErrorText;
+    const char* failingDeleteInputText;
     TestStubDelete deletes[TEST_STUB_MAX_DELETE_JOBS]; // NOTE: In the order they started.
     u32 deleteCount;
     u32 runningDeleteCount; // NOTE: Started and not yet finished.
@@ -312,7 +312,7 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
     {
         Assert(g_RcloneStub.deleteCount < TEST_STUB_MAX_DELETE_JOBS);
         g_RcloneStub.lastJobId += 1;
-        b32 hasError = g_RcloneStub.deleteError && strstr(input, g_RcloneStub.deleteErrorText);
+        b32 hasError = g_RcloneStub.deleteError && strstr(input, g_RcloneStub.failingDeleteInputText);
         TestStubDelete started =
         {
             .id = g_RcloneStub.lastJobId,

@@ -20,7 +20,7 @@
 typedef struct FileDelete
 {
     b32 isRunning;
-    b32 isCanceling; // NOTE: Nothing starts any more. It still runs until the started jobs stopped.
+    b32 isCanceling; // NOTE: Nothing starts any more. It still runs until the started jobs have stopped.
     u32 selectedCount;
     u32 finishedCount; // NOTE: Deleted, failed or stopped.
     u32 failedCount;

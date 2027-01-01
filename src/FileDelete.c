@@ -34,6 +34,7 @@ static void delKeepError(FileDelete* fileDelete, Str32 error)
     {
         return;
     }
+
     fileDelete->error.data = fileDelete->errorText;
     fileDelete->error.size = error.size < DELETE_MAX_ERROR_LENGTH ? error.size : DELETE_MAX_ERROR_LENGTH;
     memcpy(fileDelete->errorText, error.data, fileDelete->error.size * sizeof(u32));
@@ -84,6 +85,7 @@ static b32 delUpdateDirMarker(FileDelete* fileDelete, Scratch scratch)
             delKeepError(fileDelete, job->error);
         }
     }
+
     fileDelete->isUploadingDirMarker = !job->isFinished;
     return fileDelete->isUploadingDirMarker;
 }
@@ -102,17 +104,20 @@ static void delTakeJob(FileDelete* fileDelete, RemoteDeleteJob* job)
         fileDelete->failedCount += 1;
         delKeepError(fileDelete, job->error);
     }
+
     RemoteDeleteJob notStarted = {0};
     *job = notStarted;
 }
 
 // NOTE: Starts the next selected entry, if any is left.
-static void delStartNextEntry(FileDelete* fileDelete, FileIndex* index, Scratch scratch, const RemoteConnection* connection, RemoteDeleteJob* job)
+static void delStartNextEntry(FileDelete* fileDelete, FileIndex* index, Scratch scratch, const RemoteConnection* connection,
+    RemoteDeleteJob* job)
 {
     while (fileDelete->nextEntryIndex < index->entryCount && !index->entries[fileDelete->nextEntryIndex].isSelected)
     {
         fileDelete->nextEntryIndex += 1;
     }
+
     if (fileDelete->nextEntryIndex == index->entryCount)
     {
         return;
@@ -120,6 +125,7 @@ static void delStartNextEntry(FileDelete* fileDelete, FileIndex* index, Scratch 
 
     FileIndexEntry* entry = &index->entries[fileDelete->nextEntryIndex];
     fileDelete->nextEntryIndex += 1;
+
     Str32 path = fiGetEntryPath(index, entry);
     if (entry->isDir)
     {
@@ -153,7 +159,7 @@ b32 delUpdate(FileDelete* fileDelete, FileIndex* index, Scratch scratch, const R
         }
     }
 
-    b32 isAnyRunning = 0;
+    b32 isAnyJobRunning = 0;
     for (u32 i = 0; i < DELETE_MAX_JOB_COUNT; i += 1)
     {
         RemoteDeleteJob* job = &fileDelete->jobs[i];
@@ -162,17 +168,19 @@ b32 delUpdate(FileDelete* fileDelete, FileIndex* index, Scratch scratch, const R
             remotePollDelete(scratch, job);
             delTakeJob(fileDelete, job);
         }
+
         if (!job->id && !fileDelete->isCanceling)
         {
             delStartNextEntry(fileDelete, index, scratch, connection, job);
             delTakeJob(fileDelete, job);
         }
-        isAnyRunning |= job->id != 0;
+
+        isAnyJobRunning |= job->id != 0;
     }
 
     // NOTE: Starts that all fail leave entries for the next update.
-    b32 isAnyLeft = !fileDelete->isCanceling && fileDelete->finishedCount < fileDelete->selectedCount;
-    fileDelete->isRunning = isAnyRunning || isAnyLeft;
+    b32 isAnyEntryLeft = !fileDelete->isCanceling && fileDelete->finishedCount < fileDelete->selectedCount;
+    fileDelete->isRunning = isAnyJobRunning || isAnyEntryLeft;
     return !fileDelete->isRunning;
 }
 
