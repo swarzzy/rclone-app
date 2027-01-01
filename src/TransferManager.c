@@ -97,7 +97,6 @@ b32 xferIsDownloadAllowed(Str8 remotePath, Str8 localPath)
 
 static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scratch, const RemoteConnection* connection)
 {
-    MemoryStackMark mark = mmStackGetMarkNamed(scratch.first, "transfer start");
     const TransferRecord* record = xferGetSlot(manager, 0);
     Str8 remotePath = tdbGetRemotePath(record);
     Str8 localPath = tdbGetLocalPath(record);
@@ -118,7 +117,6 @@ static void xferStartCopy(TransferManager* manager, TransferDb* db, Scratch scra
     }
 
     xferTakeJobReply(manager, db, scratch.first, &job);
-    mmStackRewind(scratch.first, mark);
 }
 
 // NOTE: The file in S3 is the local one: an upload that was done just as the app closed, for one.

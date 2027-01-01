@@ -70,15 +70,18 @@ UiContext* uiCreate(MemoryStack* stack, TextContext* text, TextFont* font)
     return ui;
 }
 
-// NOTE: 32-bit FNV-1a (Fowler-Noll-Vo): offset basis 2166136261, prime 16777619. 0 means "no widget", so it is never
-// returned.
+// NOTE: 32-bit FNV-1a (Fowler-Noll-Vo).
+#define UI_HASH_OFFSET_BASIS 2166136261u
+#define UI_HASH_PRIME 16777619u
+
+// NOTE: 0 means "no widget", so it is never returned.
 u32 uiHash(Str8 data, u32 seed)
 {
-    u32 hash = 2166136261u ^ seed;
+    u32 hash = UI_HASH_OFFSET_BASIS ^ seed;
     for (uptr i = 0; i < data.size; i += 1)
     {
         hash ^= data.data[i];
-        hash *= 16777619u;
+        hash *= UI_HASH_PRIME;
     }
     return hash ? hash : 1;
 }
@@ -86,7 +89,7 @@ u32 uiHash(Str8 data, u32 seed)
 // NOTE: As uiHash, with the number in place of one byte.
 static u32 uiHashIndex(u32 index, u32 seed)
 {
-    u32 hash = (2166136261u ^ seed ^ index) * 16777619u;
+    u32 hash = (UI_HASH_OFFSET_BASIS ^ seed ^ index) * UI_HASH_PRIME;
     return hash ? hash : 1;
 }
 

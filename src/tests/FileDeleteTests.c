@@ -348,3 +348,19 @@ Test(FileDeleteNeedsDirMarker)
     Expect(!delNeedsDirMarker(&g_TestFileIndex));
     testEndDelete();
 }
+
+Test(FileDeleteCutsError)
+{
+    static FileDelete fileDelete;
+    static u8 characters[DELETE_MAX_ERROR_SIZE + 1];
+    memset(characters, 'a', sizeof(characters));
+    Str8 euro = Str8Lit("\u20AC");
+    memcpy(characters + DELETE_MAX_ERROR_SIZE - 2, euro.data, euro.size);
+    Str8 tooLong =
+    {
+        .data = characters,
+        .size = sizeof(characters),
+    };
+    delKeepError(&fileDelete, tooLong);
+    ExpectEq(fileDelete.error.size, DELETE_MAX_ERROR_SIZE - 2);
+}

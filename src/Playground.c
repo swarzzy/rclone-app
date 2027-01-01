@@ -6,7 +6,6 @@
 #include "Strings.h"
 #include "Utf8.h"
 
-#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 

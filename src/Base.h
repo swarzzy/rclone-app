@@ -30,6 +30,12 @@ typedef struct Str8
 // NOTE: valueToAlign (a size, an offset or a pointer) rounded up to a multiple of type's alignment, as a uptr.
 #define AlignTo(valueToAlign, type) (((uptr)(valueToAlign) + _Alignof(type) - 1) / _Alignof(type) * _Alignof(type))
 
+#if defined(__clang__)
+#define PrintfFormat(formatIndex, argsIndex) __attribute__((format(printf, formatIndex, argsIndex)))
+#else
+#define PrintfFormat(formatIndex, argsIndex) // NOTE: MSVC checks printf formats only under /analyze.
+#endif
+
 #if BUILD_DEBUG
 #define Assert(c) do { if (!(c)) __debugbreak(); } while (0)
 #else

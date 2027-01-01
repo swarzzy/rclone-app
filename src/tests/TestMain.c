@@ -399,6 +399,7 @@ static const TestCase g_Tests[] =
     TestEntry(FileDeleteDirMarkerFails),
     TestEntry(FileDeleteCancelsDirMarker),
     TestEntry(FileDeleteNeedsDirMarker),
+    TestEntry(FileDeleteCutsError),
     TestEntry(TransferDbPending),
     TestEntry(TransferDbPathLimit),
     TestEntry(TransferDbRemoteName),

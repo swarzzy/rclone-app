@@ -32,12 +32,6 @@ typedef enum LogLevel
     LogLevel_Count
 } LogLevel;
 
-#if defined(__clang__)
-#define PrintfFormat(formatIndex, argsIndex) __attribute__((format(printf, formatIndex, argsIndex)))
-#else
-#define PrintfFormat(formatIndex, argsIndex) // NOTE: MSVC checks printf formats only under /analyze.
-#endif
-
 // printf-style (stb_sprintf), UTF-8, one line per call, safe from any thread. Goes to rclone-app.log
 // next to the exe (overwritten each run), to the console the app was started from (debug builds open
 // one when there is none) and to the debugger's output. Use the macros: LogDebug compiles to nothing

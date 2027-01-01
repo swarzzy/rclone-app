@@ -4,7 +4,6 @@
 
 #include "Base.h"
 #include "Memory.h"
-#include "Platform.h"
 
 // NOTE: a then b, pushed on stack. Size 0 when the stack is full.
 Str8 str8Concat(MemoryStack* stack, Str8 a, Str8 b);

@@ -14,7 +14,7 @@
 //     fiSetSort(&fileIndex, FileIndexSortKey_Size, 1);
 //
 // Directories come first; they have no size or time, so every key sorts them by name. Then files by the sort key, by
-// name on ties. Names compare with ASCII letters' case ignored, then by character. The index keeps entries in listing
+// name on ties. Names compare with ASCII letters' case ignored, then by byte. The index keeps entries in listing
 // order (directories first) until either limit is reached, then sorts those entries. dirEntryCount is the full count.
 
 #include "Base.h"
