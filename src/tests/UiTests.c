@@ -1218,6 +1218,95 @@ Test(UiTextFieldHitTest)
     ExpectEq(ui->field.caret, 3);
 }
 
+// NOTE: e acute, the euro sign and an emoji take 2, 3 and 4 bytes of UTF-8. Every check is on whole texts, so it holds
+// whatever a caret position counts.
+Test(UiTextFieldNonAscii)
+{
+    UiContext* ui = testResetUiWithFont();
+    Require(ui->text);
+    SysInput input = testMakeUiInput(1.0f);
+    UiTextBuffer text = testMakeField(Str32Lit(""), 32);
+    testRunFieldFrame(ui, &input, &text, 0);
+    testClickField(ui, &input, &text, 0, 50, 20);
+    testTypeIntoField(ui, &input, &text, 0, Str32Lit("\u00E9\u20AC\U0001F600"));
+    Expect(testFieldIs(&text, Str32Lit("\u00E9\u20AC\U0001F600")));
+
+    // NOTE: Left and Right step over one character of each size.
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
+    testTypeIntoField(ui, &input, &text, 0, Str32Lit("3"));
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
+    testTypeIntoField(ui, &input, &text, 0, Str32Lit("2"));
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Left);
+    testTypeIntoField(ui, &input, &text, 0, Str32Lit("1"));
+    Expect(testFieldIs(&text, Str32Lit("1\u00E92\u20AC3\U0001F600")));
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Right);
+    testTypeIntoField(ui, &input, &text, 0, Str32Lit("a"));
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Right);
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Right);
+    testTypeIntoField(ui, &input, &text, 0, Str32Lit("b"));
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Right);
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Right);
+    testTypeIntoField(ui, &input, &text, 0, Str32Lit("c"));
+    Expect(testFieldIs(&text, Str32Lit("1\u00E9a2\u20ACb3\U0001F600c")));
+
+    // NOTE: Backspace and Delete take whole characters.
+    text = testMakeField(Str32Lit("\u00E9\u20AC\U0001F600"), 32);
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_End);
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace);
+    Expect(testFieldIs(&text, Str32Lit("\u00E9\u20AC")));
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace);
+    Expect(testFieldIs(&text, Str32Lit("\u00E9")));
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Backspace);
+    Expect(testFieldIs(&text, Str32Lit("")));
+    text = testMakeField(Str32Lit("\u00E9\u20AC\U0001F600"), 32);
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Home);
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Delete);
+    Expect(testFieldIs(&text, Str32Lit("\u20AC\U0001F600")));
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Delete);
+    Expect(testFieldIs(&text, Str32Lit("\U0001F600")));
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Delete);
+    Expect(testFieldIs(&text, Str32Lit("")));
+
+    // NOTE: A selection of the two middle characters is copied, cut and pasted whole.
+    text = testMakeField(Str32Lit("a\u20AC\U0001F600b"), 32);
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Home);
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_Right);
+    testPressFieldKey(ui, &input, &text, 0, Key_Shift, Key_Right);
+    testPressFieldKey(ui, &input, &text, 0, Key_Shift, Key_Right);
+    testPressFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_X);
+    Expect(testClipboardIs(ui, Str32Lit("\u20AC\U0001F600")));
+    Expect(testFieldIs(&text, Str32Lit("ab")));
+    testPressFieldKey(ui, &input, &text, 0, Key_None, Key_End);
+    testPressFieldKey(ui, &input, &text, 0, Key_Ctrl, Key_V);
+    Expect(testFieldIs(&text, Str32Lit("ab\u20AC\U0001F600")));
+
+    // NOTE: A click lands between characters, on the side of the nearer one.
+    text = testMakeField(Str32Lit("\u00E9\u20AC\u00E9"), 32);
+    testRunFieldFrame(ui, &input, &text, 0);
+    TextStyle style = uiFieldMakeStyle(ui);
+    f32 left = 18.0f;
+    f32 acuteWidth = testMeasureWidth(ui->text, Str32Lit("\u00E9"), &style);
+    f32 acuteEuroWidth = testMeasureWidth(ui->text, Str32Lit("\u00E9\u20AC"), &style);
+    testClickField(ui, &input, &text, 0, left + acuteWidth + 0.3f * (acuteEuroWidth - acuteWidth), 20);
+    testTypeIntoField(ui, &input, &text, 0, Str32Lit("|"));
+    Expect(testFieldIs(&text, Str32Lit("\u00E9|\u20AC\u00E9")));
+    text = testMakeField(Str32Lit("\u00E9\u20AC\u00E9"), 32);
+    testClickField(ui, &input, &text, 0, left + acuteWidth + 0.7f * (acuteEuroWidth - acuteWidth), 20);
+    testTypeIntoField(ui, &input, &text, 0, Str32Lit("|"));
+    Expect(testFieldIs(&text, Str32Lit("\u00E9\u20AC|\u00E9")));
+
+    // NOTE: A password's stars stand for characters: a click at the second star's end is behind the second character.
+    text = testMakeField(Str32Lit("\u00E9\u20AC\U0001F600"), 32);
+    f32 starWidth = uiFieldGetStarWidth(ui);
+    testClickField(ui, &input, &text, UiTextFlag_Password, left + 2.0f * starWidth, 20);
+    Str32 recorded = ui->last->widgets[0].text;
+    Expect(testStr32Is(recorded.data, recorded.size, Str32Lit("***")));
+    testTypeIntoField(ui, &input, &text, UiTextFlag_Password, Str32Lit("|"));
+    Expect(testFieldIs(&text, Str32Lit("\u00E9\u20AC|\U0001F600")));
+}
+
 Test(UiTextFieldScrollsToCaret)
 {
     UiContext* ui = testResetUiWithFont();

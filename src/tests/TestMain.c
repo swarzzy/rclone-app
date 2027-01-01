@@ -315,6 +315,7 @@ static const TestCase g_Tests[] =
     TestEntry(UiTextFieldPassword),
     TestEntry(UiTextFieldMultiline),
     TestEntry(UiTextFieldHitTest),
+    TestEntry(UiTextFieldNonAscii),
     TestEntry(UiTextFieldScrollsToCaret),
     TestEntry(UiScriptTextCommands),
     TestEntry(UiScriptFileWithout),
