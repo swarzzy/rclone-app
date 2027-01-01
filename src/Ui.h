@@ -101,12 +101,12 @@
 // The field edits the caller's buffer (UiTextBuffer) in place, no copies or allocation. Every position is a byte
 // offset, always at the start of a character: the caret, deleting and the mouse move by whole characters (Utf8.h). One
 // field at a time has keyboard focus: a click gives it; a click elsewhere, Escape, or a frame the field isn't drawn in
-// takes it. Typed and pasted text loses control characters ('\n' stays in a multiline
-// field) and what doesn't fit the capacity. Keys: arrows (Up and Down in multiline), Home/End of the line,
-// Backspace/Delete, Shift to select, a mouse drag to select, Ctrl+A/C/X/V. A shortcut is Ctrl without Alt, since AltGr
-// arrives as Ctrl+Alt and its letters must type. No wrap, no undo, no word jumps. The caret is solid: blinking would
-// need updates while idle. The caret's x is the txtMeasureWidth of the line's characters before it; a click
-// binary-searches the line for the nearest caret position. A password field draws, and dumps, one star per character.
+// takes it. Typed and pasted text loses control characters ('\n' stays in a multiline field) and what doesn't fit the
+// capacity. Keys: arrows (Up and Down in multiline), Home/End of the line, Backspace/Delete, Shift to select, a mouse
+// drag to select, Ctrl+A/C/X/V. A shortcut is Ctrl without Alt, since AltGr arrives as Ctrl+Alt and its letters must
+// type. No wrap, no undo, no word jumps. The caret is solid: blinking would need updates while idle. The caret's x is
+// the txtMeasureWidth of the line's characters before it; a click binary-searches the line for the nearest caret
+// position. A password field draws, and dumps, one star per character.
 //
 // CLIPBOARD
 // The UI has its own clipboard, so a test never touches the OS one. The app syncs it: before uiBegin, when

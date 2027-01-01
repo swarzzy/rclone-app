@@ -356,11 +356,11 @@ Test(FileDeleteCutsError)
     memset(characters, 'a', sizeof(characters));
     Str8 euro = Str8Lit("\u20AC");
     memcpy(characters + DELETE_MAX_ERROR_SIZE - 2, euro.data, euro.size);
-    Str8 tooLong =
+    Str8 tooLongError =
     {
         .data = characters,
         .size = sizeof(characters),
     };
-    delKeepError(&fileDelete, tooLong);
+    delKeepError(&fileDelete, tooLongError);
     ExpectEq(fileDelete.error.size, DELETE_MAX_ERROR_SIZE - 2);
 }

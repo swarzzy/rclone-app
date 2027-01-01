@@ -46,6 +46,7 @@
 
 #define APP_MAX_REMOTES 16
 #define APP_REMOTE_FIELD_CAPACITY Kilobytes(1)
+#define APP_INI_OVERHEAD 32 // NOTE: Bytes for what stands around a value in an INI file: its key, "=", newlines.
 
 typedef enum AppRemoteField
 {
@@ -61,7 +62,7 @@ typedef enum AppRemoteField
 typedef struct AppRemote
 {
     u8 fields[AppRemoteField_Count][APP_REMOTE_FIELD_CAPACITY];
-    uptr sizes[AppRemoteField_Count];
+    uptr fieldSizes[AppRemoteField_Count];
 } AppRemote;
 
 static const char* const g_RemoteKeys[AppRemoteField_Count] =
@@ -487,7 +488,7 @@ static Str8 appGetRemoteField(AppRemote* remote, AppRemoteField field)
     Str8 value =
     {
         .data = remote->fields[field],
-        .size = remote->sizes[field],
+        .size = remote->fieldSizes[field],
     };
     return value;
 }
@@ -583,7 +584,7 @@ static void appLoadRemoteSettings(void)
                     remote = &g_App.remotes[g_App.remoteCount];
                     g_App.remoteCount += 1;
                     memcpy(remote->fields[AppRemoteField_Name], name.data, name.size);
-                    remote->sizes[AppRemoteField_Name] = name.size;
+                    remote->fieldSizes[AppRemoteField_Name] = name.size;
                 }
                 else
                 {
@@ -614,7 +615,7 @@ static void appLoadRemoteSettings(void)
                     {
                         memcpy(remote->fields[field], value.data, value.size);
                     }
-                    remote->sizes[field] = value.size;
+                    remote->fieldSizes[field] = value.size;
                     fieldsSeen |= fieldBit;
                 }
                 else
@@ -700,8 +701,8 @@ static b32 appWriteRemotes(u32 editedIndex, AppRemote* replacement)
 
     MemoryStack* scratch = &g_App.frame;
     MemoryStackMark mark = mmStackGetMarkNamed(scratch, "remote settings output");
-    // NOTE: Base64 takes 4 bytes for every 3. The 32 are for the key name.
-    uptr fieldSize = (APP_REMOTE_FIELD_CAPACITY + APP_PROTECTION_OVERHEAD) * 4 / 3 + 32;
+    // NOTE: Base64 takes 4 bytes for every 3.
+    uptr fieldSize = (APP_REMOTE_FIELD_CAPACITY + APP_PROTECTION_OVERHEAD) * 4 / 3 + APP_INI_OVERHEAD;
     IniWriter writer =
     {
         .capacity = APP_MAX_REMOTES * AppRemoteField_Count * fieldSize,
@@ -762,7 +763,7 @@ static b32 appWriteSelectedRemote(u32 index)
         name = appGetRemoteField(&g_App.remotes[index], AppRemoteField_Name);
     }
 
-    u8 buffer[TDB_REMOTE_NAME_SIZE + 32];
+    u8 buffer[TDB_REMOTE_NAME_SIZE + APP_INI_OVERHEAD];
     IniWriter writer =
     {
         .buffer = buffer,
@@ -854,7 +855,7 @@ static void appSaveRemoteDraft(void)
             if (isNameFree)
             {
                 memcpy(draft->fields[AppRemoteField_Name], name.data, name.size);
-                draft->sizes[AppRemoteField_Name] = name.size;
+                draft->fieldSizes[AppRemoteField_Name] = name.size;
                 break;
             }
         }
@@ -935,7 +936,7 @@ static void appDrawRemoteSetup(UiContext* ui)
         UiTextBuffer buffer =
         {
             .data = g_App.remoteDraft.fields[field],
-            .size = g_App.remoteDraft.sizes[field],
+            .size = g_App.remoteDraft.fieldSizes[field],
             .capacity = field == AppRemoteField_Name ? TDB_REMOTE_NAME_SIZE : APP_REMOTE_FIELD_CAPACITY,
         };
 
@@ -945,7 +946,7 @@ static void appDrawRemoteSetup(UiContext* ui)
         f32 fieldWidth = isSecret ? fMax(uiGetRemainingLayoutWidth(ui) - APP_SHOW_SECRET_WIDTH, 1.0f) : 0.0f;
         u32 flags = isSecret && !g_App.isSecretShown ? UiTextFlag_Password : 0;
         uiTextField(ui, labels[field], &buffer, flags, fieldWidth, 0);
-        g_App.remoteDraft.sizes[field] = buffer.size;
+        g_App.remoteDraft.fieldSizes[field] = buffer.size;
 
         b32 isToggleClicked = isSecret && uiButton(ui, g_App.isSecretShown ? Str8Lit("Hide") : Str8Lit("Show"), 0);
         if (isToggleClicked)
@@ -1049,22 +1050,22 @@ static void appDrawRemotePicker(UiContext* ui)
 // NOTE: "3 files and 1 folder with everything in it".
 static Str8 appFormatDeletedEntries(u32 fileCount, u32 folderCount)
 {
-    Str8 files = {0};
-    Str8 folders = {0};
+    Str8 filesText = {0};
+    Str8 foldersText = {0};
     if (fileCount)
     {
-        files = str8Format(&g_App.frame, fileCount == 1 ? "%u file" : "%u files", fileCount);
+        filesText = str8Format(&g_App.frame, fileCount == 1 ? "%u file" : "%u files", fileCount);
     }
     if (fileCount && folderCount)
     {
-        files = str8Concat(&g_App.frame, files, Str8Lit(" and "));
+        filesText = str8Concat(&g_App.frame, filesText, Str8Lit(" and "));
     }
     if (folderCount)
     {
         const char* format = folderCount == 1 ? "%u folder with everything in it" : "%u folders with everything in them";
-        folders = str8Format(&g_App.frame, format, folderCount);
+        foldersText = str8Format(&g_App.frame, format, folderCount);
     }
-    return str8Concat(&g_App.frame, files, folders);
+    return str8Concat(&g_App.frame, filesText, foldersText);
 }
 
 static Scratch appGetScratch(void)

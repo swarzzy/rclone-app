@@ -660,21 +660,21 @@ void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str8 remoteN
     }
 
     b32 isSingleFile = selectedCount == 1 && !firstSelected->isDir;
-    Str8 chosen = {0};
+    Str8 chosenPath = {0};
     b32 isChosen = 0;
     if (isSingleFile)
     {
         Str8 remotePath = fiGetEntryPath(index, firstSelected);
         Str8 name = appGetLastPathPart(remotePath);
-        isChosen = xferuiShowSaveDialog(transferUi, name, &chosen);
+        isChosen = xferuiShowSaveDialog(transferUi, name, &chosenPath);
     }
     else
     {
-        isChosen = xferuiShowFolderDialog(transferUi, &chosen);
+        isChosen = xferuiShowFolderDialog(transferUi, &chosenPath);
     }
 
     b32 isStarted = 0;
-    if (isChosen && chosen.size)
+    if (isChosen && chosenPath.size)
     {
         isStarted = xferuiBeginPending(transferUi, remoteName);
     }
@@ -685,7 +685,7 @@ void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str8 remoteN
     }
 
     // NOTE: A drive's root, "C:\\", already ends with a separator.
-    Str8 folder = chosen.data[chosen.size - 1] == '\\' ? chosen : str8Concat(frame, chosen, Str8Lit("\\"));
+    Str8 folder = chosenPath.data[chosenPath.size - 1] == '\\' ? chosenPath : str8Concat(frame, chosenPath, Str8Lit("\\"));
 
     for (u32 i = 0; i < index->entryCount; i += 1)
     {
@@ -698,7 +698,7 @@ void xferuiStartDownloads(TransferUi* transferUi, FileIndex* index, Str8 remoteN
         MemoryStackMark mark = mmStackGetMark(frame);
         Str8 remotePath = fiGetEntryPath(index, entry);
         Str8 name = appGetLastPathPart(remotePath);
-        Str8 localPath = isSingleFile ? chosen : str8Concat(frame, folder, name);
+        Str8 localPath = isSingleFile ? chosenPath : str8Concat(frame, folder, name);
         SysFileInfo local = sysGetFileInfo(frame, localPath);
         b32 doesTargetExist = entry->isDir ? local.isFolder : local.doesExist;
         // NOTE: Nobody is asked about a folder that isn't there: a file that turns up in it anyway isn't replaced.

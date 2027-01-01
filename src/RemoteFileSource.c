@@ -371,17 +371,17 @@ static int remoteComparePaths(const void* left, const void* right)
 }
 
 // NOTE: Leaves only the listing's files, sorted by path, their paths from the listed folder on: they start with its own
-// path, rootSize bytes, and a "/".
-static void remoteSortFiles(RcloneListJob* listing, uptr rootSize)
+// path, rootPathSize bytes, and a "/".
+static void remoteSortFiles(RcloneListJob* listing, uptr rootPathSize)
 {
     u32 fileCount = 0;
     for (u32 i = 0; i < listing->fileCount; i += 1)
     {
         RcloneFile file = listing->files[i];
-        if (!file.isDir && file.path.size > rootSize)
+        if (!file.isDir && file.path.size > rootPathSize)
         {
-            file.path.data += rootSize + 1;
-            file.path.size -= rootSize + 1;
+            file.path.data += rootPathSize + 1;
+            file.path.size -= rootPathSize + 1;
             listing->files[fileCount] = file;
             fileCount += 1;
         }
@@ -455,9 +455,9 @@ static b32 remoteIsFolderEmpty(MemoryStack* scratch, const RcloneListJob* listin
     return isEmpty;
 }
 
-// NOTE: listing's paths start with the folder's own path, rootSize bytes, and a "/". remoteFiles is 0 for a
+// NOTE: listing's paths start with the folder's own path, rootPathSize bytes, and a "/". remoteFiles is 0 for a
 // listing alone; else listing went through remoteSortLocalFiles and remoteFiles through remoteSortFiles.
-static void remoteBuildTree(Scratch scratch, const RcloneListJob* listing, const RcloneListJob* remoteFiles, uptr rootSize,
+static void remoteBuildTree(Scratch scratch, const RcloneListJob* listing, const RcloneListJob* remoteFiles, uptr rootPathSize,
     RemoteTreeJob* job)
 {
     if (listing->fileCount * sizeof(RemoteTreeFile) > Kilobytes(1))
@@ -491,10 +491,10 @@ static void remoteBuildTree(Scratch scratch, const RcloneListJob* listing, const
             .modifiedTime100ns = listed->modifiedTime100ns,
         };
 
-        if (listed->path.size > rootSize)
+        if (listed->path.size > rootPathSize)
         {
-            file.path.data = listed->path.data + rootSize + 1;
-            file.path.size = listed->path.size - rootSize - 1;
+            file.path.data = listed->path.data + rootPathSize + 1;
+            file.path.size = listed->path.size - rootPathSize - 1;
         }
 
         if (remoteFiles && file.isDir)

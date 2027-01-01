@@ -466,13 +466,13 @@ Test(TextFullAtlasClosesCache)
     TextContext* text = testCreateTextWithSmallAtlas();
     Require(text);
     u32 skippedCodepoint = testFillLargestAtlas(text);
-    u8 encoded[UTF8_MAX_BYTES];
-    u32 encodedSize = utf8Encode(skippedCodepoint, encoded);
+    u8 glyphText[UTF8_MAX_BYTES];
+    u32 glyphTextSize = utf8Encode(skippedCodepoint, glyphText);
     ExpectEq(text->atlas.height, TEST_MAX_ATLAS_HEIGHT);
     Str8 newGlyph =
     {
-        .data = encoded,
-        .size = encodedSize,
+        .data = glyphText,
+        .size = glyphTextSize,
     };
     testExpectClosedCache(text, newGlyph);
     testExpectGlyphsInAtlas(text);
@@ -497,14 +497,14 @@ Test(TextFailedGrowthClosesCache)
     Require(text);
     txtBeginFrame(text);
     u32 skippedCodepoint = testFillAtlas(text, '!');
-    u8 encoded[UTF8_MAX_BYTES];
-    u32 encodedSize = utf8Encode(skippedCodepoint, encoded);
+    u8 glyphText[UTF8_MAX_BYTES];
+    u32 glyphTextSize = utf8Encode(skippedCodepoint, glyphText);
     ExpectEq(txtEndFrame(text), 1);
 
     Str8 newGlyph =
     {
-        .data = encoded,
-        .size = encodedSize,
+        .data = glyphText,
+        .size = glyphTextSize,
     };
     g_TestShouldFailPageCommit = 1;
     txtBeginFrame(text);

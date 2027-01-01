@@ -1125,8 +1125,8 @@ Test(UiTextFieldPassword)
     ExpectEq(uiGetCopiedText(ui).size, 0);
     testPressFieldKey(ui, &input, &text, flags, Key_Ctrl, Key_X);
     Expect(testFieldIs(&text, Str8Lit("s\u00E9" "cret")));
-    Str8 recorded = ui->last->widgets[0].text;
-    Expect(str8Equals(recorded, Str8Lit("******")));
+    Str8 recordedText = ui->last->widgets[0].text;
+    Expect(str8Equals(recordedText, Str8Lit("******")));
 
     // NOTE: Paste works.
     uiSetClipboard(ui, Str8Lit("x"));
@@ -1316,8 +1316,8 @@ Test(UiTextFieldNonAscii)
     text = testMakeField(Str8Lit("\u00E9\u20AC\U0001F600"), 32);
     f32 starWidth = uiFieldGetStarWidth(ui);
     testClickField(ui, &input, &text, UiTextFlag_Password, left + 2.0f * starWidth, 20);
-    Str8 recorded = ui->last->widgets[0].text;
-    Expect(str8Equals(recorded, Str8Lit("***")));
+    Str8 recordedText = ui->last->widgets[0].text;
+    Expect(str8Equals(recordedText, Str8Lit("***")));
     testTypeIntoField(ui, &input, &text, UiTextFlag_Password, Str8Lit("|"));
     Expect(testFieldIs(&text, Str8Lit("\u00E9\u20AC|\U0001F600")));
 
@@ -1336,12 +1336,12 @@ Test(UiClipboardCut)
     memset(characters, 'a', sizeof(characters));
     Str8 euro = Str8Lit("\u20AC");
     memcpy(characters + UI_MAX_CLIPBOARD_SIZE - 2, euro.data, euro.size);
-    Str8 tooLong =
+    Str8 tooLongText =
     {
         .data = characters,
         .size = sizeof(characters),
     };
-    uiSetClipboard(ui, tooLong);
+    uiSetClipboard(ui, tooLongText);
     ExpectEq(ui->clipboardSize, UI_MAX_CLIPBOARD_SIZE - 2);
 }
 

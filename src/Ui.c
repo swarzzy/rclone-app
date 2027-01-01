@@ -2174,13 +2174,13 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
             .w = view.w,
             .h = view.h,
         };
-        Str8 shown = uiFieldGetText(text);
+        Str8 shownText = uiFieldGetText(text);
         if (isPassword)
         {
             // NOTE: Stars in chunks from a fixed string, so a long secret needs no buffer.
             Str8 stars = Str8Lit("****************************************************************");
             f32 starWidth = uiFieldGetStarWidth(ui);
-            uptr remainingLength = utf8GetLength(shown);
+            uptr remainingLength = utf8GetLength(shownText);
             while (remainingLength > 0)
             {
                 Str8 chunk = stars;
@@ -2195,7 +2195,7 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
         }
         else
         {
-            txtDraw(ui->text, ui->list, uiGetClip(ui), shown, &style, box);
+            txtDraw(ui->text, ui->list, uiGetClip(ui), shownText, &style, box);
         }
     }
     if (isFocused)
@@ -2218,15 +2218,15 @@ b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 wi
     {
         // NOTE: Only the frame's widget list uses the string buffer, so a full buffer empties the dump's text, not the
         // field.
-        Str8 dumped = uiFieldGetText(text);
+        Str8 dumpedText = uiFieldGetText(text);
         if (isPassword)
         {
-            uptr starCount = utf8GetLength(dumped);
+            uptr starCount = utf8GetLength(dumpedText);
             widget->text = uidbgPushFrameStars(ui, starCount);
         }
         else
         {
-            widget->text = uidbgPushFrameString(ui, dumped);
+            widget->text = uidbgPushFrameString(ui, dumpedText);
         }
     }
     if (isEdited || field->id != oldFocusedId || field->caret != oldCaret || field->anchor != oldAnchor)

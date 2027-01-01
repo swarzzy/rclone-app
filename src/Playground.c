@@ -83,7 +83,7 @@ typedef struct AppState
     UiScroll textPreviewScroll;
     u8 nameText[256];
     u8 secretText[256];
-    u8 notesText[4096];
+    u8 notesText[Kilobytes(4)];
     UiTextBuffer name;
     UiTextBuffer secret;
     UiTextBuffer notes;
@@ -462,10 +462,10 @@ static void appDrawAtlasFill(UiContext* ui)
 {
     appBakeAtlasFillGlyphs();
     TextCacheInfo info = txtGetCacheInfo(g_App.text);
-    Str8 glyphCount = str8Format(&g_App.frame, "%u", info.glyphCount);
-    Str8 atlasSize = str8Format(&g_App.frame, "%u x %u", info.atlasWidth, info.atlasHeight);
-    uiLabelValue(ui, Str8Lit("Glyphs"), glyphCount);
-    uiLabelValue(ui, Str8Lit("Atlas size"), atlasSize);
+    Str8 glyphCountText = str8Format(&g_App.frame, "%u", info.glyphCount);
+    Str8 atlasSizeText = str8Format(&g_App.frame, "%u x %u", info.atlasWidth, info.atlasHeight);
+    uiLabelValue(ui, Str8Lit("Glyphs"), glyphCountText);
+    uiLabelValue(ui, Str8Lit("Atlas size"), atlasSizeText);
     uiLabelValue(ui, Str8Lit("Glyph cache"), info.isClosed ? Str8Lit("closed") : Str8Lit("open"));
 
     // NOTE: The first glyphs baked must draw right through every growth step.
