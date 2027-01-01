@@ -986,6 +986,16 @@ Test(UiFieldInsertFiltersAndCuts)
     Expect(!uiFieldInsert(field, &text, Str8Lit("\u00E9"), 0));
     Expect(testFieldIs(&text, Str8Lit("abcdef\u00E9\u20AC")));
     ExpectEq(field->caret, 11);
+
+    // NOTE: Broken UTF-8 after a dropped character doesn't go past the capacity either.
+    text = testMakeField(Str8Lit(""), 4);
+    text.data[4] = '!';
+    field->caret = 0;
+    field->anchor = 0;
+    Expect(uiFieldInsert(field, &text, Str8Lit("abcd\n\x80\x80"), 0));
+    Expect(testFieldIs(&text, Str8Lit("abcd")));
+    ExpectEq(field->caret, 4);
+    ExpectEq(text.data[4], '!');
 }
 
 Test(UiTextFieldFocus)
