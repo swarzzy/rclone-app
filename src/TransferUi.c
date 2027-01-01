@@ -77,7 +77,10 @@ typedef enum TransferTab
 
 struct TransferUi
 {
-    MemoryStack* batchStack; // NOTE: Only the picked files and their texts. xferuiEndPending empties it.
+    // NOTE: This struct and what lives as long as it, then from batchStart the picked files and their texts. Push nothing that
+    // must stay after xferuiCreate: xferuiEndPending rewinds to batchStart.
+    MemoryStack* stack;
+    MemoryStackMark batchStart;
     // NOTE: Both rewound by the app after every update.
     MemoryStack* frame;
     MemoryStack* secondFrame;
@@ -120,22 +123,27 @@ struct TransferUi
     b32 shouldApplyToRemaining;
 };
 
-TransferUi* xferuiCreate(MemoryStack* permanent, MemoryStack* batchStack, Scratch scratch, ScriptRunner* runner, b32 isScript,
-    TextFont* font, Str8 exeDirectory)
+TransferUi* xferuiCreate(MemoryStack* stack, Scratch scratch, ScriptRunner* runner, b32 isScript, TextFont* font,
+    Str8 exeDirectory)
 {
-    mmStackGetMarkNamed(permanent, "transfers");
-    TransferUi* transferUi = mmStackPush(permanent, sizeof(TransferUi));
-    Str8 pendingPath = str8Concat(permanent, exeDirectory, isScript ? Str8Lit("pending-test.jsonl") : Str8Lit("pending.jsonl"));
-    Str8 donePath = str8Concat(permanent, exeDirectory, isScript ? Str8Lit("done-test.jsonl") : Str8Lit("done.jsonl"));
-    Str8 failedPath = str8Concat(permanent, exeDirectory, isScript ? Str8Lit("failed-test.jsonl") : Str8Lit("failed.jsonl"));
-    Str8 dirMarkerPath = str8Concat(permanent, exeDirectory, Str8Lit("dir-marker"));
+    mmStackGetMarkNamed(stack, "transfers");
+    TransferUi* transferUi = mmStackPush(stack, sizeof(TransferUi));
+
+    Str8 pendingFileName = isScript ? Str8Lit("pending-test.jsonl") : Str8Lit("pending.jsonl");
+    Str8 doneFileName = isScript ? Str8Lit("done-test.jsonl") : Str8Lit("done.jsonl");
+    Str8 failedFileName = isScript ? Str8Lit("failed-test.jsonl") : Str8Lit("failed.jsonl");
+    Str8 pendingPath = str8Concat(stack, exeDirectory, pendingFileName);
+    Str8 donePath = str8Concat(stack, exeDirectory, doneFileName);
+    Str8 failedPath = str8Concat(stack, exeDirectory, failedFileName);
+    Str8 dirMarkerPath = str8Concat(stack, exeDirectory, Str8Lit("dir-marker"));
     if (!transferUi || !pendingPath.data || !donePath.data || !failedPath.data || !dirMarkerPath.data)
     {
         return 0;
     }
 
     memset(transferUi, 0, sizeof(*transferUi));
-    transferUi->batchStack = batchStack;
+    transferUi->stack = stack;
+    transferUi->batchStart = mmStackGetMark(stack);
     transferUi->frame = scratch.first;
     transferUi->secondFrame = scratch.second;
     transferUi->runner = runner;
@@ -210,21 +218,21 @@ static void xferuiEndPending(TransferUi* transferUi)
     transferUi->isRetrying = 0;
     transferUi->isChecking = 0;
 
-    MemoryStackMark emptyStack = {0};
-    mmStackRewind(transferUi->batchStack, emptyStack);
+    mmStackRewind(transferUi->stack, transferUi->batchStart);
 }
 
 // NOTE: Starts an empty batch. xferuiEndPending ends it.
 static b32 xferuiBeginPending(TransferUi* transferUi, Str32 remoteName)
 {
     Assert(!transferUi->firstPendingTransfer); // NOTE: The prompt is modal: no new pick while a batch waits.
-    mmStackGetMarkNamed(transferUi->batchStack, "picked files");
+    Assert(transferUi->stack->used == transferUi->batchStart.used);
+    mmStackGetMarkNamed(transferUi->stack, "picked files");
     transferUi->shouldApplyToRemaining = 0;
 
     Str32 noPath = {0};
     transferUi->queueError = noPath;
 
-    transferUi->pendingRemoteName = str32Concat(transferUi->batchStack, remoteName, Str32Lit(""));
+    transferUi->pendingRemoteName = str32Concat(transferUi->stack, remoteName, Str32Lit(""));
     if (transferUi->pendingRemoteName.size != remoteName.size)
     {
         xferuiEndPending(transferUi);
@@ -246,7 +254,7 @@ static void xferuiSetQueueError(TransferUi* transferUi, Str32 text)
     transferUi->queueError = error;
 }
 
-// NOTE: Copies the transfer to the end of the batch, its paths right after it on the batch stack. An upload gets the local
+// NOTE: Copies the transfer to the end of the batch, its paths right after it on the stack. An upload gets the local
 // file's size and time of this moment, or from the folder's listing: only that version is sent. A file dated before 1970 is
 // refused: the transfer files keep no negative times.
 static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
@@ -269,9 +277,9 @@ static void xferuiAddPending(TransferUi* transferUi, PendingTransfer pending)
         return;
     }
 
-    PendingTransfer* addedTransfer = mmStackPushAligned(transferUi->batchStack, sizeof(PendingTransfer), _Alignof(PendingTransfer));
-    Str32 remotePath = str32Concat(transferUi->batchStack, pending.remotePath, Str32Lit(""));
-    Str32 localPath = str32Concat(transferUi->batchStack, pending.localPath, Str32Lit(""));
+    PendingTransfer* addedTransfer = mmStackPushAligned(transferUi->stack, sizeof(PendingTransfer), _Alignof(PendingTransfer));
+    Str32 remotePath = str32Concat(transferUi->stack, pending.remotePath, Str32Lit(""));
+    Str32 localPath = str32Concat(transferUi->stack, pending.localPath, Str32Lit(""));
     if (addedTransfer && remotePath.size == pending.remotePath.size && localPath.size == pending.localPath.size)
     {
         pending.remotePath = remotePath;
@@ -841,7 +849,7 @@ static void xferuiAddRetry(TransferUi* transferUi, const TransferRecord* record)
     PendingTransfer pending =
     {
         .direction = record->direction,
-        .remoteName = utf8ToStr32(transferUi->batchStack, remoteNameUtf8),
+        .remoteName = utf8ToStr32(transferUi->stack, remoteNameUtf8),
         .remotePath = utf8ToStr32(frame, remotePathUtf8),
         .localPath = utf8ToStr32(frame, localPathUtf8),
         .size = record->size,

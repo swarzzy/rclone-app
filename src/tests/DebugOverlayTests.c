@@ -75,11 +75,28 @@ Test(OverlayStatsText)
     const UiWidget* frameTime = testFindWidget(panel, Str32Lit("Frame time"));
     const UiWidget* widgets = testFindWidget(panel, Str32Lit("Widgets"));
     const UiWidget* frame = uidbgFindWidget(panel, uiHash(Str32Lit("Frame used / committed"), 0));
+    u32 transfersWidgetId = uiHash(Str32Lit("Transfers used / committed"), 0);
     Require(fps && frameTime && widgets && frame);
+    Expect(!uidbgFindWidget(panel, transfersWidgetId));
     Expect(str32Equals(fps->text, Str32Lit("60")));
     Expect(str32Equals(frameTime->text, Str32Lit("16.7 ms")));
     Expect(str32Equals(widgets->text, Str32Lit("105")));
     Expect(str32Equals(frame->text, Str32Lit("804 B / 0 B")));
+
+    MemoryStack transferStack =
+    {
+        .used = Megabytes(1),
+        .committed = Megabytes(2),
+    };
+    stats.transferStack = &transferStack;
+    uiBegin(panel, &input, &g_TestDrawList);
+    ovlDrawStats(panel, stats, 60.0);
+    uiEnd(panel);
+
+    const UiWidget* transfersWidget = uidbgFindWidget(panel, transfersWidgetId);
+    Require(transfersWidget);
+    Expect(str32Equals(transfersWidget->text, Str32Lit("1.0 MB / 2.0 MB")));
+
     MemoryStack empty = {0};
     g_Overlay.frame = empty;
     sysFreePages(stack.memory);
@@ -287,7 +304,16 @@ Test(OverlayWindowScript)
     frame.used = Kilobytes(4);
     frame.committed = Kilobytes(64);
     ovlTrackMemoryStackMark(&permanent, "Text", "atlas", 0);
-    ovlRecordAppStats(&permanent, &frame, appUi, &g_TestDrawList);
+
+    MemoryStack transferStack =
+    {
+        .used = Megabytes(2),
+        .committed = Megabytes(3),
+    };
+    ovlTrackMemoryStackMark(&transferStack, "Transfer", "transfers", 0);
+    ovlTrackMemoryStackMark(&transferStack, "Transfer", "picked files", Kilobytes(512));
+
+    ovlRecordAppStats(&permanent, &frame, &transferStack, appUi, &g_TestDrawList);
     UiContext* overlay = ovlOpenForUiScript();
     UiScript* script = testCreateScript(
         "expect Stats value 1\nexpect \"Improved SDF edges\" value 1\nclick \"Improved SDF edges\"\n"
@@ -296,6 +322,8 @@ Test(OverlayWindowScript)
         "drag Resize -48 -42\ndrag \"Title bar\" 90 0\n"
         "click Memory\nwait Memory value 1\n"
         "click \"Stack picker\"\nwait \"Stack picker\" flags open\nclick Frame\nwait \"Stack picker\" value 1\n"
+        "click \"Stack picker\"\nclick Transfers\nwait \"Stack picker\" value 2\n"
+        "click Treemap\nwait Size text \"1.5 MB\"\n"
         "click \"Stack picker\"\nclick Permanent\nwait \"Stack picker\" value 0\nclick Treemap\nwait Size present\n"
         "click UI\nwait UI value 1\nclick \"Tree/Root/Expand\"\nwait Root flags !open\n"
         "wait \"Tree/Files\" absent\nclick \"Tree/Root/Expand\"\nwait \"Tree/Files\" present\n"
@@ -331,6 +359,7 @@ Test(OverlayWindowScript)
     Expect(g_Overlay.splitFraction > 0.52f);
 
     ovlTrackMemoryStackRewind(&permanent, 0);
+    ovlTrackMemoryStackRewind(&transferStack, 0);
     sysFreePages(g_Overlay.frame.memory);
     sysFreePages(g_Overlay.permanent.memory);
     OverlayState empty = {0};

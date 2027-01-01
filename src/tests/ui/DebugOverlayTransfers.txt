@@ -1,0 +1,11 @@
+# rclone-app.exe --ui-overlay --ui-script src/tests/ui/DebugOverlayTransfers.txt --ui-dump build/debug-overlay-transfers.txt
+click Memory
+wait Memory value 1
+click "Stack picker"
+wait "Stack picker" flags open
+click Transfers
+wait "Stack picker" value 2
+click Treemap
+wait "Of stack" text "100.0%"
+shot build/debug-overlay-transfers.png
+dump

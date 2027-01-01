@@ -19,11 +19,11 @@
 
 typedef struct TransferUi TransferUi;
 
-// Lives on permanent and keeps every pointer. Both scratch stacks are rewound by the app after every update. Picked files
-// stay on batchStack until the overwrite prompt is answered and picked folders are read, then it is emptied: nothing else
-// may use it. Under a script the transfer files get test names. 0 when permanent is full.
-TransferUi* xferuiCreate(MemoryStack* permanent, MemoryStack* batchStack, Scratch scratch, ScriptRunner* runner, b32 isScript,
-    TextFont* font, Str8 exeDirectory);
+// Keeps every pointer. Both scratch stacks are rewound by the app after every update. stack is the transfers' own: nothing
+// else may use it. It holds the TransferUi for the app's life, and above it the picked files, until the overwrite prompt is
+// answered and picked folders are read. Under a script the transfer files get test names. 0 when stack is full.
+TransferUi* xferuiCreate(MemoryStack* stack, Scratch scratch, ScriptRunner* runner, b32 isScript, TextFont* font,
+    Str8 exeDirectory);
 TransferUpdateResult xferuiUpdate(TransferUi* transferUi, const TransferRemote* remotes, u32 remoteCount, f64 nowSeconds);
 void xferuiDrawBar(TransferUi* transferUi, UiContext* ui);
 // The Transfers window, the overwrite prompt, or the "Reading folder" or "Checking files" window, all modal.
