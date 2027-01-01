@@ -128,9 +128,13 @@ TransferUi* xferuiCreate(MemoryStack* stack, Scratch scratch, ScriptRunner* runn
 {
     mmStackGetMarkNamed(stack, "transfers");
     TransferUi* transferUi = mmStackPush(stack, sizeof(TransferUi));
-    Str8 pendingPath = str8Concat(stack, exeDirectory, isScript ? Str8Lit("pending-test.jsonl") : Str8Lit("pending.jsonl"));
-    Str8 donePath = str8Concat(stack, exeDirectory, isScript ? Str8Lit("done-test.jsonl") : Str8Lit("done.jsonl"));
-    Str8 failedPath = str8Concat(stack, exeDirectory, isScript ? Str8Lit("failed-test.jsonl") : Str8Lit("failed.jsonl"));
+
+    Str8 pendingFileName = isScript ? Str8Lit("pending-test.jsonl") : Str8Lit("pending.jsonl");
+    Str8 doneFileName = isScript ? Str8Lit("done-test.jsonl") : Str8Lit("done.jsonl");
+    Str8 failedFileName = isScript ? Str8Lit("failed-test.jsonl") : Str8Lit("failed.jsonl");
+    Str8 pendingPath = str8Concat(stack, exeDirectory, pendingFileName);
+    Str8 donePath = str8Concat(stack, exeDirectory, doneFileName);
+    Str8 failedPath = str8Concat(stack, exeDirectory, failedFileName);
     Str8 dirMarkerPath = str8Concat(stack, exeDirectory, Str8Lit("dir-marker"));
     if (!transferUi || !pendingPath.data || !donePath.data || !failedPath.data || !dirMarkerPath.data)
     {

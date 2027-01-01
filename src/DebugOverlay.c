@@ -465,11 +465,13 @@ static void ovlDrawStats(UiContext* ui, OvlAppStats stats, f64 fps)
     uiLabelValue(ui, Str32Lit("Permanent used / committed"), permanentText);
     Str32 frameText = ovlFormatSizePair(stats.frameUsed, stats.frameCommitted);
     uiLabelValue(ui, Str32Lit("Frame used / committed"), frameText);
+
     if (stats.transferStack)
     {
         Str32 transfersText = ovlFormatSizePair(stats.transferStack->used, stats.transferStack->committed);
         uiLabelValue(ui, Str32Lit("Transfers used / committed"), transfersText);
     }
+
     uiEndRegion(ui);
 }
 
@@ -966,6 +968,7 @@ static void ovlDrawMemory(UiContext* ui, OvlAppStats stats, Str32* tooltip)
         },
     };
     u32 stackCount = stats.transferStack ? OvlStack_Count : OvlStack_Transfers;
+
     uiBeginRegion(ui, 0.0f, OVL_STACK_HEADER_HEIGHT, OVL_STACK_PADDING);
     uiBeginRow(ui);
     ovlLabel(ui, Str32Lit("Stack"), OVL_STACK_LABEL_WIDTH);

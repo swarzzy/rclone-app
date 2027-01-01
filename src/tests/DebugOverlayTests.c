@@ -75,9 +75,9 @@ Test(OverlayStatsText)
     const UiWidget* frameTime = testFindWidget(panel, Str32Lit("Frame time"));
     const UiWidget* widgets = testFindWidget(panel, Str32Lit("Widgets"));
     const UiWidget* frame = uidbgFindWidget(panel, uiHash(Str32Lit("Frame used / committed"), 0));
-    u32 transfersId = uiHash(Str32Lit("Transfers used / committed"), 0);
+    u32 transfersWidgetId = uiHash(Str32Lit("Transfers used / committed"), 0);
     Require(fps && frameTime && widgets && frame);
-    Expect(!uidbgFindWidget(panel, transfersId));
+    Expect(!uidbgFindWidget(panel, transfersWidgetId));
     Expect(str32Equals(fps->text, Str32Lit("60")));
     Expect(str32Equals(frameTime->text, Str32Lit("16.7 ms")));
     Expect(str32Equals(widgets->text, Str32Lit("105")));
@@ -92,9 +92,10 @@ Test(OverlayStatsText)
     uiBegin(panel, &input, &g_TestDrawList);
     ovlDrawStats(panel, stats, 60.0);
     uiEnd(panel);
-    const UiWidget* transfers = uidbgFindWidget(panel, transfersId);
-    Require(transfers);
-    Expect(str32Equals(transfers->text, Str32Lit("1.0 MB / 2.0 MB")));
+
+    const UiWidget* transfersWidget = uidbgFindWidget(panel, transfersWidgetId);
+    Require(transfersWidget);
+    Expect(str32Equals(transfersWidget->text, Str32Lit("1.0 MB / 2.0 MB")));
 
     MemoryStack empty = {0};
     g_Overlay.frame = empty;
@@ -303,11 +304,15 @@ Test(OverlayWindowScript)
     frame.used = Kilobytes(4);
     frame.committed = Kilobytes(64);
     ovlTrackMemoryStackMark(&permanent, "Text", "atlas", 0);
-    MemoryStack transferStack = {0};
-    transferStack.used = Megabytes(2);
-    transferStack.committed = Megabytes(3);
+
+    MemoryStack transferStack =
+    {
+        .used = Megabytes(2),
+        .committed = Megabytes(3),
+    };
     ovlTrackMemoryStackMark(&transferStack, "Transfer", "transfers", 0);
     ovlTrackMemoryStackMark(&transferStack, "Transfer", "picked files", Kilobytes(512));
+
     ovlRecordAppStats(&permanent, &frame, &transferStack, appUi, &g_TestDrawList);
     UiContext* overlay = ovlOpenForUiScript();
     UiScript* script = testCreateScript(
