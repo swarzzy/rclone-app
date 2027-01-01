@@ -67,6 +67,8 @@ typedef struct RcloneListJob
     u32 fileCount;
 } RcloneListJob;
 
+// path starts or ends with "/", or has "//". S3 allows such keys; a listing with one fails.
+b32 rcHasEmptyPathPart(Str32 path);
 // Lists one level of s3 at remote, "bucket/path" (empty lists the buckets). A failed start finishes the job with an
 // error on stack. The reply goes on scratch, which is rewound.
 void rcListStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job);

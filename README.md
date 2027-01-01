@@ -124,6 +124,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - Root: the remote's bucket, or the bucket list when Bucket is empty. Switching, saving or deleting a remote reopens the root.
 - Click a folder to open it (Ctrl+click and Shift+click select it); `..` goes up (also while a listing loads). Click a column header to sort by it, again to flip. Refresh lists the open folder again.
 - Status line: `Loading...`, `N entries` or `Listing failed`; a failed listing shows rclone's error in the list, with Retry and Edit remote.
+- S3 allows keys with an empty folder name, such as `a//x.txt`; the app doesn't. A listing or a folder transfer that meets one fails with an error that names it, and the remote form refuses a Bucket like `bucket/` or `bucket//a`.
 - Dates are S3's LastModified, in UTC. S3 has no folders, so an empty one is kept by a zero-byte `.dir` object; listings hide it. The [file index](src/FileIndex.h) keeps up to 10,000 entries.
 - rclone gets the remote's settings as a JSON object in each rc call (provider Other), so it needs no remote in a config file. It still starts with `rclone.conf` next to the exe (never the user's own rclone config) and logs to `rclone.log`.
 
@@ -134,7 +135,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - A file that is already gone counts as deleted. After any other error the rest goes on; the window then shows how many failed and the first error.
 - When every entry of a folder without a `.dir` is selected, the `.dir` is uploaded first, so the folder stays. If that fails, nothing is deleted. Not at the bucket's root or in a listing cut at the 10,000 cap.
 - The selection in the file index is the work list, so the folder isn't listed again from the confirmation until the delete is done, also when an upload finishes meanwhile; then it is.
-- A folder without a name (from an S3 key such as `a//x.txt`) is refused: rclone would delete everything in `a`. A folder made by another program as a zero-byte object `name/` stays in the list: rclone doesn't delete that object.
+- A folder made by another program as a zero-byte object `name/` stays in the list: rclone doesn't delete that object.
 
 ### Transfers
 

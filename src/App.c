@@ -877,6 +877,14 @@ static void appSaveRemoteDraft(void)
         return;
     }
 
+    Str32 bucket = appGetRemoteField(draft, AppRemoteField_Bucket);
+    b32 hasEmptyBucketPart = remoteHasEmptyPathPart(bucket);
+    if (hasEmptyBucketPart)
+    {
+        g_App.remoteError = Str32Lit("Bucket has an empty folder name.");
+        return;
+    }
+
     Str32 name = appGetRemoteField(draft, AppRemoteField_Name);
     if (!appHasFieldText(name))
     {

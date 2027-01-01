@@ -441,15 +441,55 @@ static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b
     return !json.hasFailed && json.at == json.end;
 }
 
+b32 rcHasEmptyPathPart(Str32 path)
+{
+    b32 isAfterSlash = 1;
+    for (uptr i = 0; i < path.size; i += 1)
+    {
+        b32 isSlash = path.data[i] == '/';
+        if (isSlash && isAfterSlash)
+        {
+            return 1;
+        }
+        isAfterSlash = isSlash;
+    }
+    return path.size && isAfterSlash;
+}
+
+// NOTE: An S3 key such as "a//x.txt" is listed as a folder without a name, "bucket/a/", or as "bucket/a//x.txt". rclone
+// trims such a folder's path to its parent, so the app would work on the wrong folder. Returns 0 and sets job's error.
+static b32 rcCheckListedPaths(MemoryStack* stack, RcloneListJob* job)
+{
+    for (u32 i = 0; i < job->fileCount; i += 1)
+    {
+        Str32 path = job->files[i].path;
+        b32 hasEmptyPart = rcHasEmptyPathPart(path);
+        if (hasEmptyPart)
+        {
+            Str32 start = Str32Lit("S3 has a key with an empty folder name, which the app doesn't support: \"");
+            Str32 text = str32Concat(stack, start, path);
+            job->error = str32Concat(stack, text, Str32Lit("\""));
+            return 0;
+        }
+    }
+    return 1;
+}
+
 // NOTE: The files or error stay on stack. A reply that isn't 200, or a finished job that didn't succeed, finishes the
-// job with an error.
+// job with an error; so does a listing with an empty path part.
 static void rcTakeListReply(MemoryStack* stack, i32 status, Str8 reply, RcloneListJob* job)
 {
     MemoryStackMark stackMark = mmStackGetMarkNamed(stack, "file listing");
     RcloneListJob parsed = *job;
     b32 isSuccessful = 0;
     b32 isParsed = rcParseJobReply(stack, reply, &parsed, &isSuccessful);
-    if (status == RC_STATUS_OK && isParsed && !(parsed.isFinished && !isSuccessful))
+    b32 isAccepted = status == RC_STATUS_OK && isParsed && !(parsed.isFinished && !isSuccessful);
+    if (isAccepted)
+    {
+        isAccepted = rcCheckListedPaths(stack, &parsed);
+    }
+
+    if (isAccepted)
     {
         *job = parsed;
     }

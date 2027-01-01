@@ -121,6 +121,38 @@ Test(RcloneParseListReply)
     sysFreePages(stack.memory);
 }
 
+// NOTE: How rclone lists the S3 keys "bucket/a//x.txt" and "bucket//x.txt": one level, then recursive.
+Test(RcloneRefusesEmptyFolderNames)
+{
+    static const char* const PATHS[] = {"bucket/a/", "bucket//", "bucket/a//x.txt", "bucket//x.txt", "/x.txt"};
+    MemoryStack stack = mmStackReserve(Megabytes(1));
+    for (u32 i = 0; i < ArrayCount(PATHS); i += 1)
+    {
+        char text[256];
+        i32 length = stbsp_snprintf(text, sizeof(text), "{\"finished\": true, \"success\": true, \"output\": {\"list\": ["
+            "{\"Path\": \"bucket/b.txt\"}, {\"Path\": \"%s\", \"IsDir\": %s}]}}", PATHS[i], i < 2 ? "true" : "false");
+        Str8 reply =
+        {
+            .data = (u8*)text,
+            .size = (uptr)length,
+        };
+        RcloneListJob job = {0};
+        rcTakeListReply(&stack, RC_STATUS_OK, reply, &job);
+
+        length = stbsp_snprintf(text, sizeof(text),
+            "S3 has a key with an empty folder name, which the app doesn't support: \"%s\"", PATHS[i]);
+        Str8 expected =
+        {
+            .data = (u8*)text,
+            .size = (uptr)length,
+        };
+        Str32 expectedError = utf8ToStr32(&stack, expected);
+        Expect(job.isFinished && !job.files && !job.fileCount);
+        Expect(str32Equals(job.error, expectedError));
+    }
+    sysFreePages(stack.memory);
+}
+
 static RcloneFile* testFindFile(RcloneListJob* job, Str32 path)
 {
     for (u32 i = 0; i < job->fileCount; i += 1)

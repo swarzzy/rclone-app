@@ -596,6 +596,23 @@ Test(RemoteFileSourceListError)
     testFreeRemote(&remote);
 }
 
+// NOTE: A hand-edited Bucket. rclone lists "bucket/" as an empty folder.
+Test(RemoteFileSourceRefusesEmptyPathParts)
+{
+    Str32 paths[] = {Str32Lit("fake-bucket/"), Str32Lit("/fake-bucket"), Str32Lit("fake-bucket//sub")};
+    TestRemote remote = {0};
+    MemoryStack stack = mmStackReserve(Megabytes(16));
+    testCreateRemote(&remote, stack);
+    for (u32 i = 0; i < ArrayCount(paths); i += 1)
+    {
+        remoteStartListDir(&remote.source, paths[i]);
+        RemoteListDirResult result = testFinishListing(&remote.source);
+        Expect(str32Equals(result.error, Str32Lit("The remote's Bucket has an empty folder name")));
+    }
+    ExpectEq(g_RcloneStub.lastJobId, 0);
+    testFreeRemote(&remote);
+}
+
 Test(RemoteFileSourceCancel)
 {
     TestRemote remote = {0};

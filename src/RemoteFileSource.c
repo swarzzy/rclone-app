@@ -51,6 +51,11 @@ void remoteCreate(RemoteFileSource* remote, MemoryStack stack, MemoryStack* scra
     remote->listingStart = remote->connectionStart;
 }
 
+b32 remoteHasEmptyPathPart(Str32 path)
+{
+    return rcHasEmptyPathPart(path);
+}
+
 void remoteSetConnection(RemoteFileSource* remote, const RemoteConnection* connection)
 {
     remoteCancelListDir(remote);
@@ -89,6 +94,14 @@ void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath)
     if (!isCopied)
     {
         remote->startError = Str32Lit("Out of memory for the listing.");
+        return;
+    }
+
+    // NOTE: No listing gives such a path, so it is the remote's Bucket, edited by hand. rclone lists "bucket/" as empty.
+    b32 hasEmptyPart = rcHasEmptyPathPart(dirPathCopy);
+    if (hasEmptyPart)
+    {
+        remote->startError = Str32Lit("The remote's Bucket has an empty folder name");
         return;
     }
 

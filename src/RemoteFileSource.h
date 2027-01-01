@@ -87,6 +87,8 @@ typedef struct RemoteListDirResult
 // The caller supplies a dedicated stack for the listings and a scratch stack that outlives the source.
 void remoteCreate(RemoteFileSource* remote, MemoryStack stack, MemoryStack* scratch);
 void remoteSetConnection(RemoteFileSource* remote, const RemoteConnection* connection);
+// "bucket/", "/bucket" or "bucket//a": a folder without a name. Every listing that has one fails.
+b32 remoteHasEmptyPathPart(Str32 path);
 // Copies dirPath, which can point into the previous listing.
 void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath);
 void remoteCancelListDir(RemoteFileSource* remote);
