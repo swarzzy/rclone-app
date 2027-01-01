@@ -87,6 +87,7 @@ b32 sysWriteFile(MemoryStack* scratch, Str8 path, Str8 data)
 #include "TransferDb.c"
 #include "TransferManager.c"
 #include "FolderTransfer.c"
+#include "FileDelete.c"
 #define STB_SPRINTF_IMPLEMENTATION // NOTE: The app gets it from Win32Platform.c, which the tests leave out.
 #include "UiScript.c"
 #undef STB_SPRINTF_IMPLEMENTATION // NOTE: One translation unit: only the first include implements it.
@@ -188,6 +189,7 @@ enum { TESTS_COUNTER_START = __COUNTER__ };
 #include "tests/DebugOverlayTests.c"
 #include "tests/RemoteFileSourceTests.c"
 #include "tests/FileIndexTests.c"
+#include "tests/FileDeleteTests.c"
 #include "tests/TransferTests.c"
 #include "tests/FolderTransferTests.c"
 
@@ -353,6 +355,7 @@ static const TestCase g_Tests[] =
     TestEntry(RcloneParsesTime),
     TestEntry(RcloneParsesExactTime),
     TestEntry(RcloneParseListReply),
+    TestEntry(RcloneRefusesEmptyFolderNames),
     TestEntry(S3FixtureBadLines),
     TestEntry(RcloneInit),
     TestEntry(OverlayFont),
@@ -369,6 +372,7 @@ static const TestCase g_Tests[] =
     TestEntry(RemoteFileSourceLists),
     TestEntry(RemoteFileSourceListsBuckets),
     TestEntry(RemoteFileSourceListError),
+    TestEntry(RemoteFileSourceRefusesEmptyPathParts),
     TestEntry(RemoteFileSourceCancel),
     TestEntry(FileIndexLoadsFromRemote),
     TestEntry(FileIndexOpensBucketRoot),
@@ -378,6 +382,18 @@ static const TestCase g_Tests[] =
     TestEntry(FileIndexSorts),
     TestEntry(FileIndexKeepsWhatFits),
     TestEntry(FileIndexKeepsPathsThatFit),
+    TestEntry(FileDeleteFile),
+    TestEntry(FileDeleteFolder),
+    TestEntry(FileDeleteNotFound),
+    TestEntry(FileDeleteErrors),
+    TestEntry(FileDeleteFailedStarts),
+    TestEntry(FileDeleteFreesStatsGroups),
+    TestEntry(FileDeleteFolderWithoutName),
+    TestEntry(FileDeleteCancels),
+    TestEntry(FileDeleteUploadsDirMarkerFirst),
+    TestEntry(FileDeleteDirMarkerFails),
+    TestEntry(FileDeleteCancelsDirMarker),
+    TestEntry(FileDeleteNeedsDirMarker),
     TestEntry(TransferDbPending),
     TestEntry(TransferDbPathLimit),
     TestEntry(TransferDbRemoteName),

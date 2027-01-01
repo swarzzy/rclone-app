@@ -187,6 +187,7 @@ namespace RcloneApp
             File.Copy("src/tests/TransferFixture.txt", Path.Combine(outputBuildDirectory, "TransferFixture.txt"), true);
             // NOTE: For TransferCutOff.txt: big enough to quit while it is copied.
             File.Copy("src/tests/CutOffFixture.txt", Path.Combine(outputBuildDirectory, "CutOffFixture.txt"), true);
+            File.Copy("src/tests/DeleteFixture.txt", Path.Combine(outputBuildDirectory, "DeleteFixture.txt"), true);
 
             if (!tests)
             {
@@ -327,6 +328,7 @@ namespace RcloneApp
             task.Sources.Add("src/TransferDb.c");
             task.Sources.Add("src/TransferManager.c");
             task.Sources.Add("src/FolderTransfer.c");
+            task.Sources.Add("src/FileDelete.c");
             task.Sources.Add("src/TransferUi.c");
             task.Sources.Add("src/AppUi.c");
             task.Sources.Add("src/D3D11Renderer.c");

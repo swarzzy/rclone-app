@@ -36,3 +36,5 @@ void xferuiStartUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteNa
 void xferuiStartFolderUpload(TransferUi* transferUi, FileIndex* index, Str32 remoteName);
 // The same without a dialog, for files and folders in any mix.
 void xferuiStartDroppedUploads(TransferUi* transferUi, FileIndex* index, Str32 remoteName, const Str8* paths, u32 pathCount);
+// Writes the zero-byte file that is uploaded as a folder's ".dir". Returns its path, on scratch.first; empty when it can't.
+Str32 xferuiMakeDirMarkerFile(TransferUi* transferUi);

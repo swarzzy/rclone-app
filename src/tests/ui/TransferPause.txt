@@ -1,5 +1,6 @@
 # Pauses a 300 MB download and a 300 MB upload. Needs a fresh CutOffFixture.txt server on 8397 and no big.bin beside the
-# exe. Ends with no remotes.
+# exe. Start the server without a delay: it holds each piece of up to 64 KB, so the upload would take many minutes. Ends
+# with no remotes.
 click "Add remote"
 wait "Remote setup/Endpoint" present
 click "Remote setup/Name"

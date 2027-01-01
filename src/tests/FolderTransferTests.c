@@ -217,8 +217,16 @@ Test(FolderQueuesNothing)
     Expect(str32Equals(result.error, Str32Lit("no such bucket")));
     testRewindFolderResult();
 
-    // NOTE: A canceled one.
+    // NOTE: A key with an empty folder name.
     g_RcloneStub.error = 0;
+    g_RcloneStub.tree = TEST_TREE_FILE("bucket/up/photos//a.txt", "a.txt", 3);
+    FolderTransfer folderWithEmptyNameInside = testMakeFolder(TransferDirection_Download);
+    result = testFinishFolder(&folderWithEmptyNameInside);
+    Expect(result.error.size && str32StartsWith(result.error, Str32Lit("S3 has a key with an empty folder name")));
+    testRewindFolderResult();
+    g_RcloneStub.tree = TEST_TREE_FILE("photos/a.txt", "a.txt", 3);
+
+    // NOTE: A canceled one.
     testUpdateFolder(&folder, 2.0);
     i64 jobId = folder.job.id;
     Expect(jobId != 0);

@@ -30,6 +30,10 @@
 //     remoteStartCompareTree(scratch, &connection, localPath, remotePath, &job);
 //     remotePollTree(scratch, &job);                        // every update, while !job.isFinished; then use job.files
 //
+//     RemoteDeleteJob job = {0};
+//     remoteStartDeleteFile(scratch, &connection, remotePath, &job);
+//     remotePollDelete(scratch, &job);                      // every update, while !job.isFinished
+//
 // Local paths are absolute. A file has the same name on disk and in S3. S3 allows names Windows doesn't: don't start a
 // download or make a folder with one (xferIsDownloadAllowed).
 
@@ -83,6 +87,8 @@ typedef struct RemoteListDirResult
 // The caller supplies a dedicated stack for the listings and a scratch stack that outlives the source.
 void remoteCreate(RemoteFileSource* remote, MemoryStack stack, MemoryStack* scratch);
 void remoteSetConnection(RemoteFileSource* remote, const RemoteConnection* connection);
+// "bucket/", "/bucket" or "bucket//a": a folder without a name. Every listing that has one fails.
+b32 remoteHasEmptyPathPart(Str32 path);
 // Copies dirPath, which can point into the previous listing.
 void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath);
 void remoteCancelListDir(RemoteFileSource* remote);
@@ -114,8 +120,8 @@ void remoteStartDownload(Scratch scratch, const RemoteConnection* connection, St
 void remoteStartUpload(Scratch scratch, const RemoteConnection* connection, Str32 localPath, Str32 remotePath,
     RemoteExisting existing, RemoteCopyJob* job);
 void remotePollCopy(Scratch scratch, RemoteCopyJob* job);
-// Asks a running copy or file lookup to stop and returns at once. It then finishes with an error, or without
-// one if it was done already: keep polling a copy.
+// Asks a running copy, file lookup or delete to stop and returns at once. It then finishes with an error, or without
+// one if it was done already: keep polling a copy or a delete.
 void remoteStopJob(MemoryStack* scratch, i64 jobId);
 
 // What S3 holds at a path. The same version later means nobody wrote the file in between. Zeroed is no file.
@@ -139,6 +145,21 @@ typedef struct RemoteFileLookupJob
 // Looks up the file at "bucket/path". scratch.first is rewound.
 void remoteStartFileLookup(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteFileLookupJob* job);
 void remotePollFileLookup(Scratch scratch, RemoteFileLookupJob* job);
+
+// One file or folder being deleted. Zeroed is not started.
+typedef struct RemoteDeleteJob
+{
+    i64 id; // NOTE: The backend's. 0 when the start failed.
+    b32 isFinished;
+    Str32 error; // NOTE: When it failed: the backend's error text, on scratch.second. Nothing there isn't an error.
+} RemoteDeleteJob;
+
+// Delete the file at "bucket/path", or everything below the folder at "bucket/path", its ".dir" included. A versioned
+// bucket keeps the old versions. A folder that fails or is stopped can be partly deleted.
+// A folder without a name (a path that ends in "/") is refused. scratch.first is rewound.
+void remoteStartDeleteFile(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteDeleteJob* job);
+void remoteStartDeleteFolder(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteDeleteJob* job);
+void remotePollDelete(Scratch scratch, RemoteDeleteJob* job);
 
 // A file or folder at any depth below the one that was read.
 typedef struct RemoteTreeFile

@@ -1,0 +1,14 @@
+5 delete-bucket/a.txt
+5 delete-bucket/b.txt
+5 delete-bucket/c.txt
+5 delete-bucket/d.txt
+5 delete-bucket/keep.txt
+4 count=3 delete-bucket/tree/file{n}.txt
+4 delete-bucket/tree/sub/x.txt
+0 delete-bucket/tree/sub/.dir
+4 delete-bucket/tree-2/kept.txt
+4 count=3 delete-bucket/all/file{n}.txt
+4 delete-bucket/all/sub/x.txt
+3 count=300 delete-bucket/many/file{n}.txt
+3 count=200 delete-bucket/stop/file{n}.txt
+3 count=3 delete-bucket/up/up{n}.txt

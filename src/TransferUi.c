@@ -313,8 +313,15 @@ static void xferuiReadFolder(TransferUi* transferUi, PendingTransfer* pending)
     transferUi->isReadingFolder = 1;
 }
 
+// NOTE: One that is there is left alone: Windows doesn't replace a file that a running upload has open.
 static b32 xferuiWriteDirMarker(TransferUi* transferUi)
 {
+    SysFileInfo existingFile = sysGetFileInfo(transferUi->frame, transferUi->dirMarkerPath);
+    if (existingFile.doesExist && !existingFile.size)
+    {
+        return 1;
+    }
+
     Str8 noBytes = {0};
     return sysWriteFile(transferUi->frame, transferUi->dirMarkerPath, noBytes);
 }
@@ -811,6 +818,17 @@ void xferuiStartDroppedUploads(TransferUi* transferUi, FileIndex* index, Str32 r
         xferuiAddUpload(transferUi, index, paths[i], local.isFolder);
     }
     xferuiReadNextUploadFolder(transferUi, transferUi->firstPendingTransfer);
+}
+
+Str32 xferuiMakeDirMarkerFile(TransferUi* transferUi)
+{
+    Str32 path = {0};
+    b32 isWritten = xferuiWriteDirMarker(transferUi);
+    if (isWritten)
+    {
+        path = utf8ToStr32(transferUi->frame, transferUi->dirMarkerPath);
+    }
+    return path;
 }
 
 // NOTE: Adds a failed transfer to the batch. Uploads are checked and asked about as when they were chosen: the answer was

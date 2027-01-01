@@ -26,6 +26,11 @@ expect "Remote setup/Secret" text "**********"
 click "Remote setup/Show"
 wait "Remote setup/Secret" text "sample=key"
 click "Remote setup/Bucket"
+type "sample-bucket/"
+click "Remote setup/Save"
+expect "Remote setup/Bucket has an empty folder name." present
+click "Remote setup/Bucket"
+key ctrl+a
 type "sample-bucket"
 click "Remote setup/Save"
 wait "Remote setup/Endpoint" absent

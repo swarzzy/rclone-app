@@ -1,0 +1,41 @@
+# A folder's .dir that can't be written: nothing is deleted. Real app on a fresh s3-fake-server: start s3-fake-server.exe
+# DeleteFixture.txt 8399 300 in a copy of the build folder, and create a folder "dir-marker" beside the app's exe.
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Name"
+type "Fake"
+click "Remote setup/Endpoint"
+type "http://127.0.0.1:8399"
+click "Remote setup/Bucket"
+type "delete-bucket"
+click "Remote setup/Save"
+wait all present
+click all
+wait file1.txt present
+click sub ctrl
+click file3.txt shift
+wait "4 selected - 4 entries" present
+click Delete
+wait "Delete files/Delete" present
+click "Delete files/Delete"
+wait "Delete files/Nothing was deleted: the folder's .dir, which keeps it when it's empty, couldn't be uploaded." present
+expect "Delete files/Couldn't write the .dir file to upload." present
+shot build/delete-error.png
+click "Delete files/Close"
+wait "Delete files/Close" absent
+wait "4 entries" present
+expect sub present
+expect file1.txt present
+# Without one file the folder stays anyway: no .dir, so it works.
+click file1.txt
+click file3.txt shift
+click Delete
+wait "Delete files/Delete" present
+click "Delete files/Delete"
+wait "Delete files/Cancel" absent 20
+wait "1 entry" present
+expect sub present
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "No remotes" present

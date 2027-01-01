@@ -2,6 +2,7 @@
 
 #include "App.h"
 #include "AppUi.h"
+#include "FileDelete.h"
 #include "FileIndex.h"
 #include "Ini.h"
 #include "Platform.h"
@@ -51,6 +52,10 @@
 #define APP_TEST_CONNECTION_WIDTH 130.0f
 #define APP_CLOSE_SETUP_WIDTH 72.0f // NOTE: Cancel and Save.
 #define APP_DELETE_REMOTE_WIDTH 108.0f
+
+#define APP_DELETE_WINDOW_WIDTH 520.0f
+#define APP_DELETE_WINDOW_HEIGHT 210.0f // NOTE: Room for the title, five lines of text, the buttons and the padding.
+#define APP_DELETE_SHOWN_NAME_COUNT 3
 
 #define APP_MAX_REMOTES 16
 #define APP_REMOTE_FIELD_CAPACITY 256
@@ -119,6 +124,11 @@ typedef struct AppState
     u32 selectionAnchor; // NOTE: The entry Shift+click selects from, or APP_NO_SELECTION_ANCHOR.
 
     TransferUi* transferUi;
+
+    FileDelete fileDelete;
+    b32 isDeleteConfirmationShown;
+    b32 shouldListAgain; // NOTE: Uploads finished: waits while the list is what is being deleted.
+    UiScroll deleteWindowScroll; // NOTE: Pads the delete window; scrolls only when a very long path doesn't fit.
 } AppState;
 
 static AppState g_App;
@@ -400,6 +410,20 @@ static void appDrawFileList(UiContext* ui, const SysInput* input, Str32* targetD
     else
     {
         uiDisabledButton(ui, Str32Lit("Download..."), APP_WIDE_BUTTON_WIDTH);
+    }
+
+    // NOTE: The bucket list has an empty path: the app never deletes a bucket.
+    if (selectedCount && index->dirPath.size)
+    {
+        b32 isDeleteClicked = uiButton(ui, Str32Lit("Delete"), APP_BUTTON_WIDTH);
+        if (isDeleteClicked)
+        {
+            g_App.isDeleteConfirmationShown = 1;
+        }
+    }
+    else
+    {
+        uiDisabledButton(ui, Str32Lit("Delete"), APP_BUTTON_WIDTH);
     }
 
     uiEndRow(ui);
@@ -853,6 +877,14 @@ static void appSaveRemoteDraft(void)
         return;
     }
 
+    Str32 bucket = appGetRemoteField(draft, AppRemoteField_Bucket);
+    b32 hasEmptyBucketPart = remoteHasEmptyPathPart(bucket);
+    if (hasEmptyBucketPart)
+    {
+        g_App.remoteError = Str32Lit("Bucket has an empty folder name.");
+        return;
+    }
+
     Str32 name = appGetRemoteField(draft, AppRemoteField_Name);
     if (!appHasFieldText(name))
     {
@@ -1058,6 +1090,180 @@ static void appDrawRemotePicker(UiContext* ui)
     }
 }
 
+// NOTE: "3 files and 1 folder with everything in it".
+static Str32 appFormatDeletedEntries(u32 fileCount, u32 folderCount)
+{
+    char text[96];
+    i32 length = 0;
+    if (fileCount)
+    {
+        length = stbsp_snprintf(text, sizeof(text), fileCount == 1 ? "%u file" : "%u files", fileCount);
+    }
+    if (fileCount && folderCount)
+    {
+        length += stbsp_snprintf(text + length, (int)sizeof(text) - length, " and ");
+    }
+    if (folderCount)
+    {
+        length += stbsp_snprintf(text + length, (int)sizeof(text) - length,
+            folderCount == 1 ? "%u folder with everything in it" : "%u folders with everything in them", folderCount);
+    }
+    return appConvertAsciiToStr32(&g_App.frame, text, length);
+}
+
+static Scratch appGetScratch(void)
+{
+    Scratch scratch =
+    {
+        .first = &g_App.frame,
+        .second = &g_App.secondFrame,
+    };
+    return scratch;
+}
+
+static void appStartDelete(void)
+{
+    Str32 dirMarkerPath = {0};
+    b32 needsDirMarker = delNeedsDirMarker(&g_App.fileIndex);
+    if (needsDirMarker)
+    {
+        dirMarkerPath = xferuiMakeDirMarkerFile(g_App.transferUi);
+    }
+
+    RemoteConnection connection = appGetConnection(&g_App.remotes[g_App.selectedRemote]);
+    Scratch scratch = appGetScratch();
+    delStart(&g_App.fileDelete, &g_App.fileIndex, scratch, &connection, dirMarkerPath);
+}
+
+static void appDrawDeleteConfirmation(UiContext* ui)
+{
+    MemoryStack* frame = &g_App.frame;
+    FileIndex* index = &g_App.fileIndex;
+    u32 fileCount = 0;
+    u32 folderCount = 0;
+    Str32 names = {0};
+    for (u32 i = 0; i < index->entryCount; i += 1)
+    {
+        FileIndexEntry* entry = &index->entries[i];
+        if (!entry->isSelected)
+        {
+            continue;
+        }
+
+        u32 shownCount = fileCount + folderCount;
+        if (shownCount < APP_DELETE_SHOWN_NAME_COUNT)
+        {
+            Str32 entryPath = fiGetEntryPath(index, entry);
+            Str32 name = appGetLastPathPart(entryPath);
+            names = shownCount ? str32Concat(frame, names, Str32Lit(", ")) : names;
+            names = str32Concat(frame, names, name);
+        }
+        fileCount += !entry->isDir;
+        folderCount += entry->isDir != 0;
+    }
+
+    u32 selectedCount = fileCount + folderCount;
+    if (selectedCount > APP_DELETE_SHOWN_NAME_COUNT)
+    {
+        char text[32];
+        i32 length = stbsp_snprintf(text, sizeof(text), ", and %u more", selectedCount - APP_DELETE_SHOWN_NAME_COUNT);
+        Str32 moreText = appConvertAsciiToStr32(frame, text, length);
+        names = str32Concat(frame, names, moreText);
+    }
+
+    Str32 entriesText = appFormatDeletedEntries(fileCount, folderCount);
+    Str32 question = str32Concat(frame, Str32Lit("Delete "), entriesText);
+    question = str32Concat(frame, question, Str32Lit(" from s3:"));
+    question = str32Concat(frame, question, index->dirPath);
+    question = str32Concat(frame, question, Str32Lit("?"));
+
+    appDrawMessage(ui, g_App.font, question, APP_TEXT_COLOR);
+    appDrawMessage(ui, g_App.font, names, APP_TEXT_COLOR);
+    appDrawMessage(ui, g_App.font, Str32Lit("This can't be undone."), APP_ERROR_COLOR);
+
+    uiBeginRow(ui);
+    b32 isCancelClicked = uiButton(ui, Str32Lit("Cancel"), APP_BUTTON_WIDTH);
+    b32 isDeleteClicked = uiButton(ui, Str32Lit("Delete"), APP_BUTTON_WIDTH);
+    uiEndRow(ui);
+
+    if (isCancelClicked || isDeleteClicked)
+    {
+        g_App.isDeleteConfirmationShown = 0;
+    }
+    if (isDeleteClicked)
+    {
+        appStartDelete();
+    }
+}
+
+static void appDrawDeleteProgress(UiContext* ui)
+{
+    FileDelete* fileDelete = &g_App.fileDelete;
+    char text[64];
+    i32 length = stbsp_snprintf(text, sizeof(text), "Deleting %u of %u", fileDelete->finishedCount, fileDelete->selectedCount);
+    Str32 progress = appConvertAsciiToStr32(&g_App.frame, text, length);
+    appDrawMessage(ui, g_App.font, progress, APP_TEXT_COLOR);
+
+    if (fileDelete->isCanceling)
+    {
+        uiDisabledButton(ui, Str32Lit("Canceling"), APP_BUTTON_WIDTH);
+        return;
+    }
+
+    b32 isCancelClicked = uiButton(ui, Str32Lit("Cancel"), APP_BUTTON_WIDTH);
+    if (isCancelClicked)
+    {
+        delCancel(fileDelete, &g_App.frame);
+    }
+}
+
+static void appDrawDeleteError(UiContext* ui)
+{
+    FileDelete* fileDelete = &g_App.fileDelete;
+    Str32 message = Str32Lit("Nothing was deleted: the folder's .dir, which keeps it when it's empty, couldn't be uploaded.");
+    if (fileDelete->failedCount)
+    {
+        char text[64];
+        i32 length = stbsp_snprintf(text, sizeof(text), "Couldn't delete %u of %u. The first error:", fileDelete->failedCount,
+            fileDelete->selectedCount);
+        message = appConvertAsciiToStr32(&g_App.frame, text, length);
+    }
+    appDrawMessage(ui, g_App.font, message, APP_TEXT_COLOR);
+    appDrawMessage(ui, g_App.font, fileDelete->error, APP_ERROR_COLOR);
+
+    b32 isCloseClicked = uiButton(ui, Str32Lit("Close"), APP_BUTTON_WIDTH);
+    if (isCloseClicked)
+    {
+        Str32 noError = {0};
+        fileDelete->error = noError;
+    }
+}
+
+static b32 appIsDeleteWindowOpen(void)
+{
+    return g_App.isDeleteConfirmationShown || g_App.fileDelete.isRunning || g_App.fileDelete.error.size;
+}
+
+static void appDrawDeleteWindow(UiContext* ui)
+{
+    uiBeginModal(ui, Str32Lit("Delete files"), APP_DELETE_WINDOW_WIDTH, APP_DELETE_WINDOW_HEIGHT);
+    uiBeginScroll(ui, Str32Lit("Delete body"), &g_App.deleteWindowScroll, 0.0f, 0.0f, APP_REMOTE_SETUP_PADDING);
+    if (g_App.isDeleteConfirmationShown)
+    {
+        appDrawDeleteConfirmation(ui);
+    }
+    else if (g_App.fileDelete.isRunning)
+    {
+        appDrawDeleteProgress(ui);
+    }
+    else
+    {
+        appDrawDeleteError(ui);
+    }
+    uiEndScroll(ui);
+    uiEndModal(ui);
+}
+
 b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCount, b32 isOverlayScript)
 {
     // NOTE: Address space only; pages are committed as the stacks grow.
@@ -1125,11 +1331,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
     appLoadRemoteSettings();
     uiLoadAtlas(&g_App.frame, &g_App.permanent, exeDirectory);
 
-    Scratch scratch =
-    {
-        .first = &g_App.frame,
-        .second = &g_App.secondFrame,
-    };
+    Scratch scratch = appGetScratch();
     g_App.transferUi = xferuiCreate(&g_App.transferStack, scratch, &g_App.runner, g_App.isScript, g_App.font, exeDirectory);
     if (!g_App.transferUi)
     {
@@ -1144,7 +1346,7 @@ b32 appInit(const SysInfo* systemInfo, Str8 exeDirectory, Str8* args, u32 argCou
 
 b32 appIsModalOpen(void)
 {
-    return g_App.isRemoteSetupShown || xferuiIsWindowOpen(g_App.transferUi);
+    return g_App.isRemoteSetupShown || xferuiIsWindowOpen(g_App.transferUi) || appIsDeleteWindowOpen();
 }
 
 static TransferUpdateResult appUpdateTransfers(void)
@@ -1164,6 +1366,15 @@ static TransferUpdateResult appUpdateTransfers(void)
     return xferuiUpdate(g_App.transferUi, remotes, g_App.remoteCount, nowSeconds);
 }
 
+// NOTE: Returns 1 once the delete finished.
+static b32 appUpdateDelete(void)
+{
+    RemoteConnection connection = appGetConnection(&g_App.remotes[g_App.selectedRemote]);
+    Scratch scratch = appGetScratch();
+    f64 nowSeconds = sysGetSeconds();
+    return delUpdate(&g_App.fileDelete, &g_App.fileIndex, scratch, &connection, nowSeconds);
+}
+
 b32 appUpdate(SysInput* input, f32 deltaSeconds)
 {
     (void)deltaSeconds;
@@ -1177,11 +1388,21 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
     MemoryStackMark secondFrameStart = mmStackGetMarkNamed(&g_App.secondFrame, "update");
     TransferUpdateResult transferResult = appUpdateTransfers();
 
-    // NOTE: So the folder the uploads went into shows them.
+    b32 isDeleteFinished = appUpdateDelete();
+
+    // NOTE: So the folder shows what was uploaded into it, and no longer what was deleted. The list is the work list of a
+    // delete, from the confirmation on: it isn't replaced before the end.
     if (transferResult.didUploadsFinish && g_App.fileIndex.dirPath.size && !isLoading)
+    {
+        g_App.shouldListAgain = 1;
+    }
+
+    b32 isListInUse = g_App.isDeleteConfirmationShown || g_App.fileDelete.isRunning;
+    if (isDeleteFinished || (g_App.shouldListAgain && !isListInUse))
     {
         fiOpenDir(&g_App.fileIndex, g_App.fileIndex.dirPath);
         g_App.selectionAnchor = APP_NO_SELECTION_ANCHOR;
+        g_App.shouldListAgain = 0;
         isLoading = 1;
     }
 
@@ -1202,6 +1423,7 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
 
     b32 wasRemoteSetupShown = g_App.isRemoteSetupShown;
     b32 wasTransferWindowOpen = xferuiIsWindowOpen(g_App.transferUi);
+    b32 wasDeleteWindowOpen = appIsDeleteWindowOpen();
     b32 isModalOpen = appIsModalOpen();
     if (isModalOpen)
     {
@@ -1233,6 +1455,10 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
     else if (wasTransferWindowOpen)
     {
         xferuiDrawWindow(g_App.transferUi, g_App.ui);
+    }
+    else if (wasDeleteWindowOpen)
+    {
+        appDrawDeleteWindow(g_App.ui);
     }
 
     b32 hasUiChanged = uiEnd(g_App.ui);
@@ -1295,7 +1521,8 @@ b32 appUpdate(SysInput* input, f32 deltaSeconds)
     mmStackRewind(&g_App.secondFrame, secondFrameStart);
     mmStackRewind(&g_App.frame, frameStart);
     return hasUiChanged || isScriptRunning || shouldNavigate || shouldEditRemote || isLoading || shouldUpload ||
-        shouldUploadFolder || shouldDownload || isDropped || transferResult.isActive;
+        shouldUploadFolder || shouldDownload || isDropped || transferResult.isActive ||
+        g_App.fileDelete.isRunning;
 }
 
 void appRender(void)

@@ -1,0 +1,161 @@
+# Deletes files and folders. Real app on a fresh s3-fake-server: start s3-fake-server.exe DeleteFixture.txt 8398 300 in a
+# copy of the build folder, and delete the folder "deleted" beside the app's exe. Only tree/sub has a .dir at first.
+click "Add remote"
+wait "Remote setup/Endpoint" present
+click "Remote setup/Name"
+type "Fake"
+click "Remote setup/Endpoint"
+type "http://127.0.0.1:8398"
+click "Remote setup/Save"
+wait delete-bucket present
+# Never a bucket.
+click delete-bucket ctrl
+wait "1 selected - 1 entry" present
+click Delete
+frames 5
+expect "Delete files/Delete" absent
+click delete-bucket
+wait a.txt present
+expect "11 entries" present
+# Nothing selected.
+click Delete
+frames 5
+expect "Delete files/Delete" absent
+# Cancel in the confirmation keeps the file and the selection.
+click a.txt
+wait "1 selected (5 B) - 11 entries" present
+click Delete
+wait "Delete files/Delete" present
+expect "Delete files/Delete 1 file from s3:delete-bucket?" present
+expect "Delete files/a.txt" present
+expect "Delete files/This can't be undone." present
+click "Delete files/Cancel"
+wait "Delete files/Cancel" absent
+expect "1 selected (5 B) - 11 entries" present
+# One file.
+click Delete
+wait "Delete files/Delete" present
+click "Delete files/Delete"
+wait "Delete files/Cancel" absent 20
+wait "10 entries" present
+expect a.txt absent
+expect b.txt present
+# Several files and a folder with a subfolder. Its sibling tree-2 stays.
+click b.txt ctrl
+click c.txt ctrl
+click d.txt ctrl
+click tree ctrl
+wait "4 selected - 10 entries" present
+click Delete
+wait "Delete files/Delete" present
+expect "Delete files/Delete 3 files and 1 folder with everything in it from s3:delete-bucket?" present
+expect "Delete files/tree, b.txt, c.txt, and 1 more" present
+shot build/delete-confirmation.png
+click "Delete files/Delete"
+wait "Delete files/Cancel" absent 20
+wait "6 entries" present
+expect tree absent
+expect tree-2 present
+expect keep.txt present
+click tree-2
+wait kept.txt present
+click ..
+wait all present
+# Everything in a folder without a .dir: it stays, empty.
+click all
+wait file1.txt present
+click sub ctrl
+click file3.txt shift
+wait "4 selected - 4 entries" present
+click Delete
+wait "Delete files/Delete" present
+click "Delete files/Delete"
+wait "Delete files/Cancel" absent 20
+wait "0 entries" present
+click ..
+wait keep.txt present
+expect all present
+click all
+wait "0 entries" present
+click ..
+wait up present
+# Cancel while it runs: some files are left.
+click stop
+wait file1.txt present
+click file1.txt
+scroll Files -300
+wait file99.txt present
+click file99.txt shift
+wait "200 selected (600 B) - 200 entries" present
+click Delete
+wait "Delete files/Delete" present
+click "Delete files/Delete"
+wait "Delete files/Deleting 0 of 200" present
+wait "Delete files/Deleting 0 of 200" absent 20
+shot build/delete-progress.png
+click "Delete files/Cancel"
+wait "Delete files/Cancel" absent 20
+# The old list stays until the stopped deletes end. After loading the list is back at the top.
+wait Loading... present
+wait Loading... absent
+expect "200 entries" absent
+expect "0 entries" absent
+scroll Files -300
+wait file99.txt present
+scroll Files 300
+wait .. present
+click ..
+wait up present
+# Files to upload.
+click up
+wait up1.txt present
+click up1.txt
+click up3.txt shift
+dialog "deleted"
+click Download...
+wait "3 of 128 transfer slots" present
+wait "0 of 128 transfer slots" present 30
+click ..
+wait keep.txt present
+# An upload that finishes during the confirmation: the list, and so the selection, waits for the answer.
+click keep.txt
+dialog "deleted/up3.txt"
+click Upload...
+wait "0 of 128 transfer slots" absent
+click Delete
+wait "Delete files/Delete" present
+expect "0 of 128 transfer slots" absent
+wait "0 of 128 transfer slots" present 30
+frames 60
+expect up3.txt absent
+expect "1 selected (5 B) - 6 entries" present
+click "Delete files/Cancel"
+wait up3.txt present
+expect "7 entries" present
+expect keep.txt present
+# Uploads that finish during a delete: every selected file still goes, then the list shows the new ones.
+click many
+wait file1.txt present
+click file1.txt
+scroll Files -400
+wait file99.txt present
+click file99.txt shift
+wait "300 selected (900 B) - 300 entries" present
+dialog "deleted/up1.txt\ndeleted/up2.txt"
+click Upload...
+wait "0 of 128 transfer slots" absent
+click Delete
+wait "Delete files/Delete" present
+click "Delete files/Delete"
+wait "Delete files/Deleting 0 of 300" present
+expect "0 of 128 transfer slots" absent
+wait "0 of 128 transfer slots" present 30
+expect "Delete files/Cancel" present
+wait "Delete files/Cancel" absent 60
+wait "2 entries" present
+expect up1.txt present
+expect up2.txt present
+click "Edit remote"
+wait "Remote setup/Delete remote" present
+click "Remote setup/Delete remote"
+wait "No remotes" present

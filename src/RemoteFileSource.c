@@ -51,6 +51,11 @@ void remoteCreate(RemoteFileSource* remote, MemoryStack stack, MemoryStack* scra
     remote->listingStart = remote->connectionStart;
 }
 
+b32 remoteHasEmptyPathPart(Str32 path)
+{
+    return rcHasEmptyPathPart(path);
+}
+
 void remoteSetConnection(RemoteFileSource* remote, const RemoteConnection* connection)
 {
     remoteCancelListDir(remote);
@@ -89,6 +94,14 @@ void remoteStartListDir(RemoteFileSource* remote, Str32 dirPath)
     if (!isCopied)
     {
         remote->startError = Str32Lit("Out of memory for the listing.");
+        return;
+    }
+
+    // NOTE: No listing gives such a path, so it is the remote's Bucket, edited by hand. rclone lists "bucket/" as empty.
+    b32 hasEmptyPart = rcHasEmptyPathPart(dirPathCopy);
+    if (hasEmptyPart)
+    {
+        remote->startError = Str32Lit("The remote's Bucket has an empty folder name");
         return;
     }
 
@@ -287,6 +300,59 @@ void remotePollFileLookup(Scratch scratch, RemoteFileLookupJob* job)
     };
     rcListPoll(scratch.first, scratch.second, &rcloneJob);
     remoteTakeFileLookupReply(&rcloneJob, job);
+}
+
+static void remoteTakeDeleteReply(const RcloneListJob* rcloneJob, RemoteDeleteJob* job)
+{
+    job->id = rcloneJob->id;
+    job->isFinished = rcloneJob->isFinished;
+    job->error = rcloneJob->error;
+
+    // NOTE: Somebody else deleted the file first.
+    if (str32Equals(job->error, Str32Lit("object not found")))
+    {
+        Str32 noError = {0};
+        job->error = noError;
+    }
+}
+
+void remoteStartDeleteFile(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteDeleteJob* job)
+{
+    RcloneS3Remote s3 = remoteGetRcloneRemote(connection);
+    RcloneListJob rcloneJob = {0};
+    rcDeleteFileStart(scratch.first, scratch.second, &s3, remotePath, &rcloneJob);
+    remoteTakeDeleteReply(&rcloneJob, job);
+}
+
+void remoteStartDeleteFolder(Scratch scratch, const RemoteConnection* connection, Str32 remotePath, RemoteDeleteJob* job)
+{
+    // NOTE: An S3 key can have an empty part: "a//x.txt" is listed as a folder without a name in "a", at "a/". rclone trims
+    // the "/" and would delete everything in "a", or in the whole bucket.
+    if (!remotePath.size || remotePath.data[remotePath.size - 1] == '/')
+    {
+        RemoteDeleteJob refused =
+        {
+            .isFinished = 1,
+            .error = Str32Lit("A folder without a name can't be deleted"),
+        };
+        *job = refused;
+        return;
+    }
+
+    RcloneS3Remote s3 = remoteGetRcloneRemote(connection);
+    RcloneListJob rcloneJob = {0};
+    rcDeleteFolderStart(scratch.first, scratch.second, &s3, remotePath, &rcloneJob);
+    remoteTakeDeleteReply(&rcloneJob, job);
+}
+
+void remotePollDelete(Scratch scratch, RemoteDeleteJob* job)
+{
+    RcloneListJob rcloneJob =
+    {
+        .id = job->id,
+    };
+    rcListPoll(scratch.first, scratch.second, &rcloneJob);
+    remoteTakeDeleteReply(&rcloneJob, job);
 }
 
 static int remoteComparePaths(const void* left, const void* right)

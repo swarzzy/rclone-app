@@ -54,7 +54,7 @@ FAIL BaseArrayCount C:\code\rclone-app\src\tests/BaseTests.c(6): ArrayCount(valu
 
 - `rclone-app-tests.exe <filter>` runs the tests whose name contains the filter.
 - One `src/tests/<Module>Tests.c` per tested module. UI logic runs headlessly with renderer and platform stubs; the renderer stub keeps textures in the real texture store, emptied before each test.
-- Remote listing tests run on the rclone stub in `src/tests/RemoteFileSourceTests.c`: an in-process `RcloneRPC` answering `operations/list`, `operations/stat`, `operations/mkdir`, `operations/copyfile`, `core/stats`, `job/status` and `job/stop` in rclone's reply shapes, with error and slow-job injection.
+- Remote listing tests run on the rclone stub in `src/tests/RemoteFileSourceTests.c`: an in-process `RcloneRPC` answering `operations/list`, `operations/stat`, `operations/mkdir`, `operations/copyfile`, `operations/deletefile`, `operations/delete`, `core/stats`, `job/status` and `job/stop` in rclone's reply shapes, with error and slow-job injection.
 - The librclone test lists an in-process S3 server over loopback, anonymous, with in-memory objects from `src/tests/S3Fixture.txt` ([fixture format](#fixture-format)).
 - Never use a function pointer as a test's identity: the link's `/OPT:REF` folds identical functions to one address.
 
@@ -91,6 +91,8 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 | `TransferErrors.txt` | fresh app and `TransferFixture.txt` server on 8392 | beside the exe first create directories `done-test.jsonl` and `dir-marker`, and a file `epoch.txt` with `touch -d '1970-01-01 00:00:00.5 UTC'`. File and queue errors show together; a failed lookup queues nothing |
 | `TransferOldFiles.txt` | `rclone-app.exe` on a fresh `TransferFixture.txt` server on 8395 | beside the exe first create a folder `old-files` with `new.txt` and `before-1970.txt`, the second with `touch -d '1969-12-31 12:00:00 UTC'`. A file dated before 1970 is refused, alone or in a folder; the others are uploaded |
 | `DropFiles.txt` | `rclone-app.exe` on a fresh `TransferFixture.txt` server on 8396, no folder `dropped` beside it, `--ui-timeout 240` | a file, a folder, an empty folder and a mix dropped on the window; only the file dropped by itself is asked about; canceled reading; a drop is ignored while a modal is open or the folder loads; ends with no remotes |
+| `DeleteFiles.txt` | `rclone-app.exe` on a fresh `s3-fake-server.exe DeleteFixture.txt 8398 300`, no folder `deleted` beside it | Cancel in the confirmation, one file, several with a folder, everything in a folder (its `.dir` goes up first), Cancel while deleting, an upload that finishes during a delete; never a bucket |
+| `DeleteErrors.txt` | `rclone-app.exe` on a fresh `s3-fake-server.exe DeleteFixture.txt 8399 300` | beside the exe first create a directory `dir-marker`. The `.dir` can't be written: nothing is deleted |
 | `TransferRetryAll.txt` | `rclone-app.exe` on the `UiFixture.txt` server of `FileList.txt`, no folder `retry` beside it | Retry all takes more failed transfers than the 128 shown; ends with no remotes |
 | `TransferRetryUnsaved.txt` | `rclone-app.exe` | beside the exe first copy `src/tests/ui/TransferRetryUnsaved.jsonl` as `failed-test.jsonl` and create a directory `pending-test.jsonl`. A retry that can't be saved stays in Failed |
 | `RemoteSetup.txt` | `rclone-app.exe` | from an empty remote list: add, edit, select, delete; both INI files via `expect-file`; ends empty |
@@ -123,8 +125,18 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 - Root: the remote's bucket, or the bucket list when Bucket is empty. Switching, saving or deleting a remote reopens the root.
 - Click a folder to open it (Ctrl+click and Shift+click select it); `..` goes up (also while a listing loads). Click a column header to sort by it, again to flip. Refresh lists the open folder again.
 - Status line: `Loading...`, `N entries` or `Listing failed`; a failed listing shows rclone's error in the list, with Retry and Edit remote.
+- S3 allows keys with an empty folder name, such as `a//x.txt`; the app doesn't. A listing or a folder transfer that meets one fails with an error that names it, and the remote form refuses a Bucket like `bucket/` or `bucket//a`.
 - Dates are S3's LastModified, in UTC. S3 has no folders, so an empty one is kept by a zero-byte `.dir` object; listings hide it. The [file index](src/FileIndex.h) keeps up to 10,000 entries.
 - rclone gets the remote's settings as a JSON object in each rc call (provider Other), so it needs no remote in a config file. It still starts with `rclone.conf` next to the exe (never the user's own rclone config) and logs to `rclone.log`.
+
+### Deleting
+
+- Delete removes the selected files and folders, with everything in them, after a confirmation. There is no undo. Disabled with nothing selected and at the bucket list: a bucket is never deleted.
+- [FileDelete](src/FileDelete.h) runs one rclone job per selected entry, up to 32 at once: `operations/deletefile`, or `operations/delete` for a folder. A window shows "Deleting N of M". Cancel starts no more and stops the running ones; what is deleted stays deleted.
+- A file that is already gone counts as deleted. After any other error the rest goes on; the window then shows how many failed and the first error.
+- When every entry of a folder without a `.dir` is selected, the `.dir` is uploaded first, so the folder stays. If that fails, nothing is deleted. Not at the bucket's root or in a listing cut at the 10,000 cap.
+- The selection in the file index is the work list, so the folder isn't listed again from the confirmation until the delete is done, also when an upload finishes meanwhile; then it is.
+- A folder made by another program as a zero-byte object `name/` stays in the list: rclone doesn't delete that object.
 
 ### Transfers
 
@@ -153,7 +165,7 @@ Run each from the repository root (shot paths such as `build/debug-overlay-stats
 
 `s3-fake-server.exe <fixture> <port> [delayMs]` serves a [fixture](src/tests/S3Fixture.txt) from memory, anonymously, until killed. Add a remote with endpoint `http://127.0.0.1:<port>` and empty keys.
 
-- `delayMs`: a relay in front of rclone's `serve s3` holds each request that long, so listings stay loading for a while.
+- `delayMs`: a relay in front of rclone's `serve s3` holds each piece of a request (up to 64 KB) that long, so listings stay loading for a while. A large upload takes many minutes: run `TransferPause.txt` on a server without it.
 - It locks its exe and `librclone.dll`, so a build next to it fails: run it from a copy of the build folder.
 
 ### Fixture format
