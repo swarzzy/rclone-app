@@ -25,7 +25,7 @@ MVP: a file browser for encrypted S3 storage. Encryption comes before the folder
    - Test connection button.
 3. **File operations** (#86)
    - Create folder, with its `.dir` file.
-   - Delete files and folders, with a confirmation.
+   - Done (#153): delete files and folders, with a confirmation.
    - Rename files and folders. S3 has no rename: server-side copy plus delete, for every file in a renamed folder.
    - List basics: multi-select, sorting by name, size and date, refresh, keyboard shortcuts.
 4. **Folders**

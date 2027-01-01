@@ -441,15 +441,55 @@ static b32 rcParseJobReply(MemoryStack* stack, Str8 reply, RcloneListJob* job, b
     return !json.hasFailed && json.at == json.end;
 }
 
+b32 rcHasEmptyPathPart(Str32 path)
+{
+    b32 isAfterSlash = 1;
+    for (uptr i = 0; i < path.size; i += 1)
+    {
+        b32 isSlash = path.data[i] == '/';
+        if (isSlash && isAfterSlash)
+        {
+            return 1;
+        }
+        isAfterSlash = isSlash;
+    }
+    return path.size && isAfterSlash;
+}
+
+// NOTE: An S3 key such as "a//x.txt" is listed as a folder without a name, "bucket/a/", or as "bucket/a//x.txt". rclone
+// trims such a folder's path to its parent, so the app would work on the wrong folder. Returns 0 and sets job's error.
+static b32 rcCheckListedPaths(MemoryStack* stack, RcloneListJob* job)
+{
+    for (u32 i = 0; i < job->fileCount; i += 1)
+    {
+        Str32 path = job->files[i].path;
+        b32 hasEmptyPart = rcHasEmptyPathPart(path);
+        if (hasEmptyPart)
+        {
+            Str32 errorStart = Str32Lit("S3 has a key with an empty folder name, which the app doesn't support: \"");
+            Str32 errorWithPath = str32Concat(stack, errorStart, path);
+            job->error = str32Concat(stack, errorWithPath, Str32Lit("\""));
+            return 0;
+        }
+    }
+    return 1;
+}
+
 // NOTE: The files or error stay on stack. A reply that isn't 200, or a finished job that didn't succeed, finishes the
-// job with an error.
+// job with an error; so does a listing with an empty path part.
 static void rcTakeListReply(MemoryStack* stack, i32 status, Str8 reply, RcloneListJob* job)
 {
     MemoryStackMark stackMark = mmStackGetMarkNamed(stack, "file listing");
     RcloneListJob parsed = *job;
     b32 isSuccessful = 0;
     b32 isParsed = rcParseJobReply(stack, reply, &parsed, &isSuccessful);
-    if (status == RC_STATUS_OK && isParsed && !(parsed.isFinished && !isSuccessful))
+    b32 isAccepted = status == RC_STATUS_OK && isParsed && !(parsed.isFinished && !isSuccessful);
+    if (isAccepted)
+    {
+        isAccepted = rcCheckListedPaths(stack, &parsed);
+    }
+
+    if (isAccepted)
     {
         *job = parsed;
     }
@@ -463,7 +503,7 @@ static void rcTakeListReply(MemoryStack* stack, i32 status, Str8 reply, RcloneLi
         }
         else if (!error.size)
         {
-            error = Str32Lit("rclone: the listing failed with no error message");
+            error = Str32Lit("rclone: the call failed with no error message");
         }
         job->isFinished = 1;
         job->error = error;
@@ -583,6 +623,39 @@ void rcStatStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote*
     rcListCallStart(scratch, stack, "operations/stat", PARTS, values, ArrayCount(values), job);
 }
 
+void rcDeleteFileStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
+{
+    static const char* const PARTS[] =
+    {
+        "{\"fs\": " RC_S3_FS_START,
+        RC_S3_FS_REGION,
+        RC_S3_FS_ACCESS_KEY_ID,
+        RC_S3_FS_SECRET_ACCESS_KEY,
+        "\"}, \"remote\": \"",
+        "\", \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}",
+    };
+    Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
+    rcListCallStart(scratch, stack, "operations/deletefile", PARTS, values, ArrayCount(values), job);
+}
+
+void rcDeleteFolderStart(MemoryStack* scratch, MemoryStack* stack, const RcloneS3Remote* s3, Str32 remote, RcloneListJob* job)
+{
+    // NOTE: operations/delete takes no path, only an fs: the folder is its root. The "/" at the end: S3 can hold a file "a"
+    // and a folder "a/" together, and without it rclone takes the file and refuses. Not operations/purge: on a versioned
+    // bucket that erases the old versions too.
+    static const char* const PARTS[] =
+    {
+        "{\"fs\": " RC_S3_FS_START,
+        RC_S3_FS_REGION,
+        RC_S3_FS_ACCESS_KEY_ID,
+        RC_S3_FS_SECRET_ACCESS_KEY,
+        "\", \"_root\": \"",
+        "/\"}, \"_async\": true, \"_config\": {" RC_RETRY_CONFIG "}}",
+    };
+    Str32 values[] = {s3->endpoint, s3->region, s3->accessKeyId, s3->secretAccessKey, remote};
+    rcListCallStart(scratch, stack, "operations/delete", PARTS, values, ArrayCount(values), job);
+}
+
 void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
 {
     MemoryStackMark mark = mmStackGetMark(scratch);
@@ -592,6 +665,14 @@ void rcListPoll(MemoryStack* scratch, MemoryStack* stack, RcloneListJob* job)
     Str8 reply = {0};
     i32 status = rcCall(scratch, "job/status", input, &reply);
     rcTakeListReply(stack, status, reply, job);
+
+    // NOTE: Each job has its own stats group. rclone keeps 1000 and drops the oldest first, a running copy's among them.
+    if (job->isFinished)
+    {
+        stbsp_snprintf(input, sizeof(input), "{\"group\": \"job/%lld\"}", (long long)job->id);
+        rcCall(scratch, "core/stats-delete", input, &reply);
+    }
+
     mmStackRewind(scratch, mark);
 }
 

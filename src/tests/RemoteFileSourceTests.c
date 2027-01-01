@@ -9,11 +9,25 @@
 // the next listing started.
 // operations/copyfile jobs (transfers) say "not finished" copyUnfinishedPollCount times, with TEST_STUB_COPY_STEP more
 // bytes in core/stats each time, then succeed, or fail with copyError. A stopped one says it once more, then fails.
+// operations/deletefile and operations/delete jobs say "not finished" deleteUnfinishedPollCount times, then succeed, or
+// fail with deleteError when their input has failingDeleteInputText in it. Stopping one works as for a copy.
 
 #define TEST_STUB_MODIFIED_TIME 1765000000 // NOTE: 2025-12-06 05:46:40 UTC.
 #define TEST_STUB_HUGE_COUNT 10050
 #define TEST_STUB_MAX_COPY_JOBS 256
 #define TEST_STUB_COPY_STEP 10
+#define TEST_STUB_MAX_DELETE_JOBS 64
+
+typedef struct TestStubDelete
+{
+    i64 id;
+    u32 pollsLeft;
+    b32 isStopped;
+    b32 isFinished;
+    const char* error;
+    const char* method;
+    char input[1024];
+} TestStubDelete;
 
 typedef struct TestStubObject
 {
@@ -40,6 +54,7 @@ static struct
     u32 unfinishedPollCount;
     const char* error;
     i64 lastJobId;
+    u32 deletedStatsGroupCount;
     i64 runningJobId;
     u32 pollsLeft;
     const char* tree; // NOTE: The items a recursive listing gives, as rclone writes them.
@@ -65,6 +80,12 @@ static struct
     u32 runningCopyCount; // NOTE: Started and not yet finished.
     u32 deletedStatsCount;
     char lastCopyInput[2048];
+    u32 deleteUnfinishedPollCount;
+    const char* deleteError;
+    const char* failingDeleteInputText;
+    TestStubDelete deletes[TEST_STUB_MAX_DELETE_JOBS]; // NOTE: In the order they started.
+    u32 deleteCount;
+    u32 runningDeleteCount; // NOTE: Started and not yet finished.
     MemoryStack replyStack;
 } g_RcloneStub;
 
@@ -192,6 +213,19 @@ static u32 testStubFindCopyJob(i64 jobId)
     return index;
 }
 
+// NOTE: 0 when it isn't a delete job.
+static TestStubDelete* testStubFindDelete(i64 jobId)
+{
+    for (u32 i = 0; i < g_RcloneStub.deleteCount; i += 1)
+    {
+        if (g_RcloneStub.deletes[i].id == jobId)
+        {
+            return &g_RcloneStub.deletes[i];
+        }
+    }
+    return 0;
+}
+
 static RcloneRpcResult testStubRpc(char* method, char* input)
 {
     g_RcloneStub.replyStack.used = 0;
@@ -212,6 +246,7 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         jobId = testStubReadJobId(input);
     }
     u32 copyIndex = testStubFindCopyJob(jobId);
+    TestStubDelete* deleteJob = testStubFindDelete(jobId);
 
     if (!strcmp(method, "config/setpath") || !strcmp(method, "options/set"))
     {
@@ -273,6 +308,24 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         g_RcloneStub.runningCopyCount += 1;
         result.output = testStubPrintReply("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
     }
+    else if (!strcmp(method, "operations/deletefile") || !strcmp(method, "operations/delete"))
+    {
+        Assert(g_RcloneStub.deleteCount < TEST_STUB_MAX_DELETE_JOBS);
+        g_RcloneStub.lastJobId += 1;
+        b32 hasError = g_RcloneStub.deleteError && strstr(input, g_RcloneStub.failingDeleteInputText);
+        TestStubDelete started =
+        {
+            .id = g_RcloneStub.lastJobId,
+            .pollsLeft = g_RcloneStub.deleteUnfinishedPollCount,
+            .error = hasError ? g_RcloneStub.deleteError : 0,
+            .method = method,
+        };
+        stbsp_snprintf(started.input, sizeof(started.input), "%s", input);
+        g_RcloneStub.deletes[g_RcloneStub.deleteCount] = started;
+        g_RcloneStub.deleteCount += 1;
+        g_RcloneStub.runningDeleteCount += 1;
+        result.output = testStubPrintReply("{\"jobid\": %lld}", (long long)g_RcloneStub.lastJobId);
+    }
     else if (!strcmp(method, "core/stats") || !strcmp(method, "core/stats-delete"))
     {
         Str8 key = {0};
@@ -285,6 +338,10 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
                 jobId = strtoll((char*)group.data + 4, 0, 10);
             }
             mmStackRewind(stack, mark);
+        }
+        if (!strcmp(method, "core/stats-delete"))
+        {
+            g_RcloneStub.deletedStatsGroupCount += 1;
         }
         copyIndex = testStubFindCopyJob(jobId);
         if (copyIndex == g_RcloneStub.copyJobCount)
@@ -328,6 +385,29 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
             }
             b32 didStop = g_RcloneStub.isCopyStopped[copyIndex] && !g_RcloneStub.isStopTooLate;
             const char* error = didStop ? "context canceled" : g_RcloneStub.copyError;
+            result.output = testStubPrintReply("{\"finished\": true, \"success\": %s, \"error\": \"%s\", \"output\": {}}",
+                error ? "false" : "true", error ? error : "");
+        }
+    }
+    else if (isJobCall && deleteJob)
+    {
+        if (!strcmp(method, "job/stop"))
+        {
+            g_RcloneStub.stoppedJobId = jobId;
+            deleteJob->isStopped = 1;
+            deleteJob->pollsLeft = 1;
+            result.output = testStubPrintReply("{}");
+        }
+        else if (deleteJob->pollsLeft)
+        {
+            deleteJob->pollsLeft -= 1;
+            result.output = testStubPrintReply("{\"finished\": false, \"id\": %lld}", (long long)jobId);
+        }
+        else
+        {
+            g_RcloneStub.runningDeleteCount -= !deleteJob->isFinished;
+            deleteJob->isFinished = 1;
+            const char* error = deleteJob->isStopped ? "context canceled" : deleteJob->error;
             result.output = testStubPrintReply("{\"finished\": true, \"success\": %s, \"error\": \"%s\", \"output\": {}}",
                 error ? "false" : "true", error ? error : "");
         }
@@ -513,6 +593,23 @@ Test(RemoteFileSourceListError)
     remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
     result = remotePollListDir(&remote.source);
     Expect(result.isFinished && str32Equals(result.error, Str32Lit("rclone didn't start, see the log next to the exe")));
+    testFreeRemote(&remote);
+}
+
+// NOTE: A hand-edited Bucket. rclone lists "bucket/" as an empty folder.
+Test(RemoteFileSourceRefusesEmptyPathParts)
+{
+    Str32 paths[] = {Str32Lit("fake-bucket/"), Str32Lit("/fake-bucket"), Str32Lit("fake-bucket//sub")};
+    TestRemote remote = {0};
+    MemoryStack stack = mmStackReserve(Megabytes(16));
+    testCreateRemote(&remote, stack);
+    for (u32 i = 0; i < ArrayCount(paths); i += 1)
+    {
+        remoteStartListDir(&remote.source, paths[i]);
+        RemoteListDirResult result = testFinishListing(&remote.source);
+        Expect(str32Equals(result.error, Str32Lit("The remote's Bucket has an empty folder name")));
+    }
+    ExpectEq(g_RcloneStub.lastJobId, 0);
     testFreeRemote(&remote);
 }
 
