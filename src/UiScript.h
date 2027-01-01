@@ -63,8 +63,8 @@
 
 typedef struct UiScript UiScript;
 
-// NOTE: file is the script as read; it must outlive the result. A bad line writes "error line <n>: bad command" to the dump and ends the run with exit code 2. timeoutSeconds is
-// the whole run's limit. Returns 0 when the stack is full.
+// NOTE: file is the script as read; it must outlive the result. A bad line writes "error line <n>: bad command" to the
+// dump and ends the run with exit code 2. timeoutSeconds is the whole run's limit. Returns 0 when the stack is full.
 UiScript* uiScriptCreate(MemoryStack* stack, Str8 file, f64 timeoutSeconds);
 // NOTE: Call once per update before uiBegin, on a copy of the platform input, with the clock (sysGetSeconds): while the
 // script runs it replaces the mouse with its own and adds its key presses. Returns 1 while it runs, so the caller keeps

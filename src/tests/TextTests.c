@@ -253,6 +253,18 @@ Test(TextMarkup)
     ExpectEq(testDraw(text, Str8Lit("<size=40>x"), &style, box), 10);
 }
 
+Test(TextNonAscii)
+{
+    TextContext* text = testCreateText();
+    Require(text);
+    TextStyle style = testMakeTextStyle();
+    TextBox box = testMakeTextBox(1000.0f, 100.0f);
+    // NOTE: One glyph per character, whatever its size in bytes.
+    ExpectEq(testDraw(text, Str8Lit("a\u00E9\u20AC"), &style, box), 3);
+    style.hasMarkup = 1;
+    ExpectEq(testDraw(text, Str8Lit("\u00E9<size=40>\u20AC</size>\u00E9"), &style, box), 3);
+}
+
 Test(TextGlyphCache)
 {
     TextContext* text = testCreateText();

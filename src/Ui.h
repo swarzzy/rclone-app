@@ -98,9 +98,10 @@
 // a glyph didn't fit the atlas, uiEnd returns 1: the next frame grows the atlas and draws the glyphs this one skipped.
 //
 // TEXT FIELDS
-// The field edits the caller's buffer (UiTextBuffer) in place, no copies or allocation. Every position is a byte offset,
-// always at the start of a character: the caret, deleting and the mouse move by whole characters (Utf8.h). One field at a time has keyboard focus: a click gives it; a click elsewhere, Escape, or a
-// frame the field isn't drawn in takes it. Typed and pasted text loses control characters ('\n' stays in a multiline
+// The field edits the caller's buffer (UiTextBuffer) in place, no copies or allocation. Every position is a byte
+// offset, always at the start of a character: the caret, deleting and the mouse move by whole characters (Utf8.h). One
+// field at a time has keyboard focus: a click gives it; a click elsewhere, Escape, or a frame the field isn't drawn in
+// takes it. Typed and pasted text loses control characters ('\n' stays in a multiline
 // field) and what doesn't fit the capacity. Keys: arrows (Up and Down in multiline), Home/End of the line,
 // Backspace/Delete, Shift to select, a mouse drag to select, Ctrl+A/C/X/V. A shortcut is Ctrl without Alt, since AltGr
 // arrives as Ctrl+Alt and its letters must type. No wrap, no undo, no word jumps. The caret is solid: blinking would

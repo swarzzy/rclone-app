@@ -110,7 +110,8 @@ typedef struct UiFocusedField
 {
     u32 id; // NOTE: 0 when no field has the focus.
     b32 wasSeen; // NOTE: It ran this frame; if not, it loses the focus.
-    uptr caret; // NOTE: Byte offsets, at the start of a character. The selection is between the anchor (where it started) and the caret.
+    // NOTE: Byte offsets, at the start of a character. The selection is between the anchor (where it started) and the caret.
+    uptr caret;
     uptr anchor;
     Vector2 scroll; // NOTE: Pixels the text is scrolled by, to keep the caret in view.
 } UiFocusedField;

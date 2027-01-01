@@ -258,6 +258,7 @@ static const TestCase g_Tests[] =
     TestEntry(TextParseTag),
     TestEntry(TextMarkup),
     TestEntry(TextMarkupNesting),
+    TestEntry(TextNonAscii),
     TestEntry(TextGlyphCache),
     TestEntry(TextAtlasGrows),
     TestEntry(TextFullAtlasClosesCache),

@@ -1061,8 +1061,8 @@ static Str8 appFormatDeletedEntries(u32 fileCount, u32 folderCount)
     }
     if (folderCount)
     {
-        folders = str8Format(&g_App.frame, folderCount == 1 ? "%u folder with everything in it" : "%u folders with everything in them",
-            folderCount);
+        const char* format = folderCount == 1 ? "%u folder with everything in it" : "%u folders with everything in them";
+        folders = str8Format(&g_App.frame, format, folderCount);
     }
     return str8Concat(&g_App.frame, files, folders);
 }

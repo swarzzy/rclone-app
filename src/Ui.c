@@ -1572,8 +1572,8 @@ b32 uiRegisterClickableRect(UiContext* ui, Str8 label, UiRect rect, b32* isHot)
     return isClicked;
 }
 
-// Text fields. The field edits the caller's text (UiTextBuffer) in place. Every position is a byte offset at the start of
-// a character.
+// Text fields. The field edits the caller's text (UiTextBuffer) in place. Every position is a byte offset at the start
+// of a character.
 
 static Str8 uiFieldGetText(UiTextBuffer* text)
 {
