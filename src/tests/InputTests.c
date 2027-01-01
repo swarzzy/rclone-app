@@ -38,7 +38,7 @@ Test(InputEndUpdateKeepsHeldState)
     ExpectEq(input.mouseButtons[MouseButton_Left].isDown, 1);
     ExpectEq(input.mouseButtons[MouseButton_Left].pressCount, 0);
     Expect(input.wheel == 0.0f);
-    ExpectEq(input.textLength, 0);
+    ExpectEq(input.textSize, 0);
 }
 
 Test(InputReleaseAll)
@@ -61,10 +61,12 @@ Test(InputCharCodepoints)
     inpAddChar16(&input, &highSurrogate, 0x00E9); // e acute
     inpAddChar16(&input, &highSurrogate, 0xD83D); // U+1F600 as a UTF-16 pair
     inpAddChar16(&input, &highSurrogate, 0xDE00);
-    Require(input.textLength == 3);
-    ExpectEq(input.text[0], 'a');
-    ExpectEq(input.text[1], 0xE9);
-    ExpectEq(input.text[2], 0x1F600);
+    Str8 typed =
+    {
+        .data = input.text,
+        .size = input.textSize,
+    };
+    Expect(str8Equals(typed, Str8Lit("a\u00E9\U0001F600")));
 }
 
 Test(InputCharDropsControlAndBrokenPairs)
@@ -77,7 +79,7 @@ Test(InputCharDropsControlAndBrokenPairs)
     inpAddChar16(&input, &highSurrogate, 0xDE00); // NOTE: Low half alone.
     inpAddChar16(&input, &highSurrogate, 0xD83D); // NOTE: High half, then a plain character.
     inpAddChar16(&input, &highSurrogate, 'b');
-    Require(input.textLength == 1);
+    Require(input.textSize == 1);
     ExpectEq(input.text[0], 'b');
 }
 
@@ -89,7 +91,12 @@ Test(InputCharFullBuffer)
     {
         inpAddChar16(&input, &highSurrogate, 'z');
     }
-    ExpectEq(input.textLength, ArrayCount(input.text));
+    ExpectEq(input.textSize, ArrayCount(input.text));
+
+    // NOTE: A character that fits only in part is dropped.
+    input.textSize = ArrayCount(input.text) - 1;
+    inpAddChar16(&input, &highSurrogate, 0x00E9);
+    ExpectEq(input.textSize, ArrayCount(input.text) - 1);
 }
 
 Test(InputKeyHelpers)

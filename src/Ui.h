@@ -14,10 +14,6 @@
 //     UiDebug.c     the test channel's side of the UI: string copies for the widget records, lookups (uidbg prefix)
 //     UiScript.h    the test channel: scripted input, checks, the widget dump (commands and format there)
 //
-// All UI text is UTF-32 (Str32, Str32Lit): labels, text fields, the clipboard, the test script's commands. UTF-8 only
-// where text leaves for the OS or a file: the app's clipboard sync and shot paths, the script file as read (decoded
-// once in uiScriptCreate) and its dump.
-//
 // USAGE
 // One frame per update, between uiBegin and uiEnd. uiEnd returns 1 when a widget changed state: run one more update,
 // so the change gets drawn.
@@ -26,16 +22,16 @@
 //
 //     uiBegin(ui, input, &list);                                   // every update
 //     uiBeginRow(ui);
-//     b32 isSyncClicked = uiButton(ui, Str32Lit("Sync"), 0);
+//     b32 isSyncClicked = uiButton(ui, Str8Lit("Sync"), 0);
 //     if (isSyncClicked) { startSync(); }
-//     uiSlider(ui, Str32Lit("Bandwidth"), &limit, 0.0f, 100.0f, 200);
-//     uiTextField(ui, Str32Lit("Bucket"), &bucket, 0, 300, 0);      // bucket: UiTextBuffer over the caller's u32s
+//     uiSlider(ui, Str8Lit("Bandwidth"), &limit, 0.0f, 100.0f, 200);
+//     uiTextField(ui, Str8Lit("Bucket"), &bucket, 0, 300, 0);      // bucket: UiTextBuffer over the caller's bytes
 //     uiEndRow(ui);
-//     uiBeginScroll(ui, Str32Lit("Files"), &filesScroll, 0, 0, 6.0f);
+//     uiBeginScroll(ui, Str8Lit("Files"), &filesScroll, 0, 0, 6.0f);
 //     for (u32 i = 0; i < fileCount; i += 1)
 //     {
 //         uiPushIndex(ui, i);                                      // same label in a loop: the index tells them apart
-//         uiIconButton(ui, Str32Lit("Open"), fileIcon, 0);
+//         uiIconButton(ui, Str8Lit("Open"), fileIcon, 0);
 //         uiPopId(ui);
 //     }
 //     uiEndScroll(ui);
@@ -102,19 +98,20 @@
 // a glyph didn't fit the atlas, uiEnd returns 1: the next frame grows the atlas and draws the glyphs this one skipped.
 //
 // TEXT FIELDS
-// The caller's buffer (UiTextBuffer) is UTF-32, so every position is a character index; the field edits it in place,
-// no copies or allocation. One field at a time has keyboard focus: a click gives it; a click elsewhere, Escape, or a
-// frame the field isn't drawn in takes it. Typed and pasted text loses control characters ('\n' stays in a multiline
-// field) and what doesn't fit the capacity. Keys: arrows (Up and Down in multiline), Home/End of the line,
-// Backspace/Delete, Shift to select, a mouse drag to select, Ctrl+A/C/X/V. A shortcut is Ctrl without Alt, since AltGr
-// arrives as Ctrl+Alt and its letters must type. No wrap, no undo, no word jumps. The caret is solid: blinking would
-// need updates while idle. The caret's x is the txtMeasureWidth of the line's characters before it; a click
-// binary-searches the line for the nearest caret position. A password field draws, and dumps, one star per character.
+// The field edits the caller's buffer (UiTextBuffer) in place, no copies or allocation. Every position is a byte
+// offset, always at the start of a character: the caret, deleting and the mouse move by whole characters (Utf8.h). One
+// field at a time has keyboard focus: a click gives it; a click elsewhere, Escape, or a frame the field isn't drawn in
+// takes it. Typed and pasted text loses control characters ('\n' stays in a multiline field) and what doesn't fit the
+// capacity. Keys: arrows (Up and Down in multiline), Home/End of the line, Backspace/Delete, Shift to select, a mouse
+// drag to select, Ctrl+A/C/X/V. A shortcut is Ctrl without Alt, since AltGr arrives as Ctrl+Alt and its letters must
+// type. No wrap, no undo, no word jumps. The caret is solid: blinking would need updates while idle. The caret's x is
+// the txtMeasureWidth of the line's characters before it; a click binary-searches the line for the nearest caret
+// position. A password field draws, and dumps, one star per character.
 //
 // CLIPBOARD
 // The UI has its own clipboard, so a test never touches the OS one. The app syncs it: before uiBegin, when
 // uiWantsPaste, it copies the OS clipboard in with uiSetClipboard; after uiEnd, uiGetCopiedText gives what a field
-// copied, for the OS. The app converts between the OS clipboard's UTF-8 and the UI's UTF-32. A script run skips both.
+// copied, for the OS. A script run skips both.
 //
 // APP FILE LIST
 // Its scrollview takes uiGetRemainingLayoutHeight minus one row, for the status line below it. Row ids include the row
@@ -142,7 +139,7 @@ typedef struct UiIcon
 // NOTE: A zeroed icon draws none; an icon with a size but no loaded sprite draws the placeholder square.
 typedef struct UiItem
 {
-    Str32 label;
+    Str8 label;
     UiIcon icon;
 } UiItem;
 
@@ -153,12 +150,11 @@ typedef struct UiScroll
     f32 contentHeight; // NOTE: Pixels, measured last frame.
 } UiScroll;
 
-// NOTE: A text field's text, owned by the caller: data holds capacity characters, the first length of them are the UTF-32
-// text.
+// NOTE: A text field's text, owned by the caller: data holds capacity bytes, the first size of them are the text.
 typedef struct UiTextBuffer
 {
-    u32* data;
-    uptr length;
+    u8* data;
+    uptr size;
     uptr capacity;
 } UiTextBuffer;
 
@@ -186,21 +182,21 @@ void uiPopId(UiContext* ui);
 void uiBeginRow(UiContext* ui);
 void uiEndRow(UiContext* ui);
 
-b32 uiButton(UiContext* ui, Str32 label, f32 width);
-void uiDisabledButton(UiContext* ui, Str32 label, f32 width);
-b32 uiIconButton(UiContext* ui, Str32 label, UiIcon icon, f32 width);
-void uiIcon(UiContext* ui, Str32 label, UiIcon icon);
+b32 uiButton(UiContext* ui, Str8 label, f32 width);
+void uiDisabledButton(UiContext* ui, Str8 label, f32 width);
+b32 uiIconButton(UiContext* ui, Str8 label, UiIcon icon, f32 width);
+void uiIcon(UiContext* ui, Str8 label, UiIcon icon);
 // NOTE: Returns 1 when the value changed. Clicking the track jumps there, then drags.
-b32 uiSlider(UiContext* ui, Str32 label, f32* value, f32 min, f32 max, f32 width);
+b32 uiSlider(UiContext* ui, Str8 label, f32* value, f32 min, f32 max, f32 width);
 // NOTE: A box and its label; a click toggles isChecked and returns 1.
-b32 uiCheckbox(UiContext* ui, Str32 label, b32* isChecked, f32 width);
+b32 uiCheckbox(UiContext* ui, Str8 label, b32* isChecked, f32 width);
 // NOTE: A thin bar filled to fraction (0 to 1), centered in a slot one widget high.
-void uiProgressBar(UiContext* ui, Str32 label, f32 fraction, f32 width);
+void uiProgressBar(UiContext* ui, Str8 label, f32 fraction, f32 width);
 // NOTE: Returns 1 when the user picked a different item.
-b32 uiDropdown(UiContext* ui, Str32 label, const UiItem* items, u32 itemCount, u32* selected, f32 width);
+b32 uiDropdown(UiContext* ui, Str8 label, const UiItem* items, u32 itemCount, u32* selected, f32 width);
 // NOTE: The text is also the label. Width 0 fills the row or column; height 0 fits the text. The UI sets style.scale.
-void uiText(UiContext* ui, Str32 text, const TextStyle* style, f32 width, f32 height);
-void uiBeginScroll(UiContext* ui, Str32 label, UiScroll* scroll, f32 width, f32 height, f32 padding);
+void uiText(UiContext* ui, Str8 text, const TextStyle* style, f32 width, f32 height);
+void uiBeginScroll(UiContext* ui, Str8 label, UiScroll* scroll, f32 width, f32 height, f32 padding);
 void uiEndScroll(UiContext* ui);
 
 // NOTE: Rows [first, end) of a list are in view; uiBeginList and uiEndList take the space of the others.
@@ -221,18 +217,18 @@ void uiEndList(UiContext* ui, UiList list);
 // clicked. The widgets between uiBeginItem and uiEndItem lay out left to right inside it, drawn over its highlight.
 // NOTE: The item takes the press first, so only non-interactive widgets (text, icons) go inside. A selected item is
 // drawn highlighted.
-b32 uiBeginItem(UiContext* ui, Str32 label, f32 height, b32 isSelected);
+b32 uiBeginItem(UiContext* ui, Str8 label, f32 height, b32 isSelected);
 void uiEndItem(UiContext* ui);
 // NOTE: Returns 1 when the text changed. Height 0 is one widget high. The label is the id, not drawn.
-b32 uiTextField(UiContext* ui, Str32 label, UiTextBuffer* text, u32 flags, f32 width, f32 height);
+b32 uiTextField(UiContext* ui, Str8 label, UiTextBuffer* text, u32 flags, f32 width, f32 height);
 
 // NOTE: 1 when this update's input pastes into the focused field: put the OS clipboard in with uiSetClipboard before
 // uiBegin.
 b32 uiWantsPaste(UiContext* ui, SysInput* input);
-// NOTE: Copies text into the UI's clipboard, cut to UI_MAX_CLIPBOARD characters.
-void uiSetClipboard(UiContext* ui, Str32 text);
+// NOTE: Copies text into the UI's clipboard, cut to UI_MAX_CLIPBOARD_SIZE.
+void uiSetClipboard(UiContext* ui, Str8 text);
 // NOTE: The UI's clipboard when a field copied into it this update, else size 0: put it on the OS clipboard.
-Str32 uiGetCopiedText(UiContext* ui);
+Str8 uiGetCopiedText(UiContext* ui);
 
 typedef struct UiRect
 {
@@ -264,16 +260,16 @@ void uiDrawBox(UiContext* ui, UiRect rect, const UiBoxStyle* style);
 
 // NOTE: At the root, open a clipped window body. The caller owns restore bounds in 96-DPI units and calls this
 // while isShown is true. Close clears isShown. Pair with uiEndWindow even if Close was clicked this frame.
-void uiBeginWindow(UiContext* ui, Str32 title, UiWindow* window, b32* isShown);
+void uiBeginWindow(UiContext* ui, Str8 title, UiWindow* window, b32* isShown);
 // NOTE: Ends the window body layout and clip and finishes drawing the window.
 void uiEndWindow(UiContext* ui);
 
 // NOTE: Draw a dim backdrop and a centered panel sized in 96-DPI units, limited to the client area.
-void uiBeginModal(UiContext* ui, Str32 title, f32 width, f32 height);
+void uiBeginModal(UiContext* ui, Str8 title, f32 width, f32 height);
 void uiEndModal(UiContext* ui);
 
 // NOTE: Draw a full-width strip of equal-width tabs. Pass a nonempty label array and a caller-owned selected index.
-void uiTabs(UiContext* ui, const Str32* labels, u32 count, u32* selected);
+void uiTabs(UiContext* ui, const Str8* labels, u32 count, u32* selected);
 
 // NOTE: Advance the layout and return the reserved rectangle in window pixels for custom drawing. Width and height
 // are in 96-DPI units, clamped to available space. Use zero to fill the remaining space on that axis.
@@ -289,16 +285,16 @@ void uiEndRegion(UiContext* ui);
 
 // NOTE: Fill the remaining space with a top and bottom pane separated by a draggable bar. Pass the caller-owned
 // fraction of available pane height for the top pane. Draw the top pane first. Splitters cannot be nested.
-void uiBeginSplit(UiContext* ui, Str32 label, f32* topPaneFraction);
+void uiBeginSplit(UiContext* ui, Str8 label, f32* topPaneFraction);
 // NOTE: End the top pane and enter the bottom pane. Finish the bottom pane with uiEndRegion.
 void uiBeginSplitBottomPane(UiContext* ui);
 
 // NOTE: Draw one row with a left-aligned label and a right-aligned value. Use a unique label for the widget ID.
-void uiLabelValue(UiContext* ui, Str32 label, Str32 value);
+void uiLabelValue(UiContext* ui, Str8 label, Str8 value);
 #define UI_TREE_ROW_HEIGHT 18.0f
 // NOTE: Draw one indented row and return its selection click. The first line of description is fitted to the row.
 // Pass a caller-owned expanded state to show a separate toggle, or zero for a leaf.
-b32 uiTreeRow(UiContext* ui, Str32 label, Str32 description, u32 depth, b32 isSelected, b32* isExpanded);
+b32 uiTreeRow(UiContext* ui, Str8 label, Str8 description, u32 depth, b32 isSelected, b32* isExpanded);
 // NOTE: Register a custom-drawn rectangle in window pixels for input and widget dumps. Return its click and write
 // whether it is hot so the caller can draw feedback. This does not reserve layout space or draw anything.
-b32 uiRegisterClickableRect(UiContext* ui, Str32 label, UiRect rect, b32* isHot);
+b32 uiRegisterClickableRect(UiContext* ui, Str8 label, UiRect rect, b32* isHot);

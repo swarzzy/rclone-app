@@ -106,73 +106,64 @@ u32 utf8Encode(u32 codepoint, u8 out[UTF8_MAX_BYTES])
     return 4;
 }
 
-Str32 utf8ToStr32(MemoryStack* stack, Str8 text)
+b32 utf8IsValid(Str8 text)
 {
-    Str32 result = {0};
-    uptr count = 0;
     uptr offset = 0;
     while (offset < text.size)
     {
-        utf8Decode(text, &offset);
-        count += 1;
+        uptr charStart = offset;
+        u32 codepoint = utf8Decode(text, &offset);
+        // NOTE: U+FFFD itself is valid; the one that stands for broken bytes isn't spelled EF BF BD.
+        b32 isSpelledOut = offset - charStart == 3 && text.data[charStart] == 0xEF && text.data[charStart + 1] == 0xBF;
+        if (codepoint == UTF8_REPLACEMENT && !isSpelledOut)
+        {
+            return 0;
+        }
     }
-
-    result.data = mmStackPushAligned(stack, count * sizeof(u32), _Alignof(u32));
-    if (!result.data)
-    {
-        return result;
-    }
-
-    offset = 0;
-    while (offset < text.size)
-    {
-        result.data[result.size] = utf8Decode(text, &offset);
-        result.size += 1;
-    }
-    return result;
+    return 1;
 }
 
-Str8 utf8FromStr32(MemoryStack* stack, Str32 text)
+static b32 utf8IsCharStart(u8 byte)
 {
-    Str8 result = {0};
-    uptr size = 0;
-    for (uptr i = 0; i < text.size; i += 1)
-    {
-        u8 bytes[UTF8_MAX_BYTES];
-        size += utf8Encode(text.data[i], bytes);
-    }
-
-    result.data = mmStackPushAligned(stack, size, 1);
-    if (!result.data)
-    {
-        return result;
-    }
-
-    for (uptr i = 0; i < text.size; i += 1)
-    {
-        result.size += utf8Encode(text.data[i], result.data + result.size);
-    }
-    return result;
+    return (byte & 0xC0) != 0x80;
 }
 
-Utf8Text utf8Text(Str32 text)
+uptr utf8GetCharStart(Str8 text, uptr offset)
 {
-    Utf8Text result = {0};
-    uptr size = 0;
+    while (offset && offset < text.size && !utf8IsCharStart(text.data[offset]))
+    {
+        offset -= 1;
+    }
+    return offset;
+}
+
+uptr utf8GetNextCharStart(Str8 text, uptr offset)
+{
+    Assert(offset < text.size);
+    offset += 1;
+    while (offset < text.size && !utf8IsCharStart(text.data[offset]))
+    {
+        offset += 1;
+    }
+    return offset;
+}
+
+uptr utf8GetLength(Str8 text)
+{
+    uptr length = 0;
     for (uptr i = 0; i < text.size; i += 1)
     {
-        u8 bytes[UTF8_MAX_BYTES];
-        u32 count = utf8Encode(text.data[i], bytes);
-        // NOTE: The last byte stays 0.
-        if (size + count >= UTF8_TEXT_MAX)
-        {
-            break;
-        }
-        for (u32 j = 0; j < count; j += 1)
-        {
-            result.data[size] = (char)bytes[j];
-            size += 1;
-        }
+        length += utf8IsCharStart(text.data[i]) != 0;
+    }
+    return length;
+}
+
+Str8 utf8Cut(Str8 text, uptr maxSize)
+{
+    Str8 result = text;
+    if (text.size > maxSize)
+    {
+        result.size = utf8GetCharStart(text, maxSize);
     }
     return result;
 }

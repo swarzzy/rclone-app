@@ -261,7 +261,7 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
             if (jsonKeyIs(key, "remote"))
             {
                 MemoryStackMark mark = mmStackGetMark(stack);
-                Str8 remote = utf8FromStr32(stack, jsonReadString(stack, &json));
+                Str8 remote = jsonReadString(stack, &json);
                 stbsp_snprintf(g_RcloneStub.remote, sizeof(g_RcloneStub.remote), "%.*s", (int)remote.size, (char*)remote.data);
                 mmStackRewind(stack, mark);
             }
@@ -332,7 +332,7 @@ static RcloneRpcResult testStubRpc(char* method, char* input)
         while (jsonNextMember(&json, &key))
         {
             MemoryStackMark mark = mmStackGetMark(stack);
-            Str8 group = utf8FromStr32(stack, jsonReadString(stack, &json));
+            Str8 group = jsonReadString(stack, &json);
             if (jsonKeyIs(key, "group") && group.size > 4 && !memcmp(group.data, "job/", 4))
             {
                 jobId = strtoll((char*)group.data + 4, 0, 10);
@@ -491,10 +491,10 @@ static void testCreateRemote(TestRemote* remote, MemoryStack stack)
     remoteCreate(&remote->source, stack, &remote->scratch);
     RemoteConnection connection =
     {
-        .endpoint = Str32Lit("http://stub.example"),
-        .region = Str32Lit("stub-region"),
-        .accessKeyId = Str32Lit("stub-key"),
-        .secret = Str32Lit("stub \"secret\""),
+        .endpoint = Str8Lit("http://stub.example"),
+        .region = Str8Lit("stub-region"),
+        .accessKeyId = Str8Lit("stub-key"),
+        .secret = Str8Lit("stub \"secret\""),
     };
     remoteSetConnection(&remote->source, &connection);
 }
@@ -523,7 +523,7 @@ Test(RemoteFileSourceLists)
     MemoryStack stack = mmStackReserve(Megabytes(16));
     testCreateRemote(&remote, stack);
     g_RcloneStub.unfinishedPollCount = 2;
-    remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
+    remoteStartListDir(&remote.source, Str8Lit("fake-bucket"));
     // NOTE: The fs is the connection's settings, JSON-escaped; the path goes as the remote.
     Expect(strstr(g_RcloneStub.lastListInput, "\"endpoint\": \"http://stub.example\", \"region\": \"stub-region\", "
         "\"access_key_id\": \"stub-key\", \"secret_access_key\": \"stub \\\"secret\\\"\", "
@@ -538,15 +538,15 @@ Test(RemoteFileSourceLists)
     RemoteListing* listing = &result.listing;
     Require(listing->childDirCount == 3 && listing->fileCount == 3);
     Expect(listing->hasDirMarker);
-    Expect(str32Equals(listing->childDirNames[0], Str32Lit("fake-bucket/many")));
-    Expect(str32Equals(listing->childDirNames[1], Str32Lit("fake-bucket/sub")));
-    Expect(str32Equals(listing->childDirNames[2], Str32Lit("fake-bucket/huge")));
-    Expect(str32Equals(listing->files[0].key, Str32Lit("fake-bucket/a&b.txt")));
+    Expect(str8Equals(listing->childDirNames[0], Str8Lit("fake-bucket/many")));
+    Expect(str8Equals(listing->childDirNames[1], Str8Lit("fake-bucket/sub")));
+    Expect(str8Equals(listing->childDirNames[2], Str8Lit("fake-bucket/huge")));
+    Expect(str8Equals(listing->files[0].key, Str8Lit("fake-bucket/a&b.txt")));
     ExpectEq(listing->files[0].size, 5);
     ExpectEq(listing->files[0].modifiedTimeSeconds, TEST_STUB_MODIFIED_TIME);
-    Expect(str32Equals(listing->files[1].key, Str32Lit("fake-bucket/B.txt")));
+    Expect(str8Equals(listing->files[1].key, Str8Lit("fake-bucket/B.txt")));
     ExpectEq(listing->files[1].size, 2000);
-    Expect(str32Equals(listing->files[2].key, Str32Lit("fake-bucket/empty.txt")));
+    Expect(str8Equals(listing->files[2].key, Str8Lit("fake-bucket/empty.txt")));
     Expect(!remotePollListDir(&remote.source).isFinished);
 
     // NOTE: A directory that holds only .dir lists empty; the path can point into the last listing.
@@ -554,8 +554,8 @@ Test(RemoteFileSourceLists)
     Expect(!strcmp(g_RcloneStub.remote, "fake-bucket/sub"));
     result = testFinishListing(&remote.source);
     Require(result.listing.childDirCount == 1 && result.listing.fileCount == 1);
-    Expect(str32Equals(result.listing.childDirNames[0], Str32Lit("fake-bucket/sub/deep")));
-    Expect(str32Equals(result.listing.files[0].key, Str32Lit("fake-bucket/sub/café.bin")));
+    Expect(str8Equals(result.listing.childDirNames[0], Str8Lit("fake-bucket/sub/deep")));
+    Expect(str8Equals(result.listing.files[0].key, Str8Lit("fake-bucket/sub/café.bin")));
     testFreeRemote(&remote);
 }
 
@@ -564,12 +564,12 @@ Test(RemoteFileSourceListsBuckets)
     TestRemote remote = {0};
     MemoryStack stack = mmStackReserve(Megabytes(16));
     testCreateRemote(&remote, stack);
-    remoteStartListDir(&remote.source, Str32Lit(""));
+    remoteStartListDir(&remote.source, Str8Lit(""));
     RemoteListDirResult result = testFinishListing(&remote.source);
     Require(result.listing.childDirCount == 2);
     ExpectEq(result.listing.fileCount, 0);
-    Expect(str32Equals(result.listing.childDirNames[0], Str32Lit("fake-bucket")));
-    Expect(str32Equals(result.listing.childDirNames[1], Str32Lit("other-bucket")));
+    Expect(str8Equals(result.listing.childDirNames[0], Str8Lit("fake-bucket")));
+    Expect(str8Equals(result.listing.childDirNames[1], Str8Lit("other-bucket")));
     testFreeRemote(&remote);
 }
 
@@ -579,9 +579,9 @@ Test(RemoteFileSourceListError)
     MemoryStack stack = mmStackReserve(Megabytes(16));
     testCreateRemote(&remote, stack);
     g_RcloneStub.error = "AccessDenied: Access Denied";
-    remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
+    remoteStartListDir(&remote.source, Str8Lit("fake-bucket"));
     RemoteListDirResult result = testFinishListing(&remote.source);
-    Expect(str32Equals(result.error, Str32Lit("AccessDenied: Access Denied")));
+    Expect(str8Equals(result.error, Str8Lit("AccessDenied: Access Denied")));
     ExpectEq(result.listing.childDirCount + result.listing.fileCount, 0);
 
     // NOTE: rclone not answering the start: its rc error comes on the first poll.
@@ -590,16 +590,16 @@ Test(RemoteFileSourceListError)
     MemoryStack scratch = mmStackReserve(Kilobytes(64));
     rcInit(&scratch, &none, Str8Lit(""));
     sysFreePages(scratch.memory);
-    remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
+    remoteStartListDir(&remote.source, Str8Lit("fake-bucket"));
     result = remotePollListDir(&remote.source);
-    Expect(result.isFinished && str32Equals(result.error, Str32Lit("rclone didn't start, see the log next to the exe")));
+    Expect(result.isFinished && str8Equals(result.error, Str8Lit("rclone didn't start, see the log next to the exe")));
     testFreeRemote(&remote);
 }
 
 // NOTE: A hand-edited Bucket. rclone lists "bucket/" as an empty folder.
 Test(RemoteFileSourceRefusesEmptyPathParts)
 {
-    Str32 paths[] = {Str32Lit("fake-bucket/"), Str32Lit("/fake-bucket"), Str32Lit("fake-bucket//sub")};
+    Str8 paths[] = {Str8Lit("fake-bucket/"), Str8Lit("/fake-bucket"), Str8Lit("fake-bucket//sub")};
     TestRemote remote = {0};
     MemoryStack stack = mmStackReserve(Megabytes(16));
     testCreateRemote(&remote, stack);
@@ -607,7 +607,7 @@ Test(RemoteFileSourceRefusesEmptyPathParts)
     {
         remoteStartListDir(&remote.source, paths[i]);
         RemoteListDirResult result = testFinishListing(&remote.source);
-        Expect(str32Equals(result.error, Str32Lit("The remote's Bucket has an empty folder name")));
+        Expect(str8Equals(result.error, Str8Lit("The remote's Bucket has an empty folder name")));
     }
     ExpectEq(g_RcloneStub.lastJobId, 0);
     testFreeRemote(&remote);
@@ -619,17 +619,17 @@ Test(RemoteFileSourceCancel)
     MemoryStack stack = mmStackReserve(Megabytes(16));
     testCreateRemote(&remote, stack);
     g_RcloneStub.unfinishedPollCount = 1;
-    remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
+    remoteStartListDir(&remote.source, Str8Lit("fake-bucket"));
     i64 firstJobId = g_RcloneStub.runningJobId;
     remoteCancelListDir(&remote.source);
     ExpectEq(g_RcloneStub.stoppedJobId, firstJobId);
     Expect(!remotePollListDir(&remote.source).isFinished);
 
     // NOTE: A new start stops the running listing.
-    remoteStartListDir(&remote.source, Str32Lit("fake-bucket"));
+    remoteStartListDir(&remote.source, Str8Lit("fake-bucket"));
     i64 secondJobId = g_RcloneStub.runningJobId;
     Expect(secondJobId != firstJobId);
-    remoteStartListDir(&remote.source, Str32Lit(""));
+    remoteStartListDir(&remote.source, Str8Lit(""));
     ExpectEq(g_RcloneStub.stoppedJobId, secondJobId);
     RemoteListDirResult result = testFinishListing(&remote.source);
     ExpectEq(result.listing.childDirCount, 2);

@@ -80,7 +80,7 @@ static u32 jsonReadHex(JsonReader* json)
     u32 value = 0;
     for (u32 i = 0; i < 4; i += 1)
     {
-        i32 digit = json->at < json->end ? str32GetHexDigitValue(*json->at) : -1;
+        i32 digit = json->at < json->end ? str8GetHexDigitValue(*json->at) : -1;
         if (digit < 0)
         {
             jsonFail(json);
@@ -137,9 +137,9 @@ static u32 jsonReadEscape(JsonReader* json)
 }
 
 // NOTE: Validate skipped strings and keys exactly like decoded values.
-static uptr jsonReadText(JsonReader* json, u32* out)
+static uptr jsonReadText(JsonReader* json, u8* out)
 {
-    uptr length = 0;
+    uptr writtenSize = 0;
     while (json->at < json->end && *json->at != '"')
     {
         u32 value = *json->at;
@@ -174,11 +174,10 @@ static uptr jsonReadText(JsonReader* json, u32* out)
         }
         if (out)
         {
-            out[length] = value;
+            writtenSize += utf8Encode(value, out + writtenSize);
         }
-        length += 1;
     }
-    return length;
+    return writtenSize;
 }
 
 static Str8 jsonReadRawString(JsonReader* json)
@@ -196,16 +195,17 @@ static Str8 jsonReadRawString(JsonReader* json)
     return raw;
 }
 
-Str32 jsonReadString(MemoryStack* stack, JsonReader* json)
+Str8 jsonReadString(MemoryStack* stack, JsonReader* json)
 {
     Str8 raw = jsonReadRawString(json);
-    Str32 result = {0};
+    Str8 result = {0};
     if (!raw.size || json->hasFailed)
     {
         return result;
     }
 
-    result.data = mmStackPushAligned(stack, raw.size * sizeof(u32), _Alignof(u32));
+    // NOTE: An escape is never shorter than its character.
+    result.data = mmStackPushAligned(stack, raw.size, 1);
     if (!result.data)
     {
         json->hasAllocationError = 1;
@@ -434,7 +434,7 @@ f64 jsonReadNumber(JsonReader* json)
     return strtod(text, 0);
 }
 
-JsonField jsonMakeTextField(const char* name, Str32 value)
+JsonField jsonMakeTextField(const char* name, Str8 value)
 {
     JsonField field =
     {
@@ -457,7 +457,6 @@ JsonField jsonMakeNumberField(const char* name, u64 value)
 
 Str8 jsonWriteObjectLine(MemoryStack* stack, const JsonField* fields, uptr count)
 {
-    // NOTE: A control character expands to six bytes. Every other codepoint fits in four.
     uptr size = 3; // NOTE: Braces and newline.
     for (uptr i = 0; i < count; i += 1)
     {
@@ -496,12 +495,7 @@ Str8 jsonWriteObjectLine(MemoryStack* stack, const JsonField* fields, uptr count
         else
         {
             *at++ = '"';
-            for (uptr j = 0; j < field->text.size; j += 1)
-            {
-                u8 bytes[UTF8_MAX_BYTES];
-                u32 byteCount = utf8Encode(field->text.data[j], bytes);
-                at = jsonEscape(at, bytes, byteCount);
-            }
+            at = jsonEscape(at, field->text.data, field->text.size);
             *at++ = '"';
         }
     }

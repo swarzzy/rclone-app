@@ -288,47 +288,47 @@ Test(Utf8DecodeAllShortStrings)
 
 #undef R
 
-Test(Utf8Str32Conversions)
+Test(Utf8Steps)
 {
-    static u8 memory[1024];
-    MemoryStack stack = mmStackCreate(memory, sizeof(memory));
-    Str8 text = Str8Lit("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
-    Str32 characters = utf8ToStr32(&stack, text);
-    Require(characters.size == 4);
-    ExpectEq(characters.data[0], 'a');
-    ExpectEq(characters.data[1], 0xE9);
-    ExpectEq(characters.data[2], 0x20AC);
-    ExpectEq(characters.data[3], 0x1F600);
-    // NOTE: Str32Lit gives the same characters (the source is compiled as UTF-8).
-    Str32 literal = Str32Lit("aé€😀");
-    Expect(literal.size == characters.size && memcmp(literal.data, characters.data, characters.size * sizeof(u32)) == 0);
-    Str8 roundTrip = utf8FromStr32(&stack, characters);
-    Expect(roundTrip.size == text.size && memcmp(roundTrip.data, text.data, text.size) == 0);
-    // NOTE: Broken UTF-8 comes back as U+FFFD.
-    Str32 broken = utf8ToStr32(&stack, Str8Lit("a\x80"));
-    Require(broken.size == 2);
-    ExpectEq(broken.data[1], UTF8_REPLACEMENT);
-    // NOTE: A full stack gives size 0.
-    MemoryStack tinyStack = mmStackCreate(memory, 2);
-    ExpectEq(utf8ToStr32(&tinyStack, text).size, 0);
+    // NOTE: Characters start at bytes 0, 1, 3 and 6.
+    Str8 text = Str8Lit("aé€😀");
+    Require(text.size == 10);
+    const uptr charStarts[] = {0, 1, 1, 3, 3, 3, 6, 6, 6, 6, 10};
+    for (uptr offset = 0; offset < ArrayCount(charStarts); offset += 1)
+    {
+        ExpectEq(utf8GetCharStart(text, offset), charStarts[offset]);
+    }
+    ExpectEq(utf8GetNextCharStart(text, 0), 1);
+    ExpectEq(utf8GetNextCharStart(text, 1), 3);
+    ExpectEq(utf8GetNextCharStart(text, 3), 6);
+    ExpectEq(utf8GetNextCharStart(text, 6), 10);
+    ExpectEq(utf8GetLength(text), 4);
+    ExpectEq(utf8GetLength(Str8Lit("")), 0);
+
+    // NOTE: Broken text: still inside it.
+    Str8 broken = Str8Lit("\x80\x80");
+    ExpectEq(utf8GetCharStart(broken, 1), 0);
+    ExpectEq(utf8GetNextCharStart(broken, 0), 2);
 }
 
-Test(Utf8TextForLog)
+Test(Utf8Cut)
 {
-    Utf8Text text = utf8Text(Str32Lit("aé😀"));
-    ExpectEq(strcmp(text.data, "a\xC3\xA9\xF0\x9F\x98\x80"), 0);
-    // NOTE: Too long: cut before the character that doesn't fit, leaving room for the NUL.
-    static u32 euros[UTF8_TEXT_MAX];
-    for (u32 i = 0; i < UTF8_TEXT_MAX; i += 1)
+    Str8 text = Str8Lit("aé€😀");
+    const uptr cutSizes[] = {0, 1, 1, 3, 3, 3, 6, 6, 6, 6, 10, 10};
+    for (uptr maxSize = 0; maxSize < ArrayCount(cutSizes); maxSize += 1)
     {
-        euros[i] = 0x20AC;
+        Str8 cutText = utf8Cut(text, maxSize);
+        Expect(cutText.data == text.data);
+        ExpectEq(cutText.size, cutSizes[maxSize]);
     }
-    Str32 tooLong =
-    {
-        .data = euros,
-        .size = UTF8_TEXT_MAX,
-    };
-    Utf8Text cutText = utf8Text(tooLong);
-    uptr fittingCount = (UTF8_TEXT_MAX - 1) / 3;
-    ExpectEq(strlen(cutText.data), fittingCount * 3);
+}
+
+Test(Utf8IsValid)
+{
+    Expect(utf8IsValid(Str8Lit("")));
+    Expect(utf8IsValid(Str8Lit("aé€😀")));
+    Expect(utf8IsValid(Str8Lit("\uFFFD"))); // NOTE: A real U+FFFD, not a broken byte.
+    Expect(!utf8IsValid(Str8Lit("a\x80")));
+    Expect(!utf8IsValid(Str8Lit("\xE2\x82")));
+    Expect(!utf8IsValid(Str8Lit("\xED\xA0\x80"))); // NOTE: A surrogate.
 }

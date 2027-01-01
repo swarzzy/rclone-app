@@ -12,15 +12,13 @@
 #define APP_ERROR_COLOR DrawColor(224, 163, 90, 255)
 #define APP_BUTTON_HEIGHT 28.0f // NOTE: The UI's widget height.
 
-void appDrawRowText(UiContext* ui, TextFont* font, Str32 text, TextAlign align, f32 width, f32 height, u32 color);
+void appDrawRowText(UiContext* ui, TextFont* font, Str8 text, TextAlign align, f32 width, f32 height, u32 color);
 // A status or an error, wrapped to the window's width.
-void appDrawMessage(UiContext* ui, TextFont* font, Str32 text, u32 color);
+void appDrawMessage(UiContext* ui, TextFont* font, Str8 text, u32 color);
 // One cell of a row. Each cell has its own id scope, since a name can match another cell's text.
-void appDrawCell(UiContext* ui, TextFont* font, u32 column, Str32 text, TextAlign align, f32 width, f32 height);
+void appDrawCell(UiContext* ui, TextFont* font, u32 column, Str8 text, TextAlign align, f32 width, f32 height);
 
-// text is ASCII, so each byte is one character.
-Str32 appConvertAsciiToStr32(MemoryStack* stack, const char* text, i32 length);
 // Binary units, as Windows Explorer shows them: 1 KB is 1024 bytes.
-Str32 appFormatSize(MemoryStack* stack, uptr size);
+Str8 appFormatSize(MemoryStack* stack, uptr size);
 // The last part of a path, pointing into it: "b" of "a/b".
-Str32 appGetLastPathPart(Str32 path);
+Str8 appGetLastPathPart(Str8 path);

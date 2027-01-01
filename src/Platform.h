@@ -32,12 +32,6 @@ typedef enum LogLevel
     LogLevel_Count
 } LogLevel;
 
-#if defined(__clang__)
-#define PrintfFormat(formatIndex, argsIndex) __attribute__((format(printf, formatIndex, argsIndex)))
-#else
-#define PrintfFormat(formatIndex, argsIndex) // NOTE: MSVC checks printf formats only under /analyze.
-#endif
-
 // printf-style (stb_sprintf), UTF-8, one line per call, safe from any thread. Goes to rclone-app.log
 // next to the exe (overwritten each run), to the console the app was started from (debug builds open
 // one when there is none) and to the debugger's output. Use the macros: LogDebug compiles to nothing
@@ -163,7 +157,7 @@ typedef struct ButtonState
     u32 releaseCount;
 } ButtonState;
 
-#define SYS_INPUT_TEXT_CHARS 64
+#define SYS_INPUT_TEXT_SIZE 256
 
 // NOTE: Constants of the machine, known before appInit.
 typedef struct SysInfo
@@ -182,8 +176,8 @@ typedef struct SysInput
     f32 wheel; // NOTE: In notches. Positive is away from the user.
     f32 wheelX; // NOTE: Positive is to the right.
     f32 dpiScale; // NOTE: 1.0 at 96 DPI. Sizes are physical pixels; the app scales its layout by this.
-    u32 text[SYS_INPUT_TEXT_CHARS]; // NOTE: Typed text, UTF-32, control characters removed (they arrive as keys).
-    u32 textLength;
+    u8 text[SYS_INPUT_TEXT_SIZE]; // NOTE: Typed text, control characters removed (they arrive as keys).
+    u32 textSize;
 } SysInput;
 
 // NOTE: Keys for app code (Input.c). Down: held now. Pressed: went down this update, auto-repeat not counted, for

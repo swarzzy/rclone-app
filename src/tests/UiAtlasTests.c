@@ -311,7 +311,7 @@ Test(UiAtlasFullOrMissingGivesPlaceholder)
         .color = DrawColor(1, 2, 3, 255),
     };
     uiBegin(ui, &input, &g_TestDrawList);
-    uiIcon(ui, Str32Lit("Icon"), icon);
+    uiIcon(ui, Str8Lit("Icon"), icon);
     uiEnd(ui);
     ExpectEq(g_TestDrawList.commandCount, 1);
     ExpectEq(g_TestDrawList.commands[0].texture, RENDER_WHITE_TEXTURE);

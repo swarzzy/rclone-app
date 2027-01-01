@@ -1,4 +1,7 @@
 #include "Input.h"
+#include "Utf8.h"
+
+#include <string.h>
 
 void inpSetButton(ButtonState* button, b32 isDown)
 {
@@ -55,12 +58,14 @@ void inpAddChar16(SysInput* input, u16* pendingHigh, u32 unit)
         return;
     }
 
-    if (input->textLength == ArrayCount(input->text))
+    u8 bytes[UTF8_MAX_BYTES];
+    u32 size = utf8Encode(codepoint, bytes);
+    if (size > ArrayCount(input->text) - input->textSize)
     {
         return;
     }
-    input->text[input->textLength] = codepoint;
-    input->textLength += 1;
+    memcpy(input->text + input->textSize, bytes, size);
+    input->textSize += size;
 }
 
 void inpEndUpdate(SysInput* input)
@@ -79,7 +84,7 @@ void inpEndUpdate(SysInput* input)
     }
     input->wheel = 0.0f;
     input->wheelX = 0.0f;
-    input->textLength = 0;
+    input->textSize = 0;
 }
 
 b32 sysGetKeyDown(const SysInput* input, Key key)

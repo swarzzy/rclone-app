@@ -19,14 +19,14 @@
 //     scroll <target> <notches>            wheel over the target; positive scrolls up
 //     key <name>                           press for one update: f1, escape, enter, tab, space, up, down, left, right, home,
 //                                          end, backspace, delete, a..z; with modifiers held: ctrl+a, ctrl+shift+left
-//     type "<text>"                        type the text in one update (at most 64 characters; \n types a newline,
+//     type "<text>"                        type the text in one update (at most 256 bytes; \n types a newline,
 //                                          which real input sends as the Enter key)
 //     frames <n>                           let n updates pass
 //     dump                                 append the last finished frame's widgets to the dump
 //     expect <target> <check>              fail unless the check holds on the last finished frame
 //     wait <target> <check> [seconds]      re-check every update until it holds; fail after the timeout (5 s default,
 //                                          wall clock, so it also covers real jobs)
-//     expect-file <file> "<text>"          compare the whole UTF-8 file beside the exe, using the text escapes below
+//     expect-file <file> "<text>"          compare the whole file beside the exe, using the text escapes below
 //     expect-file-without <file> "<text>"  fail when the file can't be read or has the text anywhere in it
 //     shot <file.png>                      write the next frame as drawn to a PNG
 //     dialog "<paths>"                     the next native file dialog the app opens returns these instead of showing:
@@ -63,9 +63,8 @@
 
 typedef struct UiScript UiScript;
 
-// NOTE: file is the script as read (UTF-8); it is decoded to UTF-32 on stack, and the dump is written back as UTF-8. A
-// bad line writes "error line <n>: bad command" to the dump and ends the run with exit code 2. timeoutSeconds is
-// the whole run's limit. Returns 0 when the stack is full.
+// NOTE: file is the script as read; it must outlive the result. A bad line writes "error line <n>: bad command" to the
+// dump and ends the run with exit code 2. timeoutSeconds is the whole run's limit. Returns 0 when the stack is full.
 UiScript* uiScriptCreate(MemoryStack* stack, Str8 file, f64 timeoutSeconds);
 // NOTE: Call once per update before uiBegin, on a copy of the platform input, with the clock (sysGetSeconds): while the
 // script runs it replaces the mouse with its own and adds its key presses. Returns 1 while it runs, so the caller keeps
@@ -75,14 +74,14 @@ b32 uiScriptStep(UiScript* script, UiContext* ui, SysInput* input, f64 nowSecond
 Str8 uiScriptTakeDump(UiScript* script);
 // NOTE: The file a shot command wants the frame just built written to, once, else size 0. The caller writes it when it
 // draws that frame, then calls uiScriptFinishShot; the script waits until then.
-Str32 uiScriptTakeShot(UiScript* script);
+Str8 uiScriptTakeShot(UiScript* script);
 void uiScriptFinishShot(UiScript* script, b32 wasWritten);
-Str32 uiScriptTakeFileCheck(UiScript* script);
-void uiScriptFinishFileCheck(UiScript* script, b32 wasRead, Str32 contents);
+Str8 uiScriptTakeFileCheck(UiScript* script);
+void uiScriptFinishFileCheck(UiScript* script, b32 wasRead, Str8 contents);
 // NOTE: 1 once after a dialog command: the answer it set, unescaped, on stack. 0 when none is waiting.
-b32 uiScriptTakeDialogAnswer(UiScript* script, MemoryStack* stack, Str32* answer);
+b32 uiScriptTakeDialogAnswer(UiScript* script, MemoryStack* stack, Str8* answer);
 // NOTE: 1 once after a drop command, like uiScriptTakeDialogAnswer.
-b32 uiScriptTakeDrop(UiScript* script, MemoryStack* stack, Str32* paths);
+b32 uiScriptTakeDrop(UiScript* script, MemoryStack* stack, Str8* paths);
 // NOTE: 1 once after a lose-device command: the caller calls rLoseDevice after it submits the frame it draws.
 b32 uiScriptTakeDeviceLoss(UiScript* script);
 // NOTE: -1 while running, then the code the caller exits with.

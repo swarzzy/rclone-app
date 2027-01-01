@@ -2,6 +2,7 @@
 
 #include "FileDelete.h"
 #include "Strings.h"
+#include "Utf8.h"
 
 #include <string.h>
 
@@ -10,7 +11,7 @@
 b32 delNeedsDirMarker(FileIndex* index)
 {
     // NOTE: "bucket" has no path above it.
-    Str32 parentPath = str32GetParentPath(index->dirPath);
+    Str8 parentPath = str8GetParentPath(index->dirPath);
     b32 isListCut = index->entryCount < index->dirEntryCount;
     if (!parentPath.size || isListCut || index->hasDirMarker)
     {
@@ -27,20 +28,21 @@ b32 delNeedsDirMarker(FileIndex* index)
     return 1;
 }
 
-// NOTE: Keeps the first error, cut to DELETE_MAX_ERROR_LENGTH.
-static void delKeepError(FileDelete* fileDelete, Str32 error)
+// NOTE: Keeps the first error, cut to DELETE_MAX_ERROR_SIZE.
+static void delKeepError(FileDelete* fileDelete, Str8 error)
 {
     if (fileDelete->error.size)
     {
         return;
     }
 
+    Str8 cutError = utf8Cut(error, DELETE_MAX_ERROR_SIZE);
+    memcpy(fileDelete->errorText, cutError.data, cutError.size);
     fileDelete->error.data = fileDelete->errorText;
-    fileDelete->error.size = error.size < DELETE_MAX_ERROR_LENGTH ? error.size : DELETE_MAX_ERROR_LENGTH;
-    memcpy(fileDelete->errorText, error.data, fileDelete->error.size * sizeof(u32));
+    fileDelete->error.size = cutError.size;
 }
 
-void delStart(FileDelete* fileDelete, FileIndex* index, Scratch scratch, const RemoteConnection* connection, Str32 dirMarkerPath)
+void delStart(FileDelete* fileDelete, FileIndex* index, Scratch scratch, const RemoteConnection* connection, Str8 dirMarkerPath)
 {
     memset(fileDelete, 0, sizeof(*fileDelete));
     fileDelete->isRunning = 1;
@@ -58,7 +60,7 @@ void delStart(FileDelete* fileDelete, FileIndex* index, Scratch scratch, const R
     if (dirMarkerPath.size)
     {
         MemoryStackMark mark = mmStackGetMark(scratch.second);
-        Str32 remotePath = str32Concat(scratch.second, index->dirPath, Str32Lit("/.dir"));
+        Str8 remotePath = str8Concat(scratch.second, index->dirPath, Str8Lit("/.dir"));
         remoteStartUpload(scratch, connection, dirMarkerPath, remotePath, RemoteExisting_Skip, &fileDelete->dirMarkerJob);
         if (fileDelete->dirMarkerJob.error.size)
         {
@@ -69,7 +71,7 @@ void delStart(FileDelete* fileDelete, FileIndex* index, Scratch scratch, const R
     else
     {
         fileDelete->dirMarkerJob.isFinished = 1;
-        delKeepError(fileDelete, Str32Lit("Couldn't write the .dir file to upload."));
+        delKeepError(fileDelete, Str8Lit("Couldn't write the .dir file to upload."));
     }
 }
 
@@ -126,7 +128,7 @@ static void delStartNextEntry(FileDelete* fileDelete, FileIndex* index, Scratch 
     FileIndexEntry* entry = &index->entries[fileDelete->nextEntryIndex];
     fileDelete->nextEntryIndex += 1;
 
-    Str32 path = fiGetEntryPath(index, entry);
+    Str8 path = fiGetEntryPath(index, entry);
     if (entry->isDir)
     {
         remoteStartDeleteFolder(scratch, connection, path, job);

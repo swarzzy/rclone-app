@@ -2,33 +2,33 @@
 
 #include <string.h>
 
-Str32 uidbgPushFrameString(UiContext* ui, Str32 text)
+Str8 uidbgPushFrameString(UiContext* ui, Str8 text)
 {
     UiFrameWidgets* frame = ui->current;
-    Str32 copy = {0};
-    if (text.size <= UI_MAX_FRAME_STRING_CHARS - frame->stringCount)
+    Str8 copy = {0};
+    if (text.size <= UI_MAX_FRAME_STRING_SIZE - frame->stringsSize)
     {
-        copy.data = frame->strings + frame->stringCount;
+        copy.data = frame->strings + frame->stringsSize;
         copy.size = text.size;
-        memcpy(copy.data, text.data, text.size * sizeof(u32));
-        frame->stringCount += text.size;
+        memcpy(copy.data, text.data, text.size);
+        frame->stringsSize += text.size;
     }
     return copy;
 }
 
-Str32 uidbgPushFrameStars(UiContext* ui, uptr count)
+Str8 uidbgPushFrameStars(UiContext* ui, uptr count)
 {
     UiFrameWidgets* frame = ui->current;
-    Str32 stars = {0};
-    if (count <= UI_MAX_FRAME_STRING_CHARS - frame->stringCount)
+    Str8 stars = {0};
+    if (count <= UI_MAX_FRAME_STRING_SIZE - frame->stringsSize)
     {
-        stars.data = frame->strings + frame->stringCount;
+        stars.data = frame->strings + frame->stringsSize;
         stars.size = count;
         for (uptr i = 0; i < count; i += 1)
         {
             stars.data[i] = '*';
         }
-        frame->stringCount += count;
+        frame->stringsSize += count;
     }
     return stars;
 }
